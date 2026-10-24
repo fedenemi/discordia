@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { verifyNpmSecurityPatches } from './npm-security-patches.mjs';
 
 try {
-  verifyNpmSecurityPatches();
+  await verifyNpmSecurityPatches();
 } catch (error) {
   console.error('Local npm security backports failed verification:');
   console.error(error.message);

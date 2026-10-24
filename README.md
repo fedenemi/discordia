@@ -45,6 +45,17 @@ for configuration and physical-phone smoke checks.
 
 The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
 
+The root override also pins Zod to the published collection-size fix in **4.6.6**.
+Expo CLI still declares Zod 3, so install and audit verify its installed DevTools
+input/output schemas, MCP registration and JSON Schema conversion, plus rejection
+of oversized bounded arrays, sets and maps before element validation. These
+checks preserve the current Expo SDK without adding a Zod audit exception.
+The optional external `expo-mcp` server is not installed or exercised. Review the
+override when Expo declares a patched Zod range; keep the compatibility checks
+until its consumers are verified against that replacement.
+The lockfile also keeps jsdom's Undici dependency at the patched **8.12.3**
+release within its existing supported range; no audit exception is needed.
+
 The same root install applies pinned Android image-picker lifecycle repairs.
 Rebuild the native APK after installing them; JavaScript-only updates cannot
 replace native launcher code. See [Mobile lifecycle ownership](apps/mobile/docs/architecture.md#android-image-picker-lifecycle)
