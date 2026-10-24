@@ -143,6 +143,7 @@ class Session(Base):
             name="revocation_reason",
         ),
         Index("ix_sessions_user_created_at_id", "user_id", "created_at", "id"),
+        Index("ix_sessions_created_at_user", "created_at", "user_id"),
         Index("ix_sessions_expires_at_id", "expires_at", "id"),
     )
 

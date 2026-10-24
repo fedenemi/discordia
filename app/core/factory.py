@@ -17,6 +17,7 @@ from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import SessionFactory, create_database_engine, create_session_factory
+from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
 from app.integrations.object_storage.local_cdn_storage import LocalCdnAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
@@ -71,6 +72,8 @@ from app.modules.identity.federation.service import (
     GoogleLoginService,
     InvalidFederatedProofError,
 )
+from app.modules.identity.metrics.repository import ActivityMetricRepository
+from app.modules.identity.metrics.router import router as metrics_router
 from app.modules.identity.passwords import WeakPasswordError
 from app.modules.identity.pin.repository import SqlAlchemyPinUnitOfWork
 from app.modules.identity.pin.router import (
@@ -253,6 +256,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         transport; each keeps its own repository, polling policy, and durable state.
         Shutdown signals both workers, awaits them before closing RabbitMQ, and disposes
         PostgreSQL last so an in-flight row can record its final outcome.
+        The optional Datadog context cancels its isolated exporter before these
+        resources close; provider failures never participate in authentication.
         """
         resolved_settings = settings or Settings()
         access_token_issuer = _create_access_token_issuer(resolved_settings)
@@ -406,7 +411,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         application.state.revocation_publisher_worker = revocation_publisher_worker
 
         try:
-            yield
+            async with datadog_exporter(
+                resolved_settings.datadog,
+                ActivityMetricRepository(session_factory).daily_counts,
+                "discordia.usage.active_users_daily",
+                "discordia-users",
+                resolved_settings.environment,
+            ):
+                yield
         finally:
             if revocation_publisher_worker is not None:
                 revocation_publisher_worker.stop()
@@ -443,6 +455,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_pin_router)
     application.include_router(identity_two_factor_router)
     application.include_router(profile_router)
+    application.include_router(metrics_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
     application.include_router(user_blocks_router)

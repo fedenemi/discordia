@@ -12,13 +12,16 @@ session-state boundary.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
+from app.modules.identity.metrics.models import UserActivityDay
+from app.modules.identity.metrics.repository import record_signin_day
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.models import TwoFactorChallenge, TwoFactorConfiguration, User
 from app.modules.identity.sessions.lifecycle import CurrentSessionIdentity, SessionValidationClaims
@@ -41,6 +44,7 @@ class SqlAlchemyLoginTransaction:
     def __init__(self, session: AsyncSession) -> None:
         """Retain the active session without taking ownership of its lifecycle."""
         self._session = session
+        self.new_session: NewSession | None = None
 
     async def lock_authentication_candidate(self, user_id: UUID) -> AuthenticationCandidate | None:
         """Prevent account security changes until the login transaction finishes.
@@ -54,6 +58,7 @@ class SqlAlchemyLoginTransaction:
 
     def add_session(self, new_session: NewSession) -> None:
         """Stage a session that commits atomically with the locked security recheck."""
+        self.new_session = new_session
         self._session.add(
             LoginSession(
                 id=new_session.session_id,
@@ -110,7 +115,9 @@ class SqlAlchemyLoginUnitOfWork:
         exception rolls both back, and the database session closes in either case.
         """
         async with self._session_factory.begin() as session:
-            yield SqlAlchemyLoginTransaction(session)
+            transaction = SqlAlchemyLoginTransaction(session)
+            yield transaction
+            await record_signin_day(session, transaction.new_session)
 
 
 def _candidate_query():
@@ -166,9 +173,14 @@ class SqlAlchemySessionLifecycleRepository:
         claims: SessionValidationClaims,
         checked_at: datetime,
     ) -> CurrentSessionIdentity | None:
-        """Return identity only when the account and session are currently valid."""
+        """Validate uncached authority and commit one activity day in the same scope.
 
-        async with self._session_factory() as session:
+        Failed identity checks write nothing. Conflict-ignore deduplicates concurrent
+        requests without touching account/session locks or caching security decisions.
+        This records authenticated access, not downstream resource authorization.
+        """
+
+        async with self._session_factory.begin() as session:
             identity_row = (
                 await session.execute(
                     select(
@@ -189,6 +201,12 @@ class SqlAlchemySessionLifecycleRepository:
                     )
                 )
             ).one_or_none()
+            if identity_row is not None:
+                await session.execute(
+                    insert(UserActivityDay)
+                    .values(day=checked_at.astimezone(UTC).date(), user_id=claims.user_id)
+                    .on_conflict_do_nothing()
+                )
         return _to_current_session_identity(identity_row)
 
     async def rotate_refresh_token(

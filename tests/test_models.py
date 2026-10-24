@@ -4,6 +4,8 @@ from app.db.base import Base
 from app.modules.identity.models import User
 
 EXPECTED_TABLES = {
+    "user_activity_days",
+    "user_activity_coverage",
     "users",
     "profiles",
     "sessions",

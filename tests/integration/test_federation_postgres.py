@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.core.health import EXPECTED_DATABASE_REVISION
 from app.modules.identity.federation.repository import SqlAlchemyFederationUnitOfWork
 from app.modules.identity.federation.service import GoogleIdentity
 from app.modules.identity.models import (
@@ -92,7 +93,7 @@ async def test_schema_revision_and_orm_match(runtime_engine):
     async with runtime_engine.connect() as db:
         assert (
             await db.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0005_two_factor_authentication"
+            == EXPECTED_DATABASE_REVISION
         )
         assert (
             await db.scalar(
@@ -105,7 +106,7 @@ async def test_schema_revision_and_orm_match(runtime_engine):
         )
 
 
-async def test_downgrade_refuses_passwordless_data_and_preserves_existing_passwords(
+async def test_downgrade_preserves_activity_history_and_existing_passwords(
     integration_database,
     runtime_engine,
     migration_engine,
@@ -130,11 +131,11 @@ async def test_downgrade_refuses_passwordless_data_and_preserves_existing_passwo
     try:
         rejected = subprocess.run([*command, "downgrade", "0001_identity_schema"], **options)
         assert rejected.returncode != 0
-        assert "Cannot downgrade while passwordless accounts exist" in rejected.stderr
+        assert "Global activity history must be preserved" in rejected.stderr
         async with runtime_engine.connect() as db:
             assert (
                 await db.scalar(text("SELECT version_num FROM alembic_version"))
-                == "0005_two_factor_authentication"
+                == EXPECTED_DATABASE_REVISION
             )
             assert await db.scalar(select(User.id).where(User.id == user_id)) == user_id
         async with migration_engine.begin() as db:
@@ -144,7 +145,8 @@ async def test_downgrade_refuses_passwordless_data_and_preserves_existing_passwo
                 .values(password_hash="retained-password-hash")
             )
         downgraded = subprocess.run([*command, "downgrade", "0001_identity_schema"], **options)
-        assert downgraded.returncode == 0
+        assert downgraded.returncode != 0
+        assert "Global activity history must be preserved" in downgraded.stderr
         upgraded = subprocess.run([*command, "upgrade", "head"], **options)
         assert upgraded.returncode == 0
         async with runtime_engine.connect() as db:
