@@ -298,6 +298,7 @@ def _build_navigation_response(
         or "administrator" in permissions
         or {"view_channels", "manage_messages"} <= permissions,
         can_ban_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
+        can_view_metrics=is_owner or "administrator" in permissions,
         can_manage_server_settings=is_owner or "administrator" in permissions,
     )
 

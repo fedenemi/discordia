@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0011_add_reactions"
+EXPECTED_DATABASE_REVISION = "0012_server_metrics"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -29,7 +29,23 @@ SCHEMA_READINESS_QUERY = r"""
         AND to_regclass('public.ownership_transfers') IS NOT NULL
         AND to_regclass('public.channel_deletions') IS NOT NULL
         AND to_regclass('public.server_deletions') IS NOT NULL
-        AND to_regclass('public.community_outbox') IS NOT NULL AS schema_ready,
+        AND to_regclass('public.community_outbox') IS NOT NULL
+        AND to_regclass('public.server_first_joins') IS NOT NULL
+        AND to_regclass('public.server_metrics_state') IS NOT NULL
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass('public.ix_server_first_joins_server_joined')
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                '% USING btree (server_id, joined_at)'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indrelid = to_regclass('public.server_first_joins')
+              AND indisprimary AND indisunique AND indisvalid
+              AND pg_get_indexdef(indexrelid) LIKE
+                '% USING btree (server_id, user_id)'
+        ) AS schema_ready,
         EXISTS (
             SELECT 1
             FROM pg_class
@@ -118,6 +134,7 @@ async def _database_is_ready(request: Request) -> bool:
     A revision stamp alone cannot prove compatible columns or validated checks.
     Catalog checks keep forged or partially provisioned settings schemas and
     missing, unvalidated, or incompatible role-permission checks unready.
+    Coverage is queried only after catalogs prove its table exists.
     Dependency failures become a safe 503; terminating the probe connection in
     every path also bounds cleanup when PostgreSQL is unresponsive.
     """
@@ -138,9 +155,13 @@ async def _database_is_ready(request: Request) -> bool:
                 command_timeout=timeout,
                 server_settings={"statement_timeout": str(max(1, int(timeout * 1000)))},
             )
-            result = await connection.fetchrow(
-                SCHEMA_READINESS_QUERY,
-                EXPECTED_DATABASE_REVISION,
+            result = await connection.fetchrow(SCHEMA_READINESS_QUERY, EXPECTED_DATABASE_REVISION)
+            if result is None or not all(result):
+                return False
+            return bool(
+                await connection.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM server_metrics_state WHERE id = 1)"
+                )
             )
     except Exception:
         # Readiness intentionally turns dependency failures into a bounded 503.
@@ -150,8 +171,6 @@ async def _database_is_ready(request: Request) -> bool:
             # A synchronous abort cannot wait on an unresponsive server and
             # cancels asyncpg's pending command-cancellation task, if present.
             connection.terminate()
-
-    return result is not None and all(result)
 
 
 @router.get("/livez")

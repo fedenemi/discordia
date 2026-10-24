@@ -10,7 +10,14 @@ import pytest
 from sqlalchemy import delete, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.modules.community.models import Category, Channel, Membership, Role, Server
+from app.modules.community.models import (
+    Category,
+    Channel,
+    Membership,
+    Role,
+    Server,
+    ServerFirstJoin,
+)
 
 
 @pytest.mark.integration
@@ -163,4 +170,7 @@ async def test_ordering_migration_preserves_rows_and_historical_group_order(
             await connection.execute(delete(Category).where(Category.server_id == server_id))
             await connection.execute(delete(Role).where(Role.server_id == server_id))
             await connection.execute(delete(Membership).where(Membership.server_id == server_id))
+            await connection.execute(
+                delete(ServerFirstJoin).where(ServerFirstJoin.server_id == server_id)
+            )
             await connection.execute(delete(Server).where(Server.id == server_id))

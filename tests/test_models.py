@@ -18,6 +18,8 @@ EXPECTED_TABLES = {
     "channel_deletions",
     "server_deletions",
     "community_outbox",
+    "server_first_joins",
+    "server_metrics_state",
 }
 
 
@@ -143,7 +145,7 @@ def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
         table for table in Base.metadata.tables.values() if "server_id" in table.c
     ]
 
-    assert len(tables_with_server_id) == 12
+    assert len(tables_with_server_id) == 13
     for table in tables_with_server_id:
         assert any(
             foreign_key.parent.name == "server_id" and foreign_key.target_fullname == "servers.id"

@@ -30,6 +30,23 @@ from tests.server_icon_fixtures import (
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+async def cleanup_icon_communities(runtime_engine, fixture_community_cleanup):
+    """Register only this test's committed roots for the shared owned-graph cleanup.
+
+    Icon tests intentionally inspect committed bootstrap rows after their clients
+    close. Cleanup must follow those assertions so later migration tests have no
+    post-rollout history, without weakening the production rollback guard.
+    """
+    factory = create_session_factory(runtime_engine)
+    async with factory() as session:
+        before = set(await session.scalars(select(Server.id)))
+    yield
+    async with factory() as session:
+        after = set(await session.scalars(select(Server.id)))
+    fixture_community_cleanup.update(after - before)
+
+
 @pytest.fixture
 def icon_origin(monkeypatch):
     with isolated_icon_origin() as origin:

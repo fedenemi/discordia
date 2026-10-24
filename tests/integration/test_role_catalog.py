@@ -32,13 +32,16 @@ def assert_role(role, server_id):
     assert role["permissions"] == sorted(set(role["permissions"]))
 
 
-async def test_bootstrap_catalog_is_the_complete_shared_default(runtime_engine, invitation_client):
+async def test_bootstrap_catalog_is_the_complete_shared_default(
+    fixture_community_cleanup, runtime_engine, invitation_client
+):
     factory = create_session_factory(runtime_engine)
     owner = uuid4()
     async with factory.begin() as session:
         bootstrap = await create_server_atomically(
             session, name="Bootstrap catalog", icon_url=None, user_id=owner, request_id=uuid4()
         )
+        fixture_community_cleanup.add(bootstrap.server.id)
     result = await invitation_client.get(
         f"/api/v1/servers/{bootstrap.server.id}/roles", headers=identity(owner)
     )
@@ -253,7 +256,7 @@ async def test_default_limit_and_current_default_marker_are_not_position_or_vers
 
 
 async def test_foreign_unknown_and_removed_cursors_are_identical(
-    runtime_engine, invitation_client, role_community
+    fixture_community_cleanup, runtime_engine, invitation_client, role_community
 ):
     c = role_community
     factory = create_session_factory(runtime_engine)
@@ -261,6 +264,7 @@ async def test_foreign_unknown_and_removed_cursors_are_identical(
         other = await create_server_atomically(
             session, name="Foreign role", icon_url=None, user_id=c.owner, request_id=uuid4()
         )
+        fixture_community_cleanup.add(other.server.id)
         removed_id = c.roles["Admin"]
         await session.execute(delete(MembershipRole).where(MembershipRole.role_id == removed_id))
         await session.execute(delete(Role).where(Role.id == removed_id))

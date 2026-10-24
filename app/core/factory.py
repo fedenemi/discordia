@@ -32,6 +32,7 @@ from app.modules.community.ownership_transfers_router import (
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 from app.modules.community.server_deletion_router import router as server_deletion_router
+from app.modules.community.server_metrics_router import router as server_metrics_router
 from app.modules.community.settings_router import router as settings_router
 
 
@@ -135,6 +136,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    @application.middleware("http")
+    async def private_metric_responses(request, call_next):
+        """Prevent scoped metric responses, identity failures and validation from caching."""
+        response = await call_next(request)
+        if request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     register_exception_handlers(application)
     application.add_middleware(
         GatewayServiceAuthMiddleware,
@@ -143,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(metrics_router)
+    application.include_router(server_metrics_router)
     application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,

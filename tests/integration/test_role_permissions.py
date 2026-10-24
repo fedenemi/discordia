@@ -308,7 +308,11 @@ async def test_inaccessible_server_is_uniform_and_preserves_state(
 
 
 async def test_absent_and_foreign_roles_are_indistinguishable(
-    runtime_engine, invitation_client, role_edit_community, role_edit_state
+    fixture_community_cleanup,
+    runtime_engine,
+    invitation_client,
+    role_edit_community,
+    role_edit_state,
 ):
     c = role_edit_community
     factory = create_session_factory(runtime_engine)
@@ -316,6 +320,7 @@ async def test_absent_and_foreign_roles_are_indistinguishable(
         other = await create_server_atomically(
             session, name="Foreign", icon_url=None, user_id=c.owner, request_id=uuid4()
         )
+        fixture_community_cleanup.add(other.server.id)
     before = await role_edit_state(c.server_id)
     for target in [uuid4(), other.server.default_role_id]:
         result(await edit(invitation_client, c, [], role_id=target), 404, "Role not found")

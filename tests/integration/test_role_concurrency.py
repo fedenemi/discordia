@@ -131,7 +131,7 @@ async def test_committed_change_wins_against_create_waiting_for_server_fence(
 
 
 async def test_another_server_can_create_while_one_server_fence_is_held(
-    runtime_engine, role_community, role_state
+    fixture_community_cleanup, runtime_engine, role_community, role_state
 ):
     c = role_community
     factory = create_session_factory(runtime_engine)
@@ -139,6 +139,7 @@ async def test_another_server_can_create_while_one_server_fence_is_held(
         other = await create_server_atomically(
             session, name="Independent roles", icon_url=None, user_id=c.owner, request_id=uuid4()
         )
+        fixture_community_cleanup.add(other.server.id)
     tasks = []
     try:
         async with factory.begin() as holder:

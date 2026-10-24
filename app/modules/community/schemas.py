@@ -416,6 +416,7 @@ class ServerNavigationResponse(BaseModel):
     can_delete_channels: bool
     can_manage_messages: bool
     can_ban_members: bool
+    can_view_metrics: bool = False
     can_manage_server_settings: bool
 
 
