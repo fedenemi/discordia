@@ -1,4 +1,5 @@
 import {
+  useActionToastResult,
   getActiveSession,
   ownershipTransferCandidates,
   useMemberRoleNames,
@@ -10,6 +11,7 @@ import {
   type OwnershipTransfersAdapter,
   type ProfileNamesReader,
 } from '@discordia/shared';
+
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import './ownership-transfer.css';
 
@@ -54,6 +56,14 @@ export function OwnershipTransferPanel({
     membersAdapter,
   );
   const transfer = useOwnershipTransfer(serverId, adapter, refreshServer);
+  useActionToastResult(
+    transfer.acknowledged,
+    transfer.acknowledged?.status === 'pending'
+      ? 'Solicitud de transferencia enviada.'
+      : transfer.acknowledged?.status === 'accepted'
+        ? 'Transferencia de propiedad aceptada.'
+        : 'Transferencia de propiedad rechazada.',
+  );
   const session = getActiveSession();
   const isOwner = members.some(
     (member) =>
