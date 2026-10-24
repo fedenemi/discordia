@@ -23,9 +23,11 @@ callers cannot choose a blocker identity. A logical session change aborts or
 retires old reads. Access-token renewal for the same user and session remains
 valid.
 
-`UserBlocksProvider` holds presentation state only. It rereads the target after
-every `204`, invalidates the own-block list after a confirmed change, reloads the
-list after provider/session recreation, and serializes duplicate target
+`UserBlocksProvider` holds presentation state only. Logical-session changes reset
+only its block cache and retire pending operations; application descendants remain
+mounted so session activation preserves authentication forms and navigation.
+It rereads the target after every `204`, invalidates the own-block list after a confirmed change, reloads the
+list after provider or logical-session replacement, and serializes duplicate target
 operations. A timeout or lost write response is not treated as success and is
 never replayed automatically. The interface instead offers a state check. A
 profile-name lookup is optional; the authoritative user UUID remains visible so
@@ -47,6 +49,16 @@ message action.
 Open the account profile to find **Usuarios bloqueados**. The paginated list
 shows the optional display name, immutable user ID, block date, refresh control,
 and the same unblock confirmation.
+
+The confirmation opens its own native modal dialog in the browser's top layer,
+including when Profile is already modal. A portal into the document body alone
+would remain below Profile and its inert background. Native modality contains
+keyboard focus; Cancel, Escape and backdrop activation dismiss only the
+confirmation while no mutation is pending. Cancellation returns focus to the
+originating action. Confirmed profile unblocking returns focus to the blocked-users
+heading, which remains mounted while the authoritative list refresh removes the
+old row. The confirmation releases only its own scroll lock so Profile retains
+its modal lifecycle.
 
 ## Android interaction
 

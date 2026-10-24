@@ -16,7 +16,7 @@ type SessionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
  */
 export function createWebSessionIdentityResolver(
   reader: ProfileReader,
-  storage: SessionStorage = globalThis.sessionStorage,
+  storage: SessionStorage = globalThis.localStorage,
 ): (user: AuthenticatedUser) => Promise<AuthenticatedUser> {
   return async (user) => {
     let resolvedUser = user;

@@ -19,7 +19,6 @@ import {
   createGatewayUserBlocksAdapter,
   NotificationSessionProvider,
   ServerMetadataSessionProvider,
-  UserBlocksProvider,
   createGatewayInvitationRedemption,
   setAuthenticatedUser,
   setActiveSession,
@@ -137,36 +136,35 @@ async function start(rootElement: HTMLElement) {
           adapter={gatewayUnreadAdapter}
           liveAdapter={webUnreadLiveAdapter}
         >
-          <UserBlocksProvider adapter={gatewayUserBlocksAdapter}>
-            <WebUnreadLifecycle />
-            <RegistrationEnergyProvider>
-              <App
-                login={login}
-                googleLogin={googleLogin}
-                register={register}
-                logout={logout}
-                refreshSession={refreshSession}
-                recoveryAdapter={gatewayPasswordRecovery}
-                profileReader={gatewayProfileReader}
-                profileUpdater={gatewayProfileUpdater}
-                serversAdapter={gatewayServersAdapter}
-                rolesAdapter={gatewayRolesAdapter}
-                roleMemberNamesReader={gatewayProfileNamesReader}
-                memberRolesAdapter={gatewayRolesAdapter}
-                profileNamesReader={gatewayProfileNamesReader}
-                profileSummariesReader={gatewayProfileSummariesReader}
-                moderationAdapter={gatewayModerationAdapter}
-                messagesAdapter={webChannelMessagesAdapter}
-                messageSearchReader={messageSearchReader}
-                voicePresenceAdapter={webVoicePresenceAdapter}
-                invitationsAdapter={gatewayInvitationsAdapter}
-                unreadAdapter={gatewayUnreadAdapter}
-                ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-                redeemInvitation={redeemInvitation}
-                initialInviteToken={initialInviteToken}
-              />
-            </RegistrationEnergyProvider>
-          </UserBlocksProvider>
+          <WebUnreadLifecycle />
+          <RegistrationEnergyProvider>
+            <App
+              login={login}
+              googleLogin={googleLogin}
+              userBlocksAdapter={gatewayUserBlocksAdapter}
+              register={register}
+              logout={logout}
+              refreshSession={refreshSession}
+              recoveryAdapter={gatewayPasswordRecovery}
+              profileReader={gatewayProfileReader}
+              profileUpdater={gatewayProfileUpdater}
+              serversAdapter={gatewayServersAdapter}
+              rolesAdapter={gatewayRolesAdapter}
+              roleMemberNamesReader={gatewayProfileNamesReader}
+              memberRolesAdapter={gatewayRolesAdapter}
+              profileNamesReader={gatewayProfileNamesReader}
+              profileSummariesReader={gatewayProfileSummariesReader}
+              moderationAdapter={gatewayModerationAdapter}
+              messagesAdapter={webChannelMessagesAdapter}
+              messageSearchReader={messageSearchReader}
+              voicePresenceAdapter={webVoicePresenceAdapter}
+              invitationsAdapter={gatewayInvitationsAdapter}
+              unreadAdapter={gatewayUnreadAdapter}
+              ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+              redeemInvitation={redeemInvitation}
+              initialInviteToken={initialInviteToken}
+            />
+          </RegistrationEnergyProvider>
         </NotificationSessionProvider>
       </ServerMetadataSessionProvider>
     </StrictMode>,

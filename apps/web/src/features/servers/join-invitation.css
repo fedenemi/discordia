@@ -1,4 +1,4 @@
-.invite-shell {
+.auth-shell.invite-shell {
   grid-template-columns: minmax(0, 590px);
   padding: 24px;
 }

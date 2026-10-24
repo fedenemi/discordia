@@ -5,6 +5,7 @@ import {
 } from './features/auth/PasswordRecoveryScreen';
 import {
   useAuthSession,
+  UserBlocksProvider,
   refreshProfileSummaries,
   type PasswordRecoveryAdapter,
   type RecoveryCredentials,
@@ -29,6 +30,7 @@ import {
   type InvitationRedemption,
   type OwnershipTransfersAdapter,
   type MessageSearchReader,
+  type UserBlocksAdapter,
 } from '@discordia/shared';
 import { AuthScreen } from './features/auth/AuthScreen';
 import { RegisterScreen } from './features/auth/RegisterScreen';
@@ -50,6 +52,7 @@ import { useRegistrationDashboardReveal } from './features/auth/RegistrationEner
 type AppProps = Readonly<{
   login: LoginHandler;
   googleLogin?: GoogleLoginHandler;
+  userBlocksAdapter?: UserBlocksAdapter;
   register: RegisterHandler;
   logout: LogoutHandler;
   refreshSession: RefreshSessionHandler;
@@ -160,6 +163,7 @@ function useSessionLifecycle(
 export function App({
   login,
   googleLogin,
+  userBlocksAdapter,
   register,
   logout,
   refreshSession,
@@ -295,7 +299,7 @@ export function App({
     );
   }
   if ((route === '/home' || route === '/profile') && auth.user) {
-    return (
+    const authenticatedWorkspace = (
       <>
         <ServersScreen
           active={route === '/home'}
@@ -335,6 +339,15 @@ export function App({
           profileNamesReader={profileNamesReader}
         />
       </>
+    );
+    // Keep session-scoped blocking state inside the authenticated workspace.
+    // Its resets must not retire authentication or the pending login navigation.
+    return userBlocksAdapter ? (
+      <UserBlocksProvider adapter={userBlocksAdapter}>
+        {authenticatedWorkspace}
+      </UserBlocksProvider>
+    ) : (
+      authenticatedWorkspace
     );
   }
   const authRoute = route === '/home' || route === '/invite' ? '/login' : route;

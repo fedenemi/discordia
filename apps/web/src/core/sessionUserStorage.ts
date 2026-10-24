@@ -22,21 +22,28 @@ function isAuthenticatedUser(value: unknown): value is AuthenticatedUser {
 
 export function rememberSessionUser(
   user: AuthenticatedUser,
-  storage: SessionStorage = globalThis.sessionStorage,
+  storage: SessionStorage = globalThis.localStorage,
 ): void {
   storage.setItem(SESSION_USER_KEY, JSON.stringify(user));
 }
 
 export function forgetSessionUser(
-  storage: SessionStorage = globalThis.sessionStorage,
+  storage: SessionStorage = globalThis.localStorage,
 ): void {
   storage.removeItem(SESSION_USER_KEY);
+  if (storage === globalThis.localStorage) {
+    globalThis.sessionStorage.removeItem(SESSION_USER_KEY);
+  }
 }
 
 export function readSessionUser(
-  storage: SessionStorage = globalThis.sessionStorage,
+  storage: SessionStorage = globalThis.localStorage,
 ): AuthenticatedUser | undefined {
-  const serialized = storage.getItem(SESSION_USER_KEY);
+  const serialized =
+    storage.getItem(SESSION_USER_KEY) ??
+    (storage === globalThis.localStorage
+      ? globalThis.sessionStorage.getItem(SESSION_USER_KEY)
+      : null);
   if (!serialized) return undefined;
   try {
     const user: unknown = JSON.parse(serialized);
@@ -48,14 +55,25 @@ export function readSessionUser(
   return undefined;
 }
 
+/**
+ * Share presentation identity across same-origin tabs, but authenticate only by
+ * refreshing the HttpOnly cookie through Gateway. A newly opened invitation tab
+ * has empty sessionStorage even while that browser cookie is still valid.
+ * Legacy tab-only labels are migrated after successful refresh; failed refresh
+ * clears both labels. No access token, refresh token or invitation is persisted.
+ */
 export async function restoreSessionUser(
   refreshSession: RefreshSessionHandler,
-  storage: SessionStorage = globalThis.sessionStorage,
+  storage: SessionStorage = globalThis.localStorage,
 ): Promise<AuthenticatedUser | undefined> {
   const user = readSessionUser(storage);
   if (!user) return undefined;
   try {
     await refreshSession();
+    rememberSessionUser(user, storage);
+    if (storage === globalThis.localStorage) {
+      globalThis.sessionStorage.removeItem(SESSION_USER_KEY);
+    }
     return user;
   } catch {
     forgetSessionUser(storage);

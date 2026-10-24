@@ -19,7 +19,7 @@ export function createWebProfileUpdater(
   apiBaseUrl: string,
   {
     updater = createGatewayProfileUpdater(apiBaseUrl),
-    storage = globalThis.sessionStorage,
+    storage = globalThis.localStorage,
   }: Options = {},
 ): ProfileUpdater {
   return async (input) => {
