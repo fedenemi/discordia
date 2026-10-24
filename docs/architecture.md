@@ -1173,3 +1173,23 @@ and deletes its reads. Socket eviction depends on event delivery, and outgoing
 chat delivery can continue during that delay. The [departure decision](adr/0009-voluntary-membership-departure.md)
 records the API, retry, concurrency and rollout limits. No new schema or setting
 is needed; the existing publisher and consumer contracts are reused.
+
+## Global server creation metrics
+
+Staff reads `GET /api/v1/servers/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. The bounded UTC aggregation reuses the existing creation index and
+includes retained suspended/deleted roots. Membership is not a filter and no other
+service's database is accessed. Existing timestamps supply complete creation history.
+No new migration is required.
+
+Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable a five-minute export of
+daily global creation gauges. Provider failure does not gate requests or readiness.
+See the [shared metric contract](../../discordia-infra/docs/contracts/global-metrics-v1.md)
+and [Datadog setup](../../discordia-infra/docs/observability/datadog.md) for the 90-day
+period contract, dashboard, configuration and real Gateway verification.
+
+For local development, Infra's optional `datadog-local` profile selects the fixed
+HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other than
+`development` rejects that switch, including when intake is disabled. Local exports
+reconcile real owner data every five seconds; production keeps 300 seconds. The
+emulator caches aggregates only and owns no domain persistence or migration.
