@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
 import {
+  useActionToasts,
   InvitationJoinError,
   type InvitationRedemption,
 } from '@discordia/shared';
+import { useEffect, useRef, useState } from 'react';
+
 import './join-invitation.css';
 
 type Props = Readonly<{
@@ -38,6 +40,7 @@ export function JoinInvitationScreen({
   onCancel,
   onLogin,
 }: Props) {
+  const publish = useActionToasts()?.publish;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<InvitationJoinError>();
   const pending = useRef(false);
@@ -53,7 +56,10 @@ export function JoinInvitationScreen({
     request.current = controller;
     try {
       const result = await redeem(token, controller.signal);
-      if (!controller.signal.aborted) onJoined(result.serverId);
+      if (!controller.signal.aborted) {
+        publish?.('Te uniste al servidor correctamente.');
+        onJoined(result.serverId);
+      }
     } catch (reason) {
       if (!controller.signal.aborted)
         setError(
