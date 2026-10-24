@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { OwnServerRoles } from './OwnServerRoles';
 import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
@@ -91,10 +92,9 @@ export function MarkAllRead({
         {state.markingAll ? 'Marcando…' : 'Marcar todo como leído'}
       </button>
       {state.markAllError && (
-        <p role="alert" className="servers-error">
-          No pudimos terminar de marcar todo. {state.markAllError} Podés
-          reintentar.
-        </p>
+        <ActionToast
+          message={`No pudimos terminar de marcar todo. ${state.markAllError} Podés reintentar.`}
+        />
       )}
     </div>
   );
@@ -469,9 +469,6 @@ export function ServerDetails({
                       deleted={() => {
                         setDeletedIds((ids) => [...ids, deletingChannel.id]);
                         setDeletingChannel(null);
-                        setConfirmation(
-                          `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
-                        );
                         state.retry();
                       }}
                     />
@@ -485,9 +482,8 @@ export function ServerDetails({
                       open={editingOpen && managementSection === 'channels'}
                       cancel={() => setEditingOpen(false)}
                       onClosed={() => setEditingChannel(null)}
-                      updated={(channel) => {
+                      updated={() => {
                         setEditingOpen(false);
-                        setConfirmation(`Canal ${channel.name} actualizado.`);
                         state.retry();
                       }}
                     />
@@ -509,16 +505,13 @@ export function ServerDetails({
                     refresh={state.retry}
                     openChannel={openChannel}
                     unread={unread.snapshots[id]}
-                    created={(channel) => {
-                      setConfirmation(`Canal ${channel.name} creado.`);
+                    created={() => {
                       state.retry();
                     }}
-                    categoryCreated={(category) => {
-                      setConfirmation(`Sección ${category.name} creada.`);
+                    categoryCreated={() => {
                       state.retry();
                     }}
                     reordered={() => {
-                      setConfirmation('Orden de navegación actualizado.');
                       state.retry();
                     }}
                     onDelete={(channel) => {
