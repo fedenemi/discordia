@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { ActionToast } from '../../components/ui/ActionToast';
 import {
+  useActionToasts,
   useCreateCategory,
   useReorderNavigation,
   type ServerChannel,
   type ServerDetail,
 } from '@discordia/shared';
+import { useEffect, useState } from 'react';
+import { Text, TextInput, View } from 'react-native';
+
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Sheet } from '../../components/ui/Sheet';
 import { Icon } from '../../components/ui/Icon';
@@ -42,11 +45,13 @@ type Category = { id: string | null; name: string; position: number };
  * The parent removes channels only after an acknowledged deletion.
  */
 function useChannelManagement(props: Props) {
+  const publish = useActionToasts()?.publish;
   const [action, setAction] = useState<Action>();
   const [busy, setBusy] = useState(false);
   const ordering = useReorderNavigation(
     props.server,
     () => {
+      publish?.('Orden de navegación actualizado.');
       setBusy(false);
       setAction(undefined);
       props.refresh();
@@ -96,11 +101,7 @@ function ChannelBoardCards(props: Context) {
           Guardando orden…
         </Text>
       )}
-      {Boolean(ordering.error) && (
-        <Text accessibilityRole="alert" style={admin.error}>
-          {ordering.error}
-        </Text>
-      )}
+      {Boolean(ordering.error) && <ActionToast message={ordering.error} />}
       {[{ id: null, name: 'General', position: 0 }, ...props.server.categories].map(
         category => (
           <ChannelSection
@@ -382,7 +383,15 @@ function CategoryForm({
   created: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
-  const form = useCreateCategory(serverId, created, mobileServersAdapter);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateCategory(
+    serverId,
+    () => {
+      publish?.('Sección creada correctamente.');
+      created();
+    },
+    mobileServersAdapter,
+  );
   useEffect(() => {
     onBusyChange(form.busy);
   }, [form.busy, onBusyChange]);
