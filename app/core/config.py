@@ -27,6 +27,8 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.modules.identity.metrics.embed import SecureEmbedSettings as DatadogSettings
+
 PostgresRoleName = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z_][a-z0-9_]{0,62}$"),
@@ -448,6 +450,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    datadog: DatadogSettings = Field(default_factory=DatadogSettings)
+
     environment: str = Field(
         default="development",
         min_length=1,
@@ -477,6 +481,7 @@ class Settings(BaseSettings):
         opt-in are forbidden for production/render, even when that opt-in has
         no configured provider yet, so it cannot silently enable insecure URLs.
         """
+        self.datadog.validate_environment(self.environment)
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()

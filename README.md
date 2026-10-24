@@ -422,16 +422,15 @@ Run the PostgreSQL integration test after starting the test environment from
 `discordia-infra/compose.test.yaml`:
 
 ```bash
-RUN_POSTGRES_INTEGRATION_TESTS=1 uv run pytest tests/integration
+RUN_POSTGRES_INTEGRATION_TESTS=1 SKIP_POSTGRES_SCHEMA_RESET=1 uv run pytest tests/integration
 ```
 
 With the isolated RabbitMQ test service running, verify the real producer route as well:
 
 ```bash
-RUN_POSTGRES_INTEGRATION_TESTS=1 \
+RUN_POSTGRES_INTEGRATION_TESTS=1 SKIP_POSTGRES_SCHEMA_RESET=1 \
 RUN_RABBITMQ_INTEGRATION_TESTS=1 \
 TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
-RABBITMQ_TEST_ENV_FILE=../discordia-infra/.env.test \
 uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```
 
@@ -443,3 +442,31 @@ origins/package signing information with Google. A first link to an existing
 account requires its Discordia password; email recovery can also establish a
 Google-only account's first password. See the [HTTP contract and setup](docs/google-login.md)
 and [short decision record](docs/adr/0011-google-login-and-account-linking.md).
+
+## Global activity metrics
+
+Staff reads `GET /api/v1/users/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. Users unions successful session creation with unique validated
+user/day rows and counts distinct people over the entire interval. Every successful
+sign-in also materializes its activity day in the same transaction, so credential
+cleanup preserves participation history. HTTP validations and WebSocket handshakes
+count, not a continuing idle socket.
+
+Apply migration `0006_global_activity_metrics` with old processes drained before
+starting this image. It adds empty activity/coverage tables, a global sign-in time
+index, insert/select-only activity grants and read-only coverage. Readiness requires
+the new revision, objects and stored coverage. History is not backfilled; partial
+periods are explicit and a destructive downgrade is refused.
+
+Optional `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily gauges. Users alone
+accepts `DATADOG_EMBED_BASE_URL` / `DATADOG_EMBED_CREDENTIAL` as a complete optional pair
+for `GET /api/v1/users/admin/metrics/datadog-embed`. Credentials remain server-only;
+signed single-use URLs are non-cacheable and must never be logged or persisted.
+The [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
+[Datadog setup](../discordia-infra/docs/observability/datadog.md) define coverage,
+configuration, provider limitations, rollout and integrated acceptance.
+
+Global activity history is forward-only. Use `SKIP_POSTGRES_SCHEMA_RESET=1` when
+reusing a provisioned isolated test database; CI does the same after migration checks.
+For a fresh test schema, recreate only the disposable Infra test database instead
+of downgrading retained metric history. Never reset a deployed database for testing.

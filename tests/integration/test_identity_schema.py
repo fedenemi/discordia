@@ -232,7 +232,7 @@ async def test_database_constraint_names_match_mapped_names(
                           'user_blocks',
                           'federated_identities', 'federated_login_attempts',
                           'two_factor_configurations', 'two_factor_recovery_codes',
-                          'two_factor_challenges'
+                          'two_factor_challenges', 'user_activity_days', 'user_activity_coverage'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """

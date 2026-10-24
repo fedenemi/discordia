@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0005_two_factor_authentication"
+EXPECTED_DATABASE_REVISION = "0006_global_activity_metrics"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -35,7 +35,12 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.federated_login_attempts') IS NOT NULL
         AND to_regclass('public.two_factor_configurations') IS NOT NULL
         AND to_regclass('public.two_factor_recovery_codes') IS NOT NULL
-        AND to_regclass('public.two_factor_challenges') IS NOT NULL AS schema_ready
+        AND to_regclass('public.two_factor_challenges') IS NOT NULL
+        AND to_regclass('public.user_activity_days') IS NOT NULL
+        AND to_regclass('public.user_activity_coverage') IS NOT NULL
+        AND to_regclass('public.ix_sessions_created_at_user') IS NOT NULL
+        AND to_regclass('public.pk_user_activity_days') IS NOT NULL
+        AND (SELECT count(*) = 1 FROM public.user_activity_coverage WHERE id = 1) AS schema_ready
     """
 
 

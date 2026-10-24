@@ -41,6 +41,8 @@ jobs:
       USERS_AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
       USERS_AUTH_KEY_ID: discordia-ci-1
       RUN_POSTGRES_INTEGRATION_TESTS: "1"
+      # Migrations were applied above; global activity history is forward-only.
+      SKIP_POSTGRES_SCHEMA_RESET: "1"
       RABBITMQ_HOST: 127.0.0.1
       RABBITMQ_PORT: 5672
       RABBITMQ_USER: discordia_users_ci
