@@ -20,6 +20,9 @@ class RecordingSession:
     def add(self, row: object) -> None:
         self.rows.append(row)
 
+    async def execute(self, statement):
+        return None
+
     async def flush(self, rows: list[object] | None = None) -> None:
         self.flushes.append(rows)
 

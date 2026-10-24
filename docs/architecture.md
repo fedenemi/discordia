@@ -1193,3 +1193,12 @@ HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other th
 `development` rejects that switch, including when intake is disabled. Local exports
 reconcile real owner data every five seconds; production keeps 300 seconds. The
 emulator caches aggregates only and owns no domain persistence or migration.
+
+## Server-scoped metrics
+
+The [server metrics contract](../../discordia-infra/docs/contracts/server-metrics-v1.md)
+is the canonical boundary and flow. Servers owns immutable first-join history and
+current owner/administrator authority. Communications owns daily activity and
+transactional message counts. Its activity observations use the existing terminal
+fence; scoped purges preserve global aggregate retention. Clients combine the two
+protected reads through Gateway without a new aggregation service.

@@ -1428,3 +1428,13 @@ daily global creation gauges. Provider failure does not gate requests or readine
 See the [shared metric contract](../discordia-infra/docs/contracts/global-metrics-v1.md)
 and [Datadog setup](../discordia-infra/docs/observability/datadog.md) for the 90-day
 period contract, dashboard, configuration and real Gateway verification.
+
+## Server activity metrics
+
+Current owners and explicit administrators read first-time membership counts at
+`GET /api/v1/servers/{server_id}/metrics`. First-join facts share membership
+transactions and survive departure/rejoin. Navigation exposes `can_view_metrics`;
+Communications uses the credential-protected server metrics decision to authorize
+its own counters. The [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md)
+defines dates, coverage, retained history, errors and coordinated rollout. Apply
+one new migration (`0012_server_metrics`); no new environment variable is needed.

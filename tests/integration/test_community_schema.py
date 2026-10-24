@@ -817,7 +817,8 @@ async def test_database_constraint_names_match_mapped_names(
                           'servers', 'memberships', 'invitations', 'categories',
                           'channels', 'roles', 'role_permissions', 'membership_roles',
                           'server_bans', 'member_mutes', 'ownership_transfers',
-                          'channel_deletions', 'server_deletions', 'community_outbox'
+                          'channel_deletions', 'server_deletions', 'community_outbox',
+                          'server_first_joins', 'server_metrics_state'
                       )
                       AND constraint_record.contype IN ('c', 'f')
                     """
@@ -975,7 +976,7 @@ async def test_category_uniqueness_migration_round_trip(
         else:
             assert completed.returncode != 0
 
-    assert await migration_state() == ("0011_add_reactions", True, True)
+    assert await migration_state() == ("0012_server_metrics", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", True, False)
@@ -1014,7 +1015,7 @@ async def test_category_uniqueness_migration_round_trip(
             )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0011_add_reactions", True, True)
+    assert await migration_state() == ("0012_server_metrics", True, True)
 
     with TestClient(create_app(integration_database.runtime)) as client:
         assert client.get("/readyz").status_code == 200

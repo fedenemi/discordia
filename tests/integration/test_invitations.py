@@ -131,6 +131,7 @@ async def test_revocation_is_idempotent_retains_metadata_and_changes_active_list
 
 
 async def test_foreign_server_and_cursor_do_not_reveal_invitation(
+    fixture_community_cleanup,
     invitation_client,
     invitation_community,
     runtime_engine,
@@ -145,6 +146,7 @@ async def test_foreign_server_and_cursor_do_not_reveal_invitation(
     )
     assert other_server.status_code == 201
     other_id = other_server.json()["server"]["id"]
+    fixture_community_cleanup.add(UUID(other_id))
     cross_server = await invitation_client.delete(
         f"/api/v1/servers/{other_id}/invitations/{invitation_id}",
         headers=identity(c.owner),

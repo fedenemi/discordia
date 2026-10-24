@@ -54,7 +54,7 @@ class ModerationFixture:
     unprivileged_membership_id: UUID
 
 
-async def _seed_moderation_fixture(engine: AsyncEngine) -> ModerationFixture:
+async def _seed_moderation_fixture(engine: AsyncEngine, cleanup) -> ModerationFixture:
     """Create one community whose role positions exercise the documented ordering."""
     identifiers = {
         name: uuid4()
@@ -78,6 +78,7 @@ async def _seed_moderation_fixture(engine: AsyncEngine) -> ModerationFixture:
             user_id=identifiers["owner"],
             request_id=uuid4(),
         )
+        cleanup.add(created.server.id)
         server = created.server
         roles = {
             "higher": Role(server_id=server.id, name="Higher", hierarchy_position=1),
@@ -200,8 +201,9 @@ def _request(*, request_id: UUID | None = None, minutes: int = 30) -> dict[str, 
 async def test_apply_replay_revoke_are_atomic_versioned_and_idempotent(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     request_id = uuid4()
     request = _request(request_id=request_id)
     path = _path(fixture, fixture.target_membership_id)
@@ -321,8 +323,9 @@ async def test_current_authority_hierarchy_and_self_protection(
     actor_field: str,
     target_field: str,
     expected_status: int,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     async with _moderation_client(runtime_engine, integration_database) as client:
         response = await client.post(
             _path(fixture, getattr(fixture, target_field)),
@@ -338,8 +341,9 @@ async def test_current_authority_hierarchy_and_self_protection(
 async def test_member_projection_uses_current_hierarchy_and_hides_audit_fields(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     async with _moderation_client(runtime_engine, integration_database) as client:
         active = await client.post(
             _path(fixture, fixture.target_membership_id),
@@ -410,8 +414,9 @@ async def test_member_projection_uses_current_hierarchy_and_hides_audit_fields(
 async def test_member_projection_pages_past_more_than_three_limits_of_ineligible_rows(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     cursor = UUID(int=(1 << 128) - 100)
     ineligible_ids = [UUID(int=cursor.int + offset) for offset in range(1, 6)]
     eligible_ids = [UUID(int=cursor.int + 90), UUID(int=cursor.int + 91)]
@@ -500,8 +505,9 @@ async def test_member_projection_pages_past_more_than_three_limits_of_ineligible
 async def test_non_member_and_foreign_membership_remain_non_discoverable(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     outsider = uuid4()
     async with _moderation_client(runtime_engine, integration_database) as client:
         non_member = await client.post(
@@ -539,8 +545,9 @@ async def test_invalid_expiry_or_reason_never_changes_version_or_outbox(
     runtime_engine: AsyncEngine,
     integration_database,
     invalid_body: dict[str, str],
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     async with _moderation_client(runtime_engine, integration_database) as client:
         response = await client.post(
             _path(fixture, fixture.target_membership_id),
@@ -581,8 +588,9 @@ async def test_invalid_expiry_or_reason_never_changes_version_or_outbox(
 async def test_current_read_expires_without_cleanup_and_allows_a_new_mute(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     path = _path(fixture, fixture.target_membership_id)
     async with _moderation_client(runtime_engine, integration_database) as client:
         created = await client.post(
@@ -646,8 +654,9 @@ async def test_current_read_expires_without_cleanup_and_allows_a_new_mute(
 async def test_concurrent_different_requests_create_at_most_one_effective_mute(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     path = _path(fixture, fixture.target_membership_id)
     async with _moderation_client(runtime_engine, integration_database) as client:
         responses = await asyncio.gather(
@@ -691,8 +700,9 @@ async def test_concurrent_different_requests_create_at_most_one_effective_mute(
 async def test_commit_failure_rolls_back_mute_version_and_event(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    fixture = await _seed_moderation_fixture(runtime_engine)
+    fixture = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     with patch(
         "app.modules.community.moderation_repository.SqlAlchemyModerationRepository.commit",
         new_callable=AsyncMock,
@@ -738,9 +748,10 @@ async def test_commit_failure_rolls_back_mute_version_and_event(
 async def test_cross_server_membership_is_rejected_and_membership_deletion_cascades(
     runtime_engine: AsyncEngine,
     integration_database,
+    fixture_community_cleanup,
 ) -> None:
-    first = await _seed_moderation_fixture(runtime_engine)
-    second = await _seed_moderation_fixture(runtime_engine)
+    first = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
+    second = await _seed_moderation_fixture(runtime_engine, fixture_community_cleanup)
     factory = create_session_factory(runtime_engine)
     with pytest.raises(IntegrityError) as caught:
         async with factory.begin() as session:

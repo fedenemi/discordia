@@ -24,6 +24,7 @@ from app.modules.community.models import (
     Server,
     ServerBan,
 )
+from app.modules.community.server_metrics_repository import stage_first_join
 
 # Baseline permissions granted to every member via the default role.
 _DEFAULT_ROLE_PERMISSIONS = (
@@ -688,6 +689,7 @@ async def create_server_atomically(
         joined_at=joined_at,
     )
     session.add(membership)
+    await stage_first_join(session, server_id, user_id, joined_at)
 
     # 3. Default role at hierarchy position 0 (lowest).
     role = Role(
@@ -1014,6 +1016,7 @@ class SqlAlchemyInvitationRepository:
         membership = Membership(server_id=server_id, user_id=user_id)
         self._session.add(membership)
         await self._session.flush([membership])
+        await stage_first_join(self._session, server_id, user_id, membership.joined_at)
         self._session.add(
             MembershipRole(
                 server_id=server_id,

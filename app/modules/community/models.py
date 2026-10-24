@@ -693,3 +693,29 @@ class CommunityOutbox(Base):
     failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempt_count: Mapped[int] = mapped_column(Integer, server_default="0")
     last_error_code: Mapped[str | None] = mapped_column(String(64))
+
+
+class ServerFirstJoin(Base):
+    """Retain membership history across departure without retaining role authority.
+
+    Legacy removal events can prove prior membership without its original join
+    instant; their nullable date prevents invented historical counts. Terminal
+    server deletion removes these server-owned references under its existing fence.
+    """
+
+    __tablename__ = "server_first_joins"
+    __table_args__ = (Index("ix_server_first_joins_server_joined", "server_id", "joined_at"),)
+    server_id: Mapped[UUID] = mapped_column(
+        ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(primary_key=True)
+    joined_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ServerMetricsState(Base):
+    """Store migration-owned coverage; runtime cannot rewrite the tracking cutover."""
+
+    __tablename__ = "server_metrics_state"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

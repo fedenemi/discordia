@@ -25,6 +25,7 @@ from app.modules.community.models import (
     Server,
     ServerBan,
     ServerDeletion,
+    ServerFirstJoin,
 )
 from app.modules.community.repository import create_server_atomically
 
@@ -41,6 +42,7 @@ async def _remove_fixture_community(factory, server_id):
         await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
         for model in (
             CommunityOutbox,
+            ServerFirstJoin,
             ServerDeletion,
             ChannelDeletion,
             OwnershipTransfer,
@@ -373,24 +375,8 @@ async def assignment_community(runtime_engine, role_community):
                 c.channels[kind] = channel.id
         yield c
     finally:
-        async with factory.begin() as session:
-            for server_id in sorted(c.cleanup_server_ids):
-                await session.scalar(
-                    select(Server.id).where(Server.id == server_id).with_for_update()
-                )
-                await session.execute(
-                    delete(MembershipRole).where(MembershipRole.server_id == server_id)
-                )
-                await session.execute(
-                    delete(RolePermission).where(
-                        RolePermission.role_id.in_(
-                            select(Role.id).where(Role.server_id == server_id)
-                        )
-                    )
-                )
-                for model in (CommunityOutbox, Channel, Membership, Role):
-                    await session.execute(delete(model).where(model.server_id == server_id))
-                await session.execute(delete(Server).where(Server.id == server_id))
+        for server_id in sorted(c.cleanup_server_ids):
+            await _remove_fixture_community(factory, server_id)
 
 
 @pytest.fixture
