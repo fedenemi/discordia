@@ -1,7 +1,13 @@
+import {
+  useActionToastResult,
+  useDefaultRole,
+  type RolesAdapter,
+  type ServerRole,
+} from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
 import type React from 'react';
-import { useDefaultRole, type RolesAdapter, type ServerRole } from '@discordia/shared';
+
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { ServerButton } from './ServerControls';
@@ -77,6 +83,12 @@ function RoleCatalogStatus({ state }: { state: RoleSetting }): React.JSX.Element
 }
 
 function RoleDefaultStatus({ state }: { state: RoleSetting }): React.JSX.Element {
+  useActionToastResult(
+    state.selectedDefault,
+    state.selectedDefault
+      ? `Cambio confirmado: ${roleLabel(state.selectedDefault)}.`
+      : '',
+  );
   return (
     <>
       {state.defaultStatus === 'confirmed' && state.defaultRole ? (
@@ -86,11 +98,6 @@ function RoleDefaultStatus({ state }: { state: RoleSetting }): React.JSX.Element
       ) : null}
       {/* The PUT response acknowledges the selection. Only its follow-up
           catalog read can identify the marker shown as current. */}
-      {state.selectedDefault ? (
-        <Text accessibilityLiveRegion="polite" style={panelStyles.text}>
-          Cambio confirmado: {roleLabel(state.selectedDefault)}.
-        </Text>
-      ) : null}
     </>
   );
 }
