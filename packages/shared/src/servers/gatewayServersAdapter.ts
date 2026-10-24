@@ -1,3 +1,4 @@
+import { createGatewayServerMetricsAdapter } from './serverMetrics';
 import {
   ServerError,
   isNavigationOrderVersion,
@@ -335,6 +336,8 @@ function parseDetailWithCategories(
       typeof value.can_manage_messages !== 'boolean') ||
     ('can_ban_members' in value &&
       typeof value.can_ban_members !== 'boolean') ||
+    ('can_view_metrics' in value &&
+      typeof value.can_view_metrics !== 'boolean') ||
     ('can_manage_server_settings' in value &&
       typeof value.can_manage_server_settings !== 'boolean')
   ) {
@@ -347,6 +350,7 @@ function parseDetailWithCategories(
     ownerMembershipId: server.owner_membership_id,
     ...settingsProjection(server),
     canManageServerSettings: value.can_manage_server_settings === true,
+    canViewMetrics: value.can_view_metrics === true,
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -679,6 +683,11 @@ export function createGatewayServersAdapter({
     membership: createGatewayMembershipAdapter(serversUrl, authorizedFetch),
     navigationLive,
     settingsLive,
+    metrics: createGatewayServerMetricsAdapter({
+      apiBaseUrl,
+      getAuthorization,
+      fetch: fetchImplementation,
+    }),
     settings: createGatewaySettingsAdapter({
       apiBaseUrl,
       getAuthorization,

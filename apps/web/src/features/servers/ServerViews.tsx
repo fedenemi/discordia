@@ -1,3 +1,4 @@
+import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { OwnServerRoles } from './OwnServerRoles';
 import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
@@ -10,6 +11,7 @@ import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
+  useServerActivity,
   useServerList,
   useServerDetail,
   useVoicePresence,
@@ -264,6 +266,12 @@ export function ServerDetails({
     )
       refreshProfileSummaries();
   }, [selectedChannelId, state.data?.channels]);
+  const observeActivity = useServerActivity(
+    id,
+    adapter.metrics,
+    active,
+    !!state.data && !state.error,
+  );
   const voiceChannelKey = voiceChannelIds.join(',');
   useEffect(() => {
     const index = voiceChannelKey.split(',').indexOf(selectedChannelId ?? '');
@@ -342,6 +350,9 @@ export function ServerDetails({
     ) : undefined;
   return (
     <div
+      onPointerDownCapture={observeActivity}
+      onKeyDownCapture={observeActivity}
+      onScrollCapture={observeActivity}
       className={`server-workspace${!selectedChannelId ? ' server-workspace--overview' : ''}${managementSection ? ' server-workspace--management' : ''}`}
     >
       {state.data && (
@@ -441,6 +452,17 @@ export function ServerDetails({
               }
               deletion={<ServerDeletionAction serverId={id} />}
               canManageSettings={state.data.canManageServerSettings === true}
+              canViewMetrics={state.data.canViewMetrics === true}
+              metrics={
+                <ServerMetricsPanel
+                  id={id}
+                  adapter={adapter.metrics}
+                  active={
+                    managementSection === 'metrics' &&
+                    state.data.canViewMetrics === true
+                  }
+                />
+              }
               general={
                 <ServerSettingsPanel
                   server={state.data}

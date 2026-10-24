@@ -387,3 +387,13 @@ See the [client decision](docs/adr/0019-google-login-clients.md) and
 [provider setup](../discordia-users/docs/google-login.md). Native dependencies
 require an Android rebuild and registered package/signing fingerprint; bundle
 exports do not prove Google device acceptance.
+
+## Server administration metrics
+
+Web and Android expose Métricas inside each server's administration section for
+current owners and explicit administrators. Shared owns validated Gateway reads,
+UTC date drafts, cancellation, coverage and foreground activity observations; each
+platform owns bars, accessible daily values and lifecycle bindings. Missing
+`can_view_metrics` means false. Unknown history is never presented as zero. See
+the [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
+This adds no dependency, migration or environment variable.

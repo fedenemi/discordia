@@ -58,6 +58,7 @@ const createdSummary = {
 
 const detail = {
   canManageServerSettings: false,
+  canViewMetrics: false,
   canManageMessages: false,
   canBanMembers: false,
   id: creationResponse.server.id,

@@ -1,0 +1,75 @@
+.server-metrics {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.metrics-presets,
+.metrics-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+.metrics-dates label {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+}
+.metrics-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+.metric-card {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+.metric-card h4 {
+  margin: 0 0 8px;
+}
+.metric-total {
+  font-size: 32px;
+}
+.metric-chart {
+  display: flex;
+  align-items: end;
+  height: 100px;
+  gap: 1px;
+  border-bottom: 1px solid var(--color-muted);
+  margin: 16px 0;
+}
+.metric-chart span {
+  flex: 1;
+  background: var(--color-brand);
+  min-width: 0;
+}
+.metric-chart .metric-unknown {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent,
+    transparent 4px,
+    var(--color-border) 4px,
+    var(--color-border) 6px
+  );
+}
+.metric-card summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.metric-card table {
+  width: 100%;
+  font-size: 12px;
+  border-collapse: collapse;
+}
+.metric-card td,
+.metric-card th {
+  text-align: left;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
