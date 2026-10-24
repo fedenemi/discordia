@@ -18,6 +18,9 @@ observed by the next current access check rather than by a Communications timer.
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
 | `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline |
+| `server_metric_days` | Unique `(server_id, day)`; sent-message total in the message transaction |
+| `server_activity_days` | Unique `(server_id, day, user_id)`; distinct participation/foreground observations |
+| `server_metrics_state` | Read-only singleton server metrics rollout boundary |
 | `usage_metric_days` | UTC-midnight `_id`; content-free global sent-message count committed with each new message |
 | `usage_metrics_state` | Immutable singleton rollout timestamp; distinguishes untracked dates from empty days |
 
@@ -131,3 +134,12 @@ not remove aggregate history or rewrite the cutover. Transaction rollback and cl
 message deduplication include the counter. Channel/server purges name only their
 owned history/projection collections, never global metrics. See the
 [metric contract](../contracts/global-metrics-v1.md) for periods and coverage.
+
+## Server administration metrics
+
+Migration `0006_server_metrics` owns the scoped collections, strict validators,
+compound unique indexes, and immutable coverage. The server/date prefix supports
+bounded daily scans and period-wide user deduplication in MongoDB. Runtime may
+remove scoped facts only through the terminal purge, while global aggregates keep
+their retention privileges. See the [server metrics contract](../contracts/server-metrics-v1.md)
+for the fresh Servers authorization decision and client observation boundary.

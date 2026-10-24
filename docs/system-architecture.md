@@ -79,7 +79,7 @@ flowchart TB
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
   notifications -->|Local recovery email delivery| smtp
-  communications -->|POST channel-access decisions| servers
+  communications -->|Channel and server-metrics access decisions| servers
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads when configured| cloudinary
@@ -318,3 +318,9 @@ roots, and Communications commits content-free send counts with message creation
 Backoffice composes their staff-authorized reads through existing Gateway routes;
 no Analytics service or shared database is introduced. Datadog daily gauges and the
 Users-signed secure embed are optional; the exact period totals remain service-owned.
+
+Server administration metrics use native Web/Android charts. Servers owns first
+joins and current administrator decisions; Communications owns activity and
+transactional send counts. Clients combine independent Gateway reads. The
+[server metrics contract](contracts/server-metrics-v1.md) owns the flow, coverage
+and rollout; Datadog remains optional for global staff graphs.
