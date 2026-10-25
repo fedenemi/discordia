@@ -33,6 +33,7 @@ vi.mock('./mobileVoiceRoom', () => ({
       this.options.onChange({
         status: 'left',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         connectedPeers: 0,
         microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
@@ -44,6 +45,7 @@ vi.mock('./mobileVoiceRoom', () => ({
       this.options.onChange({
         status: 'connecting',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -53,6 +55,7 @@ vi.mock('./mobileVoiceRoom', () => ({
       this.options.onChange({
         status: 'idle',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -184,6 +187,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
@@ -197,6 +201,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
@@ -233,6 +238,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [{ participant_id: 'peer-1', user_id: 'user-1' }],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -257,6 +263,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'error',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: {
           muted: false,
@@ -284,6 +291,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'joined',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: {
           muted: false,
@@ -295,6 +303,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'error',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: {
           muted: false,
@@ -378,6 +387,7 @@ describe('Android voice screen', () => {
       runtime.attempts[0].options.onChange({
         status: 'error',
         locallyMutedParticipants: new Set(),
+        speakingParticipants: new Set(),
         participants: [],
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
@@ -396,6 +406,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     status: 'joined',
     connectedPeers: 1,
     locallyMutedParticipants: new Set(),
+    speakingParticipants: new Set(),
     participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
@@ -449,6 +460,7 @@ it('keeps the Android mute control enabled during pending unmute', async () => {
       status: 'joined',
       connectedPeers: 1,
       locallyMutedParticipants: new Set(),
+      speakingParticipants: new Set(),
       participants: [],
       microphone: { muted: false, trackAvailable: true, announcement: 'pending' },
     }),
@@ -474,6 +486,7 @@ it('offers local mute only for remote native participants and permits unmute', a
       { participant_id: 'peer', user_id: 'other' },
     ],
     locallyMutedParticipants: new Set(),
+    speakingParticipants: new Set(),
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -490,4 +503,50 @@ it('offers local mute only for remote native participants and permits unmute', a
   await press('Volver a oír');
   expect(attempt.setParticipantMuted).toHaveBeenCalledWith('peer', false);
   expect(attempt.setMuted).not.toHaveBeenCalled();
+});
+
+it('shows measured speaking activity with visible and accessible feedback, and suppresses muted audio', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    locallyMutedParticipants: new Set(),
+    speakingParticipants: new Set(['peer']),
+    microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  expect(text(root.container, 'Participante 2, Hablando')).toBe(true);
+  expect(text(root.container, 'Hablando')).toBe(true);
+  expect(text(root.container, 'Participante 1, Hablando')).toBe(false);
+  await press('Audio de Participante 2');
+  expect(attempt.setParticipantMuted).not.toHaveBeenCalled();
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      locallyMutedParticipants: new Set(['peer']),
+    }),
+  );
+  expect(text(root.container, 'Participante 2, Hablando')).toBe(false);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      participants: snapshot.participants.map(p => ({ ...p, muted: true })),
+    }),
+  );
+  expect(text(root.container, 'Hablando')).toBe(false);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      status: 'left',
+      speakingParticipants: new Set(),
+    }),
+  );
+  expect(text(root.container, 'Hablando')).toBe(false);
 });

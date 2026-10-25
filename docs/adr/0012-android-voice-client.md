@@ -12,7 +12,9 @@ Reuse Shared's voice event parser and Mobile session boundary. Native `/ws` send
 the in-memory access token in the bearer header, refreshing before a new handshake
 when needed. Shared already serializes session operations to protect the single-use
 refresh token. `connected` is transport readiness; `voice_joined` is room admission.
-Servers remains authoritative for `connect_voice`; this does not enforce `speak`.
+Servers remains authoritative for `connect_voice` and `speak`. Listen-only
+admission requests no microphone permission or capture; capability withdrawal
+stops capture and restoration requires explicit unmute.
 
 Match Web's participant-based offer ownership, early ICE queue, signal
 deduplication and `iceServers: []`. Native WebRTC plays received audio without
