@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, type RefObject } from 'react';
 import {
   metricLabels,
   metricPreset,
@@ -10,6 +11,7 @@ import {
   type ServerMetricsAdapter,
 } from '@discordia/shared';
 import { useNavigationVisibility } from '../../core/useNavigationVisibility';
+import { downloadServerMetrics } from '../../core/webServerMetricsExport';
 import './server-metrics.css';
 import { MembershipGrowthChart } from './MembershipGrowthChart';
 
@@ -39,9 +41,84 @@ export function ServerMetricsPanel({
       {model.denied ? (
         <p role="alert">Ya no tenés acceso a las métricas de este servidor.</p>
       ) : (
-        <MetricContent model={model} />
+        <>
+          <MetricExport model={model} active={active && visible} />
+          <MetricContent model={model} />
+        </>
       )}
     </div>
+  );
+}
+function MetricExport({ model, active }: { model: Model; active: boolean }) {
+  const entry = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (active && model.exportConfirmation) heading.current?.focus();
+    else if (active && wasOpen.current) entry.current?.focus();
+    wasOpen.current = model.exportConfirmation;
+  }, [active, model.exportConfirmation]);
+  return (
+    <div className="metrics-export">
+      <button
+        ref={entry}
+        type="button"
+        onClick={model.requestExport}
+        disabled={
+          !active || model.exportStatus !== 'idle' || model.exportConfirmation
+        }
+      >
+        Exportar CSV
+      </button>
+      {model.exportConfirmation && (
+        <ExportConfirmation model={model} heading={heading} />
+      )}
+    </div>
+  );
+}
+function ExportConfirmation({
+  model,
+  heading,
+}: {
+  model: Model;
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const label = useId();
+  const busy = model.exportStatus !== 'idle';
+  return (
+    <section className="metric-card" role="region" aria-labelledby={label}>
+      <h4 id={label} ref={heading} tabIndex={-1}>
+        Confirmar exportación
+      </h4>
+      <p>
+        {model.period.startDate} — {model.period.endDate} UTC
+      </p>
+      <p>
+        Miembros activos, mensajes enviados y nuevos miembros: totales y datos
+        por día. Se consultarán datos actualizados. Los períodos sin seguimiento
+        tendrán cantidades vacías.
+      </p>
+      {busy && <p role="status">Preparando CSV…</p>}
+      {model.exportError && <p role="alert">{model.exportError}</p>}
+      <div className="metrics-presets">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void model.exportCsv(downloadServerMetrics)}
+        >
+          {model.exportError
+            ? 'Reintentar exportación'
+            : 'Confirmar exportación'}
+        </button>
+        <button
+          type="button"
+          disabled={model.exportStatus === 'handoff'}
+          onClick={model.cancelExport}
+        >
+          Cancelar exportación
+        </button>
+      </div>
+    </section>
   );
 }
 function PeriodControls({ form }: { form: Form }) {
