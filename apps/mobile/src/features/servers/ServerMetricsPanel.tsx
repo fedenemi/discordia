@@ -1,5 +1,12 @@
-import { useState } from 'react';
-import { Text, TextInput, View, StyleSheet } from 'react-native';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import {
+  AccessibilityInfo,
+  findNodeHandle,
+  Text,
+  TextInput,
+  View,
+  StyleSheet,
+} from 'react-native';
 import {
   metricLabels,
   metricCoverageText,
@@ -9,6 +16,7 @@ import {
   type MetricName,
   type ServerIndicator,
   type ServerMetricsAdapter,
+  type ServerMetricsDelivery,
 } from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
@@ -20,13 +28,16 @@ function Button({
   label,
   onPress,
   disabled = false,
+  buttonRef,
 }: {
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  buttonRef?: RefObject<View | null>;
 }) {
   return (
     <Pressable
+      ref={buttonRef}
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
@@ -67,8 +78,91 @@ export function ServerMetricsPanel({
           Ya no tenés acceso a las métricas de este servidor.
         </Text>
       ) : (
-        <MetricContent model={model} />
+        <>
+          <MetricExport model={model} active={active && visible} />
+          <MetricContent model={model} />
+        </>
       )}
+    </View>
+  );
+}
+// Native modules are loaded only after explicit export consent, including in
+// feature fixtures that otherwise have no filesystem or outgoing share boundary.
+const deliverCsv: ServerMetricsDelivery = async (csv, context) => {
+  const { shareServerMetrics } = await import('../../core/mobileServerMetricsExport');
+  return shareServerMetrics(csv, context);
+};
+function MetricExport({ model, active }: { model: Model; active: boolean }) {
+  const entry = useRef<View>(null);
+  const heading = useRef<Text>(null);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const target = model.exportConfirmation
+      ? heading.current
+      : wasOpen.current
+        ? entry.current
+        : null;
+    if (active && target) {
+      const handle = findNodeHandle(target);
+      if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
+    }
+    wasOpen.current = model.exportConfirmation;
+  }, [active, model.exportConfirmation]);
+  return (
+    <View style={styles.content}>
+      <Button
+        label="Exportar CSV"
+        buttonRef={entry}
+        onPress={model.requestExport}
+        disabled={!active || model.exportStatus !== 'idle' || model.exportConfirmation}
+      />
+      {model.exportConfirmation && <ExportConfirmation model={model} heading={heading} />}
+    </View>
+  );
+}
+function ExportConfirmation({
+  model,
+  heading,
+}: {
+  model: Model;
+  heading: RefObject<Text | null>;
+}) {
+  const busy = model.exportStatus !== 'idle';
+  return (
+    <View style={styles.card}>
+      <Text ref={heading} accessibilityRole="header" style={styles.text}>
+        Confirmar exportación
+      </Text>
+      <Text style={styles.text}>
+        {model.period.startDate} — {model.period.endDate} UTC
+      </Text>
+      <Text style={styles.text}>
+        Miembros activos, mensajes enviados y nuevos miembros: totales y datos por día. Se
+        consultarán datos actualizados. Los períodos sin seguimiento tendrán cantidades
+        vacías.
+      </Text>
+      {busy && (
+        <Text accessibilityLiveRegion="polite" style={styles.text}>
+          {model.exportStatus === 'preparing'
+            ? 'Preparando CSV…'
+            : 'Abriendo opciones para compartir…'}
+        </Text>
+      )}
+      {!!model.exportError && (
+        <Text accessibilityRole="alert" style={styles.text}>
+          {model.exportError}
+        </Text>
+      )}
+      <Button
+        label={model.exportError ? 'Reintentar exportación' : 'Confirmar exportación'}
+        disabled={busy}
+        onPress={() => void model.exportCsv(deliverCsv)}
+      />
+      <Button
+        label="Cancelar exportación"
+        disabled={model.exportStatus === 'handoff'}
+        onPress={model.cancelExport}
+      />
     </View>
   );
 }

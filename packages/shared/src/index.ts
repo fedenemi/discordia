@@ -121,4 +121,5 @@ export * from './messages/useMessageSearchAuthors';
 export { useOwnServerRoles } from './roles/useOwnServerRoles';
 
 export * from './servers/serverMetrics';
+export * from './servers/serverMetricsCsv';
 export * from './servers/useServerMetrics';
