@@ -1,9 +1,14 @@
 # Ejecutar y comprobar voz en Android
 
-Desde un canal de voz, «Unirme» pide micrófono, abre el socket autenticado por
-Gateway y espera la admisión de la sala. WebRTC conecta el audio entre clientes.
-Salir, abrir otra pantalla, pasar a segundo plano o perder conexión corta la
-llamada. Volver a la app requiere tocar «Unirme» otra vez.
+From a voice channel, Join opens the authenticated Gateway socket and waits for
+room admission. Only speaking-capable admission requests microphone permission
+and capture; listen-only participation needs neither. WebRTC connects audio
+between clients. Leaving, opening another screen, backgrounding or losing the
+connection ends the call. Returning requires explicit join.
+
+Speaking tiles use a local native statistics meter. See the
+[activity guide](../../../docs/android-voice-activity.md) for its timing,
+cleanup and pending Android audio acceptance.
 
 ## Compilar la app
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import { PermissionsAndroid, Platform } from 'react-native';
+import { MobileVoiceActivity } from './MobileVoiceActivity';
 import type {
   MediaStream,
   MediaStreamTrack,
@@ -21,6 +22,7 @@ export type MobileVoiceSnapshot = Readonly<{
   participants: readonly VoiceParticipant[];
   participantId?: string;
   locallyMutedParticipants: ReadonlySet<string>;
+  speakingParticipants: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
   error?: string;
@@ -66,6 +68,7 @@ function roomError(code: string): string {
  * native promises cannot revive an old microphone or send old SDP on a new socket.
  */
 export class MobileVoiceRoom {
+  private readonly activity = new MobileVoiceActivity(() => this.emit());
   private rtc?: NativeRtc;
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
@@ -299,6 +302,7 @@ export class MobileVoiceRoom {
       if (this.canSpeak) await this.captureMicrophone();
       if (!this.active) return true;
       clearTimeout(this.timer);
+      this.activity.start();
       this.update('joined');
 
       return true;
@@ -393,6 +397,7 @@ export class MobileVoiceRoom {
       const { track } = event as { track: MediaStreamTrack };
       // Native playback has no audio element; control the received track itself.
       if (track.kind === 'audio') track.enabled = !this.locallyMutedParticipants.has(id);
+      this.emit();
     };
     connection.onconnectionstatechange = () => {
       if (!this.currentPeer(id, peer)) return;
@@ -495,15 +500,47 @@ export class MobileVoiceRoom {
     const peer = this.peers.get(id);
     this.peers.delete(id);
     this.locallyMutedParticipants.delete(id);
+    this.activity.remove(id);
     peer?.connection.close();
   }
 
+  /** Bind meters to current RTP owners, never account IDs or presence previews.
+   * One sender is enough for our shared microphone; every receiver measures its
+   * own remote participant. Mute/permission changes retire pending measurements
+   * immediately, and selecting another sender resets the local baseline.
+   */
+  private syncActivitySources(): void {
+    if (this.participantId) {
+      const sender = [...this.peers.values()]
+        .flatMap(peer => peer.connection.getSenders())
+        .find(sender => sender.track?.kind === 'audio');
+      this.activity.setSource(
+        this.participantId,
+        this.microphoneState.snapshot.muted || !this.canSpeak ? undefined : sender,
+        true,
+      );
+    }
+    for (const [id, peer] of this.peers) {
+      const participant = this.participants.find(item => item.participant_id === id);
+      const unavailable =
+        participant?.muted ||
+        participant?.can_speak === false ||
+        this.locallyMutedParticipants.has(id);
+      const receiver = peer.connection
+        .getReceivers()
+        .find(receiver => receiver.track?.kind === 'audio');
+      this.activity.setSource(id, unavailable ? undefined : receiver);
+    }
+  }
+
   private emit(): void {
+    this.syncActivitySources();
     this.options.onChange({
       status: this.status,
       participants: [...this.participants],
       participantId: this.participantId,
       locallyMutedParticipants: new Set(this.locallyMutedParticipants),
+      speakingParticipants: this.activity.participants,
       connectedPeers: [...this.peers.values()].filter(
         p => p.connection.connectionState === 'connected',
       ).length,
@@ -549,6 +586,7 @@ export class MobileVoiceRoom {
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
     this.active = false;
+    this.activity.stop();
     this.captureVersion += 1;
     this.microphoneState.close();
     clearTimeout(this.timer);

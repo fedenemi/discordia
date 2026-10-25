@@ -27,6 +27,7 @@ import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 const initial: MobileVoiceSnapshot = {
   status: 'idle',
   locallyMutedParticipants: new Set(),
+  speakingParticipants: new Set(),
   participants: [],
   connectedPeers: 0,
   microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
@@ -290,11 +291,29 @@ function VoiceParticipants({
           const label = name(participant.user_id, index);
           const muted = snapshot.locallyMutedParticipants.has(participant.participant_id);
           const own = participant.participant_id === snapshot.participantId;
+          const speaking =
+            joined &&
+            !muted &&
+            !participant.muted &&
+            participant.can_speak !== false &&
+            snapshot.speakingParticipants.has(participant.participant_id);
           return (
-            <MotionView key={participant.participant_id} style={call.tile}>
+            <MotionView
+              key={participant.participant_id}
+              accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
+              style={[call.tile, speaking && call.speaking]}>
               <Avatar size={56} />
+              {/* Reserve the status line so tiles do not jump between words. */}
+              <Text
+                style={call.activity}
+                importantForAccessibility={speaking ? 'auto' : 'no'}>
+                {speaking ? 'Hablando' : ' '}
+              </Text>
               <View style={call.tileFooter}>
-                <Text numberOfLines={1} style={call.name}>
+                <Text
+                  numberOfLines={1}
+                  accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
+                  style={call.name}>
                   {label}
                 </Text>
                 {(muted || participant.muted) && (

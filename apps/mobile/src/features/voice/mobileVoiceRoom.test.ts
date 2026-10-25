@@ -30,7 +30,13 @@ const bob = '123e4567-e89b-42d3-a456-426614174003';
 const sockets: FakeSocket[] = [];
 const peers: FakePeer[] = [];
 const rooms: MobileVoiceRoom[] = [];
-const track = { enabled: true, readyState: 'live', stop: vi.fn() };
+const track = {
+  id: 'microphone',
+  kind: 'audio',
+  enabled: true,
+  readyState: 'live',
+  stop: vi.fn(),
+};
 const stream = {
   getTracks: () => [track],
   getAudioTracks: () => [track],
@@ -72,7 +78,12 @@ class FakePeer {
   onconnectionstatechange?: () => void;
   addTrack = vi.fn();
   addTransceiver = vi.fn();
-  getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
+  sender = {
+    track,
+    getStats: vi.fn().mockResolvedValue(new Map()),
+    replaceTrack: vi.fn().mockResolvedValue(undefined),
+  };
+  getSenders = () => [this.sender];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   createOffer = vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer-sdp' });
   createAnswer = vi.fn().mockResolvedValue({ type: 'answer', sdp: 'answer-sdp' });
@@ -661,4 +672,97 @@ it('ignores a failed native capture after speech capability is withdrawn', async
   expect(socket.readyState).toBe(1);
   expect(states.at(-1)?.microphone.canSpeak).toBe(false);
   room.leave();
+});
+
+it('binds the local meter to native senders and retires it on mute, permission loss and session socket closure', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  await roster(socket);
+  const sender = peers[0].sender;
+  sender.getStats.mockImplementation(
+    async () =>
+      new Map([
+        [
+          'audio',
+          {
+            id: 'microphone',
+            type: 'media-source',
+            kind: 'audio',
+            trackIdentifier: track.id,
+            timestamp: performance.now(),
+            audioLevel: 0.3,
+          },
+        ],
+      ]),
+  );
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.has(alice)).toBe(true);
+  room.setMuted(true);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      { participant_id: alice, user_id: alice, muted: true, can_speak: false },
+      { participant_id: bob, user_id: alice },
+    ],
+  });
+  await settle();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  socket.close();
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
+});
+
+it('measures a received track independently of another participant from the same account and stops reading after departure', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  await roster(socket);
+  const remote = {
+    track: { id: 'remote-audio', kind: 'audio', enabled: true, readyState: 'live' },
+    getStats: vi.fn(
+      async () =>
+        new Map([
+          [
+            'audio',
+            {
+              id: 'received',
+              type: 'inbound-rtp',
+              kind: 'audio',
+              trackIdentifier: 'remote-audio',
+              timestamp: performance.now(),
+              audioLevel: 0.2,
+            },
+          ],
+        ]),
+    ),
+  };
+  peers[0].receivers.push(remote);
+  peers[0].ontrack?.({ track: remote.track });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants).toEqual(new Set([bob]));
+  room.setParticipantMuted(bob, true);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(remote.getStats).toHaveBeenCalledTimes(1);
+  room.setParticipantMuted(bob, false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.has(bob)).toBe(true);
+  await roster(socket, [alice]);
+  const count = remote.getStats.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  expect(remote.getStats).toHaveBeenCalledTimes(count);
+  room.close();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
 });

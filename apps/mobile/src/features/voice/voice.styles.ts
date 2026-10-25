@@ -55,6 +55,8 @@ export const voiceStyles = StyleSheet.create({
     justifyContent: 'flex-end',
     gap: 6,
   },
+  speaking: { borderColor: theme.colors.success, borderWidth: 2 },
+  activity: { color: theme.colors.success, fontSize: 12, fontWeight: '600' },
   name: { flexShrink: 1, color: theme.colors.text, fontSize: 13, fontWeight: '600' },
   overflow: {
     position: 'absolute',

@@ -36,6 +36,11 @@ The voice implementation uses the shared room protocol and native WebRTC in
 leaving either closes capture and peers. See [native setup](voice.md) and
 [ADR 0012](../../../docs/adr/0012-android-voice-client.md).
 
+The call also owns a native RTP-statistics meter for speaking feedback. It reads
+existing audio endpoints and retires with their sources; Shared owns activity
+timing and Mobile owns polling and presentation. See the
+[activity decision](../../../docs/adr/0021-android-voice-activity.md).
+
 La navegación observa participantes mientras tiene foco y está en primer plano.
 Véanse el [flujo compartido y sus decisiones](../../../docs/voice-presence.md).
 
