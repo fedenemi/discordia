@@ -122,4 +122,5 @@ export { useOwnServerRoles } from './roles/useOwnServerRoles';
 export * from './feedback/actionToasts';
 
 export * from './servers/serverMetrics';
+export * from './servers/serverMetricsCsv';
 export * from './servers/useServerMetrics';

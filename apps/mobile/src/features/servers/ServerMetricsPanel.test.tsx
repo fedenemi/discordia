@@ -75,12 +75,18 @@ it('renders native line geometry and exposes daily values while retiring inactiv
       node.props.children?.props?.children === 'Ver datos por día (UTC)',
   )[0];
   await act(async () => expand.props.onPress());
-  const text = JSON.stringify(root.container.toJSON());
+  const text = JSON.stringify(root.container.toJSON(), (key, value) =>
+    key === 'ref' ? undefined : value,
+  );
   expect(text).toContain('Sin datos');
   expect(text).toContain('2026-10-24');
   expect(text).toContain('Cantidad al cierre');
   await act(async () =>
     root.render(<ServerMetricsPanel id={serverId} adapter={adapter} active={false} />),
   );
-  expect(JSON.stringify(root.container.toJSON())).not.toContain('Cantidad al cierre');
+  expect(
+    JSON.stringify(root.container.toJSON(), (key, value) =>
+      key === 'ref' ? undefined : value,
+    ),
+  ).not.toContain('Cantidad al cierre');
 });
