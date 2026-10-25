@@ -18,6 +18,7 @@ import { CreateChannelForm } from './CreateChannelForm';
 import { EditChannelForm } from './EditChannelForm';
 import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { ServerButton } from './ServerControls';
+import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
 
 type Action =
   | { type: 'create'; categoryId: string | null }
@@ -79,6 +80,11 @@ export function ChannelManagementBoard(props: Props) {
   const context = useChannelManagement(props);
   return (
     <>
+      <ChannelPermissionsPanel
+        server={props.server}
+        stale={props.stale}
+        refresh={props.refresh}
+      />
       <ChannelBoardCards {...context} />
       <ChannelEditDialog {...context} />
     </>

@@ -3,8 +3,7 @@
 Shared channel permission exceptions provide one Gateway adapter and editor owner
 for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
 inherit/allow/deny, versioned saves, recovery and the provider integration check.
-Web exposes the editor under Administration → Channels. Android presentation
-remains separate work.
+Web and Android expose the editor under Administration → Channels → Permisos por canal.
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
