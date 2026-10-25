@@ -117,8 +117,9 @@ Communications' 16,384-character SDP limit. No SDP or media is stored in tests.
 This does not prove native camera/display capture, Android SDP compatibility,
 rendering, accessibility or audible Web/Android delivery. Platform implementation
 must exercise those cases with real media, including simultaneous source changes,
-new peers, local mute, background and logout. Android currently blocks camera
-permission; its camera feature must explicitly change that native configuration.
+new peers, local mute, background and logout. Android declares camera permission for its camera controls; joining alone
+requests no camera access. Its native capture and views require a rebuilt APK
+and the Android/Web runtime acceptance described above.
 
 There are no new dependencies, environment variables, migrations or backend wire
 fields. Rollback restores audio-only clients; existing calls must rejoin to use

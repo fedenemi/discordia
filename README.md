@@ -292,15 +292,15 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
 Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. Native APK compilation and audible
-Android–Android / Web–Android acceptance are pending. See
+and returning requires explicit join. An arm64 local-testing APK build passed;
+audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
 
 The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
-audio and adds no backend command. Camera capture, controls and rendering remain
-platform work; reserving these lanes neither requests camera permission nor
+audio and adds no backend command. Android implements explicit camera capture,
+controls and native video views using that contract; reserving these lanes neither requests camera permission nor
 proves Android video acceptance. See [ADR 0022](docs/adr/0022-independent-video-sources.md).
 
 Web y Android muestran participantes por canal de voz en la navegación del
