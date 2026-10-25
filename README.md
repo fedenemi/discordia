@@ -464,3 +464,25 @@ scoped facts while global aggregates remain retained. See the
 [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
 Apply one new migration (`0006_server_metrics`) and reconcile Infra's runtime
 role before starting compatible images. No new environment variable is needed.
+
+## Channel permission changes on open connections
+
+Servers owns channel role overrides. Each Communications process rechecks local
+text subscriptions, voice participants and observers when the existing
+permissions-changed notice arrives. A denied channel is retired without ending
+the login or unrelated channels. Every protected live text event also asks Servers
+for current access, so a delayed notice cannot preserve an old grant. Provider
+failure stops that subscription and requires fresh recovery rather than skipping
+messages. An already-running decision can complete from its earlier snapshot.
+
+No new environment variable, migration, dependency or broker topology is added
+here. Deploy compatible Servers/schema and both Communications instances before
+enabling channel editors. See the Servers [contract](../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
+and [decision](../discordia-servers/docs/adr/0011-channel-role-overrides.md).
+
+Verify real Users sessions, Gateway, both Communications processes and channel
+isolation without changing the developer runtime:
+
+```bash
+bash scripts/assert-channel-overrides-live.sh /absolute/path/to/discordia-infra /absolute/path/to/discordia-servers
+```
