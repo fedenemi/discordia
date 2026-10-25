@@ -4,10 +4,13 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { VoiceRoomSnapshot } from './voiceRoom';
 import { VoiceChannel } from './VoiceChannel';
+import { VoiceSessionProvider } from './VoiceSession';
+import { VoicePresenceList } from '../servers/VoicePresenceList';
 
 const runtime = vi.hoisted(() => ({
   attempts: [] as {
@@ -449,4 +452,113 @@ it('renders updated voice topics without replacing the active attempt', () => {
   expect(runtime.attempts[0].leave).not.toHaveBeenCalled();
   view.rerender(show());
   expect(view.container.querySelector('.channel-topic')).toBeNull();
+});
+
+it('keeps accessible speaking feedback per participation in cards and navigation', async () => {
+  const participants = [
+    { participant_id: 'self', user_id: 'same-account', displayName: 'Ana' },
+    {
+      participant_id: 'other-tab',
+      user_id: 'same-account',
+      displayName: 'Ana',
+    },
+  ];
+  const presence = { status: 'ready' as const, participants };
+  const refreshSession = vi.fn();
+  function Workspace({ channelId = 'channel' }: { channelId?: string }) {
+    return (
+      <VoiceSessionProvider refreshSession={refreshSession}>
+        <VoiceChannel
+          serverId="server"
+          channelId={channelId}
+          serverName="Servidor"
+          channelName="Sala"
+          refreshSession={refreshSession}
+          presence={presence}
+        />
+        <VoicePresenceList
+          state={presence}
+          serverId="server"
+          channelId="channel"
+        />
+      </VoiceSessionProvider>
+    );
+  }
+  const view = render(<Workspace />);
+  expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const snapshot: VoiceRoomSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    participants,
+    connectedPeers: 1,
+    remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
+    speakingParticipants: new Set(['other-tab']),
+    microphone: {
+      muted: false,
+      trackAvailable: true,
+      announcement: 'confirmed',
+    },
+  };
+  const publish = async (state: VoiceRoomSnapshot) => {
+    await act(async () => runtime.attempts.at(-1)!.options.onChange(state));
+  };
+  await publish(snapshot);
+  const cards = () =>
+    within(screen.getByRole('list', { name: 'Participantes en la llamada' }));
+  const rows = () =>
+    within(screen.getByRole('list', { name: 'Participantes en voz' }));
+  expect(cards().getByRole('listitem', { name: 'Ana' })).toHaveTextContent(
+    'Vos',
+  );
+  expect(
+    cards()
+      .getByRole('listitem', { name: 'Ana, Hablando' })
+      .querySelector('[data-speaking="true"]'),
+  ).toBeInTheDocument();
+  expect(
+    rows().getByRole('listitem', { name: 'Ana, Hablando' }),
+  ).toHaveAttribute('data-speaking', 'true');
+
+  await publish({
+    ...snapshot,
+    speakingParticipants: new Set(['self']),
+    microphone: { ...snapshot.microphone, muted: true },
+  });
+  expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
+  await publish({
+    ...snapshot,
+    participants: [participants[0], { ...participants[1], muted: true }],
+  });
+  // The call roster and observer feed update independently; each surface uses
+  // its own mute announcement, and both stop when the measured audio stops.
+  expect(
+    cards().queryByRole('listitem', { name: 'Ana, Hablando' }),
+  ).not.toBeInTheDocument();
+  await publish({ ...snapshot, speakingParticipants: new Set() });
+  expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
+  await publish({ ...snapshot, participants: [participants[0]] });
+  expect(
+    cards().queryByRole('listitem', { name: 'Ana, Hablando' }),
+  ).not.toBeInTheDocument();
+
+  await publish(snapshot);
+  view.rerender(<Workspace channelId="another-room" />);
+  expect(runtime.attempts).toHaveLength(1);
+  expect(runtime.attempts[0].leave).not.toHaveBeenCalled();
+  expect(
+    cards().queryByRole('listitem', { name: 'Ana, Hablando' }),
+  ).not.toBeInTheDocument();
+  expect(
+    rows().getByRole('listitem', { name: 'Ana, Hablando' }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  expect(runtime.attempts[0].leave).toHaveBeenCalledOnce();
+  expect(runtime.attempts).toHaveLength(2);
+  expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
+  await act(async () => runtime.attempts[0].options.onChange(snapshot));
+  expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
+  view.unmount();
+  expect(runtime.attempts[1].leave).toHaveBeenCalledOnce();
 });

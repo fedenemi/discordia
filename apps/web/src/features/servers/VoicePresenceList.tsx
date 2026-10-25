@@ -36,21 +36,21 @@ function ParticipantRow({
     inCall && participant.participant_id === call?.state.participantId;
   const silenced = self && call?.everyoneSilenced;
   const muted = self ? call?.state.microphone.muted : participant.muted;
+  const speaking =
+    inCall &&
+    !muted &&
+    Boolean(call?.state.speakingParticipants?.has(participant.participant_id));
   const status = silenced
     ? 'Audio y micrófono silenciados'
     : muted
       ? 'Micrófono silenciado'
-      : '';
+      : speaking
+        ? 'Hablando'
+        : '';
   return (
     <li
       className="voice-presence-participant"
-      data-speaking={
-        inCall &&
-        !muted &&
-        Boolean(
-          call?.state.speakingParticipants?.has(participant.participant_id),
-        )
-      }
+      data-speaking={speaking}
       aria-label={`${participant.displayName}${status ? `, ${status}` : ''}`}
     >
       <MessageAvatar src={participant.avatarUrl} />

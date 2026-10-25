@@ -109,22 +109,22 @@ export function VoiceParticipantCard({
   const canControl = state.status === 'joined' && !self;
   const menu = useParticipantMenuTrigger(canControl);
   const label = displayName ?? 'Participante sin nombre';
+  const speaking =
+    Boolean(state.speakingParticipants?.has(person.participant_id)) &&
+    !(self ? state.microphone.muted : person.muted);
   return (
     <li
       className={`voice-participant${self ? ' voice-participant--self' : ''}`}
       style={style}
       tabIndex={canControl ? 0 : undefined}
-      aria-label={label}
+      aria-label={`${label}${speaking ? ', Hablando' : ''}`}
       aria-haspopup={canControl ? 'dialog' : undefined}
       {...menu.events}
     >
       <ParticipantPortrait
         muted={self ? state.microphone.muted : person.muted === true}
         silenced={self && Boolean(call?.everyoneSilenced)}
-        speaking={
-          Boolean(state.speakingParticipants?.has(person.participant_id)) &&
-          !(self ? state.microphone.muted : person.muted)
-        }
+        speaking={speaking}
         src={avatarUrl}
       />
       <strong className="voice-participant-name" title={label}>
