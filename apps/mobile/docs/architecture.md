@@ -96,6 +96,12 @@ JavaScript exports do not verify or deliver this native repair.
 
 ## Shared implementation
 
+Channel permission editing lives in `features/servers/ChannelPermissionsPanel`.
+Its Shared owner survives native Sheet dismissal and hidden management sections;
+logical-login changes retire the native workspace. See the
+[editor guide](../../../docs/channel-role-overrides.md#android-controls) and
+[native decision](../../../docs/adr/0023-android-channel-permissions.md).
+
 Business types, validation, form state, mock adapters, Gateway transport and
 session state live in `packages/shared` at the repository root. `RootLayout`
 mounts `NotificationSessionProvider` above the Expo Router stack; the shared

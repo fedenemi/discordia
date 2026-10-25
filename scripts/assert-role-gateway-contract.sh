@@ -330,4 +330,10 @@ export DISCORDIA_ROLE_TEST_STATE_FILE="$host_state_file"
 export DISCORDIA_ROLE_TEST_SUITE="$suite"
 npm run test --workspace=@discordia/shared -- --config vitest.gateway.config.ts
 
+if [[ $suite == overrides ]]; then
+  stage=android-editor-gateway-suite
+  EXPO_PUBLIC_API_BASE_URL="$DISCORDIA_ROLE_TEST_GATEWAY_URL" \
+    npm run test --workspace=discordia-mobile -- --config vitest.overrides-gateway.config.mts
+fi
+
 echo "App role $suite Gateway acceptance passed."

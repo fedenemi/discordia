@@ -1,4 +1,5 @@
 import {
+  createGatewayChannelRoleOverridesAdapter,
   createGatewayProfileNamesReader,
   createGatewayRolesAdapter,
 } from '@discordia/shared';
@@ -11,6 +12,11 @@ import { loadMobileConfig } from './config';
  */
 const { apiBaseUrl } = loadMobileConfig();
 export const mobileRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+
+/** Channel exceptions share the same Gateway and logical-login boundary. */
+export const mobileChannelRoleOverridesAdapter = createGatewayChannelRoleOverridesAdapter(
+  { apiBaseUrl },
+);
 
 /** Use the same public Gateway origin and current in-memory bearer for names. */
 export const mobileRoleMemberNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
