@@ -1,4 +1,5 @@
 import {
+  CameraButton,
   MicrophoneButton,
   MicrophoneFeedback,
   SilenceEveryoneButton,
@@ -82,6 +83,7 @@ function VoiceConnectionControls() {
         {joined && (
           <>
             <MicrophoneButton state={call.state} setMuted={call.setMuted} />
+            <CameraButton state={call.state} setCamera={call.setCamera} />
             <SilenceEveryoneButton
               everyoneSilenced={call.everyoneSilenced}
               toggleEveryoneSilenced={call.toggleEveryoneSilenced}
@@ -98,6 +100,9 @@ function VoiceConnectionControls() {
           <VoiceIcon kind="phone" />
         </button>
       </div>
+      {joined && call.state.cameraError && (
+        <p role="alert">{call.state.cameraError}</p>
+      )}
       {joined && (
         <MicrophoneFeedback state={call.state} setMuted={call.setMuted} />
       )}

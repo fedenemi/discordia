@@ -251,6 +251,7 @@ function VoiceChannelView({
       <VoiceCallFooter
         state={state}
         setMuted={call.setMuted}
+        setCamera={call.setCamera}
         everyoneSilenced={call.everyoneSilenced}
         toggleEveryoneSilenced={call.toggleEveryoneSilenced}
         join={() => call.join(props)}

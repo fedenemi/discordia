@@ -18,6 +18,7 @@ const runtime = vi.hoisted(() => ({
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
+    setCamera: ReturnType<typeof vi.fn>;
     setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
@@ -36,6 +37,7 @@ vi.mock('./voiceRoom', () => ({
       runtime.attempts.push(this);
     }
     setMuted = vi.fn();
+    setCamera = vi.fn();
     setParticipantMuted = vi.fn();
     join = vi.fn(async () => this.emit('connecting'));
     close = vi.fn(() => this.emit('idle'));
@@ -561,4 +563,30 @@ it('keeps accessible speaking feedback per participation in cards and navigation
   expect(screen.queryByLabelText('Ana, Hablando')).not.toBeInTheDocument();
   view.unmount();
   expect(runtime.attempts[1].leave).toHaveBeenCalledOnce();
+});
+
+it('routes camera controls through the existing call owner without changing microphone mute', () => {
+  const view = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const room = runtime.attempts[0];
+  act(() =>
+    room.options.onChange({
+      status: 'joined',
+      participants: [],
+      remoteStreams: new Map(),
+      locallyMutedParticipants: new Set(),
+      connectedPeers: 0,
+      microphone: {
+        muted: true,
+        trackAvailable: true,
+        announcement: 'confirmed',
+      },
+      camera: { status: 'off', pending: false },
+    }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Activar cámara' }));
+  expect(room.setCamera).toHaveBeenCalledWith(true);
+  expect(room.setMuted).not.toHaveBeenCalled();
+  view.unmount();
+  expect(room.leave).toHaveBeenCalled();
 });

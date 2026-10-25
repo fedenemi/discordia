@@ -1,6 +1,12 @@
 import type { VoiceRoomSnapshot } from './voiceRoom';
 
 const voiceIconShapes = {
+  camera: (
+    <>
+      <rect x="2" y="5" width="14" height="14" rx="3" />
+      <path d="m16 9 6-4v14l-6-4" />
+    </>
+  ),
   microphone: (
     <>
       <rect x="9" y="2" width="6" height="12" rx="3" />
@@ -53,7 +59,7 @@ export function VoiceIcon({
       data-muted={off}
     >
       <g className="voice-icon-glyph">{voiceIconShapes[kind]}</g>
-      {(kind === 'microphone' || kind === 'audio' || kind === 'headset') && (
+      {['microphone', 'audio', 'headset', 'camera'].includes(kind) && (
         <path d="m3 3 18 18" pathLength="1" className="voice-icon-slash" />
       )}
     </svg>
@@ -124,12 +130,38 @@ export function MicrophoneFeedback({ state, setMuted }: MicrophoneProps) {
 }
 
 type CallControlsProps = MicrophoneProps & {
+  setCamera?: (enabled: boolean) => void;
   everyoneSilenced: boolean;
   toggleEveryoneSilenced: () => void;
   join: () => void;
   leave: () => void;
   entryDisabled?: boolean;
 };
+
+export function CameraButton({
+  state,
+  setCamera,
+}: Pick<CallControlsProps, 'state' | 'setCamera'>) {
+  const enabled =
+    state.camera?.status === 'on' || state.camera?.status === 'starting';
+  const label = enabled ? 'Apagar cámara' : 'Activar cámara';
+  return (
+    <div className="voice-control">
+      <button
+        type="button"
+        className="voice-control-button"
+        aria-label={label}
+        title={label}
+        aria-pressed={enabled}
+        aria-busy={state.camera?.pending}
+        disabled={Boolean(state.camera?.pending && !enabled)}
+        onClick={() => setCamera?.(!enabled)}
+      >
+        <VoiceIcon kind="camera" off={!enabled} />
+      </button>
+    </div>
+  );
+}
 
 export function SilenceEveryoneButton({
   everyoneSilenced,
@@ -188,6 +220,7 @@ function CallAction({
 }
 
 function VoiceCallControls({
+  setCamera,
   state,
   setMuted,
   everyoneSilenced,
@@ -206,6 +239,7 @@ function VoiceCallControls({
       {joined && (
         <>
           <MicrophoneButton state={state} setMuted={setMuted} />
+          <CameraButton state={state} setCamera={setCamera} />
           <SilenceEveryoneButton
             everyoneSilenced={everyoneSilenced}
             toggleEveryoneSilenced={toggleEveryoneSilenced}
@@ -233,6 +267,9 @@ export function VoiceCallFooter(props: CallControlsProps) {
         <p className="voice-join-hint">
           Esperá a que se actualice el acceso al canal para unirte.
         </p>
+      )}
+      {joined && props.state.cameraError && (
+        <p role="alert">{props.state.cameraError}</p>
       )}
       <VoiceCallControls {...props} />
     </footer>
