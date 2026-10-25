@@ -37,7 +37,8 @@ async def test_navigation_hides_metadata_before_loading_it(permissions):
             "app.modules.community.repository.find_categories_by_server", new=AsyncMock()
         ) as categories,
         patch(
-            "app.modules.community.repository.find_channels_by_server", new=AsyncMock()
+            "app.modules.community.repository.find_visible_navigation_channels",
+            new=AsyncMock(return_value=[]),
         ) as channels,
     ):
         result = await get_server_navigation(AsyncMock(), uuid4(), server_id)
@@ -46,7 +47,7 @@ async def test_navigation_hides_metadata_before_loading_it(permissions):
     assert result.can_delete_channels is ("manage_channels" in permissions)
     assert result.can_ban_members is ("ban_members" in permissions)
     categories.assert_not_awaited()
-    channels.assert_not_awaited()
+    channels.assert_awaited_once()
 
 
 @pytest.mark.parametrize(
@@ -78,7 +79,7 @@ async def test_navigation_allows_current_visibility_or_bypass(owner, permissions
             new=AsyncMock(return_value=[]),
         ),
         patch(
-            "app.modules.community.repository.find_channels_by_server",
+            "app.modules.community.repository.find_visible_navigation_channels",
             new=AsyncMock(
                 return_value=[
                     SimpleNamespace(

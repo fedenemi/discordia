@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.community import repository, role_repository
+from app.modules.community import channel_permission_repository, repository, role_repository
 from app.modules.community.models import CommunityOutbox
 from app.modules.community.roles import delete_role
 from app.modules.community.schemas import DeleteRoleRequest
@@ -74,6 +74,9 @@ def boundary(monkeypatch):
     monkeypatch.setattr(repository, "find_server_for_member", member)
     monkeypatch.setattr(repository, "get_effective_permissions", authority)
     monkeypatch.setattr(role_repository, "read_role_permissions", grants)
+    monkeypatch.setattr(
+        channel_permission_repository, "has_undelegable_rules", AsyncMock(return_value=False)
+    )
     session.execute.side_effect = execute
     session.commit.side_effect = commit
     return state

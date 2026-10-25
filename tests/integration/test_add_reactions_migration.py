@@ -115,7 +115,7 @@ async def test_reaction_downgrade_with_grants_rolls_back_without_data_loss(
         assert "ck_role_permissions_permission" in downgraded.stderr
         async with runtime_engine.begin() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert revision == "0011_add_reactions"
+            assert revision == "0012_channel_role_overrides"
             assert (
                 await connection.scalar(
                     select(RolePermission.permission).where(

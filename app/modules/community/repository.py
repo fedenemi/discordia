@@ -1,14 +1,55 @@
 """Persist community state and resolve current authoritative access decisions."""
 
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, exists, func, or_, select, true, tuple_, update
+from sqlalchemy import and_, or_, select, tuple_, update
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import ordering_repository
+from app.modules.community.access_repository import (
+    InternalChannelAccessResult as InternalChannelAccessResult,
+)
+from app.modules.community.access_repository import (
+    VisibleTextChannelsResult as VisibleTextChannelsResult,
+)
+from app.modules.community.access_repository import (
+    _active_mute_exists as _active_mute_exists,
+)
+from app.modules.community.access_repository import (
+    _channel_access_filter as _channel_access_filter,
+)
+from app.modules.community.access_repository import (
+    _permission_grant_exists as _permission_grant_exists,
+)
+from app.modules.community.access_repository import (
+    can_connect_voice as can_connect_voice,
+)
+from app.modules.community.access_repository import (
+    can_manage_messages as can_manage_messages,
+)
+from app.modules.community.access_repository import (
+    can_send_messages as can_send_messages,
+)
+from app.modules.community.access_repository import (
+    can_server_permission as can_server_permission,
+)
+from app.modules.community.access_repository import (
+    can_speak as can_speak,
+)
+from app.modules.community.access_repository import (
+    can_view_channels as can_view_channels,
+)
+from app.modules.community.access_repository import (
+    find_internal_channel_access as find_internal_channel_access,
+)
+from app.modules.community.access_repository import (
+    find_visible_navigation_channels as find_visible_navigation_channels,
+)
+from app.modules.community.access_repository import (
+    find_visible_text_channels as find_visible_text_channels,
+)
 from app.modules.community.invitations import InvitationActor, InvitationDetails
 from app.modules.community.models import (
     Category,
@@ -16,7 +57,6 @@ from app.modules.community.models import (
     ChannelDeletion,
     CommunityOutbox,
     Invitation,
-    MemberMute,
     Membership,
     MembershipRole,
     Role,
@@ -67,26 +107,6 @@ class ServerBootstrapResult:
         self.membership = membership
         self.role = role
         self.channels = channels
-
-
-@dataclass(frozen=True, slots=True)
-class InternalChannelAccessResult:
-    """Identity and channel facts returned by one access decision statement."""
-
-    server_id: UUID
-    membership_id: UUID
-    access_version: int
-    text_channel: bool
-
-
-@dataclass(frozen=True, slots=True)
-class VisibleTextChannelsResult:
-    """Identity and ordered text-channel rows returned by one visibility statement."""
-
-    server_id: UUID
-    membership_id: UUID
-    access_version: int
-    channels: list[tuple[UUID, datetime]]
 
 
 async def find_server_by_creation_request(
@@ -396,249 +416,6 @@ async def update_channel(
         topic=topic,
         category_was_provided=category_was_provided,
         category_id=destination_category_id,
-    )
-
-
-def _permission_grant_exists(membership_id, server_id, permission: str):
-    """Build an existence check for one current membership role grant."""
-    return exists(
-        select(1)
-        .select_from(MembershipRole)
-        .join(RolePermission, RolePermission.role_id == MembershipRole.role_id)
-        .where(
-            MembershipRole.membership_id == membership_id,
-            MembershipRole.server_id == server_id,
-            RolePermission.permission == permission,
-        )
-    )
-
-
-_MEMBER_PERMISSIONS_REQUIRING_VISIBILITY = frozenset(
-    {"send_messages", "connect_voice", "speak", "manage_messages", "add_reactions"}
-)
-_MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED = frozenset({"send_messages", "speak"})
-
-
-def can_server_permission(
-    grants: set[str],
-    permission: str,
-    is_owner: bool,
-    is_administrator: bool,
-    *,
-    muted: bool = False,
-) -> bool:
-    """Evaluate current server grant prerequisites shared by access reads.
-
-    This deliberately excludes channel kind, resource scope, hierarchy, and
-    operation guards. Visibility and mute rules are also consumed by the SQL
-    access predicates below, keeping this presentation aligned with execution.
-    """
-    if muted and permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED:
-        return False
-    if is_owner or is_administrator:
-        return True
-    return permission in grants and (
-        permission not in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY or "view_channels" in grants
-    )
-
-
-def can_view_channels(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
-    """Report the server grant prerequisite for visibility, not channel access."""
-    return can_server_permission(grants, "view_channels", is_owner, is_administrator)
-
-
-def can_send_messages(
-    grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool
-) -> bool:
-    """Apply visibility and current-mute prerequisites for server message eligibility."""
-    return can_server_permission(grants, "send_messages", is_owner, is_administrator, muted=muted)
-
-
-def can_connect_voice(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
-    """Apply the maintained visibility prerequisite for voice connection eligibility."""
-    return can_server_permission(grants, "connect_voice", is_owner, is_administrator)
-
-
-def can_speak(grants: set[str], is_owner: bool, is_administrator: bool, *, muted: bool) -> bool:
-    """Apply visibility and current-mute prerequisites for server speak eligibility."""
-    return can_server_permission(grants, "speak", is_owner, is_administrator, muted=muted)
-
-
-def can_manage_messages(grants: set[str], is_owner: bool, is_administrator: bool) -> bool:
-    """Apply the maintained visibility prerequisite for message moderation eligibility."""
-    return can_server_permission(grants, "manage_messages", is_owner, is_administrator)
-
-
-def _channel_access_filter(permission: str):
-    """Build the owner-or-role authorization predicate for access queries.
-
-    Ownership is checked through the server's current membership ID rather
-    than the creator identity, so a completed transfer is reflected
-    immediately. Other members must have current role grants; ``administrator``
-    bypasses permission-specific grants. Ordinary members need visibility plus
-    the requested send, voice-connect, speak, message-moderation, or reaction grant,
-    possibly from different roles: knowing a hidden channel's ID must not authorize
-    entry, moderation, or reactions. Neither moderation nor reactions requires the
-    ability to send. Channel kind is a separate constraint, so even an owner cannot
-    use a voice operation on text.
-    Temporary mute state is deliberately applied outside this grant predicate so
-    owner or administrator shortcuts cannot bypass the send/speak restriction.
-    """
-    owner = Membership.id == Server.owner_membership_id
-    administrator = _permission_grant_exists(Membership.id, Server.id, "administrator")
-    view_channels = _permission_grant_exists(Membership.id, Server.id, "view_channels")
-    if permission in _MEMBER_PERMISSIONS_REQUIRING_VISIBILITY:
-        requested_grant = _permission_grant_exists(Membership.id, Server.id, permission)
-        return or_(owner, administrator, and_(view_channels, requested_grant))
-    return or_(owner, administrator, view_channels)
-
-
-def _active_mute_exists():
-    """Correlate the current membership with an unrevoked, unexpired mute.
-
-    PostgreSQL evaluates ``now()`` in the same statement as membership, grants,
-    and channel kind. The exclusive comparison makes the restriction inactive at
-    the exact deadline without a cleanup job or application-side cache.
-    """
-
-    return exists(
-        select(MemberMute.id).where(
-            MemberMute.server_id == Server.id,
-            MemberMute.membership_id == Membership.id,
-            MemberMute.revoked_at.is_(None),
-            MemberMute.expires_at > func.clock_timestamp(),
-        )
-    )
-
-
-async def find_internal_channel_access(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    server_id: UUID | None,
-    channel_id: UUID,
-    permission: str,
-) -> InternalChannelAccessResult | None:
-    """Evaluate one current channel decision with one consistent SQL statement.
-
-    The channel join derives the server scope from the requested channel. When
-    a caller supplies a server ID, the same join also enforces that it matches
-    the channel's owning server. Role grants are correlated existence checks,
-    so duplicate role rows cannot duplicate the decision.
-    The internal-only voice_participation decision requires connect_voice and no
-    active moderation mute, independently of the role speak grant. It is not a
-    stored role permission. Returning no row for every missing or unauthorized
-    case gives the service a
-    single non-discoverable 404 response while the database reads membership,
-    ownership, permission, channel kind, and access version together.
-    """
-    access_conditions = [
-        Server.suspended_at.is_(None),
-        Server.deleted_at.is_(None),
-        _channel_access_filter(
-            "connect_voice" if permission == "voice_participation" else permission
-        ),
-    ]
-    if (
-        permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED
-        or permission == "voice_participation"
-    ):
-        access_conditions.append(~_active_mute_exists())
-    if server_id is not None:
-        access_conditions.append(Server.id == server_id)
-    if permission in ("send_messages", "manage_messages", "add_reactions"):
-        access_conditions.append(Channel.kind == "text")
-    elif permission in ("connect_voice", "speak", "voice_participation"):
-        access_conditions.append(Channel.kind == "voice")
-    statement = (
-        select(
-            Server.id.label("server_id"),
-            Membership.id.label("membership_id"),
-            Server.access_version.label("access_version"),
-            Channel.kind.label("channel_kind"),
-        )
-        .join(
-            Membership,
-            and_(Membership.server_id == Server.id, Membership.user_id == user_id),
-        )
-        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
-        .where(*access_conditions)
-    )
-    result = await session.execute(statement)
-    row = result.one_or_none()
-    if row is None:
-        return None
-    return InternalChannelAccessResult(
-        server_id=row.server_id,
-        membership_id=row.membership_id,
-        access_version=row.access_version,
-        text_channel=row.channel_kind == "text",
-    )
-
-
-async def find_visible_text_channels(
-    session: AsyncSession,
-    *,
-    user_id: UUID,
-    server_id: UUID,
-    limit: int,
-    cursor_created_at: datetime | None,
-    cursor_channel_id: UUID | None,
-) -> VisibleTextChannelsResult | None:
-    """Read current member identity and a bounded text-channel page together.
-
-    The outer join preserves an authorized identity row when a page is empty;
-    keyset ordering is `(created_at, id)`, with one extra row used to detect a
-    continuation without a count query.
-    """
-    cursor_position = true()
-    if cursor_created_at is not None and cursor_channel_id is not None:
-        cursor_position = or_(
-            Channel.created_at > cursor_created_at,
-            and_(
-                Channel.created_at == cursor_created_at,
-                Channel.id > cursor_channel_id,
-            ),
-        )
-
-    statement = (
-        select(
-            Server.id.label("server_id"),
-            Membership.id.label("membership_id"),
-            Server.access_version.label("access_version"),
-            Channel.id.label("channel_id"),
-            Channel.created_at.label("channel_created_at"),
-        )
-        .join(
-            Membership,
-            and_(Membership.server_id == Server.id, Membership.user_id == user_id),
-        )
-        .outerjoin(
-            Channel,
-            and_(Channel.server_id == Server.id, Channel.kind == "text", cursor_position),
-        )
-        .where(
-            Server.id == server_id,
-            Server.suspended_at.is_(None),
-            Server.deleted_at.is_(None),
-            _channel_access_filter("view_channels"),
-        )
-        .order_by(Channel.created_at.asc().nulls_last(), Channel.id.asc().nulls_last())
-        .limit(limit + 1)
-    )
-    result = await session.execute(statement)
-    rows = result.all()
-    if not rows:
-        return None
-
-    channels = [
-        (row.channel_id, row.channel_created_at) for row in rows if row.channel_id is not None
-    ]
-    return VisibleTextChannelsResult(
-        server_id=rows[0].server_id,
-        membership_id=rows[0].membership_id,
-        access_version=rows[0].access_version,
-        channels=channels,
     )
 
 

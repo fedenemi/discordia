@@ -221,8 +221,10 @@ async def get_server_navigation(
 ) -> ServerNavigationResponse:
     """Expose channel metadata only through the member's current visibility grants.
 
-    Membership discovery survives loss of view_channels: the server identity and
-    independent management hints remain, but both navigation collections are empty.
+    Membership discovery survives loss of channel visibility: server identity and
+    independent management hints remain. A channel-only allow may restore an entry
+    even when server-wide view_channels is absent.
+    Channel exceptions filter each entry, including channel-only view allows.
     Explicit grants are combined across current assignments; the selected default
     is never an implicit grant. Owners and administrators bypass visibility only,
     never membership or suspension. A read already in progress is not a lease.
@@ -247,10 +249,12 @@ async def get_server_navigation(
             session, server_id, user_id
         )
         can_view = is_owner or bool(permissions & {"administrator", "view_channels"})
+        channels = await repository.find_visible_navigation_channels(session, user_id, server_id)
         categories = (
-            await repository.find_categories_by_server(session, server_id) if can_view else []
+            await repository.find_categories_by_server(session, server_id)
+            if can_view or channels
+            else []
         )
-        channels = await repository.find_channels_by_server(session, server_id) if can_view else []
         return _build_navigation_response(server, categories, channels, is_owner, permissions)
 
 
@@ -299,6 +303,8 @@ def _build_navigation_response(
         or {"view_channels", "manage_messages"} <= permissions,
         can_ban_members=is_owner or bool(permissions & {"administrator", "ban_members"}),
         can_manage_server_settings=is_owner or "administrator" in permissions,
+        can_manage_channel_permissions=is_owner
+        or bool(permissions & {"administrator", "manage_roles"}),
     )
 
 

@@ -85,9 +85,9 @@ consumes this capability; no administrative UI or new service boundary is introd
 
 `GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
 Current active membership preserves server identity even with zero roles. Channel
-and category collections are loaded only for an owner, explicit administrator,
-or member whose current assigned-role union grants `view_channels`; otherwise
-both arrays are empty. Independent management hints retain their own policies.
+and category collections are loaded under current per-channel role grants and exceptions. A channel-only allow can
+restore an entry; an explicit deny removes only that channel for ordinary members.
+Owners and explicit administrators keep their bypass. Independent management hints retain their own policies.
 The membership-only internal navigation decision allows zero-role clients to
 watch for visibility restoration without authorizing any channel. See the
 [shared navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
@@ -936,6 +936,30 @@ This path adds no permission-event consumer. Publication can be delayed or
 repeated after a broker or process failure; the HTTP success reflects the
 Servers database commit, not delivery or downstream completion.
 
+## Channel role overrides
+
+`channel_permissions_router.py` owns strict HTTP shapes;
+`channel_permissions.py` reuses current role-management policy and the server-first
+mutation fence; `channel_permission_repository.py` replaces the scoped rows and
+stages the ordinary access invalidation. `access_repository.py` supplies the SQL
+predicates shared by navigation, single-channel decisions, visibility pages and
+manager delegation checks. The general repository reexports established access
+entrypoints for existing callers without adding another workflow layer.
+
+The [v1 contract](contracts/channel-role-overrides-v1.md) defines deny precedence,
+owner/admin bypass, manager ceilings, the independent persistent channel revision,
+HTTP shapes and rollback. The [short ADR](adr/0011-channel-role-overrides.md)
+explains the alternatives. A real edit commits rules, channel revision, access
+version and one ordinary outbox row together. A clear never resets the revision.
+Role assignment, default selection, deletion and permission replacement also
+check channel-rule powers for limited managers.
+
+Navigation filters channels in SQL and preserves persisted positions, including
+gaps. Categories retain their existing visibility/ordering contract. The internal
+text page gates on ordinary server visibility or a genuinely visible channel,
+independently of the cursor, while filtering each row before the limit.
+Current members still use membership-only navigation watches to learn restoration.
+
 ## Internal channel-access provider
 
 `POST /internal/v1/channel-access-decisions` is mounted separately from the
@@ -956,8 +980,8 @@ body for missing, cross-server, inaccessible, or permission-denied resources,
 so this service boundary cannot become a resource-discovery API. The page
 form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
 on every request; it returns text channels only and is backed by the partial
-`ix_channels_server_text_created_at_id` keyset index. No channel overrides,
-role management, caching, events, or mutations belong to this boundary.
+`ix_channels_server_text_created_at_id` keyset index. Channel exceptions are evaluated by these reads; role-management writes, caching,
+events and mutations remain outside this read-only boundary.
 
 The `manage_messages` decision requires a text channel and current membership in
 its owning server. Ordinary members need both visibility and an explicit moderation
@@ -1011,8 +1035,8 @@ See the [voice admission decision](adr/0004-voice-channel-admission.md) and
 ## Role access versioning contract
 
 Current decisions use the union of allowlisted grants on roles explicitly assigned
-to the current membership incarnation. There are no deny rows, channel overrides,
-or synthesized base-role grants. The owner membership and an `administrator` grant
+to the current membership incarnation, combined with scoped channel allow/deny
+rows. Explicit deny wins across roles. No base-role grant is synthesized. The owner membership and an `administrator` grant
 bypass permission-specific grants, while membership, server scope, channel kind,
 and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
@@ -1043,7 +1067,8 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0011_add_reactions`, the
+with a bounded timeout. Readiness requires exactly `0012_channel_role_overrides`, scoped channel-rule
+foreign keys/checks/indexes, the independent typed channel revision, and the
 existing required tables/indexes and category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
 validated outbox vocabulary, plus the exact validated eleven-name role-permission
@@ -1096,8 +1121,9 @@ permission replacement, assignment/removal, and deletion use the smaller
 invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
 contains no mute-specific recipient, restriction, or expiry fields. The shared
 event type does not make those fields part of a role payload. Notifications
-does not consume permission-change events, and Communications connection
-invalidation remains pending in DIS-217. Broker confirmation does not prove
+does not consume permission-change events. Compatible Communications instances
+requery local text/voice resources and navigation watches on server-wide notices;
+text delivery also makes a fresh Servers decision before emitting content. Broker confirmation does not prove
 consumer refresh or socket eviction.
 
 ## Invitation management
