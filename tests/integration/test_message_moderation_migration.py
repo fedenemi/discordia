@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.factory import create_app
 from app.db.session import create_session_factory
-from app.modules.community.models import RolePermission, ServerFirstJoin
+from app.modules.community.models import RolePermission, ServerFirstJoin, ServerMembershipDay
 from app.modules.community.repository import create_server_atomically
 
 pytestmark = pytest.mark.integration
@@ -43,6 +43,9 @@ async def _create_role(runtime_engine):
         # Earlier-migration tests deliberately have no retained server metric writes.
         await session.execute(
             delete(ServerFirstJoin).where(ServerFirstJoin.server_id == created.server.id)
+        )
+        await session.execute(
+            delete(ServerMembershipDay).where(ServerMembershipDay.server_id == created.server.id)
         )
         return created.server.default_role_id
 
@@ -122,7 +125,7 @@ async def test_moderation_downgrade_with_grants_rolls_back_without_data_loss(
         assert "ck_role_permissions_permission" in downgraded.stderr
         async with runtime_engine.begin() as connection:
             revision = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            assert revision == "0012_server_metrics"
+            assert revision == "0013_member_growth"
             assert (
                 await connection.scalar(
                     select(RolePermission.permission).where(

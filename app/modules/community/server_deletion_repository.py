@@ -28,6 +28,7 @@ from app.modules.community.models import (
     ServerBan,
     ServerDeletion,
     ServerFirstJoin,
+    ServerMembershipDay,
 )
 
 
@@ -101,6 +102,7 @@ class SqlAlchemyServerDeletionRepository:
         for model in (
             CommunityOutbox,
             ServerFirstJoin,
+            ServerMembershipDay,
             ChannelDeletion,
             OwnershipTransfer,
             ServerBan,

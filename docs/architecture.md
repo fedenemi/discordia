@@ -1202,3 +1202,16 @@ current owner/administrator authority. Communications owns daily activity and
 transactional message counts. Its activity observations use the existing terminal
 fence; scoped purges preserve global aggregate retention. Clients combine the two
 protected reads through Gateway without a new aggregation service.
+
+### Total membership history
+
+The same authorized read returns `total_members` alongside first joins.
+`server_metrics_repository` counts current membership through its server index
+after successful bootstrap/join/departure/ban changes, in the existing server
+lock and transaction. Bootstrap records its creation-day baseline; later
+transitions sample the database clock after lock acquisition.
+The `(server_id, day)` snapshot key supports bounded range reads plus one prior
+row; reads carry unchanged days forward without scanning all retained history.
+Coverage is independent of first joins and cannot be rewritten by runtime.
+Terminal purge removes snapshots; they contain no user identifiers. The canonical
+contract defines end-date stock semantics, unknown coverage and ordered rollout.

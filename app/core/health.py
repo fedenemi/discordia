@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0012_server_metrics"
+EXPECTED_DATABASE_REVISION = "0013_member_growth"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -32,6 +32,33 @@ SCHEMA_READINESS_QUERY = r"""
         AND to_regclass('public.community_outbox') IS NOT NULL
         AND to_regclass('public.server_first_joins') IS NOT NULL
         AND to_regclass('public.server_metrics_state') IS NOT NULL
+        AND to_regclass('public.server_membership_days') IS NOT NULL
+        AND (SELECT count(*) = 3 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.server_membership_days')
+               AND NOT attisdropped AND attnotnull AND (
+                   (attname = 'server_id' AND atttypid = 'uuid'::regtype)
+                   OR (attname = 'day' AND atttypid = 'date'::regtype)
+                   OR (attname = 'member_count' AND atttypid = 'bigint'::regtype)
+               ))
+        AND EXISTS (
+            SELECT 1 FROM pg_attribute
+            WHERE attrelid = to_regclass('public.server_metrics_state')
+              AND attname = 'membership_started_at' AND NOT attisdropped
+              AND atttypid = 'timestamptz'::regtype AND attnotnull
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indrelid = to_regclass('public.server_membership_days')
+              AND indisprimary AND indisunique AND indisvalid
+              AND pg_get_indexdef(indexrelid) LIKE '% USING btree (server_id, day)'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.server_membership_days')
+              AND conname = 'ck_server_membership_days_nonnegative'
+              AND contype = 'c' AND convalidated
+              AND pg_get_constraintdef(oid) = 'CHECK ((member_count >= 0))'
+        )
         AND EXISTS (
             SELECT 1 FROM pg_index
             WHERE indexrelid = to_regclass('public.ix_server_first_joins_server_joined')
@@ -160,7 +187,8 @@ async def _database_is_ready(request: Request) -> bool:
                 return False
             return bool(
                 await connection.fetchval(
-                    "SELECT EXISTS (SELECT 1 FROM server_metrics_state WHERE id = 1)"
+                    "SELECT EXISTS (SELECT 1 FROM server_metrics_state "
+                    "WHERE id = 1 AND membership_started_at IS NOT NULL)"
                 )
             )
     except Exception:

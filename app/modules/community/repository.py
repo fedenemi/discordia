@@ -24,7 +24,7 @@ from app.modules.community.models import (
     Server,
     ServerBan,
 )
-from app.modules.community.server_metrics_repository import stage_first_join
+from app.modules.community.server_metrics_repository import stage_first_join, stage_membership_count
 
 # Baseline permissions granted to every member via the default role.
 _DEFAULT_ROLE_PERMISSIONS = (
@@ -655,7 +655,8 @@ async def create_server_atomically(
 
     The root initially points forward to the owner membership and default role. Their
     deferred, server-scoped foreign keys permit that insertion order but validate the
-    completed graph at commit. Baseline permissions, the owner's assignment, and both
+    completed graph at commit. Membership snapshots share this transaction.
+    Baseline permissions, the owner's assignment, and both
     default channels share the same transaction, so failure cannot expose a partially
     initialized community. ``flush`` populates generated values; it is not a commit.
     """
@@ -762,6 +763,7 @@ async def create_server_atomically(
     # Flush so generated server_defaults (created_at, etc.) are populated,
     # but leave the final commit to the caller.
     await session.flush()
+    await stage_membership_count(session, server_id, created_at=server.created_at)
 
     return ServerBootstrapResult(
         server=server,
@@ -1007,7 +1009,8 @@ class SqlAlchemyInvitationRepository:
 
         The caller holds the server lock, so a cooperating default-role change
         cannot interleave. Flush the membership before its composite-key role
-        assignment; neither row becomes visible until the caller commits.
+        assignment. The daily membership snapshot shares this transaction; no row
+        becomes authoritative until the caller commits.
         """
         default_role_id = await self._session.scalar(
             select(Server.default_role_id).where(Server.id == server_id)
@@ -1017,6 +1020,7 @@ class SqlAlchemyInvitationRepository:
         self._session.add(membership)
         await self._session.flush([membership])
         await stage_first_join(self._session, server_id, user_id, membership.joined_at)
+        await stage_membership_count(self._session, server_id)
         self._session.add(
             MembershipRole(
                 server_id=server_id,

@@ -7,12 +7,13 @@ schema does not itself authorize operations or publish events; application workf
 must lock, recheck, and write the constrained rows in the documented order.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -719,3 +720,23 @@ class ServerMetricsState(Base):
     __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    membership_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ServerMembershipDay(Base):
+    """Retain the last committed membership count recorded on each changed UTC day.
+
+    Bootstrap records its creation-day baseline; later membership writers replace
+    today's snapshot under the root lock in their transaction. Unchanged days
+    inherit the preceding count when read;
+    no scheduled job or broker delivery is needed. These aggregates contain no
+    user identifiers and are removed by the existing terminal server purge.
+    """
+
+    __tablename__ = "server_membership_days"
+    __table_args__ = (CheckConstraint("member_count >= 0", name="nonnegative"),)
+    server_id: Mapped[UUID] = mapped_column(
+        ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    member_count: Mapped[int] = mapped_column(BigInteger)
