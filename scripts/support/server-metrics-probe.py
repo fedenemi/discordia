@@ -78,14 +78,16 @@ def metric_paths(server_id):
             f"/api/v1/messages/servers/{server_id}/metrics"]
 
 
-def assert_totals(owner, server_id, new, active, messages):
+def assert_totals(owner, server_id, new, active, messages, members=4):
     joins, activity = [request("GET", path, owner) for path in metric_paths(server_id)]
     assert joins["new_members"]["count"] == new
+    assert joins["total_members"]["count"] == members
+    assert joins["total_members"]["daily"][-1]["count"] == members
     assert activity["active_members"]["count"] == active
     assert activity["messages_sent"]["count"] == messages
     for result in [joins, activity]:
         assert result["server_id"] == server_id
-        for key in ["new_members", "active_members", "messages_sent"]:
+        for key in ["new_members", "total_members", "active_members", "messages_sent"]:
             if key in result:
                 assert len(result[key]["daily"]) == 7
                 assert result[key]["complete"] is False
@@ -106,6 +108,9 @@ def authority(owner, member, staff, limited, server_id):
         key = "new_members" if "new_members" in past else "messages_sent"
         assert past[key]["count"] is None
         assert all(day["count"] is None for day in past[key]["daily"])
+        if "total_members" in past:
+            assert past["total_members"]["count"] is None
+            assert all(day["count"] is None for day in past["total_members"]["daily"])
 
 
 async def receive(socket, kind):
@@ -153,7 +158,8 @@ async def participation(owner, member, admin, community):
 def rejoin_and_retention(owner, member, membership, community):
     sid = community["server"]["id"]
     request("DELETE", f"/api/v1/servers/{sid}/membership/{membership}", member, 204)
-    assert_totals(owner, sid, 4, 3, 2)
+    request("DELETE", f"/api/v1/servers/{sid}/membership/{membership}", member, 204)
+    assert_totals(owner, sid, 4, 3, 2, members=3)
     joined = join(owner, member, sid)
     assert joined["membership_id"] != membership
     assert_totals(owner, sid, 4, 3, 2)
@@ -161,6 +167,10 @@ def rejoin_and_retention(owner, member, membership, community):
     request("DELETE", f"/api/v1/servers/{sid}/channels/{channel['id']}", owner,
             body={"confirm_channel_name": channel["name"]})
     assert_totals(owner, sid, 4, 3, 2)
+    body = {"user_id": member["identity"]["user_id"], "request_id": str(uuid4())}
+    for status in (201, 200):
+        request("POST", f"/api/v1/servers/{sid}/bans", owner, status, body)
+    assert_totals(owner, sid, 4, 3, 2, members=3)
 
 
 def revoked_session():

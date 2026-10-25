@@ -32,6 +32,8 @@ flowchart LR
     direction TB
     srv["servers<br/>PK id"]
     mem["memberships<br/>PK id · server_id / user_id"]
+    membershipDay["server_membership_days<br/>PK server_id + UTC day · closing member count"]
+    membershipDay --> srv
     inv["invitations<br/>PK id · FK server_id"]
     cat["categories<br/>PK id · FK server_id"]
     ch["channels<br/>PK id · server_id / category_id"]

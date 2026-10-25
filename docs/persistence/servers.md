@@ -11,7 +11,8 @@ User/actor IDs are external Users identifiers.
 | --- | --- |
 | `servers` | Owner/default role, access version; unique creator/request ID |
 | `server_first_joins` | Immutable `(server_id, user_id)`; nullable legacy date suppresses known repeat joins |
-| `server_metrics_state` | Read-only singleton UTC rollout boundary |
+| `server_metrics_state` | Read-only singleton UTC cutovers for first joins and total membership |
+| `server_membership_days` | Last membership count on each changed UTC day; PK `(server_id, day)` |
 | `memberships` | Unique `(server_id, user_id)`; each rejoin gets a new `id` |
 | `invitations` | Unique 32-byte token hash; bounded usage and optional expiry/revocation |
 | `categories` | Channel grouping within one server |
@@ -28,6 +29,7 @@ User/actor IDs are external Users identifiers.
 ```mermaid
 erDiagram
     servers ||--|{ memberships : contains
+    servers ||--o{ server_membership_days : records
     servers ||--|{ roles : defines
     memberships ||--o{ membership_roles : receives
     memberships ||--o{ member_mutes : restricts
@@ -167,3 +169,13 @@ preserves them and terminal server deletion removes them. Runtime may select,
 insert, and delete first joins but cannot rewrite dates or coverage. See the
 [server metrics contract](../contracts/server-metrics-v1.md) for authorization,
 coverage semantics and ordered rollout.
+
+### Daily total membership
+
+Migration `0013_member_growth` seeds actual member counts and separate coverage.
+Membership commands update their UTC-day snapshot under the existing server lock
+and transaction; terminal purge removes scoped aggregates. The primary key
+supports one prior snapshot plus a bounded date range, carrying unchanged counts
+forward. Runtime has scoped snapshot CRUD and read-only coverage. Earlier dates
+remain unknown; downgrade refuses retained history. See the canonical metrics
+contract for the end-date stock, compatibility, readiness and rollout rules.

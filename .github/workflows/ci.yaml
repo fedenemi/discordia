@@ -92,7 +92,7 @@ jobs:
         with:
           repository: discordia-is2/discordia-servers
           # Coordinated acceptance uses the matching feature; other changes use their target.
-          ref: ${{ (github.head_ref == 'feature/DIS-265' || github.head_ref == 'feature/DIS-88') && github.head_ref || github.base_ref || github.ref_name }}
+          ref: ${{ (github.head_ref == 'feature/DIS-265' || github.head_ref == 'feature/DIS-88' || github.head_ref == 'feature/DIS-90') && github.head_ref || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-servers
           persist-credentials: false
@@ -197,6 +197,9 @@ jobs:
 
       - name: Verify global platform metrics through Gateway
         run: bash scripts/assert-global-metrics.sh
+
+      - name: Verify server activity and membership growth through Gateway
+        run: bash scripts/assert-server-metrics.sh
 
       - name: Verify real local Datadog exports and signed iframe
         env:
