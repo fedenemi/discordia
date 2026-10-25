@@ -25,6 +25,9 @@ current-call context and can return to it or hang up. Explicitly joining a
 different voice channel retires the prior attempt and stops its media before
 starting the replacement; viewing another channel alone never switches calls.
 Session/workspace teardown and controller failure retain media cleanup.
+The call also owns local audio-activity measurement and its Web Audio resources;
+see the [speaking indicator decision](../../../docs/adr/0020-web-voice-activity.md)
+and [verification guide](../../../docs/web-voice-activity.md).
 The server workspace also owns the existing paginated voice-presence hook and
 passes its results to navigation and the selected voice screen. Pre-join large
 participant cards reuse that authorized observer and its profile-summary lookup, without

@@ -169,7 +169,10 @@ export class WebVoiceRoom {
     }
   }
 
-  /** Capture only after admission; late device results cannot revive revoked audio. */
+  /** Capture only after admission; late device results cannot revive revoked audio.
+   * Register every accepted capture with the meter, including explicit unmute
+   * after speech permission returns. That replacement is a new audio stream.
+   */
   private async captureMicrophone(): Promise<void> {
     if (this.capturing || !this.active || !this.canSpeak) return;
     this.capturing = true;
@@ -199,6 +202,8 @@ export class WebVoiceRoom {
 
       if (!this.active || !this.canSpeak || version !== this.captureVersion)
         return;
+      if (this.participantId && this.microphone)
+        this.activity.add(this.participantId, this.microphone);
       const track = this.microphone?.getAudioTracks()[0];
       if (track)
         for (const peer of this.peers.values()) {
@@ -240,6 +245,7 @@ export class WebVoiceRoom {
     this.canSpeak = canSpeak;
     this.microphoneState.setCanSpeak(canSpeak);
     if (!canSpeak) {
+      if (this.participantId) this.activity.remove(this.participantId);
       this.microphone?.getTracks().forEach((track) => track.stop());
       this.microphone = undefined;
     }
@@ -315,8 +321,6 @@ export class WebVoiceRoom {
       this.participants = [event.participant];
       if (this.canSpeak) await this.captureMicrophone();
       if (!this.active) return true;
-      if (this.microphone)
-        this.activity.add(this.participantId, this.microphone);
       clearTimeout(this.timeout);
       this.update('joined');
 

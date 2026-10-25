@@ -5,6 +5,7 @@ import {
   setActiveSession,
 } from '@discordia/shared';
 import { WebVoiceRoom, type VoiceRoomSnapshot } from './voiceRoom';
+import { VoiceActivity } from './VoiceActivity';
 
 const server = '123e4567-e89b-42d3-a456-426614174000';
 const channel = '123e4567-e89b-42d3-a456-426614174001';
@@ -688,6 +689,8 @@ it('mutes only the selected receiver, applies late tracks and forgets departed p
 });
 
 it('joins listen-only without capture, receives audio and requires explicit capture after restoration', async () => {
+  const analyse = vi.spyOn(VoiceActivity.prototype, 'add');
+  const removeAnalysis = vi.spyOn(VoiceActivity.prototype, 'remove');
   const states: VoiceRoomSnapshot[] = [];
   const { room } = createRoom((state) => states.push(state));
   await room.join();
@@ -717,6 +720,7 @@ it('joins listen-only without capture, receives audio and requires explicit capt
     getTracks: () => [incoming],
   } as unknown as MediaStream;
   connections[0].ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent);
+  expect(analyse).toHaveBeenCalledWith(bob, stream);
   expect(incoming.enabled).toBe(true);
   roster(true);
   await vi.waitFor(() => expect(states.at(-1)?.microphone.canSpeak).toBe(true));
@@ -727,7 +731,11 @@ it('joins listen-only without capture, receives audio and requires explicit capt
   await vi.waitFor(() =>
     expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce(),
   );
+  const microphone = await vi.mocked(navigator.mediaDevices.getUserMedia).mock
+    .results[0].value;
+  expect(analyse).toHaveBeenCalledWith(alice, microphone);
   roster(false);
+  expect(removeAnalysis).toHaveBeenCalledWith(alice);
   expect(track.enabled).toBe(false);
   expect(stopTrack).toHaveBeenCalled();
   expect(incoming.enabled).toBe(true);
