@@ -89,3 +89,13 @@ Settings transport and editor state are Shared; General settings presentation,
 browser image decoding/cropping and preview resources belong to Web. See
 [the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
 for revisions, conflict/recovery, lifecycle and separate runtime acceptance.
+
+## Channel permission editing
+
+Administration's Channels section retains `ChannelPermissionsPanel` while hidden.
+It binds channel/role selection and native three-state controls to Shared's
+`useChannelRoleOverrides`, with production Gateway wiring supplied by `main.tsx`.
+Servers authorizes every operation; navigation's capability only offers the UI.
+See the [editor guide](../../../docs/channel-role-overrides.md#web-editor) and
+[Web decision](../../../docs/adr/0024-web-channel-permissions.md) for confirmation,
+recovery and login ownership.

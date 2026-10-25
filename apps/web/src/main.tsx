@@ -7,6 +7,7 @@ import {
   createGatewayProfileNamesReader,
   createGatewayProfileSummariesReader,
   createGatewayRolesAdapter,
+  createGatewayChannelRoleOverridesAdapter,
   createGatewayModerationAdapter,
   createGatewayLogin,
   createGatewayGoogleLogin,
@@ -69,6 +70,9 @@ const gatewayServersAdapter = createWebServersAdapter(apiBaseUrl);
 const gatewayOwnershipTransfersAdapter =
   createWebOwnershipTransfersAdapter(apiBaseUrl);
 const gatewayRolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+const channelRoleOverridesAdapter = createGatewayChannelRoleOverridesAdapter({
+  apiBaseUrl,
+});
 const gatewayProfileSummariesReader =
   createGatewayProfileSummariesReader(apiBaseUrl);
 const gatewayProfileNamesReader = createGatewayProfileNamesReader(apiBaseUrl);
@@ -152,6 +156,7 @@ async function start(rootElement: HTMLElement) {
                 profileUpdater={gatewayProfileUpdater}
                 serversAdapter={gatewayServersAdapter}
                 rolesAdapter={gatewayRolesAdapter}
+                channelRoleOverridesAdapter={channelRoleOverridesAdapter}
                 roleMemberNamesReader={gatewayProfileNamesReader}
                 memberRolesAdapter={gatewayRolesAdapter}
                 profileNamesReader={gatewayProfileNamesReader}

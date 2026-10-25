@@ -1,3 +1,4 @@
+import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { OwnServerRoles } from './OwnServerRoles';
@@ -24,6 +25,7 @@ import {
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
+  type ChannelRoleOverridesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
@@ -201,6 +203,7 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  channelRoleOverridesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
@@ -224,6 +227,7 @@ export function ServerDetails({
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
   ownAvatarUrl?: string | null;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  channelRoleOverridesAdapter?: ChannelRoleOverridesAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
@@ -508,6 +512,15 @@ export function ServerDetails({
                         setEditingOpen(false);
                         state.retry();
                       }}
+                    />
+                  )}
+                  {channelRoleOverridesAdapter && (
+                    <ChannelPermissionsPanel
+                      server={state.data}
+                      adapter={channelRoleOverridesAdapter}
+                      rolesAdapter={rolesAdapter}
+                      refresh={state.retry}
+                      stale={state.stale || state.loading}
                     />
                   )}
                   <ChannelManagementBoard

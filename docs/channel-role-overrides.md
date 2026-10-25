@@ -1,8 +1,9 @@
 # Shared channel permission editing
 
 Shared exports `createGatewayChannelRoleOverridesAdapter` and
-`useChannelRoleOverrides` for Web and Android. Platform screens are separate work;
-the Shared capability itself does not mount an editor or change routing.
+`useChannelRoleOverrides` for Web and Android. Web mounts this editor under
+Administration → Channels; Android presentation remains separate work. Shared
+itself does not own platform routing.
 
 ## Contract and ownership
 
@@ -98,3 +99,69 @@ its runtime user is `101`. No native APK or device acceptance was attempted.
 Existing warnings remain: Mobile registration effect cleanup, Web bundle chunk
 size, and Metro color-environment precedence. No App environment variables or
 migrations were added.
+
+## Web editor
+
+Administration → Channels offers **Permisos por canal** when navigation supplies
+`canManageChannelPermissions: true`. Select a visible channel and a catalog role;
+UUIDs distinguish equal names, and catalog paging is explicit. Text channels offer
+view/send/manage/reaction choices; voice channels offer view/connect/speak.
+Servers remains authoritative for every read, write and delegation ceiling.
+
+The three radio choices are inheritance, allow and deny. **Descartar borrador**
+changes local state only. **Heredar todos los permisos** prepares an empty rule
+set; **Revisar y guardar → Confirmar cambios** saves it explicitly. Confirmation
+names the role and channel. Cancel returns focus to the review action. A confirmed
+save reports success and refreshes navigation; refresh failure reports that the
+save succeeded without resending it.
+
+Dirty drafts block changing channel/role until saved or discarded. Conflicts and
+uncertain writes retain their recovery fence even after discard: **Leer permisos
+actuales** shows fresh allow/deny sets, then **Usar esta lectura y reemplazar el
+borrador** explicitly adopts them. No mutation is replayed automatically. Closing
+administration or changing its section hides this retained owner. Logout, another
+logical login, lost management authority, missing targets or workspace departure
+retire affected operations; renewal of the same login keeps the draft.
+
+See [the Web decision](adr/0024-web-channel-permissions.md). Automated panel and
+navigation cases live beside `ChannelPermissionsPanel.tsx`. They exercise Shared's
+real editor with controlled adapters. Browser and real-Gateway evidence follow
+below; they are separate from cross-instance Communications enforcement.
+
+### Web verification
+
+On 2026-10-25, the focused panel/navigation command passed 16 cases:
+`npm run test --workspace=discordia-web -- ChannelPermissionsPanel.test.tsx ChannelPermissionsNavigation.test.tsx`.
+The isolated `overrides` Gateway suite passed four cases against Servers dev
+`885a5fe`, including real persistence, authorization rejection and lost-ack recovery.
+The App base is dev `caf435f`; the editor changes are local on `feature/DIS-349`.
+
+In the in-app Chromium browser, the production component and adapters passed
+confirmed save, cancellation/focus return, a fresh editor observing persisted
+rules, another channel remaining inherited, real two-editor revision conflict,
+fresh-read review/adoption, and inheritance reset. At 320 px the styled page's
+scroll width was exactly 320 px. The temporary browser page used real cookie
+login and Gateway/Users/Servers, while omitting the navigation watch. Full-app
+realtime refresh, two Communications instances and spoken screen-reader
+acceptance were not established by that page. The temporary page and stack were
+removed afterward. No native build or Android-device acceptance was attempted.
+
+The Web Docker build passed with runtime user `101`; the dependency audit passed.
+No App environment variables, migrations, dependencies or public contracts changed.
+
+The final full gate exited 0 with:
+
+```sh
+VITE_API_BASE_URL=http://127.0.0.1:18006 EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 taskset -c 0,1 npm run validate
+```
+
+It passed formatting, lint, TypeScript, Shared 2,263 tests, Web 521 tests,
+Mobile 462 tests, Web build and Android/iOS bundle exports. Web coverage was
+80.01% statements and 75.58% branches. A simultaneous unrestricted run had hit
+5-second timeouts across Web tests; the existing navigation case passed alone,
+and the complete gate passed with bounded workers. Assertions and timeouts were
+unchanged. Existing Mobile registration effect-cleanup and Web bundle-size warnings remain.
+`node scripts/audit-npm-vulnerabilities.mjs` exited 0. The container command was
+`docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 -t discordia-web:dis349 .`;
+it exited 0 and image inspection confirmed runtime user `101`. Remote CI was not
+run because this work has not been published.

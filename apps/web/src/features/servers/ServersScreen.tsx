@@ -17,6 +17,7 @@ import {
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
+  type ChannelRoleOverridesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
@@ -52,6 +53,7 @@ type Props = Readonly<{
   logoutError: string;
   adapter?: ServersAdapter;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  channelRoleOverridesAdapter?: ChannelRoleOverridesAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
@@ -199,6 +201,7 @@ function ServersWorkspace({
   navigation,
   adapter = mockServersAdapter,
   rolesAdapter,
+  channelRoleOverridesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
@@ -332,6 +335,7 @@ function ServersWorkspace({
               }
               adapter={adapter}
               rolesAdapter={rolesAdapter}
+              channelRoleOverridesAdapter={channelRoleOverridesAdapter}
               roleMemberNamesReader={roleMemberNamesReader}
               memberRolesAdapter={memberRolesAdapter}
               profileNamesReader={profileNamesReader}
