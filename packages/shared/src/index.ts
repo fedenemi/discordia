@@ -71,7 +71,7 @@ export type {
   ServerMemberPage,
   ServerMemberRef,
 } from './roles/memberRoles';
-export * from './roles/gatewayRolesAdapter';
+export { createGatewayRolesAdapter } from './roles/gatewayRolesAdapter';
 export * from './roles/hooks';
 export * from './roles/useRoleDeletionPresentation';
 export * from './roles/defaultRole';
@@ -124,3 +124,7 @@ export * from './feedback/actionToasts';
 export * from './servers/serverMetrics';
 export * from './servers/serverMetricsCsv';
 export * from './servers/useServerMetrics';
+
+export * from './roles/channelRoleOverrides';
+export * from './roles/gatewayChannelRoleOverridesAdapter';
+export * from './roles/useChannelRoleOverrides';

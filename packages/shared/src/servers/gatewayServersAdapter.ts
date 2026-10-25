@@ -273,7 +273,7 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     (value.topic !== undefined && typeof value.topic !== 'string') ||
     (value.category_id !== null && typeof value.category_id !== 'string') ||
     typeof value.position !== 'number' ||
-    !Number.isInteger(value.position) ||
+    !Number.isSafeInteger(value.position) ||
     value.position < 0 ||
     typeof value.version !== 'number' ||
     !Number.isInteger(value.version) ||
@@ -339,7 +339,9 @@ function parseDetailWithCategories(
     ('can_view_metrics' in value &&
       typeof value.can_view_metrics !== 'boolean') ||
     ('can_manage_server_settings' in value &&
-      typeof value.can_manage_server_settings !== 'boolean')
+      typeof value.can_manage_server_settings !== 'boolean') ||
+    ('can_manage_channel_permissions' in value &&
+      typeof value.can_manage_channel_permissions !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -351,6 +353,9 @@ function parseDetailWithCategories(
     ...settingsProjection(server),
     canManageServerSettings: value.can_manage_server_settings === true,
     canViewMetrics: value.can_view_metrics === true,
+    ...(typeof value.can_manage_channel_permissions === 'boolean'
+      ? { canManageChannelPermissions: value.can_manage_channel_permissions }
+      : {}),
     ...(typeof server.icon_url === 'string'
       ? { iconUrl: server.icon_url }
       : {}),
@@ -410,8 +415,10 @@ function parseCreatedServer(value: unknown): ServerSummary {
 }
 
 /**
- * Navigation must be complete: otherwise categorized channels would disappear
- * from every rendered group while appearing to have loaded successfully.
+ * Every visible channel needs its category row for complete grouping. Hidden
+ * channels legitimately leave gaps in persisted channel positions; preserve
+ * that ordering rather than renumbering the authorized subset. Categories are
+ * still complete and dense, and duplicate positions in one group remain invalid.
  */
 function parseNavigationDetail(value: unknown): ServerDetail {
   if (!isRecord(value) || !Array.isArray(value.categories)) {
@@ -432,7 +439,8 @@ function parseNavigationDetail(value: unknown): ServerDetail {
     const group = detail.channels.filter(
       (channel) => (channel.categoryId ?? null) === categoryId,
     );
-    if (!hasDensePositions(group)) throw unexpectedResponse();
+    if (new Set(group.map((channel) => channel.position)).size !== group.length)
+      throw unexpectedResponse();
   }
   return detail;
 }
