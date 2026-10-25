@@ -498,3 +498,23 @@ See [ADR 0005](adr/0005-own-microphone-state.md) and the
 replacement/rollback of the two backend instances.
 
 The [voice listening contract](../../discordia-infra/docs/contracts/voice-listening-v1.md) defines listen-only capability, current moderation enforcement and coordinated rollout.
+
+
+## Current channel authority on open connections
+
+`ConnectionManager` uses the existing `ChannelAccessVerifier` for each protected
+live text delivery, including buffered replay handoff. Confirmed denial removes
+only that channel subscription. An unavailable provider also stops the subscription
+and reports safe delivery loss so a later sequence cannot silently skip content.
+The manager checks identity and the exact subscription again after HTTP awaits;
+a late positive result cannot revive logout or a replacement subscription.
+
+The existing per-instance permission consumer rechecks the server's local text
+subscriptions, voice participants and observers before refreshing navigation watches.
+The event contains no grant result; stale or repeated notices query current state
+and never auto-rejoin resources. Login sessions and unrelated channels stay usable.
+Voice still carries signaling only; peer media remains client-owned.
+The Servers [contract](../../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
+and [ADR](../../discordia-servers/docs/adr/0011-channel-role-overrides.md) own the
+channel policy, transaction and unchanged event boundary. No new schema or runtime
+setting is needed in Communications.

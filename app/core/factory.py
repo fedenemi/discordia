@@ -126,7 +126,11 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
         adapter: FanoutAdapter = RabbitMQFanoutAdapter(settings.rabbitmq)
     else:
         adapter = MemoryFanoutAdapter()
-    manager = ConnectionManager(adapter, repository=application.state.message_repository)
+    manager = ConnectionManager(
+        adapter,
+        repository=application.state.message_repository,
+        access_verifier=application.state.channel_access_verifier,
+    )
     manager.navigation = NavigationWatches(manager, application.state.channel_access_verifier)
     manager.settings = SettingsSubscriptions(manager, application.state.channel_access_verifier)
     voice_adapter = (

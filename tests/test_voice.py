@@ -622,3 +622,19 @@ async def test_legacy_clients_keep_strict_speak_admission_and_eviction(setup):
     access.speak_denied.add((user, channel))
     await a.maintain()
     assert alice not in a.participants and not alice.closed
+
+
+async def test_server_rule_notice_withdraws_voice_without_ending_login(setup):
+    first, a, _, b, access, alice, user, _, bob, _, server, channel = setup
+    await a.join(alice, join_command(server, channel))
+    await b.join(bob, join_command(server, channel))
+    other_socket, _, _ = connect(first)
+    await a.join(other_socket, join_command(uuid4(), uuid4()))
+    access.denied.add((user, channel))
+    await first.handle_navigation_changed(server, 2)
+    assert alice not in a.participants
+    assert other_socket in a.participants and bob in b.participants
+    assert first.identity_for(alice) is not None and not alice.closed
+    access.denied.clear()
+    await first.handle_navigation_changed(server, 1)
+    assert alice not in a.participants  # A delayed hint never automatically rejoins.

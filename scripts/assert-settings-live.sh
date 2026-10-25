@@ -5,6 +5,8 @@ umask 077
 infra=$(realpath "${1:?usage: assert-settings-live.sh INFRA_DIRECTORY SERVERS_DIRECTORY}")
 repository=$(realpath "${2:?usage: assert-settings-live.sh INFRA_DIRECTORY SERVERS_DIRECTORY}")
 communications=$(realpath "$(dirname "${BASH_SOURCE[0]}")/..")
+# A second maintained probe reuses this same isolated real-service harness.
+probe_file=$(realpath "${3:-$communications/scripts/support/settings-live-probe.py}")
 temporary_directory=$(mktemp -d /tmp/discordia-settings.XXXXXX)
 project="discordia-settings-${temporary_directory##*.}"
 project=${project,,}
@@ -51,7 +53,7 @@ python3 "$repository/scripts/support/settings-probe.py" prepare \
   "$temporary_directory/source.json" "$temporary_directory/compose.json" \
   "$repository" "$communications" "$temporary_directory/state" "$project" \
   "$infra" "$temporary_directory/infra"
-python3 "$communications/scripts/support/settings-live-probe.py" configure "$temporary_directory/compose.json"
+python3 "$probe_file" configure "$temporary_directory/compose.json"
 # The isolated base names the same services/volumes as local-up's network overlay.
 # An explicit file also prevents inherited caller overrides affecting teardown.
 compose=(docker compose --project-name "$project" --env-file "$temporary_directory/infra/.env"
@@ -122,4 +124,4 @@ cp "$temporary_directory/state/settings-live-evidence.json" "$evidence_directory
 git -C "$repository" rev-parse HEAD >"$evidence_directory/servers-revision.txt"
 git -C "$communications" rev-parse HEAD >"$evidence_directory/communications-base.txt"
 echo "Safe raw protocol evidence: $evidence_directory"
-echo 'DIS-319 isolated real-Gateway settings delivery passed'
+echo "Isolated real-Gateway live assertion passed: ${probe_file##*/}"

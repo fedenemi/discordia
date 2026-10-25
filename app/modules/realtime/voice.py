@@ -661,6 +661,25 @@ class VoiceRooms:
             await self.verifier.resolve_voice_admission(user_id, channel_id, server_id) is not None
         )
 
+    async def revalidate_server(self, server_id: UUID) -> None:
+        """Requery local participants and observers after a server-wide rule notice.
+
+        The event has no affected-member list. Reusing current admission checks
+        removes denied voice participation and updates listen-only capabilities
+        without closing the login socket or rejoining anyone after a grant.
+        Observer delivery has its own current visibility check.
+        """
+        users = {
+            p.public.user_id for p in list(self.participants.values()) if p.server_id == server_id
+        }
+        for user_id in users:
+            await self.revalidate_user(user_id, server_id)
+        async with self._lock:
+            for channel_id, room in list(self.rooms.items()):
+                if room.server_id == server_id:
+                    for websocket in list(room.observers):
+                        await self._send_observer(websocket, channel_id)
+
     async def revalidate_user(self, user_id: UUID, server_id: UUID) -> None:
         """Withdraw only local voice participation selected by a permission hint.
 

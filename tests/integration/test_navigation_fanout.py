@@ -45,7 +45,7 @@ async def test_navigation_role_and_mute_hints_reach_both_durable_instances():
     behavior require the separate system acceptance run.
     """
     base = _settings()
-    assert base.host == "127.0.0.1" and base.port == 5673
+    assert base.host == "127.0.0.1" and 1024 <= base.port <= 65535 and base.port != 5672
     server, user, membership = uuid4(), uuid4(), uuid4()
     decision = ServerNavigationAccessDecision(
         allowed=True, server_id=str(server), membership_id=str(membership), access_version="1"
@@ -56,7 +56,7 @@ async def test_navigation_role_and_mute_hints_reach_both_durable_instances():
         manager = ConnectionManager(MemoryFanoutAdapter())
         verifier = SimpleNamespace(get_navigation_membership=AsyncMock(return_value=decision))
         manager.navigation = NavigationWatches(manager, verifier)
-        manager.voice = SimpleNamespace(revalidate_user=AsyncMock())
+        manager.voice = SimpleNamespace(revalidate_user=AsyncMock(), revalidate_server=AsyncMock())
         socket = Socket()
         manager.connect(socket, user, uuid4())
         await manager.navigation.command(
