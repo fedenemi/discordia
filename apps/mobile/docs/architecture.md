@@ -35,6 +35,10 @@ The voice implementation uses the shared room protocol and native WebRTC in
 `src/features/voice`. Its lifetime follows route focus and foreground AppState;
 leaving either closes capture and peers. See [native setup](voice.md) and
 [ADR 0012](../../../docs/adr/0012-android-voice-client.md).
+The same initial negotiation prepares camera/screen lanes and a reliable peer
+display-state channel using the [shared media contract](../../../docs/voice-video-contract.md).
+This reserves transport only; camera permission, native capture and video views
+remain separate platform work and require a rebuilt APK and native acceptance.
 
 The call also owns a native RTP-statistics meter for speaking feedback. It reads
 existing audio endpoints and retires with their sources; Shared owns activity

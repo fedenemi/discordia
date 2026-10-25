@@ -42,6 +42,20 @@ class FakeSocket extends EventTarget {
   }
 }
 
+class FakeVideoStateChannel {
+  readyState = 'open';
+  ordered = true;
+  maxRetransmits: number | null | undefined = null;
+  maxPacketLifeTime: number | null | undefined = null;
+  onopen?: () => void;
+  onmessage?: (event: { data: unknown }) => void;
+  onclose?: () => void;
+  onerror?: () => void;
+  send = vi.fn();
+  close = vi.fn();
+  constructor(readonly label: string) {}
+}
+
 class FakePeer {
   connectionState = 'new';
   signalingState = 'stable';
@@ -51,6 +65,11 @@ class FakePeer {
   onconnectionstatechange: (() => void) | null = null;
   addTrack = vi.fn();
   addTransceiver = vi.fn();
+  createDataChannel = vi.fn(
+    (label: string) => new FakeVideoStateChannel(label),
+  );
+  ondatachannel?: (event: { channel: FakeVideoStateChannel }) => void;
+  getTransceivers = () => [];
   getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   close = vi.fn();
@@ -141,6 +160,47 @@ afterEach(() => {
 });
 
 describe('Web voice room', () => {
+  it('reserves a reliable video-state channel and keeps malformed peer state separate from audio', async () => {
+    const states: VoiceRoomSnapshot[] = [];
+    const { room } = createRoom((state) => states.push(state));
+    await room.join();
+    const socket = sockets[0];
+    await joined(socket);
+    socket.receive({
+      type: 'voice_participants',
+      server_id: server,
+      channel_id: channel,
+      participants: [
+        { participant_id: alice, user_id: server },
+        { participant_id: bob, user_id: channel },
+      ],
+    });
+    await vi.waitFor(() => expect(connections).toHaveLength(1));
+    const peer = connections[0];
+    expect(peer.createDataChannel).toHaveBeenCalledWith(
+      'discordia.video-state.v1',
+      { ordered: true },
+    );
+    const data = peer.createDataChannel.mock.results[0].value;
+    data.onopen?.();
+    expect(data.send).toHaveBeenCalledWith('{"camera":false,"screen":false}');
+    const before = socket.sent.length;
+    data.onmessage?.({ data: '{"camera":true,"screen":false}' });
+    data.onmessage?.({ data: 'invalid' });
+    data.onclose?.();
+    expect(states.at(-1)?.status).toBe('joined');
+    expect(stopTrack).not.toHaveBeenCalled();
+    expect(socket.sent).toHaveLength(before);
+    const duplicate = new FakeVideoStateChannel('discordia.video-state.v1');
+    peer.ondatachannel?.({ channel: duplicate });
+    expect(duplicate.close).toHaveBeenCalledOnce();
+    room.leave();
+    const writes = data.send.mock.calls.length;
+    data.onopen?.();
+    data.onmessage?.({ data: '{"camera":true,"screen":true}' });
+    expect(data.send).toHaveBeenCalledTimes(writes);
+    expect(states.at(-1)?.status).toBe('left');
+  });
   it('uses the browser handshake, offers once to a peer, and stops media on leave', async () => {
     const states: VoiceRoomSnapshot[] = [];
     const { room } = createRoom((state) => states.push(state));
@@ -174,12 +234,24 @@ describe('Web voice room', () => {
       ).type,
     ).toBe('offer');
     expect(connections).toHaveLength(1);
+    expect(connections[0].addTransceiver.mock.calls).toEqual([
+      ['video', { direction: 'sendrecv' }],
+      ['video', { direction: 'sendrecv' }],
+    ]);
     const remote = {
       getAudioTracks: () => [],
       getTracks: () => [],
     } as unknown as MediaStream;
-    connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+    connections[0].ontrack?.({
+      streams: [remote],
+      track: { kind: 'audio' },
+    } as unknown as RTCTrackEvent);
     await vi.waitFor(() => expect(states.at(-1)?.remoteStreams.size).toBe(1));
+    connections[0].ontrack?.({
+      track: { kind: 'video' },
+      streams: [{ getAudioTracks: () => [], getTracks: () => [] }],
+    } as unknown as RTCTrackEvent);
+    expect(states.at(-1)?.remoteStreams.get(bob)).toBe(remote);
     expect(states.at(-1)?.participants).toHaveLength(2);
     socket.receive({
       type: 'voice_participants',
@@ -325,7 +397,10 @@ describe('Web departure races', () => {
       getAudioTracks: () => [],
       getTracks: () => [{ stop: stopRemote }],
     } as unknown as MediaStream;
-    connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+    connections[0].ontrack?.({
+      streams: [remote],
+      track: { kind: 'audio' },
+    } as unknown as RTCTrackEvent);
     const send = vi.spyOn(socket, 'send');
     room.leave();
     room.leave();
@@ -346,7 +421,10 @@ describe('Web departure races', () => {
     });
     expect(states.at(-1)?.remoteStreams.size).toBe(0);
     expect(getActiveSession()).toBe(session);
-    connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+    connections[0].ontrack?.({
+      streams: [remote],
+      track: { kind: 'audio' },
+    } as unknown as RTCTrackEvent);
     expect(states.at(-1)?.remoteStreams.size).toBe(0);
   });
 
@@ -506,7 +584,10 @@ it('mutes and resumes the outgoing track without closing incoming audio or login
     getAudioTracks: () => [],
     getTracks: () => [{ stop: stopRemote }],
   } as unknown as MediaStream;
-  connections[0].ontrack?.({ streams: [remote] } as unknown as RTCTrackEvent);
+  connections[0].ontrack?.({
+    streams: [remote],
+    track: { kind: 'audio' },
+  } as unknown as RTCTrackEvent);
   room.setMuted(true);
   room.setMuted(false);
   expect(track.enabled).toBe(false);
@@ -649,8 +730,8 @@ it('mutes only the selected receiver, applies late tracks and forgets departed p
   await vi.waitFor(() => expect(connections).toHaveLength(2));
   await vi.waitFor(() => expect(states.at(-1)?.participants).toHaveLength(3));
   const before = socket.sent.length;
-  const selected = { enabled: true, stop: vi.fn() };
-  const other = { enabled: true, stop: vi.fn() };
+  const selected = { kind: 'audio', enabled: true, stop: vi.fn() };
+  const other = { kind: 'audio', enabled: true, stop: vi.fn() };
   const incoming = (peer: FakePeer, audio: typeof selected) =>
     peer.ontrack?.({
       track: audio,
@@ -677,7 +758,7 @@ it('mutes only the selected receiver, applies late tracks and forgets departed p
   // Reappearing participation starts audible; the old callback cannot mute it.
   roster([alice, bob, third]);
   await vi.waitFor(() => expect(connections).toHaveLength(3));
-  const replacement = { enabled: true, stop: vi.fn() };
+  const replacement = { kind: 'audio', enabled: true, stop: vi.fn() };
   incoming(connections[2], replacement);
   expect(replacement.enabled).toBe(true);
   room.setParticipantMuted(bob, true);
@@ -719,7 +800,10 @@ it('joins listen-only without capture, receives audio and requires explicit capt
     getAudioTracks: () => [incoming],
     getTracks: () => [incoming],
   } as unknown as MediaStream;
-  connections[0].ontrack?.({ streams: [stream] } as unknown as RTCTrackEvent);
+  connections[0].ontrack?.({
+    streams: [stream],
+    track: { kind: 'audio' },
+  } as unknown as RTCTrackEvent);
   expect(analyse).toHaveBeenCalledWith(bob, stream);
   expect(incoming.enabled).toBe(true);
   roster(true);
