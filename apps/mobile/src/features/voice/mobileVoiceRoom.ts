@@ -1,6 +1,11 @@
 import { randomUUID } from 'expo-crypto';
 import { PermissionsAndroid, Platform } from 'react-native';
 import { MobileVoiceActivity } from './MobileVoiceActivity';
+import { MobileVoiceVideo, type MobileVideoSnapshot } from './MobileVoiceVideo';
+import {
+  loadNativeVoiceVisibility,
+  type NativeVoiceVisibility,
+} from './nativeVoiceVisibility';
 import type {
   MediaStream,
   MediaStreamTrack,
@@ -10,15 +15,6 @@ import type {
 } from 'react-native-webrtc';
 import {
   VoiceMicrophone,
-  reserveVoiceVideoSlots,
-  negotiatedVoiceVideoSlots,
-  prepareVoiceVideoAnswer,
-  parseVoiceVideoState,
-  isVoiceVideoStateChannel,
-  VOICE_VIDEO_STATE_CHANNEL,
-  VOICE_VIDEO_OFF,
-  type VoiceVideoState,
-  type VoiceVideoSlots,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -35,18 +31,15 @@ export type MobileVoiceSnapshot = Readonly<{
   speakingParticipants: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
+  video: MobileVideoSnapshot;
   error?: string;
 }>;
 
 type NativeRtc = typeof import('react-native-webrtc');
-type RTCDataChannel = ReturnType<RTCPeerConnection['createDataChannel']>;
 type Ice = { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
 type Peer = {
   connection: RTCPeerConnection;
   pendingIce: Ice[];
-  video?: VoiceVideoSlots<RTCRtpTransceiver>;
-  videoState?: RTCDataChannel;
-  remoteVideo: VoiceVideoState;
 };
 type Options = Readonly<{
   initialMuted?: boolean;
@@ -80,13 +73,17 @@ function roomError(code: string): string {
 /**
  * Own one native voice attempt, including permission, capture and peer cleanup.
  * Shared code validates the wire protocol; Servers decides room access. Native
- * WebRTC renders received audio without a video view. This controller lives only
- * while its screen is visible and active, and is replaced for every retry so late
+ * Native audio plays independently of the video-only views owned by the camera
+ * adapter. This controller lives only
+ * while its route is focused and its host is visible; each retry replaces it so late
  * native promises cannot revive an old microphone or send old SDP on a new socket.
  */
 export class MobileVoiceRoom {
   private readonly activity = new MobileVoiceActivity(() => this.emit());
+  private readonly video = new MobileVoiceVideo(() => this.emit());
   private rtc?: NativeRtc;
+  private visibility?: NativeVoiceVisibility;
+  private visibilitySubscription?: { remove(): void };
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
   private microphone?: MediaStream;
@@ -155,12 +152,37 @@ export class MobileVoiceRoom {
     this.emit();
   }
 
+  /** A native permission dialog may pause a still-visible Android activity.
+   * Only that native visibility fact can defer AppState shutdown. Older APKs
+   * lack the module and retain conservative shutdown on every background event.
+   */
+  isNativeVisible(): boolean {
+    return this.visibility?.isVisible() ?? false;
+  }
+
+  /** Camera is an explicit admitted action, independent of microphone mute. */
+  setCamera(enabled: boolean): void {
+    if (this.active && this.status === 'joined' && this.rtc)
+      this.video.setCamera(enabled, this.rtc);
+  }
+
   /** Authenticate explicit participation before requesting recording permission. */
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
     try {
       this.rtc = await import('react-native-webrtc');
+      this.video.prepare(this.rtc);
+      const visibility = await loadNativeVoiceVisibility();
+      if (!this.active) return;
+      this.visibility = visibility ?? undefined;
+      this.visibilitySubscription = visibility?.addListener('background', () =>
+        this.close('La app pasó a segundo plano. Volvé a unirte para hablar.'),
+      );
+      if (visibility && !visibility.isVisible()) {
+        this.close();
+        return;
+      }
     } catch {
       this.fail('Voz necesita la compilación nativa de Discordia.');
       return;
@@ -399,11 +421,9 @@ export class MobileVoiceRoom {
     const peer = {
       connection,
       pendingIce: [],
-      video: this.participantId! < id ? reserveVoiceVideoSlots(connection) : undefined,
-      remoteVideo: VOICE_VIDEO_OFF,
     };
     this.peers.set(id, peer);
-    this.bindVideoState(id, peer);
+    this.video.addPeer(id, connection, this.participantId! < id);
     connection.onicecandidate = (event: unknown) => {
       // The module's published declarations omit its vendored event base types.
       const { candidate } = event as unknown as { candidate: RTCIceCandidate | null };
@@ -417,9 +437,13 @@ export class MobileVoiceRoom {
     };
     connection.ontrack = (event: unknown) => {
       if (!this.currentPeer(id, peer)) return;
-      const { track } = event as { track: MediaStreamTrack };
+      const { track, transceiver } = event as {
+        track: MediaStreamTrack;
+        transceiver?: RTCRtpTransceiver;
+      };
       // Native playback has no audio element; control the received track itself.
       if (track.kind === 'audio') track.enabled = !this.locallyMutedParticipants.has(id);
+      else this.video.receiveTrack(id, track, transceiver);
       this.emit();
     };
     connection.onconnectionstatechange = () => {
@@ -433,51 +457,6 @@ export class MobileVoiceRoom {
 
   private currentPeer(id: string, peer: Peer): boolean {
     return this.active && this.peers.get(id) === peer;
-  }
-
-  /** Reserve one reliable display-state channel with the initial offer. Its
-   * lifetime follows the peer; capture controls will send their latest state
-   * on open and after local changes. Current audio-only controls advertise off.
-   */
-  private bindVideoState(id: string, peer: Peer): void {
-    peer.connection.ondatachannel = (event: unknown) =>
-      this.acceptVideoState(id, peer, (event as { channel: RTCDataChannel }).channel);
-    if (this.participantId! < id)
-      this.acceptVideoState(
-        id,
-        peer,
-        peer.connection.createDataChannel(VOICE_VIDEO_STATE_CHANNEL, { ordered: true }),
-      );
-  }
-
-  /** Bind state to this admitted participant. Malformed/closed channels hide
-   * video without granting permissions or disrupting independent audio.
-   */
-  private acceptVideoState(id: string, peer: Peer, channel: RTCDataChannel): void {
-    if (
-      !this.currentPeer(id, peer) ||
-      peer.videoState ||
-      !isVoiceVideoStateChannel(channel)
-    ) {
-      channel.close();
-      return;
-    }
-    peer.videoState = channel;
-    const sendInitialState = () => {
-      if (this.currentPeer(id, peer) && channel.readyState === 'open')
-        channel.send(JSON.stringify(VOICE_VIDEO_OFF));
-    };
-    channel.onopen = sendInitialState;
-    channel.onmessage = (event: unknown) => {
-      if (this.currentPeer(id, peer))
-        peer.remoteVideo =
-          parseVoiceVideoState((event as { data: unknown }).data) ?? VOICE_VIDEO_OFF;
-    };
-    channel.onclose = channel.onerror = () => {
-      if (this.currentPeer(id, peer)) peer.remoteVideo = VOICE_VIDEO_OFF;
-    };
-    // Native may deliver an already-open channel without another open event.
-    sendInitialState();
   }
 
   private async offer(id: string, peer: Peer): Promise<void> {
@@ -535,10 +514,8 @@ export class MobileVoiceRoom {
       return;
     await connection.setRemoteDescription({ type: signal.type, sdp: signal.sdp });
     if (!this.currentPeer(id, peer)) return;
-    peer.video =
-      signal.type === 'offer'
-        ? prepareVoiceVideoAnswer(connection)
-        : negotiatedVoiceVideoSlots(connection);
+    await this.video.negotiated(id, signal.type === 'offer');
+    if (!this.currentPeer(id, peer)) return;
     for (const candidate of peer.pendingIce.splice(0)) {
       await connection.addIceCandidate(candidate);
       if (!this.currentPeer(id, peer)) return;
@@ -547,6 +524,7 @@ export class MobileVoiceRoom {
       const answer = await connection.createAnswer();
       if (!this.currentPeer(id, peer)) return;
       await connection.setLocalDescription(answer);
+      if (this.currentPeer(id, peer)) await this.video.negotiated(id, false);
       if (answer.sdp && this.currentPeer(id, peer))
         this.sendSignal(id, { type: 'answer', sdp: answer.sdp });
     }
@@ -571,6 +549,7 @@ export class MobileVoiceRoom {
   private removePeer(id: string): void {
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.video.removePeer(id);
     this.locallyMutedParticipants.delete(id);
     this.activity.remove(id);
     peer?.connection.close();
@@ -617,6 +596,7 @@ export class MobileVoiceRoom {
         p => p.connection.connectionState === 'connected',
       ).length,
       microphone: this.microphoneState.snapshot,
+      video: this.video.snapshot,
       error: this.error,
     });
   }
@@ -658,6 +638,10 @@ export class MobileVoiceRoom {
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
     this.active = false;
+    this.visibilitySubscription?.remove();
+    this.visibilitySubscription = undefined;
+    this.visibility = undefined;
+    this.video.close();
     this.activity.stop();
     this.captureVersion += 1;
     this.microphoneState.close();

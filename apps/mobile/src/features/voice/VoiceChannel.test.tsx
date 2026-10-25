@@ -11,6 +11,8 @@ const runtime = vi.hoisted(() => ({
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
+    setCamera: ReturnType<typeof vi.fn>;
+    isNativeVisible: ReturnType<typeof vi.fn>;
     setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
@@ -27,6 +29,9 @@ const runtime = vi.hoisted(() => ({
 vi.mock('../../core/mobileVoicePresenceAdapter', () => ({
   mobileVoicePresenceAdapter: undefined,
 }));
+vi.mock('react-native-webrtc', () => ({
+  RTCView: (props: Record<string, unknown>) => createElement('RTCView', props),
+}));
 vi.mock('./mobileVoiceRoom', () => ({
   MobileVoiceRoom: class {
     leave = vi.fn(() => {
@@ -36,10 +41,13 @@ vi.mock('./mobileVoiceRoom', () => ({
         speakingParticipants: new Set(),
         participants: [],
         connectedPeers: 0,
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
       });
     });
     setMuted = vi.fn();
+    setCamera = vi.fn();
+    isNativeVisible = vi.fn(() => false);
     setParticipantMuted = vi.fn();
     join = vi.fn(async () => {
       this.options.onChange({
@@ -47,6 +55,7 @@ vi.mock('./mobileVoiceRoom', () => ({
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
@@ -57,6 +66,7 @@ vi.mock('./mobileVoiceRoom', () => ({
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error,
@@ -189,6 +199,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
       });
@@ -203,6 +214,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
       });
@@ -240,6 +252,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [{ participant_id: 'peer-1', user_id: 'user-1' }],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
@@ -265,6 +278,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: {
           muted: false,
           trackAvailable: false,
@@ -293,6 +307,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: {
           muted: false,
           trackAvailable: true,
@@ -305,6 +320,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: {
           muted: false,
           trackAvailable: false,
@@ -389,6 +405,7 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
+        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error: 'Old error',
@@ -408,6 +425,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(),
     participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
+    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -417,6 +435,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
   await act(async () =>
     attempt.options.onChange({
       ...snapshot,
+      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
       microphone: { muted: true, trackAvailable: true, announcement: 'pending' },
     }),
   );
@@ -428,6 +447,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
   await act(async () =>
     attempt.options.onChange({
       ...snapshot,
+      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
       microphone: {
         muted: true,
         trackAvailable: true,
@@ -444,6 +464,7 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     attempt.options.onChange({
       ...snapshot,
       status: 'error',
+      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
       microphone: { muted: true, trackAvailable: false, announcement: 'idle' },
     }),
   );
@@ -462,6 +483,7 @@ it('keeps the Android mute control enabled during pending unmute', async () => {
       locallyMutedParticipants: new Set(),
       speakingParticipants: new Set(),
       participants: [],
+      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
       microphone: { muted: false, trackAvailable: true, announcement: 'pending' },
     }),
   );
@@ -487,6 +509,7 @@ it('offers local mute only for remote native participants and permits unmute', a
     ],
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(),
+    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -519,6 +542,7 @@ it('shows measured speaking activity with visible and accessible feedback, and s
     ],
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(['peer']),
+    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -549,4 +573,98 @@ it('shows measured speaking activity with visible and accessible feedback, and s
     }),
   );
   expect(text(root.container, 'Hablando')).toBe(false);
+});
+
+it('offers explicit camera controls and silent local/remote video while preserving microphone controls', async () => {
+  await mount();
+  expect(text(root.container, 'Activar cámara')).toBe(false);
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    locallyMutedParticipants: new Set(['peer']),
+    speakingParticipants: new Set(),
+    microphone: { muted: true, trackAvailable: true, announcement: 'confirmed' },
+    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  await press('Activar cámara');
+  expect(attempt.setCamera).toHaveBeenCalledWith(true);
+  expect(attempt.setMuted).not.toHaveBeenCalled();
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      video: {
+        camera: { status: 'on', pending: false },
+        localCameraUrl: 'local-video-only',
+        remoteCameraUrls: new Map([['peer', 'remote-video-only']]),
+      },
+    }),
+  );
+  const views = root.container.queryAll(node => node.type === 'RTCView');
+  expect(views.map(view => [view.props.streamURL, view.props.mirror])).toEqual([
+    ['local-video-only', true],
+    ['remote-video-only', false],
+  ]);
+  await press('Apagar cámara');
+  expect(attempt.setCamera).toHaveBeenLastCalledWith(false);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      video: {
+        ...snapshot.video,
+        error: 'La cámara no está disponible; el audio sigue.',
+      },
+    }),
+  );
+  expect(root.container.queryAll(node => node.type === 'RTCView')).toHaveLength(0);
+  expect(text(root.container, 'Reactivar micrófono')).toBe(true);
+  expect(text(root.container, 'La cámara no está disponible; el audio sigue.')).toBe(
+    true,
+  );
+});
+
+it('allows camera cancellation during permission capture and does not restart after backgrounding', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  await act(async () =>
+    attempt.options.onChange({
+      status: 'joined',
+      participants: [],
+      connectedPeers: 0,
+      locallyMutedParticipants: new Set(),
+      speakingParticipants: new Set(),
+      microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+      video: {
+        camera: { status: 'starting', pending: true },
+        remoteCameraUrls: new Map(),
+      },
+    }),
+  );
+  await press('Cancelar cámara');
+  expect(attempt.setCamera).toHaveBeenCalledWith(false);
+  await act(async () => runtime.background?.('background'));
+  expect(attempt.close).toHaveBeenCalledOnce();
+  await act(async () => runtime.background?.('active'));
+  expect(attempt.join).toHaveBeenCalledOnce();
+  expect(root.container.queryAll(node => node.type === 'RTCView')).toHaveLength(0);
+});
+
+it('keeps a visible Android permission dialog in the call and still closes on route departure', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  attempt.isNativeVisible.mockReturnValue(true);
+  await act(async () => runtime.background?.('background'));
+  expect(attempt.close).not.toHaveBeenCalled();
+  await act(async () => runtime.background?.('active'));
+  await act(async () => runtime.blur?.());
+  expect(attempt.close).toHaveBeenCalledOnce();
 });

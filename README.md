@@ -293,19 +293,22 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
 Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. Native APK compilation and audible
-Android–Android / Web–Android acceptance are pending. See
+and returning requires explicit join. An arm64 local-testing APK build passed;
+audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
 
 The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
-audio and adds no backend command. Web provides explicit camera controls, silent local preview and remote video in
-participant cards while retaining existing audio. Camera capture belongs to the
-call across navigation and stops on disable or teardown. See the
-[Web camera decision](docs/adr/0023-web-camera.md). Android capture, rendering and
-cross-platform video acceptance remain separate platform work; reserving lanes
-alone never requests camera permission. See [ADR 0022](docs/adr/0022-independent-video-sources.md).
+audio and adds no backend command. Web provides explicit camera controls, silent
+local preview and remote video in participant cards while retaining existing
+audio. Camera capture belongs to the call across navigation and stops on disable
+or teardown. See the [Web camera decision](docs/adr/0023-web-camera.md).
+Android implements explicit camera capture, controls and native video views using
+that contract. Reserving lanes alone never requests camera permission;
+cross-platform video acceptance remains pending. See the
+[Android decision](docs/adr/0012-android-voice-client.md) and
+[ADR 0022](docs/adr/0022-independent-video-sources.md).
 
 Web y Android muestran participantes por canal de voz en la navegación del
 servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)

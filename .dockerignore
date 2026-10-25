@@ -7,6 +7,10 @@
 **/.env.*
 !**/.env.example
 **/android
+# Keep the hand-written local Expo module; only generated Android projects are excluded.
+!apps/mobile/modules/voice-visibility/android
+!apps/mobile/modules/voice-visibility/android/**
+apps/mobile/modules/voice-visibility/android/build
 **/ios
 **/.secrets
 **/.local

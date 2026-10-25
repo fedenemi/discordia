@@ -29,8 +29,9 @@ npx expo run:android --device
 La app incorpora `expo-dev-client`, `react-native-webrtc` y su plugin de Expo.
 Hay que recompilar al cambiar dependencias nativas o permisos. Expo Go no puede
 usar voz. `npm run build:mobile` genera bundles JavaScript, no un APK.
-Los directorios nativos generados quedan fuera de Git. La cámara está bloqueada;
-solo se captura audio, con permiso de micrófono.
+Generated native directories stay outside Git. The native build declares camera
+permission; only the explicit camera action requests it. Capture uses video only
+and the existing camera lane, preserving microphone audio and local mute.
 
 El stack local necesita Users, Servers con `connect_voice`, Gateway,
 Communications y RabbitMQ, siguiendo las instrucciones de Infra. El teléfono
@@ -53,15 +54,64 @@ Con dos Android físicos y cuentas autorizadas:
    La nueva participación negocia desde cero.
 5. Repetir audio en ambas direcciones entre Web y Android y salir desde cada lado.
 
-Las pruebas automáticas cubren permisos, estado, refresh, handshake, SDP/ICE y
-limpieza. `npm run validate` terminó con código 0: 319 pruebas Shared, 91 Web y
-105 Mobile, formato, lint, TypeScript, build Web y exports Android/iOS.
-`npm audit --audit-level=high` terminó con código 0. Metro avisó del conflicto
-entre `NO_COLOR` y `FORCE_COLOR`, sin afectar los exports. La imagen Web de CI
-no se pudo comprobar porque Docker Desktop no está disponible.
-La generación aislada con `expo prebuild --platform android --no-install`
-pasó. `./gradlew assembleDebug` no pudo arrancar porque falta Java; tampoco hay
-SDK Android configurado ni dispositivos físicos disponibles en este entorno.
-No se ha comprobado un APK ni audio audible.
+Automated checks cover permissions, state, refresh, handshake, SDP/ICE and
+cleanup. Current source and APK evidence is listed below; audible calls on real
+Android devices and across Web remain unverified.
 
 [ADR de las decisiones](../../../docs/adr/0012-android-voice-client.md).
+
+## Camera flow and acceptance
+
+After admission, **Activar cámara** requests Android camera permission and starts
+a front-camera video-only stream. **Cancelar cámara** cancels pending capture;
+**Apagar cámara** stops it immediately. A denied permission leaves audio usable
+and directs the person to Android Settings. A listener may enable camera without
+microphone permission; `speak` continues to govern microphone capture only.
+
+`MobileVoiceVideo` adapts Shared's `VoiceVideoSource` to native permission,
+stream containers, sender publication and received camera MIDs. `NativeVoiceVideo`
+loads one renderer lazily for the tiles. Preview has no audio track. Remote
+video requires advertised camera-on plus a live, unmuted matching track; an
+off signal removes the native view. Background, route departure, logout and
+call replacement retire capture; returning requires explicit join and camera.
+A local Expo visibility module preserves the call while Android shows a camera
+permission dialog, which can pause a still-visible activity. A native activity
+stop/destruction still closes voice, including a pending dialog. Older native
+binaries retain conservative AppState shutdown until rebuilt.
+There is no recording, new backend event, dependency, environment variable or
+migration. Existing empty ICE-server configuration still limits connectivity.
+
+Runtime acceptance must use the rebuilt APK with two Android devices and a
+compatible Web camera client. Verify both directions of visible video and audible
+audio, camera-off without audio interruption, microphone/local mute while video
+continues, permission denial and explicit retry, track ending, new participants,
+background/return, departure and logout. Capture pending at teardown must never
+restart a camera. Private-call acceptance awaits the private-call implementation.
+Automated tests and JavaScript exports do not prove these device behaviors.
+
+### Source verification
+
+With Node 22.22.3 and npm 11.19.0, the complete check exited 0: formatting,
+lint, types, 2,263 Shared tests, 505 Web tests, 484 Mobile tests, the Web build
+and Android/iOS exports. The 82 focused voice tests include permission-dialog
+visibility, native-stop cleanup, capture races, camera publication and rendering.
+
+```sh
+VITE_API_BASE_URL=http://127.0.0.1:18006 \
+EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 \
+VITEST_MAX_WORKERS=1 npm run validate
+node scripts/audit-npm-vulnerabilities.mjs
+docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 -t discordia-web:dis-344 .
+docker image inspect --format '{{.Config.User}}' discordia-web:dis-344
+```
+
+The audit and image build exited 0; the image user is `101`. Existing auth-ref
+lint, chunk-size and color-environment warnings remain. Expo autolinking finds
+`discordia-voice-visibility`; a Docker-context copy check confirms its native
+source survives the generated-Android exclusion. An arm64 local-testing APK assembled successfully using the maintained builder
+with `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a`. The debug signature,
+bundled JavaScript and Gateway-address checks passed, and its DEX contains the
+native visibility module. APK inspection confirms camera and microphone
+`uses-permission` entries. This validates compilation and packaging; installed
+Android camera/audio behavior and cross-client acceptance remain unverified.
+No new environment variables or database migrations are required.

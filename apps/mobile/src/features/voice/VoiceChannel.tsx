@@ -23,6 +23,7 @@ import { mobileGatewaySession } from '../../core/mobileGatewaySession';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
 import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
+import { NativeVoiceVideo } from './NativeVoiceVideo';
 
 const initial: MobileVoiceSnapshot = {
   status: 'idle',
@@ -31,6 +32,7 @@ const initial: MobileVoiceSnapshot = {
   participants: [],
   connectedPeers: 0,
   microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
+  video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
 };
 const labels = {
   idle: 'Voz',
@@ -42,7 +44,7 @@ const labels = {
 };
 
 /** A route may stay mounted while covered; native audio follows visibility. */
-function useVoiceVisibility(close: (message?: string) => void) {
+function useVoiceVisibility(close: (message?: string, backgroundOnly?: boolean) => void) {
   const visible = useRef(false);
   const focused = useRef(false);
   // Expo routes can remain mounted when covered. Focus, not just unmount, owns audio.
@@ -62,7 +64,7 @@ function useVoiceVisibility(close: (message?: string) => void) {
     const subscription = AppState.addEventListener('change', state => {
       visible.current = focused.current && state === 'active';
       if (!visible.current)
-        close('La app pasó a segundo plano. Volvé a unirte para hablar.');
+        close('La app pasó a segundo plano. Volvé a unirte para hablar.', true);
     });
     return () => {
       subscription.remove();
@@ -79,7 +81,8 @@ function useVoiceAttempt(serverId: string, channelId: string) {
   const room = useRef<MobileVoiceRoom | undefined>(undefined);
   const muted = useRef(false);
 
-  const close = useCallback((message?: string) => {
+  const close = useCallback((message?: string, backgroundOnly = false) => {
+    if (backgroundOnly && room.current?.isNativeVisible()) return;
     room.current?.close(message);
     room.current = undefined;
   }, []);
@@ -112,15 +115,16 @@ function useVoiceAttempt(serverId: string, channelId: string) {
     room.current = undefined;
   }
 
-  function setMuted(value: boolean) {
-    room.current?.setMuted(value);
-  }
-
-  function setParticipantMuted(id: string, muted: boolean) {
-    room.current?.setParticipantMuted(id, muted);
-  }
-
-  return { snapshot, join, close, leave, setMuted, setParticipantMuted };
+  return {
+    snapshot,
+    join,
+    close,
+    leave,
+    setMuted: (value: boolean) => room.current?.setMuted(value),
+    setParticipantMuted: (id: string, muted: boolean) =>
+      room.current?.setParticipantMuted(id, muted),
+    setCamera: (enabled: boolean) => room.current?.setCamera(enabled),
+  };
 }
 
 type VoiceChannelProps = {
@@ -166,6 +170,11 @@ export function VoiceChannel(props: VoiceChannelProps) {
         {snapshot.error && (
           <Text accessibilityRole="alert" style={styles.error}>
             {snapshot.error}
+          </Text>
+        )}
+        {snapshot.video.error && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {snapshot.video.error}
           </Text>
         )}
         {joined || preview.length ? (
@@ -226,6 +235,13 @@ function VoiceWelcome({ channelName }: { channelName: string }) {
   );
 }
 
+const cameraLabels = {
+  off: 'Activar cámara',
+  starting: 'Cancelar cámara',
+  on: 'Apagar cámara',
+  error: 'Activar cámara',
+};
+
 function CallControls({
   controls,
   busy,
@@ -233,7 +249,9 @@ function CallControls({
   controls: ReturnType<typeof useVoiceAttempt>;
   busy: boolean;
 }) {
-  const { snapshot, setMuted, leave } = controls;
+  const { snapshot, setMuted, leave, setCamera } = controls;
+  const cameraActive =
+    snapshot.video.camera.status === 'on' || snapshot.video.camera.status === 'starting';
   return (
     <View style={call.controls}>
       {!busy && (
@@ -253,6 +271,14 @@ function CallControls({
             onPress={() => setMuted(!snapshot.microphone.muted)}
           />
         </View>
+      )}
+      {!busy && (
+        <ServerButton
+          title={cameraLabels[snapshot.video.camera.status]}
+          selected={cameraActive}
+          disabled={snapshot.video.camera.pending && !cameraActive}
+          onPress={() => setCamera(!cameraActive)}
+        />
       )}
       <View style={call.hangup}>
         <IconButton
@@ -291,6 +317,9 @@ function VoiceParticipants({
           const label = name(participant.user_id, index);
           const muted = snapshot.locallyMutedParticipants.has(participant.participant_id);
           const own = participant.participant_id === snapshot.participantId;
+          const videoUrl = own
+            ? snapshot.video.localCameraUrl
+            : snapshot.video.remoteCameraUrls.get(participant.participant_id);
           const speaking =
             joined &&
             !muted &&
@@ -302,7 +331,11 @@ function VoiceParticipants({
               key={participant.participant_id}
               accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
               style={[call.tile, speaking && call.speaking]}>
-              <Avatar size={56} />
+              {videoUrl ? (
+                <NativeVoiceVideo url={videoUrl} own={own} label={label} />
+              ) : (
+                <Avatar size={56} />
+              )}
               {/* Reserve the status line so tiles do not jump between words. */}
               <Text
                 style={call.activity}
