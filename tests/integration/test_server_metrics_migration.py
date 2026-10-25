@@ -7,7 +7,12 @@ import pytest
 from sqlalchemy import delete, insert, select
 
 from app.db.session import create_session_factory
-from app.modules.community.models import CommunityOutbox, ServerFirstJoin, ServerMetricsState
+from app.modules.community.models import (
+    CommunityOutbox,
+    ServerFirstJoin,
+    ServerMembershipDay,
+    ServerMetricsState,
+)
 from app.modules.community.repository import create_server_atomically
 from app.modules.community.server_metrics_repository import stage_first_join
 from tests.integration.test_add_reactions_migration import _run_migration
@@ -27,6 +32,9 @@ async def test_legacy_current_and_departed_members_seed_without_new_join_estimat
         server = created.server.id
         fixture_community_cleanup.add(server)
         await session.execute(delete(ServerFirstJoin).where(ServerFirstJoin.server_id == server))
+        await session.execute(
+            delete(ServerMembershipDay).where(ServerMembershipDay.server_id == server)
+        )
         await session.execute(
             insert(CommunityOutbox).values(
                 id=uuid4(),
@@ -75,6 +83,10 @@ async def test_downgrade_refuses_tracked_first_joins_without_losing_the_schema(
             session, name="Tracked first join", icon_url=None, user_id=uuid4(), request_id=uuid4()
         )
         fixture_community_cleanup.add(created.server.id)
+        # Reach the older first-join guard independently of the new snapshot guard.
+        await session.execute(
+            delete(ServerMembershipDay).where(ServerMembershipDay.server_id == created.server.id)
+        )
     result = _run_migration(integration_database, "downgrade", "0011_add_reactions")
     assert result.returncode != 0
     assert "requires forward repair" in result.stderr

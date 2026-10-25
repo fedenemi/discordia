@@ -11,7 +11,12 @@ from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from app.core import health
-from app.modules.community.models import CommunityOutbox, Server, ServerFirstJoin
+from app.modules.community.models import (
+    CommunityOutbox,
+    Server,
+    ServerFirstJoin,
+    ServerMembershipDay,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -101,6 +106,10 @@ async def test_settings_migration_preserves_active_and_terminal_legacy_roots(
                 ).one()
             )
 
+        # Remove only disposable aggregate baselines before exercising the
+        # earlier settings rollback a second time in this legacy-schema case.
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(ServerMembershipDay))
         _migrate(integration_database, "downgrade", "0009_channel_ordering")
         async with runtime_engine.connect() as connection:
             rows = (await connection.execute(text("SELECT * FROM servers"))).mappings()
@@ -145,6 +154,9 @@ async def test_settings_downgrade_refuses_to_erase_data_or_any_retained_event(
         await connection.execute(
             delete(ServerFirstJoin).where(ServerFirstJoin.server_id == server_id)
         )
+        await connection.execute(
+            delete(ServerMembershipDay).where(ServerMembershipDay.server_id == server_id)
+        )
         if kind in {"banner", "revision"}:
             await connection.execute(
                 update(Server)
@@ -188,7 +200,7 @@ async def test_settings_downgrade_refuses_to_erase_data_or_any_retained_event(
     async with runtime_engine.connect() as connection:
         assert (
             await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0012_server_metrics"
+            == "0013_member_growth"
         )
         assert (
             await connection.execute(select(Server.__table__).where(Server.id == server_id))

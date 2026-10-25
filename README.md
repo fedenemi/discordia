@@ -1438,3 +1438,22 @@ Communications uses the credential-protected server metrics decision to authoriz
 its own counters. The [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md)
 defines dates, coverage, retained history, errors and coordinated rollout. Apply
 one new migration (`0012_server_metrics`); no new environment variable is needed.
+
+## Membership growth
+
+Migration `0013_member_growth` follows `0012_server_metrics` and adds daily total
+membership snapshots plus a separate tracking cutover. Drain old Servers writers,
+apply the migration, then start this compatible image before enabling clients.
+`/readyz` requires the new revision, typed columns, coverage, primary key and
+validated nonnegative check. New environment variables and dependencies: None.
+
+The existing server metrics response adds `total_members`: its count is membership
+at the selected end date, never a sum. Owners are included. Known unchanged days
+carry forward; dates before rollout (or a new server's creation) stay unavailable.
+Current-day values are observations so far. Writers count current memberships
+inside the existing locked operation transaction; retries do not recount and
+rollback removes both effects. Terminal deletion removes server-owned snapshots.
+
+Snapshot history blocks schema downgrade. Roll back client presentation while
+retaining compatible Servers and schema; prefer forward repair after collection.
+See the [canonical contract](../discordia-infra/docs/contracts/server-metrics-v1.md#daily-total-membership).

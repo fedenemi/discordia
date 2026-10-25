@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.metrics import MetricPeriod
 from app.db.transactions import read_only_repeatable_read
-from app.modules.community.server_metrics_repository import read_join_days
+from app.modules.community.server_metrics_repository import read_join_days, read_membership_days
 from app.modules.community.settings import require_settings_administrator
 
 
@@ -37,6 +37,7 @@ class ServerMetricsResponse(BaseModel):
     end_date: date
     as_of: datetime
     new_members: ServerIndicator
+    total_members: ServerIndicator
 
 
 def indicator(period: MetricPeriod, coverage: datetime, counts: dict[date, int]) -> ServerIndicator:
@@ -71,10 +72,17 @@ async def read_server_metrics(
     async with read_only_repeatable_read(session):
         await require_settings_administrator(session, actor, server_id)
         coverage, counts = await read_join_days(session, server_id, period)
+        membership_coverage, membership_counts = await read_membership_days(
+            session, server_id, period
+        )
+        membership = indicator(period, membership_coverage, membership_counts)
+        # Membership is a stock at the selected end date, never a sum of daily values.
+        membership.count = membership.daily[-1].count
         return ServerMetricsResponse(
             server_id=server_id,
             start_date=period.start_date,
             end_date=period.end_date,
             as_of=period.as_of,
             new_members=indicator(period, coverage, counts),
+            total_members=membership,
         )
