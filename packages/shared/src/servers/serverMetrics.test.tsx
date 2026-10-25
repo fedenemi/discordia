@@ -9,6 +9,7 @@ import {
 import {
   createGatewayServerMetricsAdapter,
   metricPreset,
+  membershipChartPoints,
   parseServerMetrics,
   ServerMetricError,
   validMetricPeriod,
@@ -129,13 +130,14 @@ it('keeps owner failures independent and clears all observations on permission l
     .fn()
     .mockImplementation((owner: string) =>
       owner === 'servers'
-        ? Promise.resolve({ new_members: indicator })
+        ? Promise.resolve({ new_members: indicator, total_members: indicator })
         : Promise.reject(new Error('offline')),
     );
   const adapter = { read, observe: vi.fn() };
   const h = renderHook(() => useServerMetrics(serverId, adapter, true));
   await waitFor(() => expect(h.result.current.errors.messages).toBeTruthy());
   expect(h.result.current.values.new_members).toEqual(indicator);
+  expect(h.result.current.values.total_members).toEqual(indicator);
   read.mockRejectedValue(new ServerMetricError('denied'));
   await act(async () => h.result.current.retry('messages'));
   expect(h.result.current.denied).toBe(true);
@@ -143,7 +145,9 @@ it('keeps owner failures independent and clears all observations on permission l
 });
 it('retires results on session replacement and while the metrics section is inactive', async () => {
   const adapter = {
-    read: vi.fn().mockResolvedValue({ new_members: indicator }),
+    read: vi
+      .fn()
+      .mockResolvedValue({ new_members: indicator, total_members: indicator }),
     observe: vi.fn(),
   };
   const h = renderHook(
@@ -155,6 +159,91 @@ it('retires results on session replacement and while the metrics section is inac
   expect(h.result.current.values).toEqual({});
   act(() => clearActiveSession());
   expect(h.result.current.values).toEqual({});
+});
+
+it('parses membership as an end-date stock and accepts older owner responses', () => {
+  const payload = {
+    server_id: serverId,
+    start_date: period.startDate,
+    end_date: period.endDate,
+    as_of: indicator.asOf,
+    new_members: indicator,
+  };
+  expect(
+    parseServerMetrics(payload, serverId, 'servers', period).total_members,
+  ).toBeUndefined();
+  const stock = {
+    ...indicator,
+    count: 1,
+    daily: [
+      { date: period.startDate, count: 3, complete: true },
+      { date: period.endDate, count: 1, complete: true },
+    ],
+  };
+  expect(
+    parseServerMetrics(
+      { ...payload, total_members: stock },
+      serverId,
+      'servers',
+      period,
+    ).total_members?.count,
+  ).toBe(1);
+  for (const invalid of [
+    null,
+    { ...stock, count: -1 },
+    { ...stock, daily: [] },
+  ])
+    expect(() =>
+      parseServerMetrics(
+        { ...payload, total_members: invalid },
+        serverId,
+        'servers',
+        period,
+      ),
+    ).toThrow();
+});
+
+it('preserves gaps, a zero baseline, single points and unchanged membership', () => {
+  const single = membershipChartPoints({
+    ...indicator,
+    daily: [indicator.daily[0]],
+  });
+  expect(single.points[0].x).toBe(50);
+  expect(single.segments).toHaveLength(0);
+  const flat = membershipChartPoints(indicator);
+  expect(flat.segments).toHaveLength(1);
+  expect(flat.points[0].y).toBe(flat.points[1].y);
+  const gap = membershipChartPoints({
+    ...indicator,
+    daily: [
+      indicator.daily[0],
+      { ...indicator.daily[0], count: null },
+      { ...indicator.daily[1], count: 0 },
+    ],
+  });
+  expect(gap.segments).toHaveLength(0);
+  expect(gap.points.at(-1)?.y).toBe(92);
+});
+
+it('retires previous growth data when a successful older server omits the capability', async () => {
+  const read = vi
+    .fn()
+    .mockImplementation((owner: string) =>
+      Promise.resolve(
+        owner === 'servers'
+          ? { new_members: indicator, total_members: indicator }
+          : {},
+      ),
+    );
+  const adapter = { read, observe: vi.fn() };
+  const h = renderHook(() => useServerMetrics(serverId, adapter, true));
+  await waitFor(() =>
+    expect(h.result.current.values.total_members).toEqual(indicator),
+  );
+  read.mockResolvedValue({ new_members: indicator });
+  await act(async () => h.result.current.retry('servers'));
+  expect(h.result.current.values.total_members).toBeUndefined();
+  expect(h.result.current.values.new_members).toEqual(indicator);
 });
 it('records only foreground interactions and deduplicates a successful user/day observation', async () => {
   const adapter: ServerMetricsAdapter = {

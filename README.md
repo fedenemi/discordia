@@ -403,3 +403,15 @@ platform owns bars, accessible daily values and lifecycle bindings. Missing
 `can_view_metrics` means false. Unknown history is never presented as zero. See
 the [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
 This adds no dependency, migration or environment variable.
+
+## Membership growth chart
+
+The administration metrics panel includes daily total membership as a line chart
+on Web and Android, with the same UTC period controls and accessible daily values.
+Its total is the selected end-date membership, never the sum of daily counts.
+Today shows membership so far; unchanged dates retain the preceding count.
+Dates before tracking stay unavailable and lines do not bridge unknown history.
+Older Servers responses without `total_members` show feature-unavailable feedback.
+Shared owns validated reads and request/session cleanup; Web uses SVG and Android
+uses native views, with no new dependency or environment variable. Deploy only
+after Servers migration `0013_member_growth` and the compatible service.
