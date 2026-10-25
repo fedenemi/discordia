@@ -195,6 +195,10 @@ async def test_permission_invalidation_reaches_each_durable_instance_queue() -> 
         async def revalidate_user(self, event_user_id: UUID, event_server_id: UUID) -> None:
             await self.received.put((event_user_id, event_server_id))
 
+        async def revalidate_server(self, event_server_id: UUID) -> None:
+            # This case asserts user-mute delivery; navigation has its own broker case.
+            assert event_server_id == server_id
+
     def process():
         manager = ConnectionManager(MemoryFanoutAdapter())
         voice = RecordingVoice()

@@ -13,13 +13,18 @@ import asyncio
 import json
 import logging
 from collections import defaultdict
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.integrations.channel_access import (
+    ChannelAccessUnavailable,
+    ChannelAccessVerifier,
+    DefaultChannelAccessVerifier,
+)
 from app.modules.messages.exceptions import (
     ServerDeletionContractError,
     ServerStreamFencedError,
@@ -89,6 +94,7 @@ class _LocalSubscription:
 
     websocket: WebSocket
     recovering: bool
+    server_id: UUID | None = None
     buffered_events: list[str] = field(default_factory=list)
     last_sequence: int | None = None
     delivery_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -110,8 +116,10 @@ class ConnectionManager:
         self,
         adapter: FanoutAdapter,
         repository: MessageRepository | None = None,
+        access_verifier: ChannelAccessVerifier | None = None,
     ) -> None:
         self.adapter = adapter
+        self._access_verifier = access_verifier or DefaultChannelAccessVerifier()
         self.voice: VoiceRooms | None = None
         self.navigation: NavigationWatches | None = None
         self.settings: SettingsSubscriptions | None = None
@@ -420,14 +428,74 @@ class ConnectionManager:
             await self.voice.revalidate_user(user_id, server_id)
 
     async def handle_navigation_changed(self, server_id: UUID, access_version: int) -> None:
-        """Forward role/mute invalidations without changing channel admission policy.
+        """Revalidate local channel resources, then forward a navigation revision hint.
 
-        Servers supplies the current metadata on the client's subsequent read.
-        The revision is only a duplicate/order hint; each watcher rechecks active
-        membership before receiving any notice, including while it has zero roles.
+        A server-scoped notice contains no grant result. Requery current Servers
+        authority for text and voice before notifying watches; stale notices must
+        never restore an old grant. Each process receives its own broker copy.
+        Removing one channel keeps this login and unrelated resources usable.
         """
+        for channel_id, owner_id in list(self._channel_servers.items()):
+            if owner_id != server_id:
+                continue
+            for subscription in list(self._subscriptions.get(channel_id, {}).values()):
+                async with subscription.delivery_lock:
+                    await self._check_channel_access(channel_id, subscription)
+        if self.voice is not None:
+            await self.voice.revalidate_server(server_id)
         if self.navigation is not None:
             await self.navigation.invalidate(server_id, access_version)
+
+    async def _check_channel_access(
+        self,
+        channel_id: UUID,
+        subscription: _LocalSubscription,
+    ) -> bool:
+        """Recheck scoped delivery and retire only a denied or unavailable subscription.
+
+        Broker notices can lag; every protected delivery rechecks authority here.
+        Provider failure retires this subscription instead of leaking or skipping
+        content. Identity and subscription are checked after HTTP awaits. Admission
+        scope stays on the subscription after its index disappears. The caller owns
+        the shared socket write lock; reacquiring it here would deadlock delivery.
+        """
+        server_id = subscription.server_id
+        if server_id is None:
+            return True
+        websocket = subscription.websocket
+        identity = self.identity_for(websocket)
+        if identity is None or (
+            self._subscriptions.get(channel_id, {}).get(websocket) is not subscription
+        ):
+            return False
+        code = "forbidden"
+        try:
+            decision = await self._access_verifier.get_channel_decision(
+                identity[0],
+                channel_id,
+                server_id,
+            )
+        except ChannelAccessUnavailable:
+            decision, code = None, "delivery_unavailable"
+        if (
+            self.identity_for(websocket) != identity
+            or self._subscriptions.get(channel_id, {}).get(websocket) is not subscription
+        ):
+            return False
+        if decision is not None and decision.text_channel:
+            return True
+        await self.unsubscribe(websocket, channel_id)
+        with suppress(WebSocketDisconnect, RuntimeError, TimeoutError):
+            async with asyncio.timeout(4):
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "code": code,
+                        "channel_id": str(channel_id),
+                        "message": "Channel access is unavailable",
+                    },
+                )
+        return False
 
     async def handle_settings_changed(self, server_id: UUID, settings_version: int) -> None:
         """Deliver metadata hints only after the settings coordinator rechecks membership."""
@@ -632,6 +700,7 @@ class ConnectionManager:
             self._subscriptions[channel_id][websocket] = _LocalSubscription(
                 websocket=websocket,
                 recovering=recovering,
+                server_id=server_id,
                 delivery_lock=self.write_lock_for(websocket),
             )
             if server_id is not None:
@@ -725,39 +794,43 @@ class ConnectionManager:
         release leaves an empty marker for the next operation to finish.
         """
         try:
-            async for message_json in self.adapter.subscribe(channel_id):
-                subscriptions = list(self._subscriptions.get(channel_id, {}).values())
-                for subscription in subscriptions:
-                    try:
-                        async with subscription.delivery_lock:
-                            if subscription.recovering:
-                                subscription.buffered_events.append(message_json)
-                            else:
-                                await self._deliver(channel_id, subscription, message_json)
-                    except LiveSequenceGapError as exc:
-                        logger.warning(
-                            "Live sequence gap for channel %s, removing subscriber: %s",
-                            channel_id,
-                            exc,
-                        )
-                        with suppress(WebSocketDisconnect, RuntimeError):
-                            error = ErrorEvent(
-                                code="delivery_unavailable",
-                                message=(
-                                    "Live delivery gap detected; recover from your last sequence"
-                                ),
+            async with aclosing(self.adapter.subscribe(channel_id)) as messages:
+                async for message_json in messages:
+                    subscriptions = list(self._subscriptions.get(channel_id, {}).values())
+                    for subscription in subscriptions:
+                        try:
+                            async with subscription.delivery_lock:
+                                if subscription.recovering:
+                                    subscription.buffered_events.append(message_json)
+                                else:
+                                    await self._deliver(channel_id, subscription, message_json)
+                        except LiveSequenceGapError as exc:
+                            logger.warning(
+                                "Live sequence gap for channel %s, removing subscriber: %s",
+                                channel_id,
+                                exc,
                             )
-                            await self.send_json(
-                                subscription.websocket, error.model_dump(mode="json")
+                            with suppress(WebSocketDisconnect, RuntimeError):
+                                error = ErrorEvent(
+                                    code="delivery_unavailable",
+                                    message=(
+                                        "Live delivery gap detected; "
+                                        "recover from your last sequence"
+                                    ),
+                                )
+                                await self.send_json(
+                                    subscription.websocket, error.model_dump(mode="json")
+                                )
+                            await self.unsubscribe(subscription.websocket, channel_id)
+                        except (WebSocketDisconnect, RuntimeError) as exc:
+                            logger.warning(
+                                "WebSocket send failed for channel %s, removing subscriber: %s",
+                                channel_id,
+                                exc,
                             )
-                        await self.unsubscribe(subscription.websocket, channel_id)
-                    except (WebSocketDisconnect, RuntimeError) as exc:
-                        logger.warning(
-                            "WebSocket send failed for channel %s, removing subscriber: %s",
-                            channel_id,
-                            exc,
-                        )
-                        await self.unsubscribe(subscription.websocket, channel_id)
+                            await self.unsubscribe(subscription.websocket, channel_id)
+                    if self._listener_tasks.get(channel_id) is not asyncio.current_task():
+                        return
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -810,13 +883,12 @@ class ConnectionManager:
         subscription: _LocalSubscription,
         message_json: str,
     ) -> None:
-        """Check channel ownership before ordering and forwarding a live event.
+        """Check payload scope, current permission and sequence before live delivery.
 
         The broker routing key is not an authorization claim. A payload published
         under the wrong channel must never reach sockets admitted to that channel.
         Mutation revisions belong to a message's original sequence and cannot
-        advance the creation cursor. Clients use the revision to discard stale or
-        repeated mutations; reconnect reconciliation reads durable message state.
+        advance the creation cursor; reconnect reads durable message state.
         """
         try:
             payload = json.loads(message_json)
@@ -833,6 +905,8 @@ class ConnectionManager:
         sequence = self._event_sequence(message_json)
         if sequence is None:
             raise LiveSequenceGapError("live event has no valid channel sequence")
+        if not await self._check_channel_access(channel_id, subscription):
+            return
         if event_type in {"message_updated", "message_deleted"}:
             event_model = (
                 MessageUpdatedEvent if event_type == "message_updated" else MessageDeletedEvent

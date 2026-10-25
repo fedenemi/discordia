@@ -224,3 +224,12 @@ async def test_expired_remote_roster_becomes_empty(observer_setup, monkeypatch):
     )
     await a.maintain()
     assert rosters(observer, channel)[-1]["participants"] == []
+
+
+async def test_server_rule_notice_rechecks_voice_observers(observer_setup):
+    first, a, _, _, access, observer, user, _, _, server, channel = observer_setup
+    await a.watch(observer, watch_command(server, channel))
+    access.hidden.add((user, channel))
+    await first.handle_navigation_changed(server, 2)
+    assert channel not in a.rooms or observer not in a.rooms[channel].observers
+    assert first.identity_for(observer) is not None and not observer.closed
