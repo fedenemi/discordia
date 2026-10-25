@@ -1,9 +1,8 @@
 # Shared channel permission editing
 
 Shared exports `createGatewayChannelRoleOverridesAdapter` and
-`useChannelRoleOverrides` for Web and Android. Web mounts this editor under
-Administration → Channels; Android presentation remains separate work. Shared
-itself does not own platform routing.
+`useChannelRoleOverrides` for Web and Android. Both platforms mount the editor
+under Administration → Channels; Shared itself does not own platform routing.
 
 ## Contract and ownership
 
@@ -66,6 +65,28 @@ continue to refresh authorized metadata after backend invalidation. Visible chan
 retain their saved positions, including gaps left by hidden channels. The parser
 still rejects duplicate positions, invalid numbers and missing category references.
 
+## Android controls
+
+In **Administration → Channels → Permisos por canal**, choose a visible channel
+and a role from the paginated catalog. Search covers loaded roles and identifies
+equal names by UUID. Text and voice show only their applicable capabilities.
+Each permission has labeled native Inherit/Allow/Deny radio choices. Review names
+the channel, role and draft before a separate confirmation sends the replacement.
+Changing a choice invalidates that review.
+
+Back/Close hides the Sheet while its Shared owner remains mounted. Switching
+management sections also retains it. Discard changes is local; restoring inheritance
+only changes the draft until confirmation. Dirty or recovery-blocked selection
+stays fixed until discard or explicit adoption. A lost reply cannot be dismissed
+into another automatic write. Confirmed denial withdraws protected controls.
+Navigation loss retires unavailable targets; a changed login retires the workspace,
+while renewing the same login preserves it. Stale navigation disables editing.
+
+The entry uses `canManageChannelPermissions`, independently of deletion authority.
+Servers authorizes all reads and writes. The [native decision](adr/0023-android-channel-permissions.md)
+records ownership and consent choices. No dependency, migration, or application
+environment variable is added; rebuild the APK to deliver the native UI.
+
 ## Verification
 
 Unit coverage exercises parsing, authentication, lost responses, revision conflict,
@@ -79,11 +100,14 @@ bash scripts/assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOS
 
 The runner owns disposable Users/Gateway/Servers fixtures. It checks channel
 isolation, cross-role conflicts, denial, inheritance reset and actual lost-ack
-read recovery. It does not prove browser/Android controls or cross-instance socket
-eviction; those belong to the platform issues and DIS-347's Communications checks.
+read recovery. The overrides runner also drives the real Android components with
+real Shared HTTP adapters, checking scoped saves, unchanged global grants, denial
+and lost-reply recovery. This uses a native test renderer, not an installed Android
+renderer. APK layout, touch, TalkBack and cross-instance socket eviction remain
+separate checks; the latter belongs to DIS-347's Communications checks.
 See the [client decision](adr/0020-channel-role-overrides-client.md).
 
-### Local acceptance
+### Shared provider verification
 
 The isolated Gateway/Users/Servers suite passed all four cases on 2026-10-25
 against the DIS-347 working provider. It exercised actual authorization and
@@ -95,7 +119,8 @@ This does not establish cross-instance socket eviction or platform-screen accept
 exited 0: formatting, lint, types, Shared 2,201 tests, Web 471, Mobile 420,
 Web build and Android/iOS exports. `node scripts/audit-npm-vulnerabilities.mjs`
 exited 0. The Web Docker build with the same public Gateway URL exited 0 and
-its runtime user is `101`. No native APK or device acceptance was attempted.
+its runtime user is `101`. That Shared verification did not attempt native APK
+or device acceptance.
 Existing warnings remain: Mobile registration effect cleanup, Web bundle chunk
 size, and Metro color-environment precedence. No App environment variables or
 migrations were added.
@@ -165,3 +190,28 @@ unchanged. Existing Mobile registration effect-cleanup and Web bundle-size warni
 `docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 -t discordia-web:dis349 .`;
 it exited 0 and image inspection confirmed runtime user `101`. Remote CI was not
 run because this work has not been published.
+
+### Android verification
+
+On 2026-10-25, `taskset -c 0,1 env VITE_API_BASE_URL=http://127.0.0.1:18006 EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 npm run validate`
+exited 0: formatting, lint, types, Shared 2,263 tests, Web 505, Mobile 483,
+coverage, Web build and Android/iOS exports. The overrides Gateway runner exited
+0 with four Shared cases and two real native-component/HTTP cases. The dependency
+audit and Web runtime image check passed; the runtime user is `101`.
+
+The standalone APK built with `apps/mobile/Dockerfile.local` and was installed on
+the isolated `DIS350_API36` Pixel 7 emulator, Android 16/API 36. Native touch checks
+verified selection, checked radio semantics, review/confirmation, Back/reopen with
+an unsaved draft, actual concurrent-edit conflict and explicit read/adoption,
+successful save, unchanged voice-channel rules and global role grants, cold app
+restart with session restoration and a fresh saved-rule read, and inheritance
+reset at 200% system font. The reset advanced the channel revision instead of
+resetting it. The app was exercised against real Gateway/Users/Servers and two
+Communications instances with RabbitMQ; Notifications was not provisioned.
+
+APK SHA-256: `75447a6f63255dd43d32450c1a6c1f707ffdb13a9ce38803cde627d7ae91eae6`.
+It contains the uncommitted Android implementation based on App `caf435f`, uses
+the emulator-only `http://10.0.2.2:18006` bridge, and is signed for local testing.
+Physical-phone and spoken TalkBack acceptance remain unverified. This walkthrough
+does not establish unread or cross-instance message-eviction acceptance.
+No App environment variable, dependency or migration was added.
