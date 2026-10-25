@@ -16,6 +16,7 @@ from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
 from app.modules.community.bans_router import router as bans_router
+from app.modules.community.channel_permissions_router import router as channel_permissions_router
 from app.modules.community.community_events import (
     CommunityOutboxPublisherWorker,
     DeletionAcknowledgementHandler,
@@ -154,6 +155,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
+    application.include_router(
+        channel_permissions_router, prefix="/api/v1/servers", tags=["servers"]
+    )
     application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,

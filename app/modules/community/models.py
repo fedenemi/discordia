@@ -227,11 +227,14 @@ class Channel(Base):
     The composite category reference prevents cross-server placement. PostgreSQL's
     nulls-not-distinct uniqueness also treats uncategorized channels as one scope, so
     two top-level channels of the same kind-independent name cannot slip through the
-    usual ``NULL`` exception. ``version`` lets mutations reject stale concurrent edits.
+    usual ``NULL`` exception. ``version`` lets metadata edits reject stale forms.
+    ``permissions_version`` independently protects the whole channel rule set and
+    survives clearing its last exception, so an old form cannot become current again.
     """
 
     __tablename__ = "channels"
     __table_args__ = (
+        UniqueConstraint("server_id", "id", name="uq_channels_server_id_id"),
         UniqueConstraint(
             "server_id",
             "category_id",
@@ -255,6 +258,7 @@ class Channel(Base):
         CheckConstraint("kind IN ('text', 'voice')", name="kind"),
         CheckConstraint("position >= 0", name="position"),
         CheckConstraint("version > 0", name="version"),
+        CheckConstraint("permissions_version > 0", name="permissions_version"),
         ForeignKeyConstraint(
             ["server_id", "category_id"],
             ["categories.server_id", "categories.id"],
@@ -283,6 +287,7 @@ class Channel(Base):
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(8))
     topic: Mapped[str] = mapped_column(String(1024), server_default="")
+    permissions_version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     position: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -321,12 +326,57 @@ class Role(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ChannelRoleOverride(Base):
+    """Store one explicit channel allow or deny for a same-server role.
+
+    Absence means inheritance; the channel retains the edit revision even when
+    its last rule is cleared. Composite foreign keys prevent cross-server rules
+    and cascade only when their owning channel or role disappears. The primary
+    key permits one effect per permission, so contradictory rules cannot commit.
+    Servers combines these rows with current assignments at decision time; they
+    never change the role's server-wide grants or authorize another service.
+    """
+
+    __tablename__ = "channel_role_overrides"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["server_id", "channel_id"],
+            ["channels.server_id", "channels.id"],
+            name="fk_channel_role_overrides_channel",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["server_id", "role_id"],
+            ["roles.server_id", "roles.id"],
+            name="fk_channel_role_overrides_role",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "permission IN ('view_channels', 'send_messages', 'manage_messages', "
+            "'add_reactions', 'connect_voice', 'speak')",
+            name="permission",
+        ),
+        CheckConstraint("effect IN ('allow', 'deny')", name="effect"),
+        Index(
+            "ix_channel_role_overrides_server_role_channel", "server_id", "role_id", "channel_id"
+        ),
+    )
+
+    server_id: Mapped[UUID] = mapped_column(
+        ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
+    )
+    channel_id: Mapped[UUID] = mapped_column(primary_key=True)
+    role_id: Mapped[UUID] = mapped_column(primary_key=True)
+    permission: Mapped[str] = mapped_column(String(32), primary_key=True)
+    effect: Mapped[str] = mapped_column(String(5))
+
+
 class RolePermission(Base):
     """Grant one allowlisted community capability to a role.
 
     The database rejects unknown permission names so stored authority cannot exceed the
     vocabulary understood by Servers. Absence means no grant; this table contains no
-    deny rule or resource override, and ``administrator`` semantics remain an
+    deny rule; channel exceptions live separately. ``administrator`` remains an
     application authorization decision rather than an implicit database shortcut.
     """
 

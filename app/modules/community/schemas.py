@@ -418,6 +418,7 @@ class ServerNavigationResponse(BaseModel):
     can_ban_members: bool
     can_view_metrics: bool = False
     can_manage_server_settings: bool
+    can_manage_channel_permissions: bool = False
 
 
 class ModeratableMuteResponse(BaseModel):

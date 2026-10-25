@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0013_member_growth"
+EXPECTED_DATABASE_REVISION = "0014_merge_channel_overrides"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -151,7 +151,66 @@ SCHEMA_READINESS_QUERY = r"""
                       'administrator'::character varying,
                       'add_reactions'::character varying
                   ])::text[]))$$, '\s', '', 'g')
-        ) AS role_permissions_ready
+        ) AS role_permissions_ready,
+        true
+        AND to_regclass('public.channel_role_overrides') IS NOT NULL
+        AND EXISTS (
+            SELECT 1 FROM pg_attribute a
+            JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass('public.channels') AND NOT a.attisdropped
+              AND a.attname = 'permissions_version' AND a.atttypid = 'bigint'::regtype
+              AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = '1'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.channels')
+              AND conname = 'ck_channels_permissions_version' AND contype = 'c' AND convalidated
+              AND pg_get_expr(conbin, conrelid) = '(permissions_version > 0)'
+        )
+        AND (SELECT count(*) = 4 FROM pg_constraint
+             WHERE conrelid = to_regclass('public.channel_role_overrides') AND convalidated
+               AND pg_get_constraintdef(oid) IN (
+                   'PRIMARY KEY (server_id, channel_id, role_id, permission)',
+                   'FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE RESTRICT',
+                   'FOREIGN KEY (server_id, channel_id) ' ||
+                   'REFERENCES channels(server_id, id) ON DELETE CASCADE',
+                   'FOREIGN KEY (server_id, role_id) ' ||
+                   'REFERENCES roles(server_id, id) ON DELETE CASCADE'
+               ))
+        AND (SELECT count(*) = 5 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.channel_role_overrides')
+               AND NOT attisdropped AND attnotnull
+               AND ((attname IN ('server_id', 'channel_id', 'role_id')
+                     AND atttypid = 'uuid'::regtype)
+                    OR (attname = 'permission' AND atttypid = 'varchar'::regtype AND atttypmod = 36)
+                    OR (attname = 'effect' AND atttypid = 'varchar'::regtype AND atttypmod = 9)))
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.channel_role_overrides')
+              AND conname = 'ck_channel_role_overrides_permission'
+              AND contype = 'c' AND convalidated
+              AND regexp_replace(pg_get_expr(conbin, conrelid), '\s', '', 'g') =
+                  regexp_replace($$((permission)::text = ANY ((ARRAY[
+                      'view_channels'::character varying, 'send_messages'::character varying,
+                      'manage_messages'::character varying, 'add_reactions'::character varying,
+                      'connect_voice'::character varying, 'speak'::character varying
+                  ])::text[]))$$, '\s', '', 'g')
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.channel_role_overrides')
+              AND conname = 'ck_channel_role_overrides_effect' AND contype = 'c' AND convalidated
+              AND regexp_replace(pg_get_expr(conbin, conrelid), '\s', '', 'g') =
+                  regexp_replace($$((effect)::text = ANY ((ARRAY[
+                      'allow'::character varying, 'deny'::character varying
+                  ])::text[]))$$, '\s', '', 'g')
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass('public.ix_channel_role_overrides_server_role_channel')
+              AND indisvalid AND indrelid = to_regclass('public.channel_role_overrides')
+              AND pg_get_indexdef(indexrelid) LIKE '%(server_id, role_id, channel_id)'
+        ) AS channel_overrides_ready
     """
 
 

@@ -70,6 +70,23 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Channel role overrides
+
+Per-role exceptions can allow or deny access in one channel without changing the
+role elsewhere. See the [v1 API and policy](docs/contracts/channel-role-overrides-v1.md)
+and [short decision record](docs/adr/0011-channel-role-overrides.md). Navigation and
+both internal access-provider forms apply the same rule; existing text delivery
+also needs the compatible Communications image. Editors are separate App work.
+
+Migration `0012_channel_role_overrides` follows the main baseline
+`0011_add_reactions`. It adds one scoped rule table and an independent persistent
+channel edit revision. Drain old Servers writers before migration; readiness
+requires the new objects and validated checks. No new environment variable or
+dependency is required. Downgrade refuses retained rules or any advanced channel
+revision, including after clearing rules: prefer forward repair after use.
+The independent metrics migration history on dev must be reconciled at integration
+before deployment; do not erase either history or treat this work branch as that merge.
+
 ## Migrations
 
 Apply migrations before starting the service:
