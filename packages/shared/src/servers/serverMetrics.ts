@@ -12,7 +12,8 @@ export type ServerIndicator = Readonly<{
   daily: readonly MetricDay[];
   asOf: string;
 }>;
-export type MetricName = 'new_members' | 'active_members' | 'messages_sent';
+export type MetricName =
+  'new_members' | 'active_members' | 'messages_sent' | 'total_members';
 export type MetricOwner = 'servers' | 'messages';
 export type MetricValues = Partial<Record<MetricName, ServerIndicator>>;
 export type ServerMetricsAdapter = Readonly<{
@@ -30,6 +31,7 @@ export class ServerMetricError extends Error {
   }
 }
 export const metricLabels: Record<MetricName, string> = {
+  total_members: 'Evolución de miembros',
   active_members: 'Miembros activos',
   messages_sent: 'Mensajes enviados',
   new_members: 'Nuevos miembros',
@@ -136,12 +138,40 @@ export function parseServerMetrics(
     throw new ServerMetricError('temporary');
   const keys: MetricName[] =
     owner === 'servers' ? ['new_members'] : ['active_members', 'messages_sent'];
+  if (owner === 'servers' && value.total_members !== undefined)
+    keys.push('total_members');
   return Object.fromEntries(
     keys.map((key) => [
       key,
       parseIndicator(value[key], period, value.as_of as string),
     ]),
   );
+}
+
+/** Normalize known daily counts without connecting a line across unknown history.
+ * The vertical scale starts at zero. A single known date remains a visible point;
+ * unchanged membership remains a horizontal line, independent of activity totals.
+ */
+export function membershipChartPoints(metric: ServerIndicator) {
+  const maximum = Math.max(1, ...metric.daily.map((day) => day.count ?? 0));
+  const positions = metric.daily.map((day, index) =>
+    day.count === null
+      ? null
+      : {
+          date: day.date,
+          x:
+            metric.daily.length === 1
+              ? 50
+              : 8 + (84 * index) / (metric.daily.length - 1),
+          y: 92 - (84 * day.count) / maximum,
+        },
+  );
+  const points = positions.filter((point) => point !== null);
+  const segments = positions.flatMap((point, index) => {
+    const previous = positions[index - 1];
+    return point && previous ? [{ from: previous, to: point }] : [];
+  });
+  return { maximum, points, segments };
 }
 type Options = {
   apiBaseUrl: string;

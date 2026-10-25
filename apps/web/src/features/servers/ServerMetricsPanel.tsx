@@ -11,6 +11,7 @@ import {
 } from '@discordia/shared';
 import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 import './server-metrics.css';
+import { MembershipGrowthChart } from './MembershipGrowthChart';
 
 type Model = ReturnType<typeof useServerMetrics>;
 type Form = ReturnType<typeof useMetricPeriodForm>;
@@ -99,8 +100,7 @@ function MetricContent({ model }: { model: Model }) {
           {model.loading[owner] && (
             <p role="status">
               Cargando{' '}
-              {owner === 'servers' ? 'nuevos miembros' : 'actividad y mensajes'}
-              …
+              {owner === 'servers' ? 'miembros' : 'actividad y mensajes'}…
             </p>
           )}
           {model.errors[owner] && <p role="alert">{model.errors[owner]}</p>}
@@ -110,7 +110,7 @@ function MetricContent({ model }: { model: Model }) {
             onClick={() => void model.retry(owner)}
           >
             Actualizar{' '}
-            {owner === 'servers' ? 'nuevos miembros' : 'actividad y mensajes'}
+            {owner === 'servers' ? 'miembros' : 'actividad y mensajes'}
           </button>
         </div>
       ))}
@@ -136,7 +136,17 @@ function MetricCard({
       {metric ? (
         <>
           <p>{metricCoverageText(metric)}</p>
-          {metric.count === 0 ? (
+          {name === 'total_members' ? (
+            <>
+              <p>
+                Cantidad al cierre de cada día UTC; hoy, hasta el momento. El
+                total corresponde al último día seleccionado.
+              </p>
+              {metric.count !== null && (
+                <MembershipGrowthChart metric={metric} />
+              )}
+            </>
+          ) : metric.count === 0 ? (
             <p>{metricEmptyText(metric)}</p>
           ) : (
             metric.count !== null && <MetricChart metric={metric} />
@@ -144,7 +154,11 @@ function MetricCard({
           <DailyValues metric={metric} />
         </>
       ) : (
-        <p>Esperando datos…</p>
+        <p>
+          {name === 'total_members'
+            ? 'El gráfico de miembros todavía no está disponible.'
+            : 'Esperando datos…'}
+        </p>
       )}
     </section>
   );

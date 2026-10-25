@@ -125,8 +125,21 @@ class MetricsOwner {
         this.view.period,
         controller.signal,
       );
-      if (!controller.signal.aborted && this.active)
-        this.update({ values: { ...this.view.values, ...values } });
+      if (!controller.signal.aborted && this.active) {
+        // A successful older Servers response must retire a previously observed
+        // growth value; only a failed read may retain stale owner values.
+        const owned =
+          owner === 'servers'
+            ? {
+                new_members: values.new_members,
+                total_members: values.total_members,
+              }
+            : {
+                active_members: values.active_members,
+                messages_sent: values.messages_sent,
+              };
+        this.update({ values: { ...this.view.values, ...owned } });
+      }
     } catch (error) {
       if (controller.signal.aborted || !this.active) return;
       if (error instanceof ServerMetricError && error.code === 'denied') {

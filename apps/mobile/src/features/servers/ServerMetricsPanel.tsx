@@ -13,6 +13,7 @@ import {
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
 import { useVoicePresenceVisibility } from './useVoicePresenceVisibility';
+import { MembershipGrowthChart } from './MembershipGrowthChart';
 
 type Model = ReturnType<typeof useServerMetrics>;
 type Form = ReturnType<typeof useMetricPeriodForm>;
@@ -132,7 +133,7 @@ function MetricContent({ model }: { model: Model }) {
             </Text>
           )}
           <Button
-            label={`Actualizar ${owner === 'servers' ? 'nuevos miembros' : 'actividad y mensajes'}`}
+            label={`Actualizar ${owner === 'servers' ? 'miembros' : 'actividad y mensajes'}`}
             disabled={model.loading[owner]}
             onPress={() => void model.retry(owner)}
           />
@@ -154,7 +155,15 @@ function MetricCard({ name, metric }: { name: MetricName; metric?: ServerIndicat
       {metric ? (
         <>
           <Text style={styles.text}>{metricCoverageText(metric)}</Text>
-          {metric.count === 0 ? (
+          {name === 'total_members' ? (
+            <>
+              <Text style={styles.text}>
+                Cantidad al cierre de cada día UTC; hoy, hasta el momento. El total
+                corresponde al último día seleccionado.
+              </Text>
+              {metric.count !== null && <MembershipGrowthChart metric={metric} />}
+            </>
+          ) : metric.count === 0 ? (
             <Text style={styles.text}>{metricEmptyText(metric)}</Text>
           ) : (
             metric.count !== null && <MetricChart metric={metric} />
@@ -162,7 +171,11 @@ function MetricCard({ name, metric }: { name: MetricName; metric?: ServerIndicat
           <DailyValues metric={metric} />
         </>
       ) : (
-        <Text style={styles.text}>Esperando datos…</Text>
+        <Text style={styles.text}>
+          {name === 'total_members'
+            ? 'El gráfico de miembros todavía no está disponible.'
+            : 'Esperando datos…'}
+        </Text>
       )}
     </View>
   );
