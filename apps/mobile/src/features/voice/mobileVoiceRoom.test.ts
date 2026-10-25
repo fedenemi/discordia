@@ -1,12 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import type { MediaStreamTrack, RTCRtpTransceiver } from 'react-native-webrtc';
 import {
   clearActiveSession,
   getActiveSession,
   setActiveSession,
+  type VoiceVideoTrack,
+  type VoiceVideoSlot,
 } from '@discordia/shared';
 import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 
 const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
+
+it('accepts the installed native track and transceiver types at the shared media boundary', () => {
+  expectTypeOf<MediaStreamTrack>().toExtend<VoiceVideoTrack>();
+  expectTypeOf<RTCRtpTransceiver>().toExtend<VoiceVideoSlot<MediaStreamTrack>>();
+});
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   PermissionsAndroid: {
@@ -61,6 +69,20 @@ class FakeSocket extends EventTarget {
   }
 }
 
+class FakeVideoStateChannel {
+  readyState = 'open';
+  ordered = true;
+  maxRetransmits: number | null | undefined = null;
+  maxPacketLifeTime: number | null | undefined = null;
+  onopen?: () => void;
+  onmessage?: (event: { data: unknown }) => void;
+  onclose?: () => void;
+  onerror?: () => void;
+  send = vi.fn();
+  close = vi.fn();
+  constructor(readonly label: string) {}
+}
+
 class FakePeer {
   connectionState = 'new';
   signalingState = 'stable';
@@ -72,6 +94,9 @@ class FakePeer {
   onconnectionstatechange?: () => void;
   addTrack = vi.fn();
   addTransceiver = vi.fn();
+  createDataChannel = vi.fn((label: string) => new FakeVideoStateChannel(label));
+  ondatachannel?: (event: { channel: FakeVideoStateChannel }) => void;
+  getTransceivers = () => [];
   getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   createOffer = vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer-sdp' });
@@ -179,6 +204,41 @@ beforeEach(() => {
   native.capture.mockResolvedValue(stream);
   authenticate();
   vi.stubGlobal('WebSocket', FakeSocket);
+});
+
+it('adopts the offerer state channel, accepting native unset limits and rejecting unreliable channels', async () => {
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit(bob);
+  await roster(socket);
+  const peer = peers[0];
+  expect(peer.addTransceiver).not.toHaveBeenCalled();
+  expect(peer.createDataChannel).not.toHaveBeenCalled();
+  const foreign = new FakeVideoStateChannel('other-contract');
+  peer.ondatachannel?.({ channel: foreign });
+  expect(foreign.close).toHaveBeenCalledOnce();
+  const unreliable = new FakeVideoStateChannel('discordia.video-state.v1');
+  unreliable.maxRetransmits = 0;
+  peer.ondatachannel?.({ channel: unreliable });
+  expect(unreliable.close).toHaveBeenCalledOnce();
+  const unordered = new FakeVideoStateChannel('discordia.video-state.v1');
+  unordered.ordered = false;
+  peer.ondatachannel?.({ channel: unordered });
+  expect(unordered.close).toHaveBeenCalledOnce();
+  const data = new FakeVideoStateChannel('discordia.video-state.v1');
+  data.maxPacketLifeTime = data.maxRetransmits = -1;
+  peer.ondatachannel?.({ channel: data });
+  expect(data.send).toHaveBeenCalledOnce();
+  data.onopen?.();
+  expect(data.send).toHaveBeenCalledWith('{"camera":false,"screen":false}');
+  data.onmessage?.({ data: '{"camera":true,"screen":true}' });
+  data.onerror?.();
+  expect(states.at(-1)?.status).toBe('joined');
+  expect(track.stop).not.toHaveBeenCalled();
+  room.leave();
+  const writes = data.send.mock.calls.length;
+  data.onopen?.();
+  expect(data.send).toHaveBeenCalledTimes(writes);
 });
 afterEach(() => {
   rooms.forEach(room => room.close());
@@ -323,6 +383,10 @@ describe('Android voice room', () => {
     expect(peers[0].config).toEqual({ iceServers: [] });
     expect(peers[0].createOffer).toHaveBeenCalledOnce();
     expect(peers[0].addTrack).toHaveBeenCalledWith(track, stream);
+    expect(peers[0].addTransceiver.mock.calls).toEqual([
+      ['video', { direction: 'sendrecv' }],
+      ['video', { direction: 'sendrecv' }],
+    ]);
     await signal(socket, {
       type: 'ice',
       candidate: 'candidate:one',

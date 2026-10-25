@@ -18,6 +18,10 @@ response states explicitly.
 Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
 Media flows between client peers; Communications does not relay it. See the
 [Web voice decision](../../../docs/adr/0011-web-voice-client.md).
+The initial offer also reserves independent camera/screen lanes and a reliable
+peer display-state channel. Audio playback ignores reserved video receivers.
+This preparation requests no video capture; platform camera/screen controls
+follow the [shared media contract](../../../docs/voice-video-contract.md).
 `VoiceSessionProvider` belongs to the signed-in server workspace and owns one
 voice attempt plus its playback elements across channel/server navigation.
 Channel screens only present that attempt. Both sidebars consume the same

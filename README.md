@@ -286,6 +286,12 @@ Android–Android / Web–Android acceptance are pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
 
+The [shared video contract](docs/voice-video-contract.md) prepares independent
+camera/screen lanes and peer display state in both voice adapters. It preserves
+audio and adds no backend command. Camera capture, controls and rendering remain
+platform work; reserving these lanes neither requests camera permission nor
+proves Android video acceptance. See [ADR 0022](docs/adr/0022-independent-video-sources.md).
+
 Web y Android muestran participantes por canal de voz en la navegación del
 servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)
 y el [ADR del cliente](docs/adr/0013-voice-presence-navigation.md).

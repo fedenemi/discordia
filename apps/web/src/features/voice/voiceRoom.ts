@@ -1,5 +1,14 @@
 import {
   VoiceMicrophone,
+  reserveVoiceVideoSlots,
+  negotiatedVoiceVideoSlots,
+  prepareVoiceVideoAnswer,
+  parseVoiceVideoState,
+  isVoiceVideoStateChannel,
+  VOICE_VIDEO_STATE_CHANNEL,
+  VOICE_VIDEO_OFF,
+  type VoiceVideoState,
+  type VoiceVideoSlots,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -24,6 +33,9 @@ export type VoiceRoomSnapshot = Readonly<{
 type Peer = {
   connection: RTCPeerConnection;
   pendingIce: RTCIceCandidateInit[];
+  video?: VoiceVideoSlots<RTCRtpTransceiver>;
+  videoState?: RTCDataChannel;
+  remoteVideo: VoiceVideoState;
 };
 type RoomOptions = Readonly<{
   initialMuted?: boolean;
@@ -411,13 +423,22 @@ export class WebVoiceRoom {
 
   private makePeer(id: string): Peer {
     const connection = new RTCPeerConnection({ iceServers: [] });
-    const peer = { connection, pendingIce: [] };
-    this.peers.set(id, peer);
     this.microphone
       ?.getAudioTracks()
       .forEach((track) => connection.addTrack(track, this.microphone!));
     if (!this.microphone)
       connection.addTransceiver('audio', { direction: 'sendrecv' });
+    const peer = {
+      connection,
+      pendingIce: [],
+      video:
+        this.participantId! < id
+          ? reserveVoiceVideoSlots(connection)
+          : undefined,
+      remoteVideo: VOICE_VIDEO_OFF,
+    };
+    this.peers.set(id, peer);
+    this.bindVideoState(id, peer);
     connection.onicecandidate = ({ candidate }) => {
       if (!this.currentPeer(id, peer)) return;
       this.sendSignal(id, {
@@ -429,6 +450,9 @@ export class WebVoiceRoom {
     };
     connection.ontrack = ({ streams, track }) => {
       if (!this.currentPeer(id, peer)) return;
+      // Reserved video receivers can emit ontrack before any video capture.
+      // Their streams must never replace this participant's audio playback.
+      if (track.kind !== 'audio') return;
       const stream = streams[0] ?? new MediaStream([track]);
       // Arrival may follow the click: apply the choice before exposing playback.
       for (const audio of stream.getAudioTracks())
@@ -450,6 +474,56 @@ export class WebVoiceRoom {
 
   private currentPeer(id: string, peer: Peer): boolean {
     return this.active && this.peers.get(id) === peer;
+  }
+
+  /** Reserve one reliable display-state channel with the initial offer. Its
+   * lifetime follows the peer; capture controls will send their latest state
+   * on open and after local changes. Current audio-only controls advertise off.
+   */
+  private bindVideoState(id: string, peer: Peer): void {
+    peer.connection.ondatachannel = ({ channel }) =>
+      this.acceptVideoState(id, peer, channel);
+    if (this.participantId! < id)
+      this.acceptVideoState(
+        id,
+        peer,
+        peer.connection.createDataChannel(VOICE_VIDEO_STATE_CHANNEL, {
+          ordered: true,
+        }),
+      );
+  }
+
+  /** Bind state to this admitted participant. Malformed/closed channels hide
+   * video without granting permissions or disrupting independent audio.
+   */
+  private acceptVideoState(
+    id: string,
+    peer: Peer,
+    channel: RTCDataChannel,
+  ): void {
+    if (
+      !this.currentPeer(id, peer) ||
+      peer.videoState ||
+      !isVoiceVideoStateChannel(channel)
+    ) {
+      channel.close();
+      return;
+    }
+    peer.videoState = channel;
+    const sendInitialState = () => {
+      if (this.currentPeer(id, peer) && channel.readyState === 'open')
+        channel.send(JSON.stringify(VOICE_VIDEO_OFF));
+    };
+    channel.onopen = sendInitialState;
+    channel.onmessage = ({ data }) => {
+      if (this.currentPeer(id, peer))
+        peer.remoteVideo = parseVoiceVideoState(data) ?? VOICE_VIDEO_OFF;
+    };
+    channel.onclose = channel.onerror = () => {
+      if (this.currentPeer(id, peer)) peer.remoteVideo = VOICE_VIDEO_OFF;
+    };
+    // Native may deliver an already-open channel without another open event.
+    sendInitialState();
   }
 
   private async offer(id: string): Promise<void> {
@@ -494,6 +568,10 @@ export class WebVoiceRoom {
       sdp: signal.sdp,
     });
     if (!this.currentPeer(id, peer)) return;
+    peer.video =
+      signal.type === 'offer'
+        ? prepareVoiceVideoAnswer(connection)
+        : negotiatedVoiceVideoSlots(connection);
     for (const candidate of peer.pendingIce.splice(0)) {
       await connection.addIceCandidate(candidate);
       if (!this.currentPeer(id, peer)) return;
