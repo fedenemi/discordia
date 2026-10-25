@@ -14,7 +14,7 @@ class TestGetServerNavigation:
     """Verify the service only returns navigation data to current members."""
 
     @patch("app.modules.community.repository.get_effective_permissions")
-    @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_visible_navigation_channels")
     @patch("app.modules.community.repository.find_categories_by_server")
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_returns_navigation_data_for_a_member(
@@ -77,7 +77,7 @@ class TestGetServerNavigation:
         assert navigation.can_manage_messages is False
         mock_find_server.assert_awaited_once_with(session, user_id, server_id)
         mock_find_categories.assert_awaited_once_with(session, server_id)
-        mock_find_channels.assert_awaited_once_with(session, server_id)
+        mock_find_channels.assert_awaited_once_with(session, user_id, server_id)
         mock_permissions.assert_awaited_once_with(session, server_id, user_id)
 
     @pytest.mark.parametrize(
@@ -89,7 +89,7 @@ class TestGetServerNavigation:
         ],
     )
     @patch("app.modules.community.repository.get_effective_permissions")
-    @patch("app.modules.community.repository.find_channels_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_visible_navigation_channels", return_value=[])
     @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_projects_the_current_delete_permission(
@@ -131,7 +131,7 @@ class TestGetServerNavigation:
         ],
     )
     @patch("app.modules.community.repository.get_effective_permissions")
-    @patch("app.modules.community.repository.find_channels_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_visible_navigation_channels", return_value=[])
     @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_projects_message_moderation_independently_of_channel_management(
@@ -164,7 +164,7 @@ class TestGetServerNavigation:
         )
 
     @patch("app.modules.community.repository.get_effective_permissions")
-    @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_visible_navigation_channels")
     @patch("app.modules.community.repository.find_categories_by_server")
     @patch("app.modules.community.repository.find_server_for_member", return_value=None)
     async def test_hides_navigation_from_an_outsider(
@@ -187,7 +187,7 @@ class TestGetServerNavigation:
         mock_permissions.assert_not_awaited()
 
     @patch("app.modules.community.repository.get_effective_permissions")
-    @patch("app.modules.community.repository.find_channels_by_server")
+    @patch("app.modules.community.repository.find_visible_navigation_channels")
     @patch("app.modules.community.repository.find_categories_by_server")
     @patch("app.modules.community.repository.find_server_for_member")
     async def test_general_channels_keep_a_null_category_id(
@@ -253,7 +253,7 @@ async def test_navigation_ban_hint_requires_no_visibility_or_role_management(
     with (
         patch("app.modules.community.repository.find_server_for_member", return_value=server),
         patch("app.modules.community.repository.find_categories_by_server", return_value=[]),
-        patch("app.modules.community.repository.find_channels_by_server", return_value=[]),
+        patch("app.modules.community.repository.find_visible_navigation_channels", return_value=[]),
         patch(
             "app.modules.community.repository.get_effective_permissions",
             return_value=(is_owner, permissions),
