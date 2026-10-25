@@ -8,6 +8,7 @@ export default defineConfig({
       ...configDefaults.exclude,
       'src/servers/settings.gateway.test.tsx',
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
+      'src/roles/gatewayChannelRoleOverridesAdapter.gateway.test.ts',
       'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
       'src/roles/useNamedRoleMembers.gateway.test.ts',
       'src/ownershipTransfers/gatewayOwnershipTransfersAdapter.gateway.test.ts',

@@ -4,12 +4,12 @@ set -Eeuo pipefail
 umask 077
 
 if [[ $# -ne 3 && $# -ne 4 ]]; then
-  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY [catalog|members]" >&2
+  echo "Usage: assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY [catalog|members|overrides]" >&2
   exit 2
 fi
 suite=${4:-catalog}
-if [[ $suite != catalog && $suite != members ]]; then
-  echo 'Role Gateway suite must be catalog or members.' >&2
+if [[ $suite != catalog && $suite != members && $suite != overrides ]]; then
+  echo 'Role Gateway suite must be catalog, members or overrides.' >&2
   exit 2
 fi
 
@@ -22,6 +22,11 @@ fi
 env_file=$(realpath "$1")
 compose_file=$(realpath "$2")
 servers_repository=$(realpath "$3")
+if [[ $suite == overrides && ! -f "$servers_repository/app/modules/community/channel_permissions_router.py" ]]; then
+  echo 'The overrides suite requires the DIS-347 channel-permissions provider.' >&2
+  exit 2
+fi
+
 infra=$(dirname "$compose_file")
 role_schemas="$servers_repository/app/modules/community/schemas.py"
 role_router="$servers_repository/app/modules/community/router.py"
@@ -108,6 +113,9 @@ cleanup() {
   local result=$?
   trap - EXIT
   if (( ${#compose[@]} )); then
+    if (( result != 0 )) && [[ $suite == overrides && $stage == build-and-start ]]; then
+      "${compose[@]}" logs --no-color --tail 40 servers >&2 || true
+    fi
     # The unique project owns these tmpfs databases and image tags.
     "${compose[@]}" down --remove-orphans >/dev/null 2>&1 || true
     docker image rm "$project-users:test" "$project-servers:test" \
@@ -300,7 +308,7 @@ if [[ $(stat -c '%a:%u' "$host_state_file") != "600:$(id -u)" ]] || \
   echo 'Projected role metadata must be runner-owned, readable, and mode 0600.' >&2
   exit 1
 fi
-if [[ $suite == members ]]; then
+if [[ $suite == members || $suite == overrides ]]; then
   "${compose[@]}" exec -T servers python -c \
     'import json; from pathlib import Path; state = json.loads(Path("/test-state/role-session.json").read_text()); print(json.dumps({key: state[key] for key in ("server_id", "default_role_id")}))' \
     >"$host_state_file"
