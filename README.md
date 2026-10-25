@@ -1,5 +1,10 @@
 # Discordia
 
+Shared channel permission exceptions provide one Gateway adapter and editor owner
+for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
+inherit/allow/deny, versioned saves, recovery and the provider integration check.
+The platform screens are delivered separately.
+
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
 Web and Android search server messages by text and author through Gateway using

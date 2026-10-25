@@ -45,6 +45,8 @@ export type ServerDetail = ServerSummary &
     /** Presentation only; Servers rechecks current authority and target hierarchy. */
     canBanMembers?: boolean;
     canManageServerSettings?: boolean;
+    /** Presentation only; Servers checks current authority and each edit's ceiling. */
+    canManageChannelPermissions?: boolean;
   }>;
 
 export type ServerIconUpload =

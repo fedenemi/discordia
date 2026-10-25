@@ -1,4 +1,5 @@
 import { getActiveSession } from '../auth/activeSession';
+import type { ReplaceChannelRoleOverrides } from './channelRoleOverrides';
 import {
   ROLE_PERMISSION_READ_VALUES,
   RoleError,
@@ -215,7 +216,23 @@ type RequestPurpose =
   | 'create'
   | 'defaultRoleSelection'
   | 'permissionReplacement'
+  | 'channelOverrideRead'
+  | 'channelOverrideReplacement'
   | 'delete';
+
+function roleSuccessStatus(purpose: RequestPurpose): number {
+  return purpose === 'create' ? 201 : purpose === 'delete' ? 204 : 200;
+}
+
+function roleRead(purpose: RequestPurpose): boolean {
+  return [
+    'catalog',
+    'members',
+    'memberList',
+    'memberRoles',
+    'channelOverrideRead',
+  ].includes(purpose);
+}
 
 function responseError(
   status: number,
@@ -235,31 +252,21 @@ function responseError(
     if (purpose === 'defaultRoleSelection')
       return new RoleError('invalid_selection');
     return new RoleError(
-      (purpose === 'catalog' ||
-        purpose === 'members' ||
-        purpose === 'memberList' ||
-        purpose === 'memberRoles') &&
-        hasCursor
-        ? 'invalid_cursor'
-        : 'invalid_input',
+      roleRead(purpose) && hasCursor ? 'invalid_cursor' : 'invalid_input',
     );
   }
   if (status === 429) return new RoleError('service_unavailable');
-  if (
-    (purpose === 'catalog' ||
-      purpose === 'members' ||
-      purpose === 'memberList' ||
-      purpose === 'memberRoles') &&
-    status >= 500 &&
-    status < 600
-  )
+  if (roleRead(purpose) && status >= 500 && status < 600)
     return new RoleError('service_unavailable');
   // A write can commit before an unclassified response arrives. Its safe
   // recovery differs from a retryable read and must never replay automatically.
   if (purpose === 'create') return new RoleError('creation_uncertain');
   if (purpose === 'defaultRoleSelection')
     return new RoleError('default_selection_uncertain');
-  if (purpose === 'permissionReplacement')
+  if (
+    purpose === 'permissionReplacement' ||
+    purpose === 'channelOverrideReplacement'
+  )
     return new RoleError('update_uncertain');
   if (purpose === 'delete') return new RoleError('deletion_uncertain');
   if (purpose === 'memberRoleMutation')
@@ -332,7 +339,8 @@ type Request = Readonly<{
     | Readonly<{ name: string }>
     | Readonly<{ role_id: string }>
     | Readonly<{ version: number }>
-    | ReplaceRolePermissionsInput;
+    | ReplaceRolePermissionsInput
+    | ReplaceChannelRoleOverrides;
   hasCursor?: boolean;
 }>;
 
@@ -358,16 +366,16 @@ function requestInit(
   };
 }
 
-/** Execute one authenticated Gateway request. A changed login retires the
- * response after headers or body parsing; token renewal keeps the logical
+/** @internal Execute one authenticated Gateway request for the role adapters.
+ * A changed login retires the response after headers or body parsing; token renewal keeps the logical
  * (userId, sessionId) identity valid and the next request reads its new token.
  * The shared 15-second window covers fetch and JSON parsing. Mutations are
  * sent once: cancellation or a lost response can follow a Servers commit,
  * and none of these operations has a retry key that proves ownership. An
- * uncertain permission replacement requires a fresh catalog read and review
+ * uncertain permission replacement requires a fresh resource read and review
  * before another edit.
  */
-async function request(
+export async function requestRoleGateway(
   fetcher: typeof fetch,
   baseUrl: string,
   operation: Request,
@@ -415,18 +423,18 @@ async function sendRequest(
   );
   requireSessionIdentity(identity);
   window.observeStatus(response.status);
-  const expectedStatus =
-    operation.purpose === 'create'
-      ? 201
-      : operation.purpose === 'delete'
-        ? 204
-        : 200;
+  const expectedStatus = roleSuccessStatus(operation.purpose);
   if (response.status !== expectedStatus) {
     if (
-      operation.purpose === 'permissionReplacement' &&
+      (operation.purpose === 'permissionReplacement' ||
+        operation.purpose === 'channelOverrideReplacement') &&
       response.status === 409
     ) {
-      await readPermissionConflict(response, identity);
+      await readPermissionConflict(
+        response,
+        identity,
+        operation.purpose === 'channelOverrideReplacement',
+      );
     }
     if (operation.purpose === 'delete' && response.status === 409) {
       await readDeleteConflict(response, identity);
@@ -450,13 +458,14 @@ async function sendRequest(
   return body;
 }
 
-/** Read only the two documented conflict selectors. A malformed or stalled
- * error body cannot change the already observed 409 into an uncertain write,
+/** Read only the published conflict selectors for this permission resource.
+ * A malformed or stalled error body cannot change the observed 409 into an uncertain write,
  * and no upstream detail is retained in presentation feedback.
  */
 async function readPermissionConflict(
   response: Response,
   identity: SessionIdentity,
+  channelOverride = false,
 ): Promise<never> {
   let body: unknown;
   try {
@@ -469,10 +478,18 @@ async function readPermissionConflict(
   if (!isRecord(body) || typeof body.detail !== 'string') {
     throw new RoleError('conflict');
   }
-  if (body.detail === 'Role version conflict') {
+  if (
+    body.detail ===
+    (channelOverride
+      ? 'Channel permissions version conflict'
+      : 'Role version conflict')
+  ) {
     throw new RoleError('version_conflict');
   }
-  if (body.detail === 'Cannot remove your own administrator permission') {
+  if (
+    !channelOverride &&
+    body.detail === 'Cannot remove your own administrator permission'
+  ) {
     throw new RoleError('own_administrator_removal');
   }
   throw new RoleError('conflict');
@@ -513,17 +530,13 @@ function throwRequestFailure(
   if (!hasSession(identity)) throw new RoleError('session_expired');
   if (error instanceof RoleError) throw error;
   if (
-    operation.purpose === 'permissionReplacement' &&
+    (operation.purpose === 'permissionReplacement' ||
+      operation.purpose === 'channelOverrideReplacement') &&
     window.responseStatus() === 409
   )
     throw new RoleError('conflict');
   const status = window.responseStatus();
-  const expectedStatus =
-    operation.purpose === 'create'
-      ? 201
-      : operation.purpose === 'delete'
-        ? 204
-        : 200;
+  const expectedStatus = roleSuccessStatus(operation.purpose);
   if (status !== undefined && status !== expectedStatus && status !== 409) {
     throw responseError(
       status,
@@ -545,7 +558,11 @@ function throwRequestFailure(
 function uncertainCode(purpose: RequestPurpose): RoleError['code'] | undefined {
   if (purpose === 'create') return 'creation_uncertain';
   if (purpose === 'defaultRoleSelection') return 'default_selection_uncertain';
-  if (purpose === 'permissionReplacement') return 'update_uncertain';
+  if (
+    purpose === 'permissionReplacement' ||
+    purpose === 'channelOverrideReplacement'
+  )
+    return 'update_uncertain';
   if (purpose === 'delete') return 'deletion_uncertain';
   if (purpose === 'memberRoleMutation') return 'assignment_uncertain';
   return undefined;
@@ -568,7 +585,7 @@ async function replaceRolePermissions(
   const validation = validateRolePermissions(input);
   if (!validation.input) throw new RoleError('invalid_input');
   const replacement = validation.input;
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/permissions`,
     purpose: 'permissionReplacement',
     method: 'PUT',
@@ -603,7 +620,7 @@ async function listRoleMembers(
 ): Promise<RoleMemberPage> {
   const continuation =
     cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(roleId)}/members?limit=${PAGE_SIZE}${continuation}`,
     purpose: 'members',
     method: 'GET',
@@ -625,7 +642,7 @@ async function selectDefaultRoleOperation(
   if (!isRecord(input) || !isCanonicalUuid(input.roleId)) {
     throw new RoleError('invalid_selection');
   }
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/default-role`,
     purpose: 'defaultRoleSelection',
     method: 'PUT',
@@ -646,7 +663,7 @@ async function deleteRole(
   if (!Number.isSafeInteger(input.version) || input.version < 1) {
     throw new RoleError('invalid_input');
   }
-  await request(fetcher, base, {
+  await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/roles/${encodeURIComponent(input.roleId)}`,
     purpose: 'delete',
     method: 'DELETE',
@@ -664,7 +681,7 @@ async function listServerMembers(
 ): Promise<ServerMemberPage> {
   const continuation =
     cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/members?limit=${PAGE_SIZE}${continuation}`,
     purpose: 'memberList',
     method: 'GET',
@@ -684,7 +701,7 @@ async function readMemberRoleAssignments(
 ): Promise<MemberRolePage> {
   const continuation =
     cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/roles?limit=${PAGE_SIZE}${continuation}`,
     purpose: 'memberRoles',
     method: 'GET',
@@ -705,7 +722,7 @@ async function changeMemberRole(
   signal: AbortSignal,
 ): Promise<MemberRoleChangeResult> {
   if (signal.aborted) throw new RoleError('cancelled');
-  const value = await request(fetcher, base, {
+  const value = await requestRoleGateway(fetcher, base, {
     path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}/roles/${encodeURIComponent(roleId)}`,
     purpose: 'memberRoleMutation',
     method: assigned ? 'PUT' : 'DELETE',
@@ -746,7 +763,7 @@ function createRoleCatalogOperations(
     async list(serverId, cursor, signal) {
       const continuation =
         cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
-      const value = await request(fetcher, base, {
+      const value = await requestRoleGateway(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/roles?limit=${PAGE_SIZE}${continuation}`,
         purpose: 'catalog',
         method: 'GET',
@@ -767,7 +784,7 @@ function createRoleMutationOperations(
       if (signal.aborted) throw new RoleError('cancelled');
       const validation = validateRoleName(input.name);
       if (!validation.input) throw new RoleError('invalid_input');
-      const value = await request(fetcher, base, {
+      const value = await requestRoleGateway(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/roles`,
         purpose: 'create',
         method: 'POST',
