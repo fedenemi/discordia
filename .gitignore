@@ -4,6 +4,8 @@ coverage/
 .expo/
 /apps/mobile/android/
 /apps/mobile/ios/
+# Keep local Expo module source, but not its generated Gradle output.
+/apps/mobile/modules/voice-visibility/android/build/
 /android/
 /app.json
 /tsconfig.json

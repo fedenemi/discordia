@@ -33,6 +33,7 @@ export const voiceStyles = StyleSheet.create({
   },
   copy: { color: theme.colors.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
+  video: { width: '100%', aspectRatio: 4 / 3, backgroundColor: '#000000' },
   tile: {
     flexBasis: 180,
     flexGrow: 1,
@@ -74,7 +75,13 @@ export const voiceStyles = StyleSheet.create({
     borderColor: theme.colors.border,
     backgroundColor: theme.colors.surface,
   },
-  controls: { flexDirection: 'row', justifyContent: 'center', gap: 14 },
+  controls: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 14,
+  },
   control: {
     backgroundColor: theme.colors.raised,
     borderWidth: 1,

@@ -9,7 +9,14 @@ import {
 } from '@discordia/shared';
 import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 
-const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
+const native = vi.hoisted(() => ({
+  permission: vi.fn(),
+  capture: vi.fn(),
+  visibility: vi.fn(),
+}));
+vi.mock('./nativeVoiceVisibility', () => ({
+  loadNativeVoiceVisibility: native.visibility,
+}));
 
 it('accepts the installed native track and transceiver types at the shared media boundary', () => {
   expectTypeOf<MediaStreamTrack>().toExtend<VoiceVideoTrack>();
@@ -19,7 +26,10 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   PermissionsAndroid: {
     request: native.permission,
-    PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' },
+    PERMISSIONS: {
+      RECORD_AUDIO: 'android.permission.RECORD_AUDIO',
+      CAMERA: 'android.permission.CAMERA',
+    },
     RESULTS: { GRANTED: 'granted' },
   },
 }));
@@ -212,6 +222,7 @@ beforeEach(() => {
   track.enabled = true;
   track.readyState = 'live';
   native.permission.mockResolvedValue('granted');
+  native.visibility.mockResolvedValue(null);
   native.capture.mockResolvedValue(stream);
   authenticate();
   vi.stubGlobal('WebSocket', FakeSocket);
@@ -259,6 +270,98 @@ afterEach(() => {
 });
 
 describe('Android voice room', () => {
+  it('preserves a visible permission dialog but closes on native stop, including a pending camera request', async () => {
+    let hidden!: () => void;
+    const remove = vi.fn();
+    const visibility = {
+      isVisible: vi.fn(() => true),
+      addListener: vi.fn((_: string, callback: () => void) => {
+        hidden = callback;
+        return { remove };
+      }),
+    };
+    native.visibility.mockResolvedValue(visibility);
+    const { room, states } = createRoom();
+    await room.join();
+    await admit();
+    expect(room.isNativeVisible()).toBe(true);
+    let grant!: (value: string) => void;
+    native.permission.mockReturnValue(
+      new Promise(resolve => {
+        grant = resolve;
+      }),
+    );
+    room.setCamera(true);
+    expect(states.at(-1)?.video.camera.pending).toBe(true);
+    visibility.isVisible.mockReturnValue(false);
+    hidden();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(room.isNativeVisible()).toBe(false);
+    grant('granted');
+    await settle();
+    expect(native.capture).toHaveBeenCalledOnce(); // The microphone only.
+    expect(states.at(-1)?.status).toBe('idle');
+  });
+
+  it('requires admission for camera and tears down video without ending login', async () => {
+    const { room, states } = createRoom();
+    room.setCamera(true);
+    expect(native.capture).not.toHaveBeenCalled();
+    await room.join();
+    const socket = await admit();
+    const video = Object.assign(new EventTarget(), {
+      kind: 'video',
+      readyState: 'live',
+      stop: vi.fn(),
+    });
+    const camera = {
+      getTracks: () => [video],
+      getVideoTracks: () => [video],
+      release: vi.fn(),
+      toURL: () => 'camera-preview',
+    };
+    native.capture.mockResolvedValue(camera);
+    room.setCamera(true);
+    await settle();
+    expect(states.at(-1)?.video.localCameraUrl).toBe('camera-preview');
+    room.setCamera(false);
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(states.at(-1)?.status).toBe('joined');
+    expect(socket.readyState).toBe(1);
+    room.leave();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(getActiveSession()).toBeDefined();
+  });
+
+  it('allows an admitted listener to choose camera without capturing microphone audio', async () => {
+    const { room, states } = createRoom();
+    await room.join();
+    await admit(alice, false);
+    const video = Object.assign(new EventTarget(), {
+      kind: 'video',
+      readyState: 'live',
+      stop: vi.fn(),
+    });
+    native.capture.mockResolvedValue({
+      getTracks: () => [video],
+      getVideoTracks: () => [video],
+      release: vi.fn(),
+      toURL: () => 'video-only',
+    });
+    room.setCamera(true);
+    await settle();
+    expect(native.capture).toHaveBeenCalledOnce();
+    expect(native.capture).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: false }),
+    );
+    expect(states.at(-1)?.video.camera.status).toBe('on');
+    expect(states.at(-1)?.microphone.canSpeak).toBe(false);
+    room.close();
+    expect(video.stop).toHaveBeenCalledOnce();
+  });
+
   it('does not transmit an offer that finishes after closing and retrying', async () => {
     const first = createRoom();
     await first.room.join();

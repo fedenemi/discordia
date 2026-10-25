@@ -4,7 +4,9 @@
 
 Use `react-native-webrtc` with its Expo config plugin and a development build.
 Expo Go does not include this native module. Request Android microphone permission
-only after explicit join and speech-capable admission, and capture audio only; block the plugin's camera permission.
+only after explicit join and speech-capable admission. Declare camera permission
+in the native build, but request it only after an admitted participant explicitly
+enables camera; joining and listening never request it.
 Import the native module at join time so unavailable voice does not prevent other
 screens from loading.
 
@@ -18,7 +20,7 @@ stops capture and restoration requires explicit unmute.
 
 Match Web's participant-based offer ownership, early ICE queue, signal
 deduplication and `iceServers: []`. Native WebRTC plays received audio without
-a video view; no provider or credential is added to public build configuration.
+an audio element; video-only `RTCView` containers display camera tracks; no provider or credential is added to public build configuration.
 
 ## Reason and consequences
 
@@ -26,21 +28,47 @@ Browser media APIs are unavailable in React Native. Keeping device integration i
 Mobile avoids importing native dependencies into Shared or Web. The native module
 adds a compilation requirement; Expo bundle export cannot establish APK compatibility.
 
-Voice lasts only while its route has focus and the app is active. Background calls
+Voice lasts only while its route has focus and its Android activity is visible. Background calls
 would require an explicit service, lifecycle and notification design. For this scope,
 backgrounding, navigation, socket closure, withdrawn admission and failed peers close
-WebRTC connections and stop/release microphone capture. Returning requires explicit
+WebRTC connections and stop/release microphone and camera capture. Returning requires explicit
 join. A socket alone cannot terminate established peer media.
+
+Android [permission requests](https://developer.android.com/reference/android/app/Activity)
+can pause a still-visible activity. [React Native AppState](https://reactnative.dev/docs/appstate)
+alone therefore cannot distinguish that dialog from leaving the app.
+A small local Expo module checks native window visibility and emits on
+`onStop`/destruction. A camera permission dialog preserves audio; Home, locking
+or a real app switch still closes the call, including a pending capture.
+Old APKs without the module retain conservative AppState shutdown. Rebuild the
+APK to deliver this native hook; no background service or auto-resume is added.
 
 Each retry replaces the attempt. Pending permission, capture, refresh or SDP work
 checks whether the old attempt still owns its resources before continuing. A late
 capture is released, and old signaling is never sent on the new socket.
 
-The shared/backend protocol is unchanged. Returning to an older client removes
-Android voice without a data migration. No background service, new environment
-variable or backend change is required. Android APK compilation and audible
-Android–Android / Web–Android acceptance remain pending; the current environment
-lacks a configured Java/Android SDK. Empty ICE markers are ignored as in the native
+Camera follows [ADR 0022](0022-independent-video-sources.md): replace only its
+negotiated sender, and keep microphone mute and `speak` independent. An admitted
+listener may explicitly share camera without requesting microphone permission.
+Permission denial, ended capture, failed replacement or loss of the video-state
+channel stops video while preserving audio. Native channel closure is asynchronous,
+so retire its usability immediately rather than waiting for a close event.
+
+Use video-only native containers for preview and remote tiles. Remove views on off,
+muted/ended tracks or departure to discard frozen frames. Release remote view
+containers with `release(false)` because receivers own those tracks; the default
+release would destroy a track needed when video resumes. Stop and release local
+capture instead. Camera and peer writes reuse Shared's lifecycle, with serialized
+native sender writes for newly negotiated peers. Adopt incoming video lanes before
+creating an answer, but attach an active camera only after that answer is applied;
+native senders have no negotiated sending direction until then. Screen controls
+remain separate.
+
+The shared/backend protocol is unchanged. Rolling camera support back restores
+audio-only calls without a data migration. No background service, new environment
+variable or backend change is required. An arm64 local-testing APK build passed
+inside the disposable Android container; audible Android–Android / Web–Android
+acceptance remains pending. Empty ICE markers are ignored as in the native
 module; restrictive networks may require a later approved STUN/TURN configuration.
 
 See the [room protocol](../../../discordia-communications/docs/voice-protocol.md),
