@@ -107,6 +107,7 @@ export * from './userBlocks/userBlocksState';
 
 export * from './voice/voiceMicrophone';
 export * from './voice/voiceActivity';
+export * from './voice/voiceVideo';
 export * from './servers/settings';
 export * from './servers/settingsImages';
 export * from './servers/gatewaySettingsAdapter';
