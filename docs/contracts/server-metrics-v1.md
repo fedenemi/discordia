@@ -8,7 +8,7 @@ hint never authorizes a read.
 ```mermaid
 flowchart LR
   App[Web / Android] --> Gateway[Existing Gateway routes]
-  Gateway --> Servers[Servers: first joins and administrator authority]
+  Gateway --> Servers[Servers: first joins, membership history and administrator authority]
   Gateway --> Communications[Communications: activity and sent messages]
   Communications -->|Fresh metric-access decision| Servers
 ```
@@ -17,7 +17,7 @@ flowchart LR
 
 | Route | Owner and result |
 | --- | --- |
-| `GET /api/v1/servers/{server_id}/metrics` | Servers: `new_members` |
+| `GET /api/v1/servers/{server_id}/metrics` | Servers: `new_members`, `total_members` |
 | `GET /api/v1/messages/servers/{server_id}/metrics` | Communications: `active_members`, `messages_sent` |
 | `POST /api/v1/messages/servers/{server_id}/activity` | Communications: bodyless foreground observation, empty 204 |
 
@@ -96,8 +96,45 @@ not aggregate responses.
 
 Both clients render daily bars and accessible daily values using existing platform
 primitives. Daily active-user bars must never be summed into a period total. Zero
-and unknown history have distinct explanations. CSV export and daily total
-membership growth remain separate capabilities.
+and unknown history have distinct explanations. CSV export remains a separate
+capability. Total membership uses a line chart with accessible daily values.
+
+### Daily total membership
+
+`total_members` uses the existing indicator shape. Its `count` is the membership
+on the selected end date, **never the sum of daily counts**. Each known day shows
+its closing count; today shows committed membership observed so far. The owner is
+included. Joins and rejoins increase membership; departures and bans decrease it.
+First-ever joins remain a distinct indicator with unchanged semantics.
+
+Migration `0013_member_growth` seeds actual memberships under a write fence and
+records a separate migration-owned `membership_started_at`. Existing servers
+track from that instant; new servers track from creation. Earlier dates are null,
+the cutover day is partial, and unchanged known dates carry the preceding count.
+The snapshot table's `(server_id, day)` primary key supports one preceding lookup
+and a bounded requested-date read. Missing covered baselines fail as unavailable.
+
+Membership writers count actual current rows through the existing membership
+index and upsert today's snapshot inside their existing server-locked transaction.
+Bootstrap records its owner baseline on the root's UTC creation date, so creation
+spanning midnight cannot leave a covered date without a baseline. Later writes
+sample database time after acquiring the lock. Failed transactions roll back
+both effects; replay paths do not record another transition. No scheduled job or
+broker delivery decides totals. Terminal deletion removes scoped snapshots with
+the other Servers-owned operational rows.
+
+Shared validates the additive field when present. Older Servers responses without
+it show feature-unavailable feedback while existing metrics remain usable. Chart
+lines never bridge unknown days. Single points, zero counts, and unchanged counts
+remain visible; membership is independent of the activity indicators.
+
+Drain old Servers writers before migration, then start compatible Servers before
+new clients. Readiness requires revision `0013_member_growth`, compatible columns,
+coverage, the primary key, and a validated nonnegative count check. Runtime can
+maintain snapshots but cannot rewrite coverage. Downgrade refuses retained
+snapshots; rollback presentation while keeping compatible Servers/schema and
+prefer forward repair. This feature adds one Servers migration, no App/Infra
+migration, environment variable, runtime dependency, route, or event contract.
 
 DIS-88's date/coverage rules and transaction-owned counting are reused. Its global
 facts have no server attribution. Its optional Datadog dashboard remains a staff

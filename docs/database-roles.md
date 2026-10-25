@@ -19,6 +19,7 @@ administrator is available only during bootstrap. Alembic or Flyway uses the
 migration role, while the API receives a runtime role that cannot create schema
 objects or temporary tables. Migrations grant access explicitly: business tables
 allow scoped DML; Servers first joins deny UPDATE and metric coverage is read-only;
+`server_membership_days` permits scoped CRUD for transactional daily snapshots;
 schema history is read-only, and Users account actions allow
 only INSERT/SELECT. Bootstrap refuses unexpected ownership and does not reset
 existing passwords.

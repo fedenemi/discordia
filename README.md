@@ -423,3 +423,18 @@ Gateway. [The versioned contract](docs/contracts/global-metrics-v1.md) defines U
 periods, distinct activity, retained send counts and explicit rollout coverage.
 [Datadog setup](docs/observability/datadog.md) covers optional daily gauges, the secure
 embed, required variables, two migrations and isolated Gateway/browser verification.
+
+## Daily membership growth
+
+Web and Android consume Servers' additive `total_members` through the existing
+Gateway metrics route. The [canonical metrics contract](docs/contracts/server-metrics-v1.md#daily-total-membership)
+records coverage, transaction ownership and coordinated rollout. Run
+`bash scripts/assert-server-metrics.sh WORKSPACE ENV_FILE` with the compatible
+DIS-90 Servers and DIS-87 Communications sources selected beside this Infra
+checkout. The probe covers current totals, departure/rejoin and ban replay,
+access denial, historical unknowns, revocation and terminal server access.
+
+Apply **one new Servers migration**, `0013_member_growth`, after draining old
+Servers writers. App and Infra add no migrations or environment variables.
+Start compatible Servers before enabling new clients. Preserve the upgraded
+schema/history if rolling back chart presentation.
