@@ -3,12 +3,8 @@ import {
   reserveVoiceVideoSlots,
   negotiatedVoiceVideoSlots,
   prepareVoiceVideoAnswer,
-  parseVoiceVideoState,
-  isVoiceVideoStateChannel,
-  VOICE_VIDEO_STATE_CHANNEL,
-  VOICE_VIDEO_OFF,
-  type VoiceVideoState,
   type VoiceVideoSlots,
+  type VoiceVideoSnapshot,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -17,6 +13,7 @@ import {
   type VoiceSignal,
 } from '@discordia/shared';
 import { VoiceActivity } from './VoiceActivity';
+import { VoiceVideo } from './VoiceVideo';
 
 export type VoiceRoomSnapshot = Readonly<{
   status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
@@ -24,6 +21,10 @@ export type VoiceRoomSnapshot = Readonly<{
   participantId?: string;
   locallyMutedParticipants: ReadonlySet<string>;
   remoteStreams: ReadonlyMap<string, MediaStream>;
+  camera?: VoiceVideoSnapshot<MediaStreamTrack>;
+  cameraError?: string;
+  localCamera?: MediaStream;
+  remoteCameras?: ReadonlyMap<string, MediaStream>;
   speakingParticipants?: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
@@ -34,8 +35,6 @@ type Peer = {
   connection: RTCPeerConnection;
   pendingIce: RTCIceCandidateInit[];
   video?: VoiceVideoSlots<RTCRtpTransceiver>;
-  videoState?: RTCDataChannel;
-  remoteVideo: VoiceVideoState;
 };
 type RoomOptions = Readonly<{
   initialMuted?: boolean;
@@ -90,6 +89,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private readonly video = new VoiceVideo(() => this.emit());
   private readonly activity = new VoiceActivity(() => this.emit());
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
@@ -146,6 +146,13 @@ export class WebVoiceRoom {
       return;
     }
     this.microphoneState.setMuted(muted);
+  }
+
+  /** Camera capture is independent of speak permission and microphone mute.
+   * Admission is required; toggling never replaces the audio sender.
+   */
+  setCamera(enabled: boolean): void {
+    if (this.active && this.status === 'joined') this.video.setCamera(enabled);
   }
 
   /**
@@ -439,10 +446,9 @@ export class WebVoiceRoom {
         this.participantId! < id
           ? reserveVoiceVideoSlots(connection)
           : undefined,
-      remoteVideo: VOICE_VIDEO_OFF,
     };
     this.peers.set(id, peer);
-    this.bindVideoState(id, peer);
+    this.video.addPeer(id, connection, this.participantId! < id);
     connection.onicecandidate = ({ candidate }) => {
       if (!this.currentPeer(id, peer)) return;
       this.sendSignal(id, {
@@ -480,56 +486,9 @@ export class WebVoiceRoom {
     return this.active && this.peers.get(id) === peer;
   }
 
-  /** Reserve one reliable display-state channel with the initial offer. Its
-   * lifetime follows the peer; capture controls will send their latest state
-   * on open and after local changes. Current audio-only controls advertise off.
+  /** Negotiate audio and the reserved video lanes once. Later camera switches
+   * replace only their sender track and never restart this offer/answer path.
    */
-  private bindVideoState(id: string, peer: Peer): void {
-    peer.connection.ondatachannel = ({ channel }) =>
-      this.acceptVideoState(id, peer, channel);
-    if (this.participantId! < id)
-      this.acceptVideoState(
-        id,
-        peer,
-        peer.connection.createDataChannel(VOICE_VIDEO_STATE_CHANNEL, {
-          ordered: true,
-        }),
-      );
-  }
-
-  /** Bind state to this admitted participant. Malformed/closed channels hide
-   * video without granting permissions or disrupting independent audio.
-   */
-  private acceptVideoState(
-    id: string,
-    peer: Peer,
-    channel: RTCDataChannel,
-  ): void {
-    if (
-      !this.currentPeer(id, peer) ||
-      peer.videoState ||
-      !isVoiceVideoStateChannel(channel)
-    ) {
-      channel.close();
-      return;
-    }
-    peer.videoState = channel;
-    const sendInitialState = () => {
-      if (this.currentPeer(id, peer) && channel.readyState === 'open')
-        channel.send(JSON.stringify(VOICE_VIDEO_OFF));
-    };
-    channel.onopen = sendInitialState;
-    channel.onmessage = ({ data }) => {
-      if (this.currentPeer(id, peer))
-        peer.remoteVideo = parseVoiceVideoState(data) ?? VOICE_VIDEO_OFF;
-    };
-    channel.onclose = channel.onerror = () => {
-      if (this.currentPeer(id, peer)) peer.remoteVideo = VOICE_VIDEO_OFF;
-    };
-    // Native may deliver an already-open channel without another open event.
-    sendInitialState();
-  }
-
   private async offer(id: string): Promise<void> {
     const peer = this.peers.get(id);
     if (!peer) return;
@@ -588,6 +547,7 @@ export class WebVoiceRoom {
         this.sendSignal(id, { type: 'answer', sdp: answer.sdp });
       }
     }
+    if (this.currentPeer(id, peer)) this.video.negotiated(id, peer.video);
   }
 
   private sendSignal(targetId: string, signal: VoiceSignal): void {
@@ -611,6 +571,7 @@ export class WebVoiceRoom {
     this.activity.remove(id);
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.video.removePeer(id);
     this.locallyMutedParticipants.delete(id);
     peer?.connection.close();
     this.remoteStreams
@@ -628,6 +589,7 @@ export class WebVoiceRoom {
       participantId: this.participantId,
       locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       remoteStreams: new Map(this.remoteStreams),
+      ...this.video.snapshot,
       speakingParticipants: this.activity.participants,
       connectedPeers: [...this.peers.values()].filter(
         ({ connection }) => connection.connectionState === 'connected',
@@ -670,6 +632,7 @@ export class WebVoiceRoom {
   private stop(): void {
     this.active = false;
     this.captureVersion += 1;
+    this.video.close();
     this.activity.stop();
     this.microphoneState.close();
     clearTimeout(this.timeout);

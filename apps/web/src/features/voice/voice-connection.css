@@ -53,6 +53,7 @@
 }
 .voice-connection-controls {
   display: flex;
+  flex-wrap: wrap;
   flex: 0 0 100%;
   align-items: center;
   justify-content: center;

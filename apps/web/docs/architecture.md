@@ -20,8 +20,12 @@ Media flows between client peers; Communications does not relay it. See the
 [Web voice decision](../../../docs/adr/0011-web-voice-client.md).
 The initial offer also reserves independent camera/screen lanes and a reliable
 peer display-state channel. Audio playback ignores reserved video receivers.
-This preparation requests no video capture; platform camera/screen controls
-follow the [shared media contract](../../../docs/voice-video-contract.md).
+Camera controls explicitly request video-only capture and reuse that lane without
+restarting audio. `VoiceVideo` owns source publication and remote camera display
+state; muted video views leave audio playback with its existing owner. See the
+[Web camera decision](../../../docs/adr/0023-web-camera.md) and
+[shared media contract](../../../docs/voice-video-contract.md). Screen controls
+remain separate platform work.
 `VoiceSessionProvider` belongs to the signed-in server workspace and owns one
 voice attempt plus its playback elements across channel/server navigation.
 Channel screens only present that attempt. Both sidebars consume the same

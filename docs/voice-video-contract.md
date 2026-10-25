@@ -2,8 +2,10 @@
 
 Shared exports the rules from `packages/shared/src/voice/voiceVideo.ts`. Both
 room adapters prepare the video lanes and peer state channel. Camera controls,
-capture adapters and video rendering belong to the platform features; they are
-not enabled by reserving these resources. Private-call integration waits for its
+capture adapters and video rendering belong to the platform features. Web
+implements camera through its call-owned `VoiceVideo` adapter and muted views;
+see [ADR 0023](adr/0023-web-camera.md). Android implementation/acceptance remains
+separate. Reserving these resources alone never requests capture. Private-call integration waits for its
 own call/admission implementation.
 
 ## Initial negotiation
@@ -113,6 +115,13 @@ Room tests cover slot preparation and audio playback isolation. Local synthetic
 browser WebRTC exchanged all three RTP sources and the state channel with one
 offer. Camera-off preserved audio/screen delivery; offer/answer remained below
 Communications' 16,384-character SDP limit. No SDP or media is stored in tests.
+
+Web's platform check also exercised the actual call controller and React views
+with three Chrome clients, synthetic camera/microphone devices and controlled
+signaling/admission. Both cameras rendered, a newcomer received active cameras,
+mic mute left camera running, camera-off preserved increasing received audio,
+and provider teardown ended all captured tracks. Toggling did not add offers.
+This is client/WebRTC evidence, not live-Gateway or physical-device acceptance.
 
 This does not prove native camera/display capture, Android SDP compatibility,
 rendering, accessibility or audible Web/Android delivery. Platform implementation

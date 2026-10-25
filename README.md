@@ -299,9 +299,12 @@ Android–Android / Web–Android acceptance are pending. See
 
 The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
-audio and adds no backend command. Camera capture, controls and rendering remain
-platform work; reserving these lanes neither requests camera permission nor
-proves Android video acceptance. See [ADR 0022](docs/adr/0022-independent-video-sources.md).
+audio and adds no backend command. Web provides explicit camera controls, silent local preview and remote video in
+participant cards while retaining existing audio. Camera capture belongs to the
+call across navigation and stops on disable or teardown. See the
+[Web camera decision](docs/adr/0023-web-camera.md). Android capture, rendering and
+cross-platform video acceptance remain separate platform work; reserving lanes
+alone never requests camera permission. See [ADR 0022](docs/adr/0022-independent-video-sources.md).
 
 Web y Android muestran participantes por canal de voz en la navegación del
 servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)

@@ -369,6 +369,13 @@ and ended the local track. This does not prove audible playback on physical
 devices. See [ADR 0011](../../../docs/adr/0011-web-voice-client.md)
 and the Communications [voice protocol](../../../../discordia-communications/docs/voice-protocol.md).
 
+Web camera uses the already negotiated camera lane and peer state channel.
+Capture begins only after an explicit camera action in an admitted call; it
+requests no audio. Camera errors/stop preserve microphone, playback and login.
+New peers receive the current source after negotiation and state-channel readiness.
+Logout/workspace teardown stops capture, and late permission results are released.
+See [ADR 0023](../../../docs/adr/0023-web-camera.md).
+
 ## Invitation management
 
 Web creates, lists, and revokes invitations through the DIS-124 Gateway contract:

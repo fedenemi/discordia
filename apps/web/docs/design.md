@@ -517,6 +517,12 @@ admission. Previewing never requests microphone access, creates media peers,
 plays the room's audio or leaves a call in another channel. Empty rooms retain
 the existing welcome surface, and pending/error join feedback stays visible.
 Hang-up, session/workspace departure and call failure release media.
+Camera has an explicit on/off control in the call footer and both current-call
+sidebar cards, with accessible pressed/pending states. Starting capture can be
+cancelled; its late result is discarded. Active participant cards show video
+inside the existing 16:9 shape, keeping names, microphone state and audio menus.
+Local preview is mirrored; all video elements stay silent. Camera-off restores
+the portrait immediately. Camera errors stay visible without closing audio.
 Unread badges remain passive while backend-triggered snapshots and mark-read
 commands continue. Internal retrieval status is not displayed; explicit
 mark-as-read actions retain their own pending and failure feedback.
