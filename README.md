@@ -6,8 +6,8 @@ The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Rout
 Staff can suspend accounts by UUID or from the staff user directory, browse and
 search the platform server directory, and suspend or reactivate servers with
 explicit confirmation. Staff can also permanently delete a selected server after
-explicit confirmation. User reactivation controls, investigations, metrics and
-deployment remain separate work.
+explicit confirmation. User reactivation controls, investigations and deployment remain separate work.
+Staff can also view global usage totals and optional private Datadog daily graphs.
 
 ## Requirements
 
@@ -279,3 +279,41 @@ For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:serve
 After tests pass, sign in at `http://localhost:5173` using the disposable staff or
 member account described above. `Browser review server` remains available for
 confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.
+
+## Global platform metrics
+
+Open **Metrics** or `/metrics` after staff login. Today, Last 7 days, Last 30 days
+and custom dates use inclusive UTC calendar days, with a 90-day maximum per read.
+Users, Servers and Communications provide the three totals independently through
+Gateway. Counts distinguish no activity, partial rollout coverage and unavailable
+history; failures have per-owner retry controls. Changing the applied period hides
+old values and aborts superseded reads. Each total has its own observation time.
+
+Active users are unique across the entire selected interval, including successful
+sign-ins and validated HTTP requests/WebSocket handshakes. Continuing sockets alone
+do not count. Server creation history includes retained suspended/deleted roots;
+sent-message history survives content deletion and starts at tracking rollout.
+
+Datadog graphs are optional and have their own timeframe controls. The browser
+receives only a staff-authorized one-use URL from Users and holds it in mounted
+memory; it never receives provider credentials. Reload graphs requests another grant.
+Session loss removes the iframe. Disabled/unavailable graphs leave totals usable.
+No new Backoffice environment variable, runtime dependency or migration is required.
+
+Run `bash ../discordia-infra/scripts/assert-global-metrics.sh` for real owner/Gateway
+acceptance, or prefix `METRICS_TEST_REVIEW=1` for the disposable browser fixture.
+See the [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
+[Datadog setup](../discordia-infra/docs/observability/datadog.md), including migrations
+and credentials owned by the backends. Full frontend validation remains `npm run validate`.
+
+While the disposable review fixture is running, `npm run test:integration:metrics`
+renders the actual React page against its Vite proxy and owning APIs. It checks
+counts, UTC/unknown periods, focusable date controls, partial failure/retry and the
+disabled graph grant with an in-memory cookie/origin harness. This is functional
+contract evidence, not browser/CORS or visual acceptance.
+
+For graphs without Datadog, run Infra with `bash scripts/local-up.sh --datadog-local`
+and use this Backoffice's `npm run dev` server. It receives real locally exported
+metrics through a signed iframe. Only the exact loopback emulator URL is allowed
+in development; production builds reject it. See the local emulator section in
+the linked Datadog guide.
