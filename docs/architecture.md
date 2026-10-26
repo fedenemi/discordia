@@ -498,3 +498,58 @@ See [ADR 0005](adr/0005-own-microphone-state.md) and the
 replacement/rollback of the two backend instances.
 
 The [voice listening contract](../../discordia-infra/docs/contracts/voice-listening-v1.md) defines listen-only capability, current moderation enforcement and coordinated rollout.
+
+## Global sent-message metrics
+
+Staff reads `GET /api/v1/messages/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. The service authorizes canonical staff identity independently of
+channel permissions. New messages increment an identifier-free UTC-day counter in
+the same transaction as their message and outbox row. Replays, failed transactions,
+edits, redactions and channel/server history purges cannot inflate or remove counts.
+
+Drain older writers, reconcile Infra's scoped runtime role, and apply
+`0005_global_message_metrics` before starting this image. Runtime needs find/insert/
+update on `usage_metric_days` and find-only on `usage_metrics_state`; it never needs
+remove, schema or coverage-write privileges. The migration adds strict collections
+with built-in unique date `_id` indexes, plus a stored coverage boundary. Readiness
+requires them and the new migration history. No historical message backfill is inferred.
+
+Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily
+aggregate export; provider failure does not gate messaging, reads or readiness.
+The [shared contract](../../discordia-infra/docs/contracts/global-metrics-v1.md) and
+[Datadog guide](../../discordia-infra/docs/observability/datadog.md) define periods,
+coverage, provider setup and integrated Gateway acceptance.
+
+For local development, Infra's optional `datadog-local` profile selects the fixed
+HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other than
+`development` rejects that switch, including when intake is disabled. Local exports
+reconcile real owner data every five seconds; production keeps 300 seconds. The
+emulator caches aggregates only and owns no domain persistence or migration.
+
+## Server-scoped metrics
+
+The [server metrics contract](../../discordia-infra/docs/contracts/server-metrics-v1.md)
+is the canonical boundary and flow. Servers owns immutable first-join history and
+current owner/administrator authority. Communications owns daily activity and
+transactional message counts. Its activity observations use the existing terminal
+fence; scoped purges preserve global aggregate retention. Clients combine the two
+protected reads through Gateway without a new aggregation service.
+
+## Current channel authority on open connections
+
+`ConnectionManager` uses the existing `ChannelAccessVerifier` for each protected
+live text delivery, including buffered replay handoff. Confirmed denial removes
+only that channel subscription. An unavailable provider also stops the subscription
+and reports safe delivery loss so a later sequence cannot silently skip content.
+The manager checks identity and the exact subscription again after HTTP awaits;
+a late positive result cannot revive logout or a replacement subscription.
+
+The existing per-instance permission consumer rechecks the server's local text
+subscriptions, voice participants and observers before refreshing navigation watches.
+The event contains no grant result; stale or repeated notices query current state
+and never auto-rejoin resources. Login sessions and unrelated channels stay usable.
+Voice still carries signaling only; peer media remains client-owned.
+The Servers [contract](../../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
+and [ADR](../../discordia-servers/docs/adr/0011-channel-role-overrides.md) own the
+channel policy, transaction and unchanged event boundary. No new schema or runtime
+setting is needed in Communications.

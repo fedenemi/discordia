@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Request, status
@@ -18,6 +19,7 @@ from app.db.migrations.constants import (
     SCHEMA_MIGRATIONS_COLLECTION,
 )
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
+from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -71,7 +73,58 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
     expected = [{"version": version} for version in EXPECTED_SCHEMA_VERSIONS]
     if migrations != expected:
         return "schema"
-    return await _search_index_readiness_problem(database)
+    index_problem = await _search_index_readiness_problem(database)
+    if index_problem is not None:
+        return index_problem
+    try:
+        coverage = await database["usage_metrics_state"].find_one({"_id": "platform"})
+    except OperationFailure as error:
+        return _command_failure("metrics_coverage", error)
+    if coverage is None or not isinstance(coverage.get("started_at"), datetime):
+        return "metrics_coverage"
+    try:
+        state = await database["server_metrics_state"].find_one({"_id": "server"})
+        if state is None or not isinstance(state.get("started_at"), datetime):
+            return "server_metrics_coverage"
+        for collection, indexes in SERVER_METRIC_INDEXES.items():
+            for index in indexes:
+                plan = await (
+                    database[collection]
+                    .find({"server_id": None}, {"_id": 1})
+                    .hint(index["name"])
+                    .limit(1)
+                    .explain()
+                )
+                if not _index_plan_matches(plan, index["name"], index["keys"], unique=True):
+                    return "server_metrics_schema"
+    except OperationFailure as error:
+        return _command_failure("server_metrics_schema", error)
+    return None
+
+
+def _index_plan_matches(plan: dict, name: str, keys: list, *, unique: bool) -> bool:
+    """Verify the actual indexed plan, including uniqueness needed for exact counts.
+
+    A named hint alone accepts a replaced index. Inspecting the plan also rejects
+    wrong keys and partial/sparse definitions without granting runtime listIndexes.
+    """
+    pending = [plan["queryPlanner"]["winningPlan"]]
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, Mapping):
+            continue
+        if node.get("indexName") == name:
+            return (
+                list(node.get("keyPattern", {}).items()) == keys
+                and bool(node.get("isUnique", False)) == unique
+                and not node.get("isSparse", False)
+                and not node.get("isPartial", False)
+            )
+        pending.extend(value for value in node.values() if isinstance(value, Mapping))
+        pending.extend(
+            child for value in node.values() if isinstance(value, list) for child in value
+        )
+    return False
 
 
 async def _search_index_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> str | None:
@@ -92,21 +145,7 @@ async def _search_index_readiness_problem(database: AsyncDatabase[dict[str, Any]
                 .limit(1)
                 .explain()
             )
-            pending = [plan["queryPlanner"]["winningPlan"]]
-            matched = False
-            while pending:
-                node = pending.pop()
-                if not isinstance(node, Mapping):
-                    continue
-                if node.get("indexName") == name:
-                    matched = list(node.get("keyPattern", {}).items()) == keys and not any(
-                        node.get(flag, False) for flag in ("isUnique", "isSparse", "isPartial")
-                    )
-                pending.extend(value for value in node.values() if isinstance(value, Mapping))
-                pending.extend(
-                    child for value in node.values() if isinstance(value, list) for child in value
-                )
-            if not matched:
+            if not _index_plan_matches(plan, name, keys, unique=False):
                 return "schema"
     except OperationFailure as error:
         if error.code == 2:

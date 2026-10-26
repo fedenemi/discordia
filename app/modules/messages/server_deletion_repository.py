@@ -155,7 +155,16 @@ class ServerDeletionRepository:
         }
 
     async def purge_messages_batch(self, server_id: UUID, batch_size: int = 500) -> int:
-        """Delete one bounded batch of message history owned by a server."""
+        """Drain scoped activity/counters before message history in bounded batches.
+
+        The terminal fence already rejects new observations and sends. Unlike
+        channel purge, terminal server purge removes these user/server facts;
+        identifier-free global totals remain outside this deletion path.
+        """
+        for collection in ("server_metric_days", "server_activity_days"):
+            removed = await self._delete_batch(collection, {"server_id": server_id}, batch_size)
+            if removed:
+                return removed
         return await self._delete_batch("messages", {"server_id": server_id}, batch_size)
 
     async def purge_outbox_batch(self, server_id: UUID, batch_size: int = 500) -> int:
@@ -265,6 +274,8 @@ class ServerDeletionRepository:
         server_id: UUID,
     ) -> None:
         scopes = (
+            (self._database.server_metric_days, {"server_id": server_id}),
+            (self._database.server_activity_days, {"server_id": server_id}),
             (self._database.messages, {"server_id": server_id}),
             (self._database.channel_streams, {"server_id": server_id}),
             (

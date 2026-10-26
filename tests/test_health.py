@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from app.db.migrations.constants import (
     SCHEMA_MIGRATIONS_COLLECTION,
 )
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
+from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 
 
 class StubAdmin:
@@ -91,8 +93,16 @@ class StubDatabase:
         self.migrations = StubMigrationCollection(
             [{"version": version} for version in migration_versions], migration_error
         )
+        self.metrics_state = {"_id": "platform", "started_at": datetime.now(UTC)}
         self.list_calls = 0
         self.search_indexes = {name: {"key": keys} for name, keys in SEARCH_INDEXES.items()}
+        self.search_indexes.update(
+            {
+                index["name"]: {"key": index["keys"], "unique": True}
+                for indexes in SERVER_METRIC_INDEXES.values()
+                for index in indexes
+            }
+        )
 
     async def list_collection_names(self) -> list[str]:
         self.list_calls += 1
@@ -101,10 +111,21 @@ class StubDatabase:
         return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
+        if name in {
+            "usage_metrics_state",
+            "server_metrics_state",
+            "server_metric_days",
+            "server_activity_days",
+        }:
+            return self
         if name == "messages":
             return self
         assert name == SCHEMA_MIGRATIONS_COLLECTION
         return self.migrations
+
+    async def find_one(self, query):
+        assert query in ({"_id": "platform"}, {"_id": "server"})
+        return self.metrics_state
 
     def find(self, *_args):
         return StubSearchCursor(self.search_indexes)
@@ -391,3 +412,24 @@ async def test_search_readiness_rejects_missing_or_incompatible_indexes(change):
     else:
         database.search_indexes[name]["unique"] = True
     assert await health._schema_readiness_problem(database) == "schema"
+
+
+async def test_readiness_requires_persisted_metrics_coverage():
+    database = StubDatabase(set(REQUIRED_COLLECTIONS), list(EXPECTED_SCHEMA_VERSIONS))
+    database.metrics_state = None
+    assert await health._schema_readiness_problem(database) == "metrics_coverage"
+
+
+@pytest.mark.parametrize("change", ["missing", "key", "unique", "partial"])
+async def test_server_metric_readiness_rejects_incompatible_unique_indexes(change):
+    database = StubDatabase(REQUIRED_COLLECTIONS, list(EXPECTED_SCHEMA_VERSIONS))
+    name = "uq_server_activity_day"
+    if change == "missing":
+        del database.search_indexes[name]
+    elif change == "key":
+        database.search_indexes[name]["key"] = [("server_id", 1), ("user_id", 1)]
+    elif change == "unique":
+        database.search_indexes[name]["unique"] = False
+    else:
+        database.search_indexes[name]["partialFilterExpression"] = {"user_id": None}
+    assert await health._schema_readiness_problem(database) == "server_metrics_schema"

@@ -19,8 +19,10 @@ from uuid import UUID, uuid4
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
+from pymongo.errors import PyMongoError
 
 from app.integrations.channel_access import ChannelAccessVerifier
+from app.modules.messages.exceptions import ServerStreamFencedError
 from app.modules.realtime.adapter import FanoutAdapter, FanoutPublishError
 from app.modules.realtime.voice_schemas import (
     Participant,
@@ -289,6 +291,14 @@ class VoiceRooms:
                 or self.connections.server_is_suspended(command.server_id)
                 or await self.connections.server_is_deleted(command.server_id)
             ):
+                raise VoiceError("voice_forbidden")
+            try:
+                await self.connections.record_server_activity(websocket, command.server_id)
+            except ServerStreamFencedError as exc:
+                raise VoiceError("voice_forbidden") from exc
+            except (PyMongoError, TimeoutError) as exc:
+                raise VoiceError("voice_unavailable") from exc
+            if self.connections.identity_for(websocket) != identity:
                 raise VoiceError("voice_forbidden")
             previous = self.participants.get(websocket)
             if previous and previous.channel_id == command.channel_id:
@@ -660,6 +670,25 @@ class VoiceRooms:
         return (
             await self.verifier.resolve_voice_admission(user_id, channel_id, server_id) is not None
         )
+
+    async def revalidate_server(self, server_id: UUID) -> None:
+        """Requery local participants and observers after a server-wide rule notice.
+
+        The event has no affected-member list. Reusing current admission checks
+        removes denied voice participation and updates listen-only capabilities
+        without closing the login socket or rejoining anyone after a grant.
+        Observer delivery has its own current visibility check.
+        """
+        users = {
+            p.public.user_id for p in list(self.participants.values()) if p.server_id == server_id
+        }
+        for user_id in users:
+            await self.revalidate_user(user_id, server_id)
+        async with self._lock:
+            for channel_id, room in list(self.rooms.items()):
+                if room.server_id == server_id:
+                    for websocket in list(room.observers):
+                        await self._send_observer(websocket, channel_id)
 
     async def revalidate_user(self, user_id: UUID, server_id: UUID) -> None:
         """Withdraw only local voice participation selected by a permission hint.
