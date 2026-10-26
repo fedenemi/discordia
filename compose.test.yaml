@@ -17,6 +17,11 @@ x-servers-test-build: &servers-test-build
   dockerfile: Dockerfile
 
 x-users-test-environment: &users-test-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: datadoghq.com
+  DATADOG_API_KEY: ""
+  DATADOG_EMBED_BASE_URL: ""
+  DATADOG_EMBED_CREDENTIAL: ""
   DATABASE_HOST: users-db-test
   DATABASE_PORT: 5432
   DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
@@ -64,6 +69,9 @@ x-users-test-migration-environment: &users-test-migration-environment
   DATABASE_RUNTIME_ROLE: ${USERS_DATABASE_RUNTIME_ROLE:?copy .env.test.example to .env.test}
 
 x-servers-test-environment: &servers-test-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: datadoghq.com
+  DATADOG_API_KEY: ""
   DATABASE_HOST: servers-db-test
   DATABASE_PORT: 5432
   DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.test.example to .env.test}
@@ -155,6 +163,9 @@ x-notifications-test-migration-environment: &notifications-test-migration-enviro
   DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
 
 x-communications-test-environment: &communications-test-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: datadoghq.com
+  DATADOG_API_KEY: ""
   MONGODB_HOST: communications-db-test
   MONGODB_PORT: 27017
   MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.test.example to .env.test}

@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · [System architecture](../system-architecture.md)
 
-All 25 business tables and four collections below are implemented. Arrows point
+The representative business tables and six collections below are implemented. Arrows point
 from referencing records to their source: **solid = internal SQL FK**;
 **dotted = logical reference, never a cross-database FK**. Representative external
 references are shown; repeated server IDs and actor references are omitted for clarity.
@@ -18,6 +18,9 @@ flowchart LR
     reset["password_reset_tokens<br/>PK id · FK user_id"]
     audit["account_actions<br/>PK id · target / actor user IDs"]
     io["identity_outbox<br/>PK id · FK user_id"]
+    activityDay["user_activity_days<br/>PK UTC day + user_id · retained activity"]
+    activityCoverage["user_activity_coverage<br/>singleton · rollout timestamp"]
+    activityDay -. historical user_id .-> u
     p --> u
     sess --> u
     reset --> u
@@ -29,6 +32,8 @@ flowchart LR
     direction TB
     srv["servers<br/>PK id"]
     mem["memberships<br/>PK id · server_id / user_id"]
+    membershipDay["server_membership_days<br/>PK server_id + UTC day · closing member count"]
+    membershipDay --> srv
     inv["invitations<br/>PK id · FK server_id"]
     cat["categories<br/>PK id · FK server_id"]
     ch["channels<br/>PK id · server_id / category_id"]
@@ -68,6 +73,8 @@ flowchart LR
     stream["channel_streams<br/>_id = channel_id · sequence / deletion fence"]
     msg["messages<br/>_id · channel_id / author_id / sequence"]
     mo["message_outbox<br/>_id = event_id · channel_id / metadata"]
+    metricDays["usage_metric_days<br/>_id = UTC midnight · sent-message aggregate"]
+    metricCoverage["usage_metrics_state<br/>singleton · rollout timestamp"]
     stream -. server_id .-> serverstream
     msg -. channel_id .-> stream
     mo -. channel_id .-> stream
@@ -103,13 +110,13 @@ flowchart LR
   classDef communityNode fill:#e6f4ea,stroke:#287a45,color:#153b24;
   classDef historyNode fill:#fff4d6,stroke:#b7791f,color:#553c13;
   classDef deliveryNode fill:#f3e8ff,stroke:#8054a6,color:#3d2259;
-  class u,p,sess,reset,audit,io identityNode;
+  class u,p,sess,reset,audit,io,activityDay,activityCoverage identityNode;
   class srv,mem,inv,cat,ch,role,perm,grant,ban,mute,transfer,deletion,co communityNode;
-  class serverstream,stream,msg,mo historyNode;
+  class serverstream,stream,msg,mo,metricDays,metricCoverage historyNode;
   class activity,scope,reads,job,attempt,ack,outbox deliveryNode;
 ```
 
-IDs are immutable UUIDs. Tombstones and historical references survive removal of
+Domain IDs are immutable UUIDs; metric day/singleton keys are explicit. Tombstones and historical references survive removal of
 the source record; an arrow does not imply that record still exists. Outbox storage
 and the Notifications channel-activity and membership consumers are implemented;
 trusted-header per-channel read-progress persistence is implemented against the
@@ -123,3 +130,9 @@ the local activity/read-scope rows.
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),
 [Notifications](notifications.md). Optional product features are excluded.
+
+Global metric records follow the [metric contract](../contracts/global-metrics-v1.md).
+Users retains one validated user/day plus immutable coverage and reuses stored
+session creation for sign-ins. Communications increments its content-free daily
+aggregate in the message transaction; scoped purges never reference that collection.
+The singleton coverage records distinguish missing history from known zeros.

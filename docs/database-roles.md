@@ -18,7 +18,9 @@ Users, Servers, and Notifications each own a PostgreSQL database. The
 administrator is available only during bootstrap. Alembic or Flyway uses the
 migration role, while the API receives a runtime role that cannot create schema
 objects or temporary tables. Migrations grant access explicitly: business tables
-allow scoped DML, schema history is read-only, and Users account actions allow
+allow scoped DML; Servers first joins deny UPDATE and metric coverage is read-only;
+`server_membership_days` permits scoped CRUD for transactional daily snapshots;
+schema history is read-only, and Users account actions allow
 only INSERT/SELECT. Bootstrap refuses unexpected ownership and does not reset
 existing passwords.
 
@@ -30,12 +32,14 @@ same identity boundary, not a separate service.
 Communications owns `discordia_communications`. Its migration identity has
 `readWrite` and `dbAdmin` for versioned data changes and index management. The
 runtime identity has a custom role with CRUD on `server_streams`,
-`channel_streams`, `messages`, and `message_outbox`, read-only
+`channel_streams`, `messages`, `message_outbox`, `server_metric_days`, and
+`server_activity_days`; find/insert/update (without remove) on `usage_metric_days`;
+read-only `usage_metrics_state`, `server_metrics_state`, and
 `_schema_migrations`, and database-level
 `listCollections` for the API readiness check. It cannot administer
 collections/indexes or write migration history. Authenticated bootstrap can narrow
 the known former `readWrite` assignment or upgrade an exact previous custom role
-with the readiness or server-fence privilege after verifying existing identities;
+with readiness, server-fence or metric privileges after verifying existing identities;
 unexpected roles or privileges fail closed.
 
 Only one Communications migration job may run at a time because the current

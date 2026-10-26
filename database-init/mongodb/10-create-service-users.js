@@ -53,10 +53,28 @@ const oldestRuntimePrivileges = [
   migrationHistoryPrivilege,
 ];
 const previousRuntimePrivileges = [...oldestRuntimePrivileges, readinessPrivilege];
-const runtimePrivileges = [
+const serverRuntimePrivileges = [
   ...businessPrivileges(businessCollections),
   migrationHistoryPrivilege,
   readinessPrivilege,
+];
+// Aggregate history is not removable by a runtime process or a scoped purge.
+const globalRuntimePrivileges = [
+  ...serverRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "usage_metric_days" },
+    actions: ["find", "insert", "update"],
+  },
+  {
+    resource: { db: databaseName, collection: "usage_metrics_state" },
+    actions: ["find"],
+  },
+];
+
+const runtimePrivileges = [
+  ...globalRuntimePrivileges,
+  ...businessPrivileges(["server_metric_days", "server_activity_days"]),
+  { resource: { db: databaseName, collection: "server_metrics_state" }, actions: ["find"] },
 ];
 
 function normalizedRoles(roles) {
@@ -116,7 +134,7 @@ function ensureRuntimeRole() {
   }
   if (
     inheritedRolesMatch &&
-    [oldestRuntimePrivileges, previousRuntimePrivileges].some((knownPrivileges) =>
+    [oldestRuntimePrivileges, previousRuntimePrivileges, serverRuntimePrivileges, globalRuntimePrivileges].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),
         normalizedPrivileges(knownPrivileges),

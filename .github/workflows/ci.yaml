@@ -40,11 +40,19 @@ jobs:
       - name: Validate integration-test Compose
         run: docker compose --env-file .env.test.example -f compose.test.yaml config --quiet
 
+      - name: Verify owner-only Datadog configuration
+        run: |
+          bash scripts/assert-metrics-compose-contract.sh .env.example compose.yaml development
+          bash scripts/assert-metrics-compose-contract.sh .env.test.example compose.test.yaml test
+
+      - name: Verify local Datadog emulator contracts
+        run: python3 -m unittest discover -s tests -p test_datadog_local.py
+
       - name: Check shell script syntax
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
       - name: Check Python support script syntax
-        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py
+        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py scripts/support/global-metrics-probe.py scripts/support/prepare-metrics-fixture.py scripts/support/metrics-tcp-proxy.py
 
       - name: Check Compose contract prerequisites
         run: command -v jq
@@ -73,7 +81,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-users
-          ref: ${{ github.base_ref || github.ref_name }}
+          # Coordinated metrics acceptance needs the matching owning-service branch.
+          ref: ${{ github.head_ref == 'feature/DIS-88' && github.head_ref || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-users
           persist-credentials: false
@@ -82,8 +91,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-servers
-          # DIS-265 depends on this feature branch; other Infra changes use their target branch.
-          ref: ${{ github.head_ref == 'feature/DIS-265' && github.head_ref || github.base_ref || github.ref_name }}
+          # Coordinated acceptance uses the matching feature; other changes use their target.
+          ref: ${{ (github.head_ref == 'feature/DIS-265' || github.head_ref == 'feature/DIS-88' || github.head_ref == 'feature/DIS-90') && github.head_ref || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-servers
           persist-credentials: false
@@ -92,7 +101,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-communications
-          ref: ${{ github.base_ref || github.ref_name }}
+          ref: ${{ github.head_ref == 'feature/DIS-88' && github.head_ref || github.base_ref || github.ref_name }}
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-communications
           persist-credentials: false
@@ -185,3 +194,14 @@ jobs:
         run: >-
           docker compose --env-file .env.test.example -f compose.test.yaml
           down
+
+      - name: Verify global platform metrics through Gateway
+        run: bash scripts/assert-global-metrics.sh
+
+      - name: Verify server activity and membership growth through Gateway
+        run: bash scripts/assert-server-metrics.sh
+
+      - name: Verify real local Datadog exports and signed iframe
+        env:
+          METRICS_TEST_DATADOG_LOCAL: "1"
+        run: bash scripts/assert-global-metrics.sh

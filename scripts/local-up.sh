@@ -4,6 +4,13 @@ set -Eeuo pipefail
 # Prepare ignored local credentials once, then preserve them with their data volumes.
 cd "$(dirname "$0")/.."
 umask 077
+datadog_local=false
+if [[ ${1:-} == --datadog-local && $# == 1 ]]; then
+  datadog_local=true
+elif [[ $# != 0 ]]; then
+  echo 'Usage: local-up.sh [--datadog-local]' >&2
+  exit 1
+fi
 
 for tool in docker python3 openssl flock git; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -124,6 +131,23 @@ python3 scripts/support/local-network.py "$PWD"
 export COMPOSE_FILE COMPOSE_PATH_SEPARATOR
 COMPOSE_FILE="$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1 | tr -d '\r')"
 COMPOSE_PATH_SEPARATOR="$(sed -n 's/^COMPOSE_PATH_SEPARATOR=//p' .env | tail -n 1 | tr -d '\r')"
+
+# Keep this opt-in invocation-local; the network preparer preserves user overlays.
+# Never replace a real Datadog key or persist the emulator overlay in .env.
+if [[ $datadog_local == true ]]; then
+  export DATADOG_LOCAL_CREDENTIAL
+  DATADOG_LOCAL_CREDENTIAL="$(python3 scripts/support/prepare-datadog-local.py .local/datadog-credential)"
+  COMPOSE_FILE="$COMPOSE_FILE$COMPOSE_PATH_SEPARATOR$PWD/compose.datadog-local.yaml"
+  export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}datadog-local"
+else
+  # A previous opt-in may have left this one optional container running.
+  project_name=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')
+  emulator_id=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project_name" \
+    --filter label=com.docker.compose.service=datadog-emulator)
+  if [[ -n "$emulator_id" ]]; then
+    docker stop "$emulator_id" >/dev/null
+  fi
+fi
 
 users_private_path="$(sed -n 's/^USERS_AUTH_PRIVATE_KEY_PATH=//p' .env | tr -d '\r')"
 users_public_path="$(sed -n 's/^USERS_AUTH_PUBLIC_KEY_PATH=//p' .env | tr -d '\r')"

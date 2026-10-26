@@ -28,9 +28,9 @@ flowchart TB
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
-    usersDb[("Users PostgreSQL<br/>6 tables")]
-    serversDb[("Servers PostgreSQL<br/>13 tables")]
-    communicationsDb[("Communications MongoDB<br/>4 collections")]
+    usersDb[("Users PostgreSQL<br/>15 tables")]
+    serversDb[("Servers PostgreSQL<br/>17 tables")]
+    communicationsDb[("Communications MongoDB<br/>6 collections")]
     notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
     users --> usersDb
     servers --> serversDb
@@ -74,12 +74,12 @@ flowchart TB
   end
   subgraph pending["Other external and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
-    observability["Datadog<br/>Instrumentation pending"]
+    observability["Datadog<br/>Optional daily usage gauges implemented;<br/>operational logs/traces pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
   notifications -->|Local recovery email delivery| smtp
-  communications -->|POST channel-access decisions| servers
+  communications -->|Channel and server-metrics access decisions| servers
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads when configured| cloudinary
@@ -90,6 +90,15 @@ flowchart TB
   mobile -->|Public image reads| cloudinary
   web -->|Public local image reads when reachable| localCdn
   mobile -->|Public local image reads when reachable| localCdn
+  users -. "Optional daily active-user gauges" .-> observability
+  servers -. "Optional daily creation gauges" .-> observability
+  communications -. "Optional daily sent-message gauges" .-> observability
+  backoffice -. "Staff-signed secure embed;<br/>separate graph time controls" .-> observability
+  localMetrics["Local Datadog emulator<br/>Optional development-only Compose profile;<br/>disposable aggregate cache"]
+  users -. "Local daily gauges when opted in" .-> localMetrics
+  servers -. "Local daily gauges when opted in" .-> localMetrics
+  communications -. "Local daily gauges when opted in" .-> localMetrics
+  backoffice -. "Development-only signed iframe" .-> localMetrics
   services -. "Logs / metrics / traces" .-> observability
   gateway -. "Operational telemetry" .-> observability
   web -. "Peer media" .-> voice
@@ -242,8 +251,13 @@ Users and Servers retain only their own profile or server metadata and image URL
 Other media objects still need a future external object store.
 
 Backoffice business indicators come from Discordia services through the gateway.
-An approved operational Datadog dashboard may be linked or embedded as an
-external read-only surface; Datadog credentials never belong in a client build.
+The approved global-usage Datadog dashboard may be securely embedded as an
+optional external read-only surface; Datadog credentials never belong in a client build.
+An optional local Compose emulator receives the same daily gauges and validates
+the same HMAC login format. Its loopback-only graphs use disposable cached data;
+it owns no business history. Every backend rejects its opt-in outside development,
+and production Backoffice builds reject its HTTP iframe URL. See the
+[Datadog local setup](observability/datadog.md#local-development-emulator).
 
 Production deployment and broker topology/credentials, provider credentials, and
 any required STUN/TURN provider remain explicit deferred decisions. Cloudinary
@@ -297,3 +311,16 @@ only local storage and delivery, not Cloudinary's edge caching or transformation
 Complete Cloudinary credentials select the external provider for their owning service.
 
 The [voice listening contract](contracts/voice-listening-v1.md) distinguishes role speech capability from moderation admission and defines the coordinated backend/client rollout.
+
+Global usage indicators follow the [global metrics v1 contract](contracts/global-metrics-v1.md).
+Users owns distinct validated activity and sign-ins, Servers reads retained creation
+roots, and Communications commits content-free send counts with message creation.
+Backoffice composes their staff-authorized reads through existing Gateway routes;
+no Analytics service or shared database is introduced. Datadog daily gauges and the
+Users-signed secure embed are optional; the exact period totals remain service-owned.
+
+Server administration metrics use native Web/Android charts. Servers owns first
+joins and current administrator decisions; Communications owns activity and
+transactional send counts. Clients combine independent Gateway reads. The
+[server metrics contract](contracts/server-metrics-v1.md) owns the flow, coverage
+and rollout; Datadog remains optional for global staff graphs.
