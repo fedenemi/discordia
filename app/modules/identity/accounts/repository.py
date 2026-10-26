@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 
 from app.db.session import SessionFactory
 from app.modules.identity.accounts.registration import EmailAlreadyRegisteredError, NewRegistration
+from app.modules.identity.metrics.repository import record_signin_day
 from app.modules.identity.models import Profile, User
 from app.modules.identity.models import Session as LoginSession
 
@@ -54,3 +55,4 @@ class SqlAlchemyRegistrationRepository:
                     expires_at=registration.session.expires_at,
                 )
             )
+            await record_signin_day(session, registration.session)

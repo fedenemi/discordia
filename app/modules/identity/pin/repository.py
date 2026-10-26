@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
+from app.modules.identity.metrics.repository import record_signin_day
 from app.modules.identity.models import DevicePinCredential, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.pin.service import (
@@ -24,6 +25,7 @@ class SqlAlchemyPinTransaction:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self.new_session: NewSession | None = None
         self._locked_credentials: dict[UUID, DevicePinCredential] = {}
 
     async def lock_active_account(self, user_id: UUID) -> PinAccountState | None:
@@ -89,6 +91,7 @@ class SqlAlchemyPinTransaction:
         credential.updated_at = changed_at
 
     def add_session(self, new_session: NewSession) -> None:
+        self.new_session = new_session
         self._session.add(
             LoginSession(
                 id=new_session.session_id,
@@ -118,7 +121,9 @@ class SqlAlchemyPinUnitOfWork:
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[SqlAlchemyPinTransaction]:
         async with self._session_factory.begin() as session:
-            yield SqlAlchemyPinTransaction(session)
+            transaction = SqlAlchemyPinTransaction(session)
+            yield transaction
+            await record_signin_day(session, transaction.new_session)
 
 
 def _account_query():

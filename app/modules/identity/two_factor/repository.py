@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import SessionFactory
+from app.modules.identity.metrics.repository import record_signin_day
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.models import (
     TwoFactorChallenge,
@@ -41,6 +42,7 @@ class SqlAlchemyTwoFactorTransaction:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self.new_session: NewSession | None = None
 
     async def find_challenge_owner(self, challenge_hash: bytes) -> UUID | None:
         """Resolve an owner without locking a challenge before its account."""
@@ -231,6 +233,7 @@ class SqlAlchemyTwoFactorTransaction:
 
     def add_session(self, session: NewSession) -> None:
         """Stage the normal login session created only after second-factor success."""
+        self.new_session = session
         self._session.add(
             LoginSession(
                 id=session.session_id,
@@ -275,7 +278,9 @@ class SqlAlchemyTwoFactorUnitOfWork:
     async def transaction(self) -> AsyncIterator[SqlAlchemyTwoFactorTransaction]:
         """Commit complete transitions and roll back code consumption on any failure."""
         async with self._session_factory.begin() as session:
-            yield SqlAlchemyTwoFactorTransaction(session)
+            transaction = SqlAlchemyTwoFactorTransaction(session)
+            yield transaction
+            await record_signin_day(session, transaction.new_session)
 
 
 def _management_account_query():

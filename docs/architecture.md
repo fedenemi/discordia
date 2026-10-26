@@ -381,3 +381,32 @@ sequenceDiagram
 
 [ADR 0011](adr/0011-google-login-and-account-linking.md) records alternatives and
 [Google login](google-login.md) defines the public contract and configuration.
+
+## Global activity metrics
+
+Staff reads `GET /api/v1/users/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. Users unions successful session creation with unique validated
+user/day rows and counts distinct people over the entire interval. Every successful
+sign-in also materializes its activity day in the same transaction, so credential
+cleanup preserves participation history. HTTP validations and WebSocket handshakes
+count, not a continuing idle socket.
+
+Apply migration `0006_global_activity_metrics` with old processes drained before
+starting this image. It adds empty activity/coverage tables, a global sign-in time
+index, insert/select-only activity grants and read-only coverage. Readiness requires
+the new revision, objects and stored coverage. History is not backfilled; partial
+periods are explicit and a destructive downgrade is refused.
+
+Optional `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily gauges. Users alone
+accepts `DATADOG_EMBED_BASE_URL` / `DATADOG_EMBED_CREDENTIAL` as a complete optional pair
+for `GET /api/v1/users/admin/metrics/datadog-embed`. Credentials remain server-only;
+signed single-use URLs are non-cacheable and must never be logged or persisted.
+The [shared contract](../../discordia-infra/docs/contracts/global-metrics-v1.md) and
+[Datadog setup](../../discordia-infra/docs/observability/datadog.md) define coverage,
+configuration, provider limitations, rollout and integrated acceptance.
+
+For local development, Infra's optional `datadog-local` profile selects the fixed
+HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other than
+`development` rejects that switch, including when intake is disabled. Local exports
+reconcile real owner data every five seconds; production keeps 300 seconds. The
+emulator caches aggregates only and owns no domain persistence or migration.

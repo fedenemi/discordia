@@ -20,6 +20,7 @@ from app.modules.identity.federation.service import (
     FederationConflictError,
     GoogleIdentity,
 )
+from app.modules.identity.metrics.repository import record_signin_day
 from app.modules.identity.models import FederatedIdentity, FederatedLoginAttempt, Profile, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.sessions.login import NewSession
@@ -44,6 +45,7 @@ class SqlAlchemyFederationTransaction:
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        self.new_session: NewSession | None = None
 
     async def lock_account(self, user_id: UUID, subject: str) -> FederationAccount | None:
         """Lock account security first, matching every other credential mutation."""
@@ -114,6 +116,7 @@ class SqlAlchemyFederationTransaction:
 
     def add_session(self, session: NewSession) -> None:
         """Stage the same hashed refresh credential and expiry as password login."""
+        self.new_session = session
         self._session.add(
             LoginSession(
                 id=session.session_id,
@@ -172,4 +175,6 @@ class SqlAlchemyFederationUnitOfWork:
     async def transaction(self):
         """Commit all login writes together; exceptions undo account, link and consumption."""
         async with self._session_factory.begin() as session:
-            yield SqlAlchemyFederationTransaction(session)
+            transaction = SqlAlchemyFederationTransaction(session)
+            yield transaction
+            await record_signin_day(session, transaction.new_session)
