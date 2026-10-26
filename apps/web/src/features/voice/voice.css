@@ -596,3 +596,41 @@
     transform: none;
   }
 }
+
+.voice-camera {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.voice-camera video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.voice-camera[data-self='true'] video {
+  transform: scaleX(-1);
+}
+.voice-camera button {
+  position: absolute;
+  inset: 35% 20%;
+}
+.voice-participant[data-video='true'] .voice-participant-avatar {
+  visibility: hidden;
+}
+.voice-participant[data-video='true'] .voice-participant-portrait {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+}
+.voice-participant[data-video='true'] .voice-participant-microphone {
+  top: 0;
+  left: 0;
+}
+
+.voice-participant[data-video='true'][data-speaking='true'] {
+  border-color: var(--color-success);
+  box-shadow: inset 0 0 0 2px var(--color-success);
+}

@@ -1,8 +1,9 @@
+import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -160,3 +161,7 @@ describe('DIS-184 Web keyboard and announcements', () => {
     expect(view.group('Miembros')).toMatch(/miembros completos/i);
   });
 });
+
+function render(ui: Parameters<typeof renderBase>[0]) {
+  return renderBase(ui, { wrapper: ToastProvider });
+}

@@ -32,9 +32,25 @@ WebSocket signaling channel; the mobile client owns device permissions, media
 capture, peer connections, and user-facing call controls.
 
 The voice implementation uses the shared room protocol and native WebRTC in
-`src/features/voice`. Its lifetime follows route focus and foreground AppState;
-leaving either closes capture and peers. See [native setup](voice.md) and
+`src/features/voice`. Its lifetime follows route focus and native activity visibility.
+The local `modules/voice-visibility` Expo module distinguishes an Android
+permission dialog (paused but visible) from an activity stop/destruction; the
+latter closes capture and peers. Older binaries fall back to conservative
+AppState shutdown until rebuilt. See [native setup](voice.md) and
 [ADR 0012](../../../docs/adr/0012-android-voice-client.md).
+The same initial negotiation prepares camera/screen lanes and a reliable peer
+display-state channel using the [shared media contract](../../../docs/voice-video-contract.md).
+Camera capture and video-only views are implemented in the native voice feature.
+Only an explicit admitted camera action requests permission. The media owner
+reuses Shared capture cleanup, associates received camera by negotiated MID,
+and hides off/muted/ended video without changing microphone playback. Camera
+permission changes require a rebuilt APK; real native acceptance remains separate.
+Screen controls remain platform work.
+
+The call also owns a native RTP-statistics meter for speaking feedback. It reads
+existing audio endpoints and retires with their sources; Shared owns activity
+timing and Mobile owns polling and presentation. See the
+[activity decision](../../../docs/adr/0021-android-voice-activity.md).
 
 La navegación observa participantes mientras tiene foco y está en primer plano.
 Véanse el [flujo compartido y sus decisiones](../../../docs/voice-presence.md).
@@ -86,6 +102,12 @@ upstream replacement passes activity-recreation and interrupted-pick acceptance.
 JavaScript exports do not verify or deliver this native repair.
 
 ## Shared implementation
+
+Channel permission editing lives in `features/servers/ChannelPermissionsPanel`.
+Its Shared owner survives native Sheet dismissal and hidden management sections;
+logical-login changes retire the native workspace. See the
+[editor guide](../../../docs/channel-role-overrides.md#android-controls) and
+[native decision](../../../docs/adr/0023-android-channel-permissions.md).
 
 Business types, validation, form state, mock adapters, Gateway transport and
 session state live in `packages/shared` at the repository root. `RootLayout`

@@ -1,6 +1,8 @@
+import { useActionToasts, useUserBlock } from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useLayoutEffect, useRef, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { useUserBlock } from '@discordia/shared';
+
 import './user-blocks.css';
 
 export type UserBlockTarget = Readonly<{
@@ -91,7 +93,7 @@ function UserBlockContent({
           Los mensajes y canales de servidores no cambian.
         </p>
       )}
-      {state.error && <p role="alert">{state.error}</p>}
+      {state.error && <ActionToast message={state.error} />}
     </>
   );
 }
@@ -139,6 +141,7 @@ export function UserBlockDialog({
   changed,
   restoreFocus,
 }: Props) {
+  const publish = useActionToasts()?.publish;
   const state = useUserBlock(target.userId);
   const locked = state.phase === 'pending';
   const dialog = useBlockDialog(locked, close, restoreFocus);
@@ -150,6 +153,11 @@ export function UserBlockDialog({
     const desired = !state.blocked;
     const result = desired ? await state.block() : await state.unblock();
     if (result.confirmed && result.blocked === desired) {
+      publish?.(
+        desired
+          ? 'Usuario bloqueado correctamente.'
+          : 'Usuario desbloqueado correctamente.',
+      );
       changed?.(desired);
       close();
     }

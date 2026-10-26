@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import './management.css';
 
 export type ManagementSection =
+  | 'metrics'
   | 'general'
   | 'channels'
   | 'roles'
@@ -10,6 +11,13 @@ export type ManagementSection =
   | 'moderation'
   | 'deletion';
 const sections = [
+  {
+    id: 'metrics',
+    label: 'Métricas',
+    hint: 'Actividad de la comunidad',
+    description:
+      'Conocé cómo participa tu comunidad durante el período seleccionado.',
+  },
   {
     id: 'general',
     label: 'General',
@@ -61,15 +69,20 @@ const sections = [
 const navigationGroups = [
   { label: 'Configuración', ids: ['general'] },
   { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
-  { label: 'Comunidad', ids: ['members', 'invitations', 'moderation'] },
+  {
+    label: 'Comunidad',
+    ids: ['members', 'invitations', 'moderation', 'metrics'],
+  },
   { label: 'Zona de peligro', ids: ['deletion'] },
 ] as const;
 
 type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion'>,
+  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics'>,
   ReactNode
 > & {
   general?: ReactNode;
+  metrics?: ReactNode;
+  canViewMetrics?: boolean;
   deletion?: ReactNode;
   ownershipTransfer?: ReactNode;
   canManageSettings?: boolean;
@@ -100,11 +113,15 @@ export function ServerManagement(props: Props) {
           active={active}
           select={select}
           canManageSettings={props.canManageSettings}
+          canViewMetrics={props.canViewMetrics}
           ownershipTransfer={props.ownershipTransfer}
         />
         <div className="management-panels">
           {sections
-            .filter(({ id }) => visited.has(id))
+            .filter(
+              ({ id }) =>
+                visited.has(id) && (id !== 'metrics' || props.canViewMetrics),
+            )
             .map((section) => (
               <ManagementContent
                 key={section.id}
@@ -175,10 +192,15 @@ function ManagementNavigation({
   active,
   select,
   canManageSettings,
+  canViewMetrics,
   ownershipTransfer,
 }: Pick<
   Props,
-  'active' | 'select' | 'canManageSettings' | 'ownershipTransfer'
+  | 'active'
+  | 'select'
+  | 'canManageSettings'
+  | 'canViewMetrics'
+  | 'ownershipTransfer'
 >) {
   return (
     <nav
@@ -192,7 +214,11 @@ function ManagementNavigation({
             <p>{group.label}</p>
             {group.ids[0] === 'deletion' && ownershipTransfer}
             {group.ids
-              .filter((id) => id !== 'general' || canManageSettings)
+              .filter(
+                (id) =>
+                  (id !== 'general' || canManageSettings) &&
+                  (id !== 'metrics' || canViewMetrics),
+              )
               .map((id) => {
                 const section = sections.find((item) => item.id === id)!;
                 return (
@@ -225,6 +251,7 @@ function ManagementNavigation({
 
 function ManagementIcon({ section }: { section: ManagementSection }) {
   const paths: Record<ManagementSection, string> = {
+    metrics: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     general:
       'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0Z',
     deletion: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',

@@ -1,16 +1,8 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Platform,
-  Text,
-  TextInput,
-  View,
-  ToastAndroid,
-  AccessibilityInfo,
-} from 'react-native';
+import { ActivityIndicator, Image, Platform, Text, TextInput, View } from 'react-native';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { Sheet } from '../../components/ui/Sheet';
 import { Icon, IconButton } from '../../components/ui/Icon';
@@ -261,9 +253,6 @@ function ProfileDetails({
     setVisibleProfile(next);
     setEditing(false);
     setNotice('Perfil actualizado correctamente.');
-    if (Platform.OS === 'android')
-      ToastAndroid.show('Perfil actualizado', ToastAndroid.SHORT);
-    AccessibilityInfo.announceForAccessibility('Perfil actualizado');
   }
 
   return (
@@ -314,11 +303,7 @@ function ProfileDetails({
               La edición no está disponible en este entorno.
             </Text>
           )}
-          {Boolean(notice) && Platform.OS !== 'android' && (
-            <Text accessibilityLiveRegion="polite" style={styles.success}>
-              {notice}
-            </Text>
-          )}
+          {Boolean(notice) && <ActionToast message={notice} tone="success" />}
         </View>
       </View>
       {editing && updater && pickAvatar && (
@@ -421,11 +406,7 @@ export function ProfileScreen({
                 onPress={configurePin}
               />
             </View>
-            {Boolean(logoutError) && (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {logoutError}
-              </Text>
-            )}
+            {Boolean(logoutError) && <ActionToast message={logoutError} />}
             <ProfileButton
               title={logoutBusy ? 'Cerrando sesión…' : 'Cerrar sesión'}
               disabled={logoutBusy}

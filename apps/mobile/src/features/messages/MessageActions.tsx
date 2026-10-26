@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -119,11 +120,7 @@ export function MessageDialogs({
       close={conversation.cancelDelete}
       locked={selected.pending}>
       <Text style={styles.copy}>Se eliminará para todos y no se podrá recuperar.</Text>
-      {Boolean(selected.error) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {selected.error}
-        </Text>
-      )}
+      {Boolean(selected.error) && <ActionToast message={selected.error} />}
       <View style={styles.actions}>
         <ServerButton
           title="Cancelar"

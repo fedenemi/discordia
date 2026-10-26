@@ -1,10 +1,12 @@
-import { useEffect } from 'react';
-import { Text, TextInput, View } from 'react-native';
 import {
+  useActionToasts,
   useUpdateChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useEffect } from 'react';
+import { Text, TextInput, View } from 'react-native';
+
 import { ServerButton } from './ServerControls';
 import { admin } from './AdministrationUI';
 
@@ -25,7 +27,16 @@ export function EditChannelForm({
   updated,
   onBusyChange,
 }: Props) {
-  const form = useUpdateChannel(serverId, channel, updated, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useUpdateChannel(
+    serverId,
+    channel,
+    result => {
+      publish?.(`Canal ${result.name} actualizado.`);
+      updated(result);
+    },
+    adapter,
+  );
   useEffect(() => {
     onBusyChange?.(form.busy);
   }, [form.busy, onBusyChange]);

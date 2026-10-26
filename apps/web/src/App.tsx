@@ -19,6 +19,7 @@ import {
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
+  type ChannelRoleOverridesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
@@ -61,6 +62,7 @@ type AppProps = Readonly<{
   profileUpdater?: ProfileUpdater;
   serversAdapter?: ServersAdapter;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  channelRoleOverridesAdapter?: ChannelRoleOverridesAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
   /** Stable current-member Gateway adapter; the name reader uses the same origin. */
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
@@ -172,6 +174,7 @@ export function App({
   profileUpdater,
   serversAdapter,
   rolesAdapter,
+  channelRoleOverridesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
@@ -317,6 +320,7 @@ export function App({
           logoutError={auth.error}
           adapter={serversAdapter}
           rolesAdapter={rolesAdapter}
+          channelRoleOverridesAdapter={channelRoleOverridesAdapter}
           roleMemberNamesReader={roleMemberNamesReader}
           memberRolesAdapter={memberRolesAdapter}
           profileNamesReader={profileNamesReader}

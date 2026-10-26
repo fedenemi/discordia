@@ -1,8 +1,9 @@
+import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   act,
   cleanup,
   fireEvent,
-  render,
+  render as renderBase,
   screen,
   waitFor,
 } from '@testing-library/react';
@@ -135,7 +136,11 @@ describe('Web invitation management', () => {
     expect(adapter.revoke).not.toHaveBeenCalled();
     click('Revocar invitación 12345678');
     click('Confirmar revocación');
-    await screen.findByText(/Invitación revocada/);
+    // Creation is still visible first; revocation waits for its reading interval.
+    expect(
+      screen.getByText('Invitación creada correctamente.'),
+    ).toBeInTheDocument();
+    await screen.findByText(/Invitación revocada/, {}, { timeout: 6000 });
     await waitFor(() =>
       expect(
         screen.getByRole('searchbox', {
@@ -151,8 +156,8 @@ describe('Web invitation management', () => {
     ).not.toBeInTheDocument();
     click('Crear invitación');
     await screen.findByLabelText('Enlace de invitación');
-    expect(screen.queryByText(/Invitación revocada/)).not.toBeInTheDocument();
-  });
+    expect(screen.getByText(/Invitación revocada/)).toBeInTheDocument();
+  }, 10000);
   it('converts a chosen duration and preserves options after a server rejection', async () => {
     const adapter = api();
     vi.mocked(adapter.create).mockRejectedValueOnce(
@@ -371,3 +376,7 @@ describe('Web invitation management', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('La sesión terminó');
   });
 });
+
+function render(ui: Parameters<typeof renderBase>[0]) {
+  return renderBase(ui, { wrapper: ToastProvider });
+}

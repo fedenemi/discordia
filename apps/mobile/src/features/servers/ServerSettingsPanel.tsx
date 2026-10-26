@@ -1,5 +1,6 @@
-import { useEffect, useSyncExternalStore } from 'react';
-import { AccessibilityInfo, Alert, Image, Text, TextInput, View } from 'react-native';
+import { ActionToast } from '../../components/ui/ActionToast';
+import { useSyncExternalStore } from 'react';
+import { Alert, Image, Text, TextInput, View } from 'react-native';
 import {
   getActiveSession,
   subscribeToSession,
@@ -313,10 +314,6 @@ function SettingsStatus({
   form: Form;
   images: ReturnType<typeof useSettingsImages>;
 }) {
-  useEffect(() => {
-    if (form.acknowledged)
-      AccessibilityInfo.announceForAccessibility('Cambios guardados.');
-  }, [form.acknowledged]);
   return (
     <>
       {images.error && (
@@ -329,11 +326,7 @@ function SettingsStatus({
           {form.error}
         </Text>
       )}
-      {form.acknowledged && (
-        <Text accessibilityLiveRegion="polite" style={styles.text}>
-          Cambios guardados.
-        </Text>
-      )}
+      {form.acknowledged && <ActionToast message="Cambios guardados." tone="success" />}
     </>
   );
 }

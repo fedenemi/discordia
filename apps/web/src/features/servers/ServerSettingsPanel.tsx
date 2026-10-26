@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   getActiveSession,
@@ -55,7 +56,9 @@ function SettingsEditor({ server, adapter, active }: Props) {
           serverId={server.id}
         />
         {form.error && <p role="alert">{form.error}</p>}
-        {form.acknowledged && <p role="status">Cambios guardados.</p>}
+        {form.acknowledged && (
+          <ActionToast message="Cambios guardados." tone="success" />
+        )}
         <SettingsRefresh form={form} serverId={server.id} />
         <SettingsRecovery form={form} reload={reload} />
         {!form.baseline && !form.loading && (

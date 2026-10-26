@@ -1,0 +1,105 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VoiceCamera } from './VoiceCamera';
+import { CameraButton } from './VoiceCallControls';
+import { VoiceParticipantCard } from './VoiceParticipantCard';
+import { initialVoiceState } from './VoiceSession';
+
+beforeEach(() => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it('keeps camera independent of a listener microphone and allows cancelling pending capture', () => {
+  const setCamera = vi.fn();
+  const state = {
+    ...initialVoiceState,
+    microphone: {
+      ...initialVoiceState.microphone,
+      canSpeak: false,
+      muted: true,
+    },
+  };
+  const { rerender } = render(
+    <CameraButton state={state} setCamera={setCamera} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Activar cámara' }));
+  expect(setCamera).toHaveBeenLastCalledWith(true);
+  rerender(
+    <CameraButton
+      state={{ ...state, camera: { status: 'starting', pending: true } }}
+      setCamera={setCamera}
+    />,
+  );
+  const stop = screen.getByRole('button', { name: 'Apagar cámara' });
+  expect(stop).not.toBeDisabled();
+  fireEvent.click(stop);
+  expect(setCamera).toHaveBeenLastCalledWith(false);
+});
+
+it('mutes video playback, exposes autoplay recovery and detaches views without stopping call tracks', async () => {
+  const stop = vi.fn();
+  const stream = { getTracks: () => [{ stop }] } as unknown as MediaStream;
+  vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(
+    new Error('autoplay'),
+  );
+  const { unmount } = render(
+    <VoiceCamera stream={stream} label="Tu cámara" self />,
+  );
+  const video = screen.getByLabelText<HTMLVideoElement>('Tu cámara');
+  expect(video.srcObject).toBe(stream);
+  expect(video.muted).toBe(true);
+  expect(video.playsInline).toBe(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Ver video' }));
+  await waitFor(() => expect(video.play).toHaveBeenCalledTimes(2));
+  unmount();
+  expect(video.srcObject).toBeNull();
+  expect(stop).not.toHaveBeenCalled();
+});
+
+it('removes remote video on off and preserves name, microphone state and audio menu', () => {
+  const stream = {} as MediaStream;
+  const person = { participant_id: 'peer', user_id: 'user', muted: true };
+  const state = {
+    ...initialVoiceState,
+    status: 'joined' as const,
+    participantId: 'self',
+    participants: [person],
+    remoteCameras: new Map([['peer', stream]]),
+  };
+  const { rerender } = render(
+    <VoiceParticipantCard
+      person={person}
+      state={state}
+      index={0}
+      displayName="Ana"
+    />,
+  );
+  expect(screen.getByLabelText<HTMLVideoElement>('Cámara de Ana').muted).toBe(
+    true,
+  );
+  expect(screen.getByLabelText('Micrófono silenciado')).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Opciones de audio de Ana' }),
+  ).toBeInTheDocument();
+  rerender(
+    <VoiceParticipantCard
+      person={person}
+      state={{ ...state, remoteCameras: new Map() }}
+      index={0}
+      displayName="Ana"
+    />,
+  );
+  expect(screen.queryByLabelText('Cámara de Ana')).not.toBeInTheDocument();
+  expect(screen.getByText('Ana')).toBeInTheDocument();
+});

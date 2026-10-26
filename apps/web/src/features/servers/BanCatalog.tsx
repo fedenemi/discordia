@@ -1,3 +1,4 @@
+import { ActionToast } from '../../components/ui/ActionToast';
 import { useServerModeration } from '@discordia/shared';
 import { useState } from 'react';
 import { useModerationConfirmationFocus } from './useModerationConfirmationFocus';
@@ -102,7 +103,7 @@ export function RevokeBanConfirmation({
         Podrá volver con una invitación válida. No se reincorporará
         automáticamente al servidor.
       </p>
-      {revoke.error && <p role="alert">{revoke.error}</p>}
+      {revoke.error && <ActionToast message={revoke.error} />}
       {revoke.busy && <p role="status">Revocando baneo…</p>}
       <RevocationActions state={state} closePanel={closePanel} />
     </section>

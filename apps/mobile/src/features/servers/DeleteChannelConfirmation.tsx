@@ -1,11 +1,13 @@
-import { useEffect } from 'react';
-import { admin } from './AdministrationUI';
-import { Text, TextInput, View } from 'react-native';
 import {
+  useActionToasts,
   useDeleteChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useEffect } from 'react';
+import { admin } from './AdministrationUI';
+import { Text, TextInput, View } from 'react-native';
+
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';
 
@@ -25,7 +27,16 @@ type Props = Readonly<{
  */
 export function DeleteChannelConfirmation(props: Props) {
   const { serverId, channel, adapter, cancel, deleted, refresh, onBusyChange } = props;
-  const form = useDeleteChannel(serverId, channel, deleted, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useDeleteChannel(
+    serverId,
+    channel,
+    () => {
+      publish?.(`Canal ${channel.name} retirado. Su historial se está borrando.`);
+      deleted();
+    },
+    adapter,
+  );
   useEffect(() => {
     onBusyChange?.(form.busy);
   }, [form.busy, onBusyChange]);

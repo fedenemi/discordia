@@ -1,17 +1,35 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import type { MediaStreamTrack, RTCRtpTransceiver } from 'react-native-webrtc';
 import {
   clearActiveSession,
   getActiveSession,
   setActiveSession,
+  type VoiceVideoTrack,
+  type VoiceVideoSlot,
 } from '@discordia/shared';
 import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 
-const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
+const native = vi.hoisted(() => ({
+  permission: vi.fn(),
+  capture: vi.fn(),
+  visibility: vi.fn(),
+}));
+vi.mock('./nativeVoiceVisibility', () => ({
+  loadNativeVoiceVisibility: native.visibility,
+}));
+
+it('accepts the installed native track and transceiver types at the shared media boundary', () => {
+  expectTypeOf<MediaStreamTrack>().toExtend<VoiceVideoTrack>();
+  expectTypeOf<RTCRtpTransceiver>().toExtend<VoiceVideoSlot<MediaStreamTrack>>();
+});
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   PermissionsAndroid: {
     request: native.permission,
-    PERMISSIONS: { RECORD_AUDIO: 'android.permission.RECORD_AUDIO' },
+    PERMISSIONS: {
+      RECORD_AUDIO: 'android.permission.RECORD_AUDIO',
+      CAMERA: 'android.permission.CAMERA',
+    },
     RESULTS: { GRANTED: 'granted' },
   },
 }));
@@ -30,7 +48,13 @@ const bob = '123e4567-e89b-42d3-a456-426614174003';
 const sockets: FakeSocket[] = [];
 const peers: FakePeer[] = [];
 const rooms: MobileVoiceRoom[] = [];
-const track = { enabled: true, readyState: 'live', stop: vi.fn() };
+const track = {
+  id: 'microphone',
+  kind: 'audio',
+  enabled: true,
+  readyState: 'live',
+  stop: vi.fn(),
+};
 const stream = {
   getTracks: () => [track],
   getAudioTracks: () => [track],
@@ -61,6 +85,20 @@ class FakeSocket extends EventTarget {
   }
 }
 
+class FakeVideoStateChannel {
+  readyState = 'open';
+  ordered = true;
+  maxRetransmits: number | null | undefined = null;
+  maxPacketLifeTime: number | null | undefined = null;
+  onopen?: () => void;
+  onmessage?: (event: { data: unknown }) => void;
+  onclose?: () => void;
+  onerror?: () => void;
+  send = vi.fn();
+  close = vi.fn();
+  constructor(readonly label: string) {}
+}
+
 class FakePeer {
   connectionState = 'new';
   signalingState = 'stable';
@@ -72,7 +110,15 @@ class FakePeer {
   onconnectionstatechange?: () => void;
   addTrack = vi.fn();
   addTransceiver = vi.fn();
-  getSenders = () => [{ replaceTrack: vi.fn().mockResolvedValue(undefined) }];
+  sender = {
+    track,
+    getStats: vi.fn().mockResolvedValue(new Map()),
+    replaceTrack: vi.fn().mockResolvedValue(undefined),
+  };
+  getSenders = () => [this.sender];
+  createDataChannel = vi.fn((label: string) => new FakeVideoStateChannel(label));
+  ondatachannel?: (event: { channel: FakeVideoStateChannel }) => void;
+  getTransceivers = () => [];
   addIceCandidate = vi.fn().mockResolvedValue(undefined);
   createOffer = vi.fn().mockResolvedValue({ type: 'offer', sdp: 'offer-sdp' });
   createAnswer = vi.fn().mockResolvedValue({ type: 'answer', sdp: 'answer-sdp' });
@@ -176,9 +222,45 @@ beforeEach(() => {
   track.enabled = true;
   track.readyState = 'live';
   native.permission.mockResolvedValue('granted');
+  native.visibility.mockResolvedValue(null);
   native.capture.mockResolvedValue(stream);
   authenticate();
   vi.stubGlobal('WebSocket', FakeSocket);
+});
+
+it('adopts the offerer state channel, accepting native unset limits and rejecting unreliable channels', async () => {
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit(bob);
+  await roster(socket);
+  const peer = peers[0];
+  expect(peer.addTransceiver).not.toHaveBeenCalled();
+  expect(peer.createDataChannel).not.toHaveBeenCalled();
+  const foreign = new FakeVideoStateChannel('other-contract');
+  peer.ondatachannel?.({ channel: foreign });
+  expect(foreign.close).toHaveBeenCalledOnce();
+  const unreliable = new FakeVideoStateChannel('discordia.video-state.v1');
+  unreliable.maxRetransmits = 0;
+  peer.ondatachannel?.({ channel: unreliable });
+  expect(unreliable.close).toHaveBeenCalledOnce();
+  const unordered = new FakeVideoStateChannel('discordia.video-state.v1');
+  unordered.ordered = false;
+  peer.ondatachannel?.({ channel: unordered });
+  expect(unordered.close).toHaveBeenCalledOnce();
+  const data = new FakeVideoStateChannel('discordia.video-state.v1');
+  data.maxPacketLifeTime = data.maxRetransmits = -1;
+  peer.ondatachannel?.({ channel: data });
+  expect(data.send).toHaveBeenCalledOnce();
+  data.onopen?.();
+  expect(data.send).toHaveBeenCalledWith('{"camera":false,"screen":false}');
+  data.onmessage?.({ data: '{"camera":true,"screen":true}' });
+  data.onerror?.();
+  expect(states.at(-1)?.status).toBe('joined');
+  expect(track.stop).not.toHaveBeenCalled();
+  room.leave();
+  const writes = data.send.mock.calls.length;
+  data.onopen?.();
+  expect(data.send).toHaveBeenCalledTimes(writes);
 });
 afterEach(() => {
   rooms.forEach(room => room.close());
@@ -188,6 +270,98 @@ afterEach(() => {
 });
 
 describe('Android voice room', () => {
+  it('preserves a visible permission dialog but closes on native stop, including a pending camera request', async () => {
+    let hidden!: () => void;
+    const remove = vi.fn();
+    const visibility = {
+      isVisible: vi.fn(() => true),
+      addListener: vi.fn((_: string, callback: () => void) => {
+        hidden = callback;
+        return { remove };
+      }),
+    };
+    native.visibility.mockResolvedValue(visibility);
+    const { room, states } = createRoom();
+    await room.join();
+    await admit();
+    expect(room.isNativeVisible()).toBe(true);
+    let grant!: (value: string) => void;
+    native.permission.mockReturnValue(
+      new Promise(resolve => {
+        grant = resolve;
+      }),
+    );
+    room.setCamera(true);
+    expect(states.at(-1)?.video.camera.pending).toBe(true);
+    visibility.isVisible.mockReturnValue(false);
+    hidden();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(room.isNativeVisible()).toBe(false);
+    grant('granted');
+    await settle();
+    expect(native.capture).toHaveBeenCalledOnce(); // The microphone only.
+    expect(states.at(-1)?.status).toBe('idle');
+  });
+
+  it('requires admission for camera and tears down video without ending login', async () => {
+    const { room, states } = createRoom();
+    room.setCamera(true);
+    expect(native.capture).not.toHaveBeenCalled();
+    await room.join();
+    const socket = await admit();
+    const video = Object.assign(new EventTarget(), {
+      kind: 'video',
+      readyState: 'live',
+      stop: vi.fn(),
+    });
+    const camera = {
+      getTracks: () => [video],
+      getVideoTracks: () => [video],
+      release: vi.fn(),
+      toURL: () => 'camera-preview',
+    };
+    native.capture.mockResolvedValue(camera);
+    room.setCamera(true);
+    await settle();
+    expect(states.at(-1)?.video.localCameraUrl).toBe('camera-preview');
+    room.setCamera(false);
+    expect(video.stop).toHaveBeenCalledOnce();
+    expect(track.stop).not.toHaveBeenCalled();
+    expect(states.at(-1)?.status).toBe('joined');
+    expect(socket.readyState).toBe(1);
+    room.leave();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(getActiveSession()).toBeDefined();
+  });
+
+  it('allows an admitted listener to choose camera without capturing microphone audio', async () => {
+    const { room, states } = createRoom();
+    await room.join();
+    await admit(alice, false);
+    const video = Object.assign(new EventTarget(), {
+      kind: 'video',
+      readyState: 'live',
+      stop: vi.fn(),
+    });
+    native.capture.mockResolvedValue({
+      getTracks: () => [video],
+      getVideoTracks: () => [video],
+      release: vi.fn(),
+      toURL: () => 'video-only',
+    });
+    room.setCamera(true);
+    await settle();
+    expect(native.capture).toHaveBeenCalledOnce();
+    expect(native.capture).toHaveBeenCalledWith(
+      expect.objectContaining({ audio: false }),
+    );
+    expect(states.at(-1)?.video.camera.status).toBe('on');
+    expect(states.at(-1)?.microphone.canSpeak).toBe(false);
+    room.close();
+    expect(video.stop).toHaveBeenCalledOnce();
+  });
+
   it('does not transmit an offer that finishes after closing and retrying', async () => {
     const first = createRoom();
     await first.room.join();
@@ -323,6 +497,10 @@ describe('Android voice room', () => {
     expect(peers[0].config).toEqual({ iceServers: [] });
     expect(peers[0].createOffer).toHaveBeenCalledOnce();
     expect(peers[0].addTrack).toHaveBeenCalledWith(track, stream);
+    expect(peers[0].addTransceiver.mock.calls).toEqual([
+      ['video', { direction: 'sendrecv' }],
+      ['video', { direction: 'sendrecv' }],
+    ]);
     await signal(socket, {
       type: 'ice',
       candidate: 'candidate:one',
@@ -661,4 +839,97 @@ it('ignores a failed native capture after speech capability is withdrawn', async
   expect(socket.readyState).toBe(1);
   expect(states.at(-1)?.microphone.canSpeak).toBe(false);
   room.leave();
+});
+
+it('binds the local meter to native senders and retires it on mute, permission loss and session socket closure', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  await roster(socket);
+  const sender = peers[0].sender;
+  sender.getStats.mockImplementation(
+    async () =>
+      new Map([
+        [
+          'audio',
+          {
+            id: 'microphone',
+            type: 'media-source',
+            kind: 'audio',
+            trackIdentifier: track.id,
+            timestamp: performance.now(),
+            audioLevel: 0.3,
+          },
+        ],
+      ]),
+  );
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.has(alice)).toBe(true);
+  room.setMuted(true);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      { participant_id: alice, user_id: alice, muted: true, can_speak: false },
+      { participant_id: bob, user_id: alice },
+    ],
+  });
+  await settle();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  socket.close();
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
+});
+
+it('measures a received track independently of another participant from the same account and stops reading after departure', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit();
+  await roster(socket);
+  const remote = {
+    track: { id: 'remote-audio', kind: 'audio', enabled: true, readyState: 'live' },
+    getStats: vi.fn(
+      async () =>
+        new Map([
+          [
+            'audio',
+            {
+              id: 'received',
+              type: 'inbound-rtp',
+              kind: 'audio',
+              trackIdentifier: 'remote-audio',
+              timestamp: performance.now(),
+              audioLevel: 0.2,
+            },
+          ],
+        ]),
+    ),
+  };
+  peers[0].receivers.push(remote);
+  peers[0].ontrack?.({ track: remote.track });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants).toEqual(new Set([bob]));
+  room.setParticipantMuted(bob, true);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(remote.getStats).toHaveBeenCalledTimes(1);
+  room.setParticipantMuted(bob, false);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(states.at(-1)?.speakingParticipants.has(bob)).toBe(true);
+  await roster(socket, [alice]);
+  const count = remote.getStats.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(states.at(-1)?.speakingParticipants.size).toBe(0);
+  expect(remote.getStats).toHaveBeenCalledTimes(count);
+  room.close();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.restoreAllMocks();
 });

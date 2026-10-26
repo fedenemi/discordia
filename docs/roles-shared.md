@@ -1,5 +1,9 @@
 # Shared server roles
 
+Channel-specific exceptions use the separate [Shared channel permission editor](channel-role-overrides.md).
+It reuses the role transport and session lifecycle while keeping channel revisions
+and inherit/allow/deny choices separate from a server role's explicit grants.
+
 `@discordia/shared` exports one role model, validators, Gateway readers, a
 catalog display merge helper, and hooks for loading a server's role catalog,
 creating roles, selecting the role used for future joins, replacing a role's

@@ -8,6 +8,7 @@ import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScroll
 import { admin, AdminIconButton } from './AdministrationUI';
 
 export type ManagementSection =
+  | 'metrics'
   | 'general'
   | 'channels'
   | 'roles'
@@ -23,14 +24,20 @@ const sections = [
   ['invitations', 'Invitaciones'],
   ['moderation', 'Moderación'],
   ['deletion', 'Eliminar servidor'],
+  ['metrics', 'Métricas'],
 ] as const;
 
 /** Keep operation owners mounted while switching management presentation.
  * Hidden sections are excluded from native accessibility. The feature owners
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
-type Props = Record<Exclude<ManagementSection, 'general' | 'deletion'>, ReactNode> & {
+type Props = Record<
+  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics'>,
+  ReactNode
+> & {
   general?: ReactNode;
+  metrics?: ReactNode;
+  canViewMetrics?: boolean;
   deletion?: ReactNode;
   ownershipTransfer?: ReactNode;
   canManageSettings?: boolean;
@@ -72,10 +79,11 @@ export function ServerManagement(props: Props) {
           active={active}
           select={select}
           canManageSettings={props.canManageSettings}
+          canViewMetrics={props.canViewMetrics}
           ownershipTransfer={props.ownershipTransfer}
         />
         {sections
-          .filter(([id]) => visited.has(id))
+          .filter(([id]) => visited.has(id) && (id !== 'metrics' || props.canViewMetrics))
           .map(([id]) => (
             <MotionView
               active={active === id}
@@ -112,8 +120,12 @@ function ManagementNavigation({
   active,
   select,
   canManageSettings,
+  canViewMetrics,
   ownershipTransfer,
-}: Pick<Props, 'active' | 'select' | 'canManageSettings' | 'ownershipTransfer'>) {
+}: Pick<
+  Props,
+  'active' | 'select' | 'canManageSettings' | 'canViewMetrics' | 'ownershipTransfer'
+>) {
   const portrait = usePortraitLayout();
   if (portrait)
     return (
@@ -134,14 +146,18 @@ function ManagementNavigation({
         />
         <ManagementNavigationGroup
           title="Comunidad"
-          choices={sections.slice(3, 6)}
+          choices={sections.filter(
+            ([id]) =>
+              ['members', 'invitations', 'moderation'].includes(id) ||
+              (id === 'metrics' && canViewMetrics),
+          )}
           active={active}
           select={select}
         />
         <ManagementNavigationGroup
           title="Zona de peligro"
           before={ownershipTransfer}
-          choices={sections.slice(6)}
+          choices={sections.slice(6, 7)}
           active={active}
           select={select}
         />
@@ -154,7 +170,11 @@ function ManagementNavigation({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.navigation}>
       {sections
-        .filter(([id]) => id !== 'general' || canManageSettings)
+        .filter(
+          ([id]) =>
+            (id !== 'general' || canManageSettings) &&
+            (id !== 'metrics' || canViewMetrics),
+        )
         .map(([id, label]) => (
           <Fragment key={id}>
             {id === 'deletion' && ownershipTransfer}

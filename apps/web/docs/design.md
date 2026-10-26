@@ -104,7 +104,7 @@ so the next expansion shows every loaded server. Ordinary browsing keeps manual
 pagination until search has loaded the remaining pages.
 The expanded account card includes a sign-out icon beside the pencil, each with
 a 44 px target and an accessible label. It reuses the existing logout operation,
-disables duplicate clicks while pending and displays any logout error in the card.
+disables duplicate clicks while pending and displays logout errors in persistent action toasts.
 Its icon turns red on hover while retaining the pencil button's background and
 border highlight.
 The profile modal has no logout footer; sign-out stays in the sidebar account card.
@@ -306,7 +306,7 @@ Saving is disabled while the permission draft matches its baseline. Each
 acknowledged save shows a small bottom notification for 3.5 seconds instead of a
 saved-permissions card. The retained workspace observes saves once, so expanding
 a role again does not replay the notification. It slides upward without taking
-focus, respects reduced motion, and leaves errors inline.
+focus and respects reduced motion. Action errors use persistent red toasts with copy and close controls; recovery instructions remain inline. See [action feedback](../../../docs/action-feedback.md).
 Member reads still follow the selected role, and catalog/member paging and recovery
 remain available. Non-default role deletion stays inside the expanded card.
 The catalog has no manual refresh button. Reloading the page reads it again;
@@ -517,6 +517,12 @@ admission. Previewing never requests microphone access, creates media peers,
 plays the room's audio or leaves a call in another channel. Empty rooms retain
 the existing welcome surface, and pending/error join feedback stays visible.
 Hang-up, session/workspace departure and call failure release media.
+Camera has an explicit on/off control in the call footer and both current-call
+sidebar cards, with accessible pressed/pending states. Starting capture can be
+cancelled; its late result is discarded. Active participant cards show video
+inside the existing 16:9 shape, keeping names, microphone state and audio menus.
+Local preview is mirrored; all video elements stay silent. Camera-off restores
+the portrait immediately. Camera errors stay visible without closing audio.
 Unread badges remain passive while backend-triggered snapshots and mark-read
 commands continue. Internal retrieval status is not displayed; explicit
 mark-as-read actions retain their own pending and failure feedback.

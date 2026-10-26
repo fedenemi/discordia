@@ -1,15 +1,5 @@
-import { RoleMembers } from './RoleMembers';
 import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-} from 'react';
-import {
+  useActionToastResult,
   useAuthSession,
   useCreateRole,
   useDefaultRole,
@@ -24,6 +14,18 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
+import { RoleMembers } from './RoleMembers';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+
 import { useRoleDeletionFocus } from './useRoleDeletionFocus';
 import { RoleMessage } from './RoleMessage';
 import { RoleCatalog } from './RolesCatalog';
@@ -196,6 +198,10 @@ function RolesWorkspace({
     adapter,
     assignmentBusy,
   );
+  useActionToastResult(
+    presentation.deletion.deleted,
+    'Rol eliminado correctamente.',
+  );
   const memberView = useRoleMemberView(
     serverId,
     adapter,
@@ -248,6 +254,11 @@ function useRoleWorkspaceData(
   const defaultRole = useDefaultRole(serverId, adapter);
   const catalog = defaultRoleCatalog(defaultRole);
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
+  useActionToastResult(creation.created, 'Rol creado correctamente.');
+  useActionToastResult(
+    defaultRole.selectedDefault,
+    'Rol predeterminado actualizado.',
+  );
   const deletion = useRoleDeletionPresentation(
     serverId,
     adapter,
@@ -444,11 +455,10 @@ function RoleDeletionFeedback({
 }: {
   presentation: ReturnType<typeof useRoleDeletionPresentation>;
 }) {
-  const { intent, deletion, deletionStatus, accessError } = presentation;
+  const { intent, deletion, accessError } = presentation;
   if (intent || accessError) return null;
   return (
     <>
-      {deletionStatus && <RoleMessage message={deletionStatus} kind="status" />}
       {deletion.uncertain && (
         <RoleMessage
           kind="status"

@@ -50,6 +50,7 @@ const rolesAdapter = vi.hoisted(() => ({
 const roleMemberNamesReader = vi.hoisted(() => vi.fn(async () => new Map()));
 vi.mock('../../core/mobileRolesAdapter', () => ({
   mobileRolesAdapter: rolesAdapter,
+  mobileChannelRoleOverridesAdapter: {},
   mobileRoleMemberNamesReader: roleMemberNamesReader,
 }));
 vi.mock('../../core/mobileServersAdapter', () => ({ mobileServersAdapter: adapter }));
@@ -243,6 +244,18 @@ it.each(['detail', 'channel'] as const)(
 );
 
 describe('Mobile server details, categories, and channel administration', () => {
+  it('offers channel permissions independently of deletion in Channels management', async () => {
+    setActiveSession(session);
+    adapter.open.mockResolvedValue({
+      ...detail,
+      canDeleteChannels: false,
+      canManageChannelPermissions: true,
+    });
+    const view = await render();
+    await manage(view.container, 'Canales');
+    expect(button(view.container, 'Permisos por canal').props.disabled).not.toBe(true);
+    await act(async () => view.unmount());
+  });
   it('renders safe empty navigation without category names or channel entry controls', async () => {
     adapter.open.mockResolvedValue({ ...detail, channels: [], categories: [] });
     const view = await render();

@@ -1,5 +1,10 @@
 import {
   VoiceMicrophone,
+  reserveVoiceVideoSlots,
+  negotiatedVoiceVideoSlots,
+  prepareVoiceVideoAnswer,
+  type VoiceVideoSlots,
+  type VoiceVideoSnapshot,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -8,6 +13,7 @@ import {
   type VoiceSignal,
 } from '@discordia/shared';
 import { VoiceActivity } from './VoiceActivity';
+import { VoiceVideo } from './VoiceVideo';
 
 export type VoiceRoomSnapshot = Readonly<{
   status: 'idle' | 'microphone' | 'connecting' | 'joined' | 'left' | 'error';
@@ -15,6 +21,10 @@ export type VoiceRoomSnapshot = Readonly<{
   participantId?: string;
   locallyMutedParticipants: ReadonlySet<string>;
   remoteStreams: ReadonlyMap<string, MediaStream>;
+  camera?: VoiceVideoSnapshot<MediaStreamTrack>;
+  cameraError?: string;
+  localCamera?: MediaStream;
+  remoteCameras?: ReadonlyMap<string, MediaStream>;
   speakingParticipants?: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
@@ -24,6 +34,7 @@ export type VoiceRoomSnapshot = Readonly<{
 type Peer = {
   connection: RTCPeerConnection;
   pendingIce: RTCIceCandidateInit[];
+  video?: VoiceVideoSlots<RTCRtpTransceiver>;
 };
 type RoomOptions = Readonly<{
   initialMuted?: boolean;
@@ -78,6 +89,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private readonly video = new VoiceVideo(() => this.emit());
   private readonly activity = new VoiceActivity(() => this.emit());
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
@@ -136,6 +148,13 @@ export class WebVoiceRoom {
     this.microphoneState.setMuted(muted);
   }
 
+  /** Camera capture is independent of speak permission and microphone mute.
+   * Admission is required; toggling never replaces the audio sender.
+   */
+  setCamera(enabled: boolean): void {
+    if (this.active && this.status === 'joined') this.video.setCamera(enabled);
+  }
+
   /**
    * Silence only this client's received audio, without changing the sender's
    * microphone or signaling. Keep the peer alive so unmute needs no negotiation.
@@ -169,7 +188,10 @@ export class WebVoiceRoom {
     }
   }
 
-  /** Capture only after admission; late device results cannot revive revoked audio. */
+  /** Capture only after admission; late device results cannot revive revoked audio.
+   * Register every accepted capture with the meter, including explicit unmute
+   * after speech permission returns. That replacement is a new audio stream.
+   */
   private async captureMicrophone(): Promise<void> {
     if (this.capturing || !this.active || !this.canSpeak) return;
     this.capturing = true;
@@ -199,6 +221,8 @@ export class WebVoiceRoom {
 
       if (!this.active || !this.canSpeak || version !== this.captureVersion)
         return;
+      if (this.participantId && this.microphone)
+        this.activity.add(this.participantId, this.microphone);
       const track = this.microphone?.getAudioTracks()[0];
       if (track)
         for (const peer of this.peers.values()) {
@@ -240,6 +264,7 @@ export class WebVoiceRoom {
     this.canSpeak = canSpeak;
     this.microphoneState.setCanSpeak(canSpeak);
     if (!canSpeak) {
+      if (this.participantId) this.activity.remove(this.participantId);
       this.microphone?.getTracks().forEach((track) => track.stop());
       this.microphone = undefined;
     }
@@ -315,8 +340,6 @@ export class WebVoiceRoom {
       this.participants = [event.participant];
       if (this.canSpeak) await this.captureMicrophone();
       if (!this.active) return true;
-      if (this.microphone)
-        this.activity.add(this.participantId, this.microphone);
       clearTimeout(this.timeout);
       this.update('joined');
 
@@ -411,13 +434,21 @@ export class WebVoiceRoom {
 
   private makePeer(id: string): Peer {
     const connection = new RTCPeerConnection({ iceServers: [] });
-    const peer = { connection, pendingIce: [] };
-    this.peers.set(id, peer);
     this.microphone
       ?.getAudioTracks()
       .forEach((track) => connection.addTrack(track, this.microphone!));
     if (!this.microphone)
       connection.addTransceiver('audio', { direction: 'sendrecv' });
+    const peer = {
+      connection,
+      pendingIce: [],
+      video:
+        this.participantId! < id
+          ? reserveVoiceVideoSlots(connection)
+          : undefined,
+    };
+    this.peers.set(id, peer);
+    this.video.addPeer(id, connection, this.participantId! < id);
     connection.onicecandidate = ({ candidate }) => {
       if (!this.currentPeer(id, peer)) return;
       this.sendSignal(id, {
@@ -429,6 +460,9 @@ export class WebVoiceRoom {
     };
     connection.ontrack = ({ streams, track }) => {
       if (!this.currentPeer(id, peer)) return;
+      // Reserved video receivers can emit ontrack before any video capture.
+      // Their streams must never replace this participant's audio playback.
+      if (track.kind !== 'audio') return;
       const stream = streams[0] ?? new MediaStream([track]);
       // Arrival may follow the click: apply the choice before exposing playback.
       for (const audio of stream.getAudioTracks())
@@ -452,6 +486,9 @@ export class WebVoiceRoom {
     return this.active && this.peers.get(id) === peer;
   }
 
+  /** Negotiate audio and the reserved video lanes once. Later camera switches
+   * replace only their sender track and never restart this offer/answer path.
+   */
   private async offer(id: string): Promise<void> {
     const peer = this.peers.get(id);
     if (!peer) return;
@@ -494,6 +531,10 @@ export class WebVoiceRoom {
       sdp: signal.sdp,
     });
     if (!this.currentPeer(id, peer)) return;
+    peer.video =
+      signal.type === 'offer'
+        ? prepareVoiceVideoAnswer(connection)
+        : negotiatedVoiceVideoSlots(connection);
     for (const candidate of peer.pendingIce.splice(0)) {
       await connection.addIceCandidate(candidate);
       if (!this.currentPeer(id, peer)) return;
@@ -506,6 +547,7 @@ export class WebVoiceRoom {
         this.sendSignal(id, { type: 'answer', sdp: answer.sdp });
       }
     }
+    if (this.currentPeer(id, peer)) this.video.negotiated(id, peer.video);
   }
 
   private sendSignal(targetId: string, signal: VoiceSignal): void {
@@ -529,6 +571,7 @@ export class WebVoiceRoom {
     this.activity.remove(id);
     const peer = this.peers.get(id);
     this.peers.delete(id);
+    this.video.removePeer(id);
     this.locallyMutedParticipants.delete(id);
     peer?.connection.close();
     this.remoteStreams
@@ -546,6 +589,7 @@ export class WebVoiceRoom {
       participantId: this.participantId,
       locallyMutedParticipants: new Set(this.locallyMutedParticipants),
       remoteStreams: new Map(this.remoteStreams),
+      ...this.video.snapshot,
       speakingParticipants: this.activity.participants,
       connectedPeers: [...this.peers.values()].filter(
         ({ connection }) => connection.connectionState === 'connected',
@@ -588,6 +632,7 @@ export class WebVoiceRoom {
   private stop(): void {
     this.active = false;
     this.captureVersion += 1;
+    this.video.close();
     this.activity.stop();
     this.microphoneState.close();
     clearTimeout(this.timeout);

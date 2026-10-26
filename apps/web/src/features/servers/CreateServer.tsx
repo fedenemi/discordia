@@ -1,11 +1,5 @@
 import {
-  useEffect,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type RefObject,
-} from 'react';
-import {
+  useActionToasts,
   useCreateServer,
   validateServerIcon,
   validateServerName,
@@ -13,6 +7,14 @@ import {
   type ServersAdapter,
   type ServerSummary,
 } from '@discordia/shared';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type RefObject,
+} from 'react';
+
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
 import { ServerIconImage } from './ServerViews';
 import './server-create.css';
@@ -49,7 +51,11 @@ export function CreateServer({
   cancel,
   created,
 }: CreateServerProps) {
-  const form = useCreateServer(created, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateServer((server) => {
+    publish?.('Servidor creado correctamente.');
+    created(server);
+  }, adapter);
   const { dialog, heading, backdropPress, present } = useWorkspaceDialog(open);
   useEffect(() => {
     if (!present) onClosed();

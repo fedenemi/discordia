@@ -1,0 +1,42 @@
+# ADR 0021: Measure Android voice activity from native RTP statistics
+
+## Decision
+
+Use `react-native-webrtc` 124.0.8's existing sender/receiver `getStats()` APIs.
+Mobile selects the local audio `media-source` or remote audio `inbound-rtp`
+report matching the current track ID. Each temporary participant has a separate
+meter; one sender measures our microphone even when several peers receive it.
+
+Prefer interval RMS from energy/duration counter differences when available;
+otherwise use `audioLevel`. These are the [standard WebRTC audio measurements](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-totalaudioenergy).
+Packet counts, presence and microphone permission do not measure sound.
+
+Shared owns the small activity timing rule: 0.02 to start, 0.01 to remain active,
+and 250 ms release, matching Web's current thresholds. Mobile polls every 200 ms
+with at most one pending read per endpoint. Unusable, cached or failed readings
+clear activity; a stalled read clears the previous indication after 600 ms.
+Tiles have a green border, visible “Hablando” text and an accessible name.
+
+## Reason and consequences
+
+React Native has no browser Web Audio context. Reading existing RTP statistics
+avoids another native dependency, extra microphone capture, PCM transfer across
+the bridge, audio recording/storage and a backend speaking-event contract.
+The slower poll reduces native bridge traffic; it may miss very short sounds.
+The release ends on the first poll after 250 ms, so timing differs from Web.
+This is sound energy, including noise, rather than speech recognition.
+
+Unavailable statistics leave the ring off while audio remains usable. A local
+microphone without a peer sender has no RTP source to measure. Local mute hides
+the received activity only on this device. Observers have no audio to measure.
+Devices are not expected to show identical timing, and the thresholds still need
+native audio acceptance.
+
+The foreground call owns the timer and source bindings. Mute, permission loss,
+track replacement and departure retire the relevant reading; late results cannot
+revive it. Existing call teardown stops analysis before releasing native media.
+No session, Gateway, broker, environment or schema contract changes.
+
+See [Android voice ownership](0012-android-voice-client.md),
+[cross-instance signaling](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md)
+and [behavior and verification](../android-voice-activity.md).

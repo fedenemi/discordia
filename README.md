@@ -1,6 +1,17 @@
 # Discordia
 
+Shared channel permission exceptions provide one Gateway adapter and editor owner
+for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
+inherit/allow/deny, versioned saves, recovery and the provider integration check.
+Web and Android expose the editor under Administration → Channels → Permisos por canal.
+
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
+
+Web and Android use consistent green confirmation toasts after meaningful
+server acknowledgements, one at a time. Form errors stay beside their inputs.
+Red errors from other actions remain until dismissed and provide a
+copy button. See [action feedback](docs/action-feedback.md) for the audited
+flows, contextual exceptions, modal lifecycle and Android clipboard rebuild.
 
 Web and Android search server messages by text and author through Gateway using
 Shared's minimal search parser and cancellable pagination owner. See the
@@ -281,10 +292,22 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
 Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. Native APK compilation and audible
-Android–Android / Web–Android acceptance are pending. See
+and returning requires explicit join. An arm64 local-testing APK build passed;
+audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
+
+The [shared video contract](docs/voice-video-contract.md) prepares independent
+camera/screen lanes and peer display state in both voice adapters. It preserves
+audio and adds no backend command. Web provides explicit camera controls, silent
+local preview and remote video in participant cards while retaining existing
+audio. Camera capture belongs to the call across navigation and stops on disable
+or teardown. See the [Web camera decision](docs/adr/0023-web-camera.md).
+Android implements explicit camera capture, controls and native video views using
+that contract. Reserving lanes alone never requests camera permission;
+cross-platform video acceptance remains pending. See the
+[Android decision](docs/adr/0012-android-voice-client.md) and
+[ADR 0022](docs/adr/0022-independent-video-sources.md).
 
 Web y Android muestran participantes por canal de voz en la navegación del
 servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)
@@ -387,3 +410,84 @@ See the [client decision](docs/adr/0019-google-login-clients.md) and
 [provider setup](../discordia-users/docs/google-login.md). Native dependencies
 require an Android rebuild and registered package/signing fingerprint; bundle
 exports do not prove Google device acceptance.
+
+## Server administration metrics
+
+Web and Android expose Métricas inside each server's administration section for
+current owners and explicit administrators. Shared owns validated Gateway reads,
+UTC date drafts, cancellation, coverage and foreground activity observations; each
+platform owns bars, accessible daily values and lifecycle bindings. Missing
+`can_view_metrics` means false. Unknown history is never presented as zero. See
+the [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
+Metric viewing adds no dependency, migration or environment variable.
+
+### Export server metrics
+
+In **Administración → Métricas**, choose and apply a UTC period, then select
+**Exportar CSV** and confirm. Confirmation names the applied dates; editing date
+fields without applying them does not change the export. Both owners are read
+again through Gateway with current authorization. A failed owner read produces
+no file and permits an explicit retry. Historical gaps remain exportable as
+unknown counts with their coverage metadata. Exporting does not create activity.
+
+The file contains three `period_total` rows, then one `daily` row per metric and
+UTC date in ascending date order. Metric order is `active_members`,
+`messages_sent`, `new_members`. Period active members are distinct users across
+the whole interval and must never be reconstructed by summing daily users.
+The maximum 90-day period produces 273 data rows.
+
+```csv
+row_type,server_id,start_date,end_date,date,metric,count,complete,coverage_started_at,as_of
+```
+
+Summary `date` cells are empty. Unknown `count` cells are empty; known zero is
+`0`. `complete` preserves the owner's coverage flag (`true` or `false`), and
+each metric retains its own coverage start and observation timestamp. These
+separate service reads do not establish a shared database snapshot. The current
+UTC date describes activity recorded so far. Files use UTF-8 with a BOM,
+comma-separated escaped fields and CRLF lines. Filenames contain only the
+server UUID and dates: `server-metrics_<server-id>_<start-date>_<end-date>.csv`.
+No member identity, server name, credential or provider detail is included.
+
+Web downloads a local Blob and releases its temporary URL after dispatch.
+Android writes an attachment into app-private cache and opens the native share
+sheet with `text/csv`; dismissal does not establish saving or delivery.
+The outgoing-only `expo-sharing` 57.0.24 dependency requires a rebuilt APK.
+No storage permission, inbound share intent, environment variable or migration
+is added. Old native binaries cannot receive this module through a JS-only update.
+
+Preparation cancels on scope/session/period changes, permission loss, leaving
+the section, or backgrounding. Late results cannot dispatch a file. Once the
+user has handed the attachment to Android, ordinary share-sheet backgrounding
+does not delete it; recipients may read it later. Failed pre-dispatch files are
+removed immediately. Later exports prune this feature's cache directories older
+than 24 hours, excluding an active handoff; the OS can evict cache earlier.
+Exported copies under user control cannot be recalled after permission loss.
+
+```mermaid
+flowchart LR
+  Confirm[Confirm applied UTC period] --> Reads[Fresh authorized Gateway reads]
+  Reads --> CSV[Shared CSV serializer]
+  CSV --> Web[Browser download]
+  CSV --> Android[Private cached attachment]
+  Android --> Share[Android share sheet]
+```
+
+Run `npm run validate`, the dependency audit and the Web runtime-image check.
+Runtime acceptance must inspect an actual browser download and an attachment
+from the rebuilt Android APK against compatible Servers/Communications metrics
+services. Include consent cancellation, permission denial, failed reads,
+background/return, large text and accessible interaction. Bundle exports alone
+do not verify a native handoff.
+
+## Membership growth chart
+
+The administration metrics panel includes daily total membership as a line chart
+on Web and Android, with the same UTC period controls and accessible daily values.
+Its total is the selected end-date membership, never the sum of daily counts.
+Today shows membership so far; unchanged dates retain the preceding count.
+Dates before tracking stay unavailable and lines do not bridge unknown history.
+Older Servers responses without `total_members` show feature-unavailable feedback.
+Shared owns validated reads and request/session cleanup; Web uses SVG and Android
+uses native views, with no new dependency or environment variable. Deploy only
+after Servers migration `0013_member_growth` and the compatible service.

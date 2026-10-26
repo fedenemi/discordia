@@ -1,3 +1,6 @@
+import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
+import { ActionToast } from '../../components/ui/ActionToast';
+import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { OwnServerRoles } from './OwnServerRoles';
 import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
@@ -10,6 +13,7 @@ import { ServerNavigationPanel } from './ServerNavigationPanel';
 import { ServerInitials } from './ServerInitials';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
+  useServerActivity,
   useServerList,
   useServerDetail,
   useVoicePresence,
@@ -21,6 +25,7 @@ import {
   type ServersAdapter,
   type RoleMembersAdapter,
   type RolesAdapter,
+  type ChannelRoleOverridesAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
@@ -91,10 +96,9 @@ export function MarkAllRead({
         {state.markingAll ? 'Marcando…' : 'Marcar todo como leído'}
       </button>
       {state.markAllError && (
-        <p role="alert" className="servers-error">
-          No pudimos terminar de marcar todo. {state.markAllError} Podés
-          reintentar.
-        </p>
+        <ActionToast
+          message={`No pudimos terminar de marcar todo. ${state.markAllError} Podés reintentar.`}
+        />
       )}
     </div>
   );
@@ -199,6 +203,7 @@ export function ServerDetails({
   id,
   adapter,
   rolesAdapter,
+  channelRoleOverridesAdapter,
   roleMemberNamesReader,
   memberRolesAdapter,
   profileNamesReader,
@@ -222,6 +227,7 @@ export function ServerDetails({
   messagesAdapter?: ChannelMessagesWithHistoryAdapter;
   ownAvatarUrl?: string | null;
   rolesAdapter: RolesAdapter & RoleMembersAdapter;
+  channelRoleOverridesAdapter?: ChannelRoleOverridesAdapter;
   roleMemberNamesReader?: ProfileNamesReader;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
@@ -264,6 +270,12 @@ export function ServerDetails({
     )
       refreshProfileSummaries();
   }, [selectedChannelId, state.data?.channels]);
+  const observeActivity = useServerActivity(
+    id,
+    adapter.metrics,
+    active,
+    !!state.data && !state.error,
+  );
   const voiceChannelKey = voiceChannelIds.join(',');
   useEffect(() => {
     const index = voiceChannelKey.split(',').indexOf(selectedChannelId ?? '');
@@ -342,6 +354,9 @@ export function ServerDetails({
     ) : undefined;
   return (
     <div
+      onPointerDownCapture={observeActivity}
+      onKeyDownCapture={observeActivity}
+      onScrollCapture={observeActivity}
       className={`server-workspace${!selectedChannelId ? ' server-workspace--overview' : ''}${managementSection ? ' server-workspace--management' : ''}`}
     >
       {state.data && (
@@ -441,6 +456,17 @@ export function ServerDetails({
               }
               deletion={<ServerDeletionAction serverId={id} />}
               canManageSettings={state.data.canManageServerSettings === true}
+              canViewMetrics={state.data.canViewMetrics === true}
+              metrics={
+                <ServerMetricsPanel
+                  id={id}
+                  adapter={adapter.metrics}
+                  active={
+                    managementSection === 'metrics' &&
+                    state.data.canViewMetrics === true
+                  }
+                />
+              }
               general={
                 <ServerSettingsPanel
                   server={state.data}
@@ -469,9 +495,6 @@ export function ServerDetails({
                       deleted={() => {
                         setDeletedIds((ids) => [...ids, deletingChannel.id]);
                         setDeletingChannel(null);
-                        setConfirmation(
-                          `Canal ${deletingChannel.name} retirado. Su historial se está borrando.`,
-                        );
                         state.retry();
                       }}
                     />
@@ -485,11 +508,19 @@ export function ServerDetails({
                       open={editingOpen && managementSection === 'channels'}
                       cancel={() => setEditingOpen(false)}
                       onClosed={() => setEditingChannel(null)}
-                      updated={(channel) => {
+                      updated={() => {
                         setEditingOpen(false);
-                        setConfirmation(`Canal ${channel.name} actualizado.`);
                         state.retry();
                       }}
+                    />
+                  )}
+                  {channelRoleOverridesAdapter && (
+                    <ChannelPermissionsPanel
+                      server={state.data}
+                      adapter={channelRoleOverridesAdapter}
+                      rolesAdapter={rolesAdapter}
+                      refresh={state.retry}
+                      stale={state.stale || state.loading}
                     />
                   )}
                   <ChannelManagementBoard
@@ -509,16 +540,13 @@ export function ServerDetails({
                     refresh={state.retry}
                     openChannel={openChannel}
                     unread={unread.snapshots[id]}
-                    created={(channel) => {
-                      setConfirmation(`Canal ${channel.name} creado.`);
+                    created={() => {
                       state.retry();
                     }}
-                    categoryCreated={(category) => {
-                      setConfirmation(`Sección ${category.name} creada.`);
+                    categoryCreated={() => {
                       state.retry();
                     }}
                     reordered={() => {
-                      setConfirmation('Orden de navegación actualizado.');
                       state.retry();
                     }}
                     onDelete={(channel) => {

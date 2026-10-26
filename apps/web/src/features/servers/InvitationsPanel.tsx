@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  useActionToastResult,
   invitationExpiryOptions,
   useAuthSession,
   useCreateInvitation,
@@ -9,6 +9,9 @@ import {
   type Invitation,
   type InvitationsAdapter,
 } from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+
 import {
   AdministrationItem,
   matchesAdministrationSearch,
@@ -64,6 +67,7 @@ function InvitationWorkspace({ serverId, adapter, inline }: Props) {
     list.refresh();
     revoke.select();
   });
+  useActionToastResult(form.created, 'Invitación creada correctamente.');
   const revoke = useRevokeInvitation(serverId, adapter, (id) => {
     list.remove(id);
     if (form.created?.invitation.id === id) form.forgetLink();
@@ -403,9 +407,7 @@ function InvitationList({
         <p role="status">Sin coincidencias en las invitaciones cargadas.</p>
       )}
       {revoke.confirmation && (
-        <p className="servers-success" role="status">
-          {revoke.confirmation}
-        </p>
+        <ActionToast message={revoke.confirmation} tone="success" />
       )}
       <ul className="administration-list">
         {matches.map((invitation) => (

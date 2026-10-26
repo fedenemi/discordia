@@ -99,10 +99,12 @@ async function settle(action: () => void) {
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.useRealTimers();
 });
 
 describe('Mobile password recovery', () => {
   it('requests a real link and keeps the accepted outcome generic', async () => {
+    vi.useFakeTimers();
     const adapter: PasswordRecoveryAdapter = {
       requestPasswordRecovery: vi.fn().mockResolvedValue(undefined),
       resetPassword: vi.fn(),
@@ -114,6 +116,10 @@ describe('Mobile password recovery', () => {
     );
     await settle(() => press(view.container, 'Enviar enlace'));
 
+    expect(view.container.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
+    expect(text(view.container, 'Enviar enlace')).toBeUndefined();
+    await act(async () => vi.advanceTimersByTime(60000));
+
     expect(adapter.requestPasswordRecovery).toHaveBeenCalledWith('user@example.test');
     expect(
       text(
@@ -122,6 +128,8 @@ describe('Mobile password recovery', () => {
       ),
     ).toBeDefined();
     expect(text(view.container, 'Probar enlace de recuperación')).toBeUndefined();
+    press(view.container, 'Volver al inicio de sesión');
+    expect(replace).toHaveBeenCalledWith('/');
     await act(async () => view.unmount());
   });
 

@@ -31,6 +31,9 @@ const serverSnapshot = () => null;
  * login. Reads are retired on scope changes so a late response cannot appear
  * in another server or account. An uncertain command is deliberately retained
  * until explicit retry or reconciliation; token renewal keeps the same login.
+ * Acknowledgements are separate from GET observations, so opening a panel does
+ * not announce a new mutation. A failed follow-up refresh retains an accepted
+ * command's acknowledgement without manufacturing success for an uncertain one.
  */
 export function useOwnershipTransfer(
   serverId: string,
@@ -44,6 +47,9 @@ export function useOwnershipTransfer(
   );
   const [transfer, setTransfer] = useState<OwnershipTransfer | null>(null);
   const [loading, setLoading] = useState(true);
+  const [acknowledged, setAcknowledged] = useState<OwnershipTransfer | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<OwnershipTransferError | null>(null);
   const [uncertain, setUncertain] = useState<UncertainOperation | null>(null);
@@ -68,6 +74,7 @@ export function useOwnershipTransfer(
     // Retiring it synchronously prevents a previous account's pending command
     // from being rendered during the next effect's network read.
     setTransfer(null);
+    setAcknowledged(null);
     setUncertain(null);
     setError(null);
     setLoading(true);
@@ -142,6 +149,7 @@ export function useOwnershipTransfer(
               );
         if (scope.current.version !== ownedVersion) return;
         setTransfer(next);
+        setAcknowledged(next);
         setUncertain(null);
         if (
           operation.operation === 'resolve' &&
@@ -183,6 +191,7 @@ export function useOwnershipTransfer(
 
   return {
     transfer,
+    acknowledged,
     loading,
     busy,
     error,

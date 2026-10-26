@@ -1,0 +1,42 @@
+# ADR 0023: Web camera belongs to the call
+
+## Decision
+
+Reuse [ADR 0022](0022-independent-video-sources.md) and its reserved camera lane.
+The browser requests `{video: true, audio: false}` only after an admitted user's
+explicit action. Camera does not depend on microphone mute or `speak` permission;
+channel admission remains the existing Servers decision. There is no new backend
+permission, signaling command or recording.
+
+`VoiceVideo` owns camera capture, peer display state and received camera tracks
+for one `WebVoiceRoom`. The existing workspace call retains it while browsing.
+Leaving, replacing the call, logout or failure closes that owner. Platform video
+views only attach/detach streams; unmounting a view does not stop the call.
+
+Every video element is muted, including remote video. Existing call-wide audio
+elements alone own playback, volume and silence controls. Local preview is mirrored.
+Off, invalid state, a muted/ended track or lost state channel removes the video
+view entirely, releasing its displayed frame. Names and audio controls remain.
+
+Read the camera receiver from the negotiated MID layout after SDP completes:
+`ontrack` may arrive before the answerer adopts it. Serialize publication per peer
+as well as per source so newcomer attachment cannot overtake a later stop. Publish
+the current camera only when that peer's lane and reliable state channel are ready.
+A current-peer publication failure stops the camera; an already departed peer's
+late failure cannot stop the remaining call. Lost/overloaded state channels stop
+camera and require rejoin for video, preserving audio.
+
+## Why and consequences
+
+Screen-owned capture was rejected because navigation would interrupt the camera.
+Playing a combined audio/video stream was rejected because it would duplicate
+audio and bypass the existing local volume/mute controls. Guessing video from
+stream order would confuse camera with the independently reserved screen lane.
+
+This adds browser media ownership, not another session. The login identifies the
+account; the temporary participant identifies its call connection. Camera errors
+stay beside camera controls and do not become whole-call failures.
+
+No dependency, environment variable or migration is added. Existing no-STUN/TURN
+connectivity remains unchanged. Rollback uses the previous audio-only Web UI;
+compatible clients must start a fresh call to negotiate video lanes.

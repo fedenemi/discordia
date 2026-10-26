@@ -1,4 +1,5 @@
 import {
+  useActionToastResult,
   getActiveSession,
   subscribeToSession,
   useMemberRoleAssignments,
@@ -15,6 +16,7 @@ import {
   type ServerMemberRef,
   type ServerRole,
 } from '@discordia/shared';
+
 import {
   useCallback,
   useEffect,
@@ -726,14 +728,14 @@ function AssignmentFeedback({
 }: {
   state: AssignmentState;
 }): ReactElement {
+  useActionToastResult(
+    state.lastMutation,
+    state.lastMutation?.assigned
+      ? 'Cambio confirmado: asignación de rol.'
+      : 'Cambio confirmado: retiro de rol.',
+  );
   return (
     <>
-      {state.lastMutation && (
-        <PanelStatus>
-          Cambio confirmado:{' '}
-          {state.lastMutation.assigned ? 'asignación' : 'retiro'} de rol.
-        </PanelStatus>
-      )}
       {state.uncertain && (
         <PanelStatus>
           El resultado del cambio es incierto. Actualizá las asignaciones para

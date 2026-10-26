@@ -1,0 +1,43 @@
+import { lazy, Suspense, type ComponentType, type ComponentProps } from 'react';
+import { Text } from 'react-native';
+import { voiceStyles as call } from './voice.styles';
+
+// All participant tiles share one lazy module load. The native module remains
+// absent from screens that never join voice; no device is opened by importing it.
+type NativeVideoView = (typeof import('react-native-webrtc'))['RTCView'];
+const Renderer = lazy<ComponentType<ComponentProps<NativeVideoView>>>(async () => {
+  try {
+    return { default: (await import('react-native-webrtc')).RTCView };
+  } catch {
+    return {
+      default: () => <Text accessibilityRole="alert">No pudimos mostrar el video.</Text>,
+    };
+  }
+});
+
+/** Render video-only containers so a local preview cannot duplicate microphone
+ * playback. Off/ended media removes the view, discarding its last frame; the
+ * call's media owner releases the native containers and capture resources.
+ */
+export function NativeVoiceVideo({
+  url,
+  own,
+  label,
+}: {
+  url: string;
+  own: boolean;
+  label: string;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <Renderer
+        key={url}
+        streamURL={url}
+        mirror={own}
+        objectFit="contain"
+        style={call.video}
+        accessibilityLabel={own ? 'Tu cámara' : `Cámara de ${label}`}
+      />
+    </Suspense>
+  );
+}

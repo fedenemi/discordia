@@ -1,9 +1,10 @@
-import { useEffect, useId } from 'react';
 import {
+  useActionToasts,
   useCreateCategory,
   type ServerDetail,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useEffect, useId } from 'react';
 
 type Props = {
   serverId: string;
@@ -22,7 +23,15 @@ export function CreateCategoryForm({
   onBusyChange,
   autoFocus = true,
 }: Props) {
-  const form = useCreateCategory(serverId, created, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateCategory(
+    serverId,
+    (category) => {
+      publish?.(`Sección ${category.name} creada.`);
+      created(category);
+    },
+    adapter,
+  );
   const fieldId = useId();
   useEffect(() => {
     onBusyChange?.(form.busy);

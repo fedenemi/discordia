@@ -1,9 +1,10 @@
-import { useId } from 'react';
 import {
+  useActionToasts,
   useDeleteChannel,
   type ServerChannel,
   type ServersAdapter,
 } from '@discordia/shared';
+import { useId } from 'react';
 
 type Props = Readonly<{
   serverId: string;
@@ -22,7 +23,18 @@ export function DeleteChannelConfirmation({
   deleted,
   refresh,
 }: Props) {
-  const form = useDeleteChannel(serverId, channel, deleted, adapter);
+  const publish = useActionToasts()?.publish;
+  const form = useDeleteChannel(
+    serverId,
+    channel,
+    () => {
+      publish?.(
+        `Canal ${channel.name} retirado. Su historial se está borrando.`,
+      );
+      deleted();
+    },
+    adapter,
+  );
   const fieldId = useId();
   const title =
     channel.kind === 'text'

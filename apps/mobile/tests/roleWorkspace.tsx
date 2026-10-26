@@ -1,3 +1,4 @@
+import { ToastProvider } from '../src/components/ui/ActionToast';
 import { act, type ComponentProps } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, vi } from 'vitest';
@@ -66,7 +67,11 @@ export async function open(
   roots.push(view);
   const render = async (next: Partial<ComponentProps<typeof RolesPanel>> = {}) =>
     act(async () => {
-      view.render(<RolesPanel serverId={serverId} adapter={api} {...props} {...next} />);
+      view.render(
+        <ToastProvider>
+          <RolesPanel serverId={serverId} adapter={api} {...props} {...next} />
+        </ToastProvider>,
+      );
     });
   await render();
   return { api, view, root: view.container, render };

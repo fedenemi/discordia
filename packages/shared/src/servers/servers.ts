@@ -2,6 +2,7 @@ import type { NavigationLiveAdapter } from './navigationLive';
 import type { MembershipAdapter } from './membership';
 import type { ServerDeletionAdapter } from './serverDeletion';
 import type { ServerSettingsAdapter } from './settings';
+import type { ServerMetricsAdapter } from './serverMetrics';
 import type { SettingsLiveAdapter } from './settingsLive';
 
 /** Screen-facing server data. Gateway transport remains a separate integration. */
@@ -45,6 +46,9 @@ export type ServerDetail = ServerSummary &
     /** Presentation only; Servers rechecks current authority and target hierarchy. */
     canBanMembers?: boolean;
     canManageServerSettings?: boolean;
+    canViewMetrics?: boolean;
+    /** Presentation only; Servers checks current authority and each edit's ceiling. */
+    canManageChannelPermissions?: boolean;
   }>;
 
 export type ServerIconUpload =
@@ -133,6 +137,7 @@ export type ServersAdapter = Readonly<{
   membership?: MembershipAdapter;
   navigationLive?: NavigationLiveAdapter;
   settings?: ServerSettingsAdapter;
+  metrics?: ServerMetricsAdapter;
   settingsLive?: SettingsLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;
   open(id: string, signal?: AbortSignal): Promise<ServerDetail>;

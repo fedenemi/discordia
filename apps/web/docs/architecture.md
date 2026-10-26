@@ -18,6 +18,14 @@ response states explicitly.
 Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
 Media flows between client peers; Communications does not relay it. See the
 [Web voice decision](../../../docs/adr/0011-web-voice-client.md).
+The initial offer also reserves independent camera/screen lanes and a reliable
+peer display-state channel. Audio playback ignores reserved video receivers.
+Camera controls explicitly request video-only capture and reuse that lane without
+restarting audio. `VoiceVideo` owns source publication and remote camera display
+state; muted video views leave audio playback with its existing owner. See the
+[Web camera decision](../../../docs/adr/0023-web-camera.md) and
+[shared media contract](../../../docs/voice-video-contract.md). Screen controls
+remain separate platform work.
 `VoiceSessionProvider` belongs to the signed-in server workspace and owns one
 voice attempt plus its playback elements across channel/server navigation.
 Channel screens only present that attempt. Both sidebars consume the same
@@ -25,6 +33,9 @@ current-call context and can return to it or hang up. Explicitly joining a
 different voice channel retires the prior attempt and stops its media before
 starting the replacement; viewing another channel alone never switches calls.
 Session/workspace teardown and controller failure retain media cleanup.
+The call also owns local audio-activity measurement and its Web Audio resources;
+see the [speaking indicator decision](../../../docs/adr/0020-web-voice-activity.md)
+and [verification guide](../../../docs/web-voice-activity.md).
 The server workspace also owns the existing paginated voice-presence hook and
 passes its results to navigation and the selected voice screen. Pre-join large
 participant cards reuse that authorized observer and its profile-summary lookup, without
@@ -82,3 +93,13 @@ Settings transport and editor state are Shared; General settings presentation,
 browser image decoding/cropping and preview resources belong to Web. See
 [the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
 for revisions, conflict/recovery, lifecycle and separate runtime acceptance.
+
+## Channel permission editing
+
+Administration's Channels section retains `ChannelPermissionsPanel` while hidden.
+It binds channel/role selection and native three-state controls to Shared's
+`useChannelRoleOverrides`, with production Gateway wiring supplied by `main.tsx`.
+Servers authorizes every operation; navigation's capability only offers the UI.
+See the [editor guide](../../../docs/channel-role-overrides.md#web-editor) and
+[Web decision](../../../docs/adr/0024-web-channel-permissions.md) for confirmation,
+recovery and login ownership.

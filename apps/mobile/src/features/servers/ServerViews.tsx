@@ -1,3 +1,28 @@
+import {
+  useActionToasts,
+  useServerActivity,
+  useCreateServer,
+  useServerList,
+  useServerDetail,
+  useServerUnreadSnapshots,
+  useVoicePresence,
+  type VoicePresenceAdapter,
+  type RefreshSessionHandler,
+  type RolesAdapter,
+  type RoleMembersAdapter,
+  type MemberRolesAdapter,
+  type ProfileNamesReader,
+  serverInitials,
+  type ChannelMessagesAdapter,
+  type ServerDetail,
+  type ServerSummary,
+  type ServerUnreadSnapshot,
+  type UnreadAdapter,
+  type OwnershipTransfersAdapter,
+  type MessageSearchReader,
+} from '@discordia/shared';
+import { ActionToast } from '../../components/ui/ActionToast';
+import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { OwnServerRoles } from './OwnServerRoles';
 import { DashboardReveal } from './DashboardReveal';
 import { LeaveServer } from './LeaveServer';
@@ -22,27 +47,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
-import {
-  useCreateServer,
-  useServerList,
-  useServerDetail,
-  useServerUnreadSnapshots,
-  useVoicePresence,
-  type VoicePresenceAdapter,
-  type RefreshSessionHandler,
-  type RolesAdapter,
-  type RoleMembersAdapter,
-  type MemberRolesAdapter,
-  type ProfileNamesReader,
-  serverInitials,
-  type ChannelMessagesAdapter,
-  type ServerDetail,
-  type ServerSummary,
-  type ServerUnreadSnapshot,
-  type UnreadAdapter,
-  type OwnershipTransfersAdapter,
-  type MessageSearchReader,
-} from '@discordia/shared';
+
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
 import { MobileChannelEntry, UnreadBadge } from './MobileChannelEntry';
@@ -182,7 +187,15 @@ export function CreateServer({
   cancel: () => void;
   created: (server: ServerSummary) => void;
 }) {
-  const form = useCreateServer(created, mobileServersAdapter, randomUUID);
+  const publish = useActionToasts()?.publish;
+  const form = useCreateServer(
+    server => {
+      publish?.('Servidor creado correctamente.');
+      created(server);
+    },
+    mobileServersAdapter,
+    randomUUID,
+  );
   const picker = useMobileServerIconPicker(form);
 
   return (
@@ -313,6 +326,15 @@ function useServerDetailsWorkspace(props: ServerDetailsProps) {
 export function ServerDetails(props: ServerDetailsProps) {
   const model = useServerDetailsWorkspace(props);
   const { state, unread, section, select, deletedIds, presence } = model;
+  const activityVisible = useVoicePresenceVisibility(
+    Boolean(mobileServersAdapter.metrics),
+  );
+  const observeActivity = useServerActivity(
+    props.id,
+    mobileServersAdapter.metrics,
+    activityVisible,
+    !!state.data && !state.error,
+  );
   const [showOwnershipTransfer, setShowOwnershipTransfer] = useState(false);
   const ownershipEntry = useRef<View>(null);
   function closeOwnershipTransfer() {
@@ -321,7 +343,7 @@ export function ServerDetails(props: ServerDetailsProps) {
     if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
   }
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1 }} onTouchStart={observeActivity}>
       <ReadFeedback {...state} />
       {state.data && (
         <>
@@ -424,6 +446,14 @@ function ServerAdministration({
       deletion={<ServerDeletionAction serverId={server.id} />}
       ownershipTransfer={ownershipTransfer}
       canManageSettings={server.canManageServerSettings === true}
+      canViewMetrics={server.canViewMetrics === true}
+      metrics={
+        <ServerMetricsPanel
+          id={server.id}
+          adapter={mobileServersAdapter.metrics}
+          active={section === 'metrics' && server.canViewMetrics === true}
+        />
+      }
       general={
         <ServerSettingsPanel
           server={server}
@@ -625,6 +655,15 @@ export function ChannelRoute({
     if (state.accessDenied) withdraw(state.unavailableReason);
   }, [serverId, state.accessDenied, state.unavailableReason]);
   const channel = state.data?.channels.find(({ id }) => id === channelId);
+  const readingVisible = useVoicePresenceVisibility(
+    Boolean(mobileServersAdapter.metrics),
+  );
+  const observeReading = useServerActivity(
+    serverId,
+    mobileServersAdapter.metrics,
+    readingVisible,
+    !!channel && !state.error,
+  );
 
   if (channel?.kind === 'voice') {
     return (
@@ -649,6 +688,7 @@ export function ChannelRoute({
       <>
         <ReadFeedback {...state} />
         <ChannelConversation
+          observeReading={observeReading}
           headerAction={
             messageSearchReader && (
               <MessageSearchEntry
@@ -803,11 +843,7 @@ function MarkAllRead({
         disabled={markingAll}
         onPress={() => void markAll()}
       />
-      {Boolean(markAllError) && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {markAllError}
-        </Text>
-      )}
+      {Boolean(markAllError) && <ActionToast message={markAllError} />}
     </View>
   );
 }

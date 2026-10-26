@@ -1,8 +1,8 @@
+import { type ReactNode } from 'react';
 import { MotionView } from '../../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../../components/ui/MotionPressable';
 import { theme } from '../../../components/ui/theme';
 import { StyleSheet, Text } from 'react-native';
-import type { ReactNode } from 'react';
 
 export function PrimaryButton({
   busy = false,
