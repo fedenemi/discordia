@@ -38,6 +38,7 @@ from app.modules.community.moderation import (
 from app.modules.community.ownership_transfer_repository import (
     cancel_pending_for_membership,
 )
+from app.modules.community.server_metrics_repository import stage_membership_count
 
 _RESTRICTED_PERMISSIONS = ["send_messages", "speak"]
 
@@ -268,7 +269,7 @@ class SqlAlchemyModerationRepository:
         same server fence. Deleting the incarnation cascades assignments and mutes,
         while the user-scoped ban survives. The outbox stores the removed ID without
         a foreign key; neither the event nor the API claims downstream eviction is
-        complete.
+        complete. The daily membership snapshot shares the removal transaction.
         """
         ban = ServerBan(
             server_id=server_id,
@@ -294,6 +295,7 @@ class SqlAlchemyModerationRepository:
         version = await self._next_access_version(server_id)
         self._add_ban_event(server_id, target, actor_user_id, created_at, version)
         await self._session.flush()
+        await stage_membership_count(self._session, server_id)
         return _ban_details(ban)
 
     def _add_ban_event(

@@ -31,6 +31,8 @@ class StubConnection:
         self.error = error
         self.delay = delay
         self.terminated = False
+        self.coverage = True
+        self.coverage_calls = 0
 
     async def fetchrow(self, query: str, *arguments: object) -> Sequence[bool] | None:
         await asyncio.sleep(self.delay)
@@ -38,6 +40,11 @@ class StubConnection:
             raise self.error
         assert arguments == (health.EXPECTED_DATABASE_REVISION,)
         return self.readiness
+
+    async def fetchval(self, query: str) -> bool:
+        assert "server_metrics_state" in query
+        self.coverage_calls += 1
+        return self.coverage
 
     def terminate(self) -> None:
         self.terminated = True
@@ -106,7 +113,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0011_add_reactions"
+    assert health.EXPECTED_DATABASE_REVISION == "0014_merge_channel_overrides"
     assert "server_deletions" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_name" in health.SCHEMA_READINESS_QUERY
     assert "ix_member_mutes_server_membership_expires_at" in health.SCHEMA_READINESS_QUERY
@@ -206,3 +213,13 @@ def test_readyz_timeout_terminates_the_unresponsive_connection(
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
     assert connection.terminated is True
+
+
+def test_readyz_requires_stored_metric_coverage(monkeypatch, settings):
+    connection = StubConnection()
+    connection.coverage = False
+    _set_connector(monkeypatch, connection)
+    with TestClient(factory.create_app(settings)) as client:
+        assert client.get("/readyz").status_code == 503
+    assert connection.coverage_calls == 1
+    assert connection.terminated

@@ -10,7 +10,15 @@ import pytest
 from sqlalchemy import delete, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.modules.community.models import Category, Channel, Membership, Role, Server
+from app.modules.community.models import (
+    Category,
+    Channel,
+    Membership,
+    Role,
+    Server,
+    ServerFirstJoin,
+    ServerMembershipDay,
+)
 
 
 @pytest.mark.integration
@@ -139,6 +147,10 @@ async def test_ordering_migration_preserves_rows_and_historical_group_order(
         assert categorized.one() == (early_category_id, 0)
         assert order_version == 1
 
+        # Upgrade seeded aggregate baselines for legacy test roots; this case
+        # deliberately tests ordering rollback, independently of history retention.
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(ServerMembershipDay))
         migrate("downgrade", "0008_server_deletion")
         async with runtime_engine.connect() as connection:
             retained_categories = await connection.scalar(
@@ -163,4 +175,10 @@ async def test_ordering_migration_preserves_rows_and_historical_group_order(
             await connection.execute(delete(Category).where(Category.server_id == server_id))
             await connection.execute(delete(Role).where(Role.server_id == server_id))
             await connection.execute(delete(Membership).where(Membership.server_id == server_id))
+            await connection.execute(
+                delete(ServerFirstJoin).where(ServerFirstJoin.server_id == server_id)
+            )
+            await connection.execute(
+                delete(ServerMembershipDay).where(ServerMembershipDay.server_id == server_id)
+            )
             await connection.execute(delete(Server).where(Server.id == server_id))

@@ -19,6 +19,8 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.integrations.datadog import DatadogSettings
+
 PostgresRoleName = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z_][a-z0-9_]{0,62}$"),
@@ -259,6 +261,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    datadog: DatadogSettings = Field(default_factory=DatadogSettings)
+
     environment: str = Field(
         default="development",
         min_length=1,
@@ -347,6 +351,7 @@ class Settings(BaseSettings):
         provider and both exact LAN opt-ins, including unused opt-ins, because
         local HTTP delivery is deliberately confined to development.
         """
+        self.datadog.validate_environment(self.environment)
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()

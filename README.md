@@ -70,6 +70,23 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Channel role overrides
+
+Per-role exceptions can allow or deny access in one channel without changing the
+role elsewhere. See the [v1 API and policy](docs/contracts/channel-role-overrides-v1.md)
+and [short decision record](docs/adr/0011-channel-role-overrides.md). Navigation and
+both internal access-provider forms apply the same rule; existing text delivery
+also needs the compatible Communications image. Editors are separate App work.
+
+Migration `0012_channel_role_overrides` follows the main baseline
+`0011_add_reactions`. It adds one scoped rule table and an independent persistent
+channel edit revision. Drain old Servers writers before migration; readiness
+requires the new objects and validated checks. No new environment variable or
+dependency is required. Downgrade refuses retained rules or any advanced channel
+revision, including after clearing rules: prefer forward repair after use.
+The independent metrics migration history on dev must be reconciled at integration
+before deployment; do not erase either history or treat this work branch as that merge.
+
 ## Migrations
 
 Apply migrations before starting the service:
@@ -1414,3 +1431,46 @@ existing selected-member roles endpoint without manage_roles. Other-member role
 reads and roster discovery retain their existing privileged policy; mutations are
 unchanged. Paging, access revisions and permission presentation keep the same
 contract. This adds no environment variables or migrations.
+
+## Global server creation metrics
+
+Staff reads `GET /api/v1/servers/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+through Gateway. The bounded UTC aggregation reuses the existing creation index and
+includes retained suspended/deleted roots. Membership is not a filter and no other
+service's database is accessed. Existing timestamps supply complete creation history.
+No new migration is required.
+
+Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable a five-minute export of
+daily global creation gauges. Provider failure does not gate requests or readiness.
+See the [shared metric contract](../discordia-infra/docs/contracts/global-metrics-v1.md)
+and [Datadog setup](../discordia-infra/docs/observability/datadog.md) for the 90-day
+period contract, dashboard, configuration and real Gateway verification.
+
+## Server activity metrics
+
+Current owners and explicit administrators read first-time membership counts at
+`GET /api/v1/servers/{server_id}/metrics`. First-join facts share membership
+transactions and survive departure/rejoin. Navigation exposes `can_view_metrics`;
+Communications uses the credential-protected server metrics decision to authorize
+its own counters. The [server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md)
+defines dates, coverage, retained history, errors and coordinated rollout. Apply
+one new migration (`0012_server_metrics`); no new environment variable is needed.
+
+## Membership growth
+
+Migration `0013_member_growth` follows `0012_server_metrics` and adds daily total
+membership snapshots plus a separate tracking cutover. Drain old Servers writers,
+apply the migration, then start this compatible image before enabling clients.
+`/readyz` requires the new revision, typed columns, coverage, primary key and
+validated nonnegative check. New environment variables and dependencies: None.
+
+The existing server metrics response adds `total_members`: its count is membership
+at the selected end date, never a sum. Owners are included. Known unchanged days
+carry forward; dates before rollout (or a new server's creation) stay unavailable.
+Current-day values are observations so far. Writers count current memberships
+inside the existing locked operation transaction; retries do not recount and
+rollback removes both effects. Terminal deletion removes server-owned snapshots.
+
+Snapshot history blocks schema downgrade. Roll back client presentation while
+retaining compatible Servers and schema; prefer forward repair after collection.
+See the [canonical contract](../discordia-infra/docs/contracts/server-metrics-v1.md#daily-total-membership).

@@ -15,7 +15,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.community import repository, role_repository
+from app.modules.community import channel_permission_repository, repository, role_repository
 from app.modules.community.models import Membership, Role, Server
 from app.modules.community.schemas import (
     CreateRoleRequest,
@@ -150,6 +150,29 @@ def _require_role_grant_ceiling(
         )
 
 
+async def _require_role_channel_ceiling(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    role_id: UUID,
+    is_owner: bool,
+    permissions: set[str],
+) -> None:
+    """Keep existing role operations from bypassing channel-rule delegation limits.
+
+    Checking only a role's ordinary grants would let a limited manager assign a
+    powerful channel allow or remove an inaccessible deny. The same current SQL
+    predicate used for channel access checks every named override permission.
+    Owners and explicit administrators retain their established bypass.
+    """
+    if is_owner or "administrator" in permissions:
+        return
+    if await channel_permission_repository.has_undelegable_rules(
+        session, server_id, user_id, role_id
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission")
+
+
 async def _require_actor_not_removing_own_administrator(
     session: AsyncSession,
     server_id: UUID,
@@ -201,6 +224,9 @@ async def _resolve_role_permissions_for_edit(
     desired_permissions = set(request.permissions)
     _require_role_grant_ceiling(
         is_owner, actor_permissions, current_permissions, desired_permissions
+    )
+    await _require_role_channel_ceiling(
+        session, user_id, server_id, role.id, is_owner, actor_permissions
     )
     if role.version != request.version:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Role version conflict")
@@ -322,6 +348,7 @@ async def select_default_role(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing required permission",
         )
+    await _require_role_channel_ceiling(session, user_id, server_id, role.id, is_owner, permissions)
     if server.default_role_id != role.id:
         await role_repository.set_default_role(session, server, role.id)
     response = _role_response(role, role_permissions, server.default_role_id)
@@ -369,6 +396,7 @@ async def delete_role(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Missing required permission",
         )
+    await _require_role_channel_ceiling(session, user_id, server_id, role.id, is_owner, permissions)
     if server.default_role_id == role.id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -541,6 +569,9 @@ async def _lock_member_role_context(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
     role_permissions = await role_repository.read_role_permissions(session, role.id)
     _check_assignment_grant_ceiling(is_owner, actor_permissions, set(role_permissions))
+    await _require_role_channel_ceiling(
+        session, user_id, server_id, role.id, is_owner, actor_permissions
+    )
     return server, target_membership, role
 
 

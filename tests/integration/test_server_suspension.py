@@ -36,6 +36,7 @@ pytestmark = pytest.mark.integration
 
 async def test_suspend_blocks_member_access_and_invitation_redemption_without_data_loss(
     runtime_engine,
+    fixture_community_cleanup,
 ) -> None:
     factory = create_session_factory(runtime_engine)
     owner, member, staff, newcomer = (uuid4() for _ in range(4))
@@ -51,6 +52,7 @@ async def test_suspend_blocks_member_access_and_invitation_redemption_without_da
             request_id=uuid4(),
         )
         server_id = created.server.id
+        fixture_community_cleanup.add(server_id)
         member_membership = Membership(server_id=server_id, user_id=member)
         session.add(member_membership)
         await session.flush()

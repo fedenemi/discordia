@@ -51,7 +51,8 @@ def _is_administrative_path(request: Request) -> bool:
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
         or (len(segments) == 6 and segments[5] == "deletion")
         or (len(segments) == 6 and segments[5] == "bans")
-        or (len(segments) == 6 and segments[5] == "settings")
+        or (len(segments) == 6 and segments[5] in {"settings", "metrics"})
+        or (len(segments) == 9 and segments[5] == "channels" and segments[7] == "role-overrides")
         or (len(segments) == 7 and segments[5] == "bans")
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
@@ -117,6 +118,17 @@ async def _validation_error(request: Request, error: RequestValidationError):
         return JSONResponse(
             status_code=422,
             content={"detail": "Invalid server deletion request"},
+            headers={"Cache-Control": "no-store"},
+        )
+    if (
+        len(segments) == 9
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5] == "channels"
+        and segments[7] == "role-overrides"
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid channel permission request"},
             headers={"Cache-Control": "no-store"},
         )
     if _is_settings_path(request):

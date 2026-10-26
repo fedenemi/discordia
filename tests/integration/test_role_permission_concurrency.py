@@ -287,7 +287,7 @@ async def test_rejoined_administrator_does_not_inherit_old_target_assignment_gua
 
 
 async def test_independent_server_edit_progresses_behind_another_server_fence(
-    runtime_engine, role_edit_community, role_edit_state
+    fixture_community_cleanup, runtime_engine, role_edit_community, role_edit_state
 ):
     c = role_edit_community
     factory = create_session_factory(runtime_engine)
@@ -295,6 +295,7 @@ async def test_independent_server_edit_progresses_behind_another_server_fence(
         other = await create_server_atomically(
             session, name="Independent", icon_url=None, user_id=c.owner, request_id=uuid4()
         )
+        fixture_community_cleanup.add(other.server.id)
     before = await role_edit_state(other.server.id)
     tasks = []
     try:

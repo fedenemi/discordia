@@ -1,6 +1,7 @@
 """Regression coverage for the default server bootstrap rows."""
 
 from typing import cast
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -20,12 +21,16 @@ class RecordingSession:
     def add(self, row: object) -> None:
         self.rows.append(row)
 
+    async def execute(self, statement):
+        return None
+
     async def flush(self, rows: list[object] | None = None) -> None:
         self.flushes.append(rows)
 
 
 @pytest.mark.asyncio
-async def test_default_channels_have_unique_names_within_the_server() -> None:
+async def test_default_channels_have_unique_names_within_the_server(monkeypatch) -> None:
+    monkeypatch.setattr("app.modules.community.repository.stage_membership_count", AsyncMock())
     recording_session = RecordingSession()
 
     result = await create_server_atomically(

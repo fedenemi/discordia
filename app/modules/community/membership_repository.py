@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.community.memberships import CurrentMembership
 from app.modules.community.models import CommunityOutbox, Membership, Server
 from app.modules.community.ownership_transfer_repository import cancel_pending_for_membership
+from app.modules.community.server_metrics_repository import stage_membership_count
 
 
 class SqlAlchemyMembershipRepository:
@@ -67,7 +68,8 @@ class SqlAlchemyMembershipRepository:
         The service holds the server lock and has rejected the owner. Cancel the
         exact pending transfer before deletion, retaining its audit. Foreign-key
         cascades remove roles and mutes; invitations and message history belong to
-        different lifecycles. Any later failure rolls back all these effects.
+        different lifecycles. The daily membership snapshot shares this transaction;
+        any later failure rolls back all these effects.
         """
         await cancel_pending_for_membership(
             self._session,
@@ -83,6 +85,7 @@ class SqlAlchemyMembershipRepository:
             )
         )
         await self._record_departure(server_id, user_id, membership_id, changed_at)
+        await stage_membership_count(self._session, server_id)
 
     async def _record_departure(
         self, server_id: UUID, user_id: UUID, membership_id: UUID, changed_at: datetime

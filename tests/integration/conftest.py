@@ -6,7 +6,8 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import GatewayIngressSettings, InternalServiceSettings, InvitationSettings
 from app.core.factory import create_app
@@ -25,8 +26,43 @@ from app.modules.community.models import (
     Server,
     ServerBan,
     ServerDeletion,
+    ServerFirstJoin,
+    ServerMembershipDay,
 )
 from app.modules.community.repository import create_server_atomically
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def legacy_migration_snapshot_isolation(request, integration_database):
+    """Keep older-schema fixtures from retaining newly seeded growth aggregates.
+
+    These tests intentionally migrate legacy synthetic roots back and forth.
+    Upgrade now seeds snapshots even for their raw-SQL roots. Clear only this
+    disposable database's aggregate fixtures before/after older migration cases,
+    so a later case can reach the older guard it actually tests. New growth
+    tests retain their own snapshots and exercise the real downgrade refusal.
+    """
+    name = request.module.__name__.rsplit(".", 1)[-1]
+    legacy = name.endswith("_migration") or name in {
+        "test_community_schema",
+        "test_member_mute_schema",
+    }
+    if not legacy:
+        yield
+        return
+    engine = create_async_engine(integration_database.migration.url)
+
+    async def clear_snapshots():
+        async with engine.begin() as connection:
+            if await connection.scalar(text("SELECT to_regclass('public.server_membership_days')")):
+                await connection.execute(delete(ServerMembershipDay))
+
+    try:
+        await clear_snapshots()
+        yield
+    finally:
+        await clear_snapshots()
+        await engine.dispose()
 
 
 async def _remove_fixture_community(factory, server_id):
@@ -41,6 +77,8 @@ async def _remove_fixture_community(factory, server_id):
         await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
         for model in (
             CommunityOutbox,
+            ServerFirstJoin,
+            ServerMembershipDay,
             ServerDeletion,
             ChannelDeletion,
             OwnershipTransfer,
@@ -373,24 +411,8 @@ async def assignment_community(runtime_engine, role_community):
                 c.channels[kind] = channel.id
         yield c
     finally:
-        async with factory.begin() as session:
-            for server_id in sorted(c.cleanup_server_ids):
-                await session.scalar(
-                    select(Server.id).where(Server.id == server_id).with_for_update()
-                )
-                await session.execute(
-                    delete(MembershipRole).where(MembershipRole.server_id == server_id)
-                )
-                await session.execute(
-                    delete(RolePermission).where(
-                        RolePermission.role_id.in_(
-                            select(Role.id).where(Role.server_id == server_id)
-                        )
-                    )
-                )
-                for model in (CommunityOutbox, Channel, Membership, Role):
-                    await session.execute(delete(model).where(model.server_id == server_id))
-                await session.execute(delete(Server).where(Server.id == server_id))
+        for server_id in sorted(c.cleanup_server_ids):
+            await _remove_fixture_community(factory, server_id)
 
 
 @pytest.fixture
