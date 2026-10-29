@@ -1,8 +1,10 @@
 package org.discordia.notifications.controller
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import java.util.UUID
 import org.discordia.notifications.application.DependencyUnavailableException
 import org.discordia.notifications.application.GetServerUnreadRequest
+import org.discordia.notifications.application.NotificationAlertState
 import org.discordia.notifications.application.ProjectionSynchronizationException
 import org.discordia.notifications.application.ServerUnreadAccessDeniedException
 import org.discordia.notifications.application.ServerUnreadHandler
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import tools.jackson.databind.ObjectMapper
@@ -29,6 +32,7 @@ data class ServerUnreadResponse(
     val serverId: UUID,
     val hasUnread: Boolean,
     val unreadChannelIds: List<UUID>,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val alertState: NotificationAlertState? = null,
 )
 
 /** HTTP boundary for the per-server unread snapshot operation. */
@@ -51,11 +55,14 @@ class ServerUnreadController(
     )
     fun getUnread(
         @PathVariable("server_id") rawServerId: String,
+        @RequestParam(name = "include_alert_state", defaultValue = "false")
+        includeAlertState: Boolean = false,
         @RequestHeader(name = TRUSTED_USER_ID_HEADER, required = false) rawTrustedUserId: String?,
     ): ResponseEntity<ByteArray> {
         val serverId = parseCanonicalServerId(rawServerId)
         val userId = parseTrustedUserId(rawTrustedUserId)
-        val snapshot = handler.getUnread(GetServerUnreadRequest(userId, serverId))
+        val snapshot =
+            handler.getUnread(GetServerUnreadRequest(userId, serverId, includeAlertState))
 
         if (snapshot.unreadChannelIds.size > MAX_UNREAD_CHANNEL_IDS) {
             throw SnapshotScopeTooLargeException()
@@ -65,6 +72,7 @@ class ServerUnreadController(
                 serverId = snapshot.serverId,
                 hasUnread = snapshot.hasUnread,
                 unreadChannelIds = snapshot.unreadChannelIds,
+                alertState = snapshot.alertState,
             )
         val body = objectMapper.writeValueAsBytes(response)
         if (body.size > MAX_SNAPSHOT_BYTES) {
@@ -100,7 +108,9 @@ class ServerUnreadController(
 }
 
 /** Maps unread failures to sanitized Problem Details. */
-@RestControllerAdvice(assignableTypes = [ServerUnreadController::class])
+@RestControllerAdvice(
+    assignableTypes = [ServerUnreadController::class, NotificationMuteController::class]
+)
 @Profile("!migration")
 class ServerUnreadErrorHandling {
     @ExceptionHandler(MalformedServerUnreadRequestException::class)
@@ -118,7 +128,10 @@ class ServerUnreadErrorHandling {
             "snapshot_scope_too_large",
         )
 
-    @ExceptionHandler(ServerUnreadAccessDeniedException::class)
+    @ExceptionHandler(
+        ServerUnreadAccessDeniedException::class,
+        org.discordia.notifications.application.ChannelNotFoundException::class,
+    )
     fun notFound(): ProblemDetail = problem(HttpStatus.NOT_FOUND, "Server not found")
 
     @ExceptionHandler(
