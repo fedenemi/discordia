@@ -3,10 +3,18 @@ package org.discordia.notifications.application
 import java.util.UUID
 
 /** Trusted identity and server supplied to the unread snapshot workflow. */
-data class GetServerUnreadRequest(val userId: UUID, val serverId: UUID)
+data class GetServerUnreadRequest(
+    val userId: UUID,
+    val serverId: UUID,
+    val includeAlertState: Boolean = false,
+)
 
 /** Sorted unread channel IDs owned by one server snapshot. */
-data class ServerUnreadSnapshot(val serverId: UUID, val unreadChannelIds: List<UUID>) {
+data class ServerUnreadSnapshot(
+    val serverId: UUID,
+    val unreadChannelIds: List<UUID>,
+    val alertState: NotificationAlertState? = null,
+) {
     val hasUnread: Boolean
         get() = unreadChannelIds.isNotEmpty()
 }
@@ -59,6 +67,7 @@ class ServerUnreadAccessDeniedException : RuntimeException("Server access denied
 class GetServerUnread(
     private val visibility: ServerUnreadVisibilityPort,
     private val store: ServerUnreadStore,
+    private val mutes: NotificationMuteStore? = null,
 ) : ServerUnreadHandler {
     override fun getUnread(request: GetServerUnreadRequest): ServerUnreadSnapshot {
         val decision = callDependency {
@@ -90,6 +99,10 @@ class GetServerUnread(
         return ServerUnreadSnapshot(
             serverId = request.serverId,
             unreadChannelIds = unreadChannelIds.sortedBy(UUID::toString),
+            alertState =
+                if (request.includeAlertState)
+                    callProjection { mutes?.read(request.userId, allowed) }
+                else null,
         )
     }
 
