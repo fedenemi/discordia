@@ -32,29 +32,6 @@ const patches = [
       },
     ],
   },
-  {
-    name: 'node-forge',
-    version: '1.4.0',
-    file: 'lib/rsa.js',
-    replacements: [
-      {
-        before:
-          '          // validate DigestInfo structure and element count\n' +
-          '          var capture = {};\n' +
-          '          var errors = [];\n' +
-          '          if(!asn1.validate(obj, digestInfoValidator, capture, errors) ||\n' +
-          '            obj.value.length !== 2) {',
-        after:
-          '          // asn1.validate ignores extra children, so validate both DigestInfo sequences.\n' +
-          '          var capture = {};\n' +
-          '          var errors = [];\n' +
-          '          if(!asn1.validate(obj, digestInfoValidator, capture, errors) ||\n' +
-          '            obj.value.length !== 2 ||\n' +
-          '            obj.value[0].value.length !==\n' +
-          "              (('parameters' in capture) ? 2 : 1)) {",
-      },
-    ],
-  },
   ...nativePickerPatches,
 ];
 
