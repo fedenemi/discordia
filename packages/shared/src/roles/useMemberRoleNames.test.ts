@@ -1,3 +1,4 @@
+import { refreshProfileSummaries } from '../profile/profileRefresh';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
@@ -395,4 +396,41 @@ describe('DIS-184 member display-name resolution contract', () => {
     });
     expect(props.reader).toHaveBeenCalledTimes(1);
   });
+});
+
+it('retains status with identity and removes it after the next successful refresh', async () => {
+  const props = scope();
+  const summaries = vi.fn(
+    async () =>
+      new Map(
+        members.map((member) => [
+          member.userId,
+          { displayName: 'Alex', avatarUrl: null, customStatus: 'Busy' },
+        ]),
+      ),
+  );
+  Object.assign(props.reader, { readSummaries: summaries });
+  const { result } = show(props);
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.names.get(members[0].membershipId)).toMatchObject({
+    displayName: 'Alex',
+    customStatus: 'Busy',
+  });
+  summaries.mockResolvedValue(
+    new Map(
+      members.map((member) => [
+        member.userId,
+        { displayName: 'Alex', avatarUrl: null, customStatus: '' },
+      ]),
+    ),
+  );
+  act(() => refreshProfileSummaries(true));
+  await waitFor(() => expect(summaries).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(result.current.names.get(members[0].membershipId)).toMatchObject({
+      displayName: 'Alex',
+      customStatus: '',
+    }),
+  );
+  expect(props.reader).not.toHaveBeenCalled();
 });
