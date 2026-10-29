@@ -1,3 +1,4 @@
+import { hasNewNotificationActivity } from './notificationMutes';
 import {
   unreadError,
   unreadErrorMessage,
@@ -30,6 +31,7 @@ type ReadResultsHost = Readonly<{
   denyScopes: (ids: readonly string[]) => void;
   recovery: NotificationSessionRecovery;
   publish: () => void;
+  onActivity?: () => void;
 }>;
 
 /** Applies snapshot results to active and candidate session state. */
@@ -136,6 +138,14 @@ export class NotificationSessionReadResults {
       read.reconcilesDelivery,
       read.connectionAttemptId,
     );
+    if (
+      job.kind === 'invalidation' &&
+      this.host.activeReady() &&
+      !this.host.recovery.isDegraded() &&
+      hasNewNotificationActivity(scope.snapshot, snapshot)
+    ) {
+      this.host.onActivity?.();
+    }
     scope.snapshot = snapshot;
     scope.baselineDone = job.kind !== 'fallback' || scope.baselineDone;
     if (job.kind !== 'recovery') this.setSuccessHealth(scope, job);
