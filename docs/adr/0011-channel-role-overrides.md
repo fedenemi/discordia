@@ -6,13 +6,17 @@ Status: accepted and implemented.
 
 - Keep server role grants and channel exceptions separate. A local restriction
   must not silently change every other channel.
-- Use inherit/allow/deny, with explicit deny winning across assigned roles. The
-  alternative is allow-wins; deny-wins makes a deliberate restriction predictable.
-  One restrictive role can therefore outweigh another permissive role.
+- Use inherit/allow/deny with role-hierarchy precedence. The strongest assigned
+  role with an explicit decision wins; an absent rule inherits to the next lower
+  role, and the server grant union is the fallback only when no role decides.
+  Position zero is evaluated after positive roles. This makes the configured
+  server hierarchy resolve both restrictive and permissive conflicts predictably.
 - Keep owner/admin bypass and existing membership, mute and channel-kind rules.
   Channel exceptions cannot manufacture server-wide administrator authority.
 - Preserve the role-manager delegation ceiling, including removal of denies.
   An apparently restrictive configuration can become a grant when cleared.
+  Reordering checks every crossed role because changing precedence can have the
+  same effect as changing a rule.
 - Give channel permissions their own persistent edit revision. Sharing metadata
   revisions would make unrelated renames conflict; resetting on deletion would
   let an old form overwrite a later configuration.
