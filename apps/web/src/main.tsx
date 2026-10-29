@@ -140,6 +140,7 @@ async function start(rootElement: HTMLElement) {
           <WebServerMetadataLifecycle />
           <NotificationSessionProvider
             adapter={gatewayUnreadAdapter}
+            canAlert={() => document.visibilityState === 'visible'}
             liveAdapter={webUnreadLiveAdapter}
           >
             <WebUnreadLifecycle />
