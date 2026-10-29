@@ -374,3 +374,45 @@ it('refreshes the account photo after an avatar-only save and keeps image fallba
   expect(document.querySelector('.rail-user-icon img')).toBeNull();
   expect(document.querySelector('.rail-user-icon svg')).not.toBeNull();
 });
+
+it('saves, displays and clears custom status using the profile editor', async () => {
+  let current: OwnProfile = profile;
+  const reader: ProfileReader = async () => current;
+  const updater: ProfileUpdater = vi.fn(async (input) => {
+    current = {
+      ...current,
+      customStatus: input.customStatus ?? current.customStatus,
+    };
+    return current;
+  });
+  function reopen() {
+    cleanup();
+    window.history.replaceState(null, '', '/profile');
+    openProfile(reader, undefined, updater);
+  }
+  reopen();
+  await screen.findByRole('heading', { name: 'Alex' });
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Estado personalizado'), {
+    target: { value: 'Estudiando' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+  await waitFor(() =>
+    expect(updater).toHaveBeenCalledWith({ customStatus: 'Estudiando' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  reopen();
+  await screen.findByText('Estudiando');
+  fireEvent.click(screen.getByRole('button', { name: 'Editar perfil' }));
+  fireEvent.change(screen.getByLabelText('Estado personalizado'), {
+    target: { value: '' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+  await waitFor(() =>
+    expect(updater).toHaveBeenLastCalledWith({ customStatus: '' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  reopen();
+  await screen.findByRole('heading', { name: 'Alex' });
+  expect(screen.queryByText('Estudiando')).not.toBeInTheDocument();
+});
