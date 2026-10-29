@@ -7,9 +7,11 @@ The API and policy are implemented; platform editor integration remains separate
 ## Policy
 
 Each explicitly assigned role may allow or deny a permission for one channel.
-An absent entry inherits the server role-grant union. Compute ordinary access as
-`(server grants UNION channel allows) MINUS channel denies`: any explicit deny wins
-across roles. No default role is inferred. Owners and explicit administrators bypass
+For each permission, inspect assigned roles by authoritative hierarchy: smaller
+positive positions are stronger and the position-zero base role is last. The
+first explicit allow or deny wins; an absent entry inherits to the next lower
+role. The server role-grant union applies only if no assigned role has an
+explicit decision. No default role is inferred. Owners and explicit administrators bypass
 these grants, never current membership, server availability, channel kind or mutes.
 Sending, moderation, reactions, voice connection and speaking still require view.
 
@@ -23,7 +25,9 @@ reuse that authority. Limited managers must hold the target role's server grants
 and all permissions named by its old/new channel rules; named channel permissions
 must also be currently usable by that manager in this channel. Removing a deny is
 a grant-bearing edit too. Role assignment/default selection/deletion must account
-for channel rules in their existing delegation ceiling.
+for channel rules in their existing delegation ceiling. Hierarchy reordering
+checks every crossed role so a limited manager cannot change precedence for a
+channel power they could not otherwise delegate.
 
 ## HTTP
 
@@ -92,6 +96,8 @@ resources, removes denied channel resources, and refreshes navigation watches.
 The login socket and unrelated resources stay usable. Text delivery also asks
 Servers before sending protected content; provider failure stops that delivery.
 An already-running decision may finish against its earlier snapshot.
+Role reordering uses the unchanged server-wide invalidation event; the next
+authoritative provider query evaluates the committed hierarchy.
 
 One Servers migration adds scoped override rows and a persistent channel edit
 revision. Integration uses the no-op `0014_merge_channel_overrides` revision to
