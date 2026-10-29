@@ -17,6 +17,7 @@ class ProfileSummary:
     user_id: UUID
     name: str
     avatar: str | None
+    custom_status: str = ""
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class ProfileRecord:
     avatar: str | None
     description: str
     registered_at: datetime
+    custom_status: str = ""
 
 
 class ProfileRepository(Protocol):
@@ -46,6 +48,7 @@ class ProfileRepository(Protocol):
         display_name: str | None,
         bio: str | None,
         avatar_url: str | None,
+        custom_status: str | None = None,
     ) -> ProfileRecord | None:
         """Commit a partial update and return its snapshot, or None if missing."""
         ...
