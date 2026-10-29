@@ -58,7 +58,7 @@ internal class UnreadPublicationDatabase : AutoCloseable {
     fun clear() {
         jdbc.execute(
             "TRUNCATE unread_publication_outbox, channel_deletion_acks, channel_reads, " +
-                "channel_activity, membership_read_scopes"
+                "channel_activity, notification_mutes, membership_read_scopes"
         )
     }
 
