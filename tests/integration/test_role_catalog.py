@@ -47,7 +47,8 @@ async def test_bootstrap_catalog_is_the_complete_shared_default(
     )
     assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
     page = result.json()
-    assert set(page) == {"roles", "next_cursor"} and page["next_cursor"] is None
+    assert set(page) == {"roles", "access_version", "next_cursor"}
+    assert page["access_version"] == "1" and page["next_cursor"] is None
     assert page["roles"] == [
         {
             "id": str(bootstrap.server.default_role_id),
@@ -202,7 +203,8 @@ async def test_member_pages_count_roles_not_grants_without_omissions(
         result = await invitation_client.get(url, params=params, headers=identity(c.member))
         assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
         page = result.json()
-        assert set(page) == {"roles", "next_cursor"}
+        assert set(page) == {"roles", "access_version", "next_cursor"}
+        assert page["access_version"] == str((await role_state(c.server_id))["access_version"])
         assert len(page["roles"]) == min(limit, len(expected) - len(seen))
         for role in page["roles"]:
             assert_role(role, c.server_id)
@@ -219,7 +221,11 @@ async def test_member_pages_count_roles_not_grants_without_omissions(
     result = await invitation_client.get(
         url, params={"cursor": seen[-1]["id"]}, headers=identity(c.member)
     )
-    assert result.status_code == 200 and result.json() == {"roles": [], "next_cursor": None}
+    assert result.status_code == 200 and result.json() == {
+        "roles": [],
+        "access_version": str((await role_state(c.server_id))["access_version"]),
+        "next_cursor": None,
+    }
 
 
 async def test_default_limit_and_current_default_marker_are_not_position_or_version(
