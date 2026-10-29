@@ -33,6 +33,7 @@ from app.modules.community.roles import (
     list_role_members,
     list_roles,
     remove_role,
+    reorder_role,
     replace_role_permissions,
     select_default_role,
 )
@@ -60,6 +61,8 @@ from app.modules.community.schemas import (
     ModeratableMemberPageQuery,
     ModeratableMemberPageResponse,
     RedeemInvitationRequest,
+    ReorderRoleRequest,
+    ReorderRoleResponse,
     ReplaceRolePermissionsRequest,
     RoleListQuery,
     RoleListResponse,
@@ -404,8 +407,9 @@ async def reactivate_server_endpoint(
         "Return bounded role metadata to any current member of an active server. "
         "Pages use ascending hierarchy_position and role UUID; the cursor is the "
         "last role UUID from the preceding page and is not an authorization token. "
-        "Every page reflects current state, and a removed or invalid cursor requires "
-        "restarting from the first page."
+        "Every page includes the current decimal-string access_version. Restart "
+        "when it differs across accumulated pages, or when a removed or invalid "
+        "cursor is rejected."
     ),
     responses={
         403: {"description": "Missing required permission"},
@@ -422,6 +426,42 @@ async def list_roles_endpoint(
 ) -> RoleListResponse:
     """Keep current membership-dependent catalog pages out of shared caches."""
     result = await list_roles(session, user_id, server_id, query.limit, query.cursor)
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put(
+    "/{server_id}/roles/order",
+    response_model=ReorderRoleResponse,
+    summary="Reorder one role in the server hierarchy",
+    description=(
+        "Move one positive role immediately before another positive role, or send "
+        "it to the weakest slot when before_role_id is null. Position zero is the "
+        "immutable base role. Supply the role catalog's access_version as an "
+        "optimistic precondition. Owners may move any positive role; other current "
+        "administrators and role managers may affect only roles strictly below "
+        "their strongest assigned role. A real move updates affected role revisions, "
+        "advances access_version once, and stages one permissions invalidation."
+    ),
+    responses={
+        401: {"description": "Invalid trusted user identity"},
+        403: {"description": "Missing permission or hierarchy authority"},
+        404: {"description": "Server or role not found"},
+        409: {
+            "description": ("Stale access version, immutable base role, or exhausted role revision")
+        },
+        422: {"description": "Invalid body or server UUID"},
+    },
+)
+async def reorder_role_endpoint(
+    server_id: UUID,
+    body: ReorderRoleRequest,
+    user_id: CurrentUserId,
+    session: DbSession,
+    response: Response,
+) -> ReorderRoleResponse:
+    """Delegate the locked hierarchy mutation and keep its result private."""
+    result = await reorder_role(session, user_id, server_id, body)
     response.headers["Cache-Control"] = "no-store"
     return result
 
