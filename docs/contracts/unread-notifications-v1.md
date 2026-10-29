@@ -188,3 +188,14 @@ The canonical protocol and examples live here and under [`unread-notifications-v
 - App README link target: `../discordia-infra/docs/contracts/unread-notifications-v1.md` (DIS-271).
 
 Those links are handoff targets for the sibling documentation refinements; DIS-272 does not edit those repositories or Linear issues. Runtime parser, lifecycle, authorization, migration, integration, browser, and Android tests remain acceptance work for DIS-269/270/271/273.
+
+## Optional personal muting supplement
+
+[Notification muting v1](notification-muting-v1.md) adds an opt-in
+`include_alert_state=true` HTTP snapshot extension. Default HTTP snapshots and every socket/broker
+frame keep this contract's existing shapes and recovery semantics. Notifications also records the
+existing recipient-specific `membership` scope when that incarnation's personal mute preference
+changes. It is a request to reread authorized state, never a membership grant, unread value, or
+request to clear progress. No-op preference writes stay quiet. Foreground clients may compare
+successive authorized activity high-waters for best-effort toasts under that supplement's limits;
+only the original fields determine unread badges. OS push remains outside this feed.
