@@ -1,3 +1,4 @@
+import { refreshProfileSummaries } from '../profile/profileRefresh';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
@@ -690,4 +691,27 @@ describe('name observation lifecycle', () => {
       new Headers(fetcher.mock.calls[1][1]?.headers).get('Authorization'),
     ).toBe('Bearer renewed-name-bearer');
   });
+});
+
+it('refreshes custom status in role member summaries without duplicating identity lookup', async () => {
+  const reader = namesReader();
+  let status = 'Busy';
+  const summaries = vi.fn(
+    async (ids: readonly string[]) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          { displayName: 'Alex', avatarUrl: null, customStatus: status },
+        ]),
+      ),
+  );
+  Object.assign(reader, { readSummaries: summaries });
+  const { result } = mount(memberService(), reader);
+  await waitFor(() =>
+    expect(result.current.members[0]?.customStatus).toBe('Busy'),
+  );
+  status = '';
+  act(() => refreshProfileSummaries(true));
+  await waitFor(() => expect(result.current.members[0]?.customStatus).toBe(''));
+  expect(reader).not.toHaveBeenCalled();
 });
