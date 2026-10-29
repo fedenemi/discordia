@@ -1,3 +1,4 @@
+import { MobileProfileLifecycle } from '../core/MobileProfileLifecycle';
 import { MotionPreference } from '../components/ui/motion';
 import { ToastProvider } from '../components/ui/ActionToast';
 import { MotionStack } from '../components/ui/MotionStack';
@@ -57,6 +58,7 @@ export default function RootLayout() {
       <ToastProvider>
         <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
           <MobileServerMetadataLifecycle />
+          <MobileProfileLifecycle />
           <NotificationSessionProvider
             adapter={mobileUnreadAdapter}
             liveAdapter={mobileUnreadLiveAdapter}>
