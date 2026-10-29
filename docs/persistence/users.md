@@ -13,7 +13,7 @@ Authentication/session decisions are recorded in the Users
 | Table | Purpose and key |
 | --- | --- |
 | `users` | Account, normalized unique email, password hash, status/staff state, security version; PK `id` |
-| `profiles` | Display name, avatar URL, bio, optimistic version; PK/FK `user_id` |
+| `profiles` | Display name, avatar URL, bio, custom status, write version; PK/FK `user_id` |
 | `sessions` | Unique refresh-token hash, expiry and revocation; PK `id`, FK `user_id` |
 | `password_reset_tokens` | Unique token hash, expiry and single-use state; PK `id`, FK `user_id` |
 | `account_actions` | Administrative actor, target, action and time; unique `(user_id, security_version)` |
@@ -52,8 +52,8 @@ Exported user/session/reset/event IDs have no cross-service FKs.
   never restores sessions. Logout revokes/enqueues once.
 - Account/profile writes explicitly set `updated_at` in the same transaction; its
   database default applies only to insertion. Write-path tests must verify this.
-- Profile writes compare/increment `version`. Limits: display name 100 characters,
-  bio 500; avatar is an external JPEG/PNG/WebP URL, maximum object size 5 MB.
+- Profile writes lock the row and increment `version`; they do not compare a client version.
+  Limits: display name 100 characters, bio 500, trimmed custom status 64 Unicode code points; avatar is an external JPEG/PNG/WebP URL, maximum object size 5 MB.
 - Backoffice uses cursor pages of 50, maximum 100, status filters and email/name
   prefix search. Indexes cover those queries, account session/audit history,
   expiry cleanup and due/published/expiring outbox work. No substring search.
@@ -95,7 +95,7 @@ RS256 access-token issuance are implemented. Envelope serialization, publisher a
 cleanup workers, gateway enforcement/rate-limit policy, and the avatar provider remain
 to implement.
 Staff provisioning is administrative, never public self-assignment. Blocks, federation,
-PIN/2FA, public profiles and custom/activity status remain deferred optional features.
+PIN/2FA, full public profiles and activity status remain deferred optional features.
 
 ## Global usage projection
 
@@ -107,3 +107,19 @@ days. The immutable `user_activity_coverage` singleton starts at migration rollo
 Runtime may only insert/read activity and read coverage. Credential cleanup does not
 erase this history. Exact unique-period and coverage semantics are in the
 [global metric contract](../contracts/global-metrics-v1.md).
+
+
+## Custom status rollout
+
+Users migration [0007_custom_status](../../../discordia-users/alembic/versions/0007_custom_status.py)
+adds `profiles.custom_status VARCHAR(64) NOT NULL DEFAULT ''`. Empty is absence;
+existing profiles and older writers receive that default. Partial profile writes
+preserve omitted status and clear explicit blank text under the existing row lock.
+Only Users stores this text; authenticated profile summaries expose it alongside
+the name, including without shared membership. Availability/presence stays separate.
+
+Apply this one new Users migration and deploy Users before Web/Android. Readiness
+expects `0007_custom_status`; there are no new App/Infra migrations or environment
+variables. Roll back application readers before dropping the column, which loses
+saved statuses. Other profile data and table count are unchanged. The canonical
+HTTP visibility/freshness contract is in the Users README and ADR 0009.
