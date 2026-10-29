@@ -43,6 +43,7 @@ describe('Mobile native profile uploader', () => {
           mimeType: 'image/jpeg',
           uri: 'file:///cache/profile.jpeg',
         },
+        customStatus: '',
         description: 'Bio actualizada',
         displayName: 'Alex Updated',
       }),
@@ -59,7 +60,11 @@ describe('Mobile native profile uploader', () => {
         },
         httpMethod: 'PATCH',
         mimeType: 'image/jpeg',
-        parameters: { description: 'Bio actualizada', name: 'Alex Updated' },
+        parameters: {
+          description: 'Bio actualizada',
+          name: 'Alex Updated',
+          custom_status: '',
+        },
         uploadType: 1,
       }),
     );
