@@ -19,11 +19,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 @Timeout(60)
 class UnreadMigrationIntegrationTests {
     @Test
-    fun cleanInstallCreatesEightTablesThroughV3AndRequiredIndexes() {
+    fun cleanInstallCreatesNineTablesThroughV4AndRequiredIndexes() {
         UnreadPublicationDatabase().use { database ->
             database.start()
             assertEquals(
-                setOf("1", "2", "3"),
+                setOf("1", "2", "3", "4"),
                 database.jdbc
                     .queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL",
@@ -123,7 +123,11 @@ class UnreadMigrationIntegrationTests {
                 SERVER,
             )
             val originals =
-                TABLES.filterNot { it == "unread_publication_outbox" || it == "server_deletions" }
+                TABLES.filterNot {
+                        it == "unread_publication_outbox" ||
+                            it == "server_deletions" ||
+                            it == "notification_mutes"
+                    }
                     .associateWith {
                         database.jdbc.queryForList(
                             "SELECT row_to_json(t)::text FROM $it AS t ORDER BY row_to_json(t)::text",
@@ -134,7 +138,7 @@ class UnreadMigrationIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(database.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(2, database.migrate())
+            assertEquals(3, database.migrate())
             assertEquals(0, database.migrate())
             originals.forEach { (table, rows) ->
                 assertEquals(
@@ -316,6 +320,7 @@ class UnreadMigrationIntegrationTests {
                 "channel_deletion_acks",
                 "unread_publication_outbox",
                 "server_deletions",
+                "notification_mutes",
             )
         val REQUIRED_INDEXES =
             listOf("ix_unread_publication_pending", "ix_unread_publication_retention")
