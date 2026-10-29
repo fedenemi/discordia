@@ -5,6 +5,7 @@ one scoped pair and stage the ordinary server-wide invalidation in their own
 transaction; this adapter never commits or interprets broker delivery as authority.
 """
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -99,6 +100,40 @@ async def has_undelegable_rules(
         .where(
             ChannelRoleOverride.server_id == server_id,
             ChannelRoleOverride.role_id == role_id,
+            conditions,
+        )
+        .limit(1)
+    )
+    return (await session.scalar(statement)) is not None
+
+
+async def has_undelegable_rules_for_roles(
+    session: AsyncSession,
+    server_id: UUID,
+    user_id: UUID,
+    role_ids: Collection[UUID],
+) -> bool:
+    """Check every hierarchy-affected role in one bounded delegation query."""
+    if not role_ids:
+        return False
+    conditions = or_(
+        *(
+            and_(ChannelRoleOverride.permission == permission, _unusable_permission(permission))
+            for permission in CHANNEL_PERMISSIONS
+        )
+    )
+    statement = (
+        select(ChannelRoleOverride.permission)
+        .select_from(ChannelRoleOverride)
+        .join(
+            Channel,
+            and_(Channel.server_id == server_id, Channel.id == ChannelRoleOverride.channel_id),
+        )
+        .join(Server, Server.id == Channel.server_id)
+        .join(Membership, and_(Membership.server_id == Server.id, Membership.user_id == user_id))
+        .where(
+            ChannelRoleOverride.server_id == server_id,
+            ChannelRoleOverride.role_id.in_(role_ids),
             conditions,
         )
         .limit(1)
