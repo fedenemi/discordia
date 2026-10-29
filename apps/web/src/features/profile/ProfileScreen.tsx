@@ -1,3 +1,4 @@
+import { ProfileStatusField } from './ProfileStatusField';
 import {
   useActionToasts,
   PROFILE_AVATAR_TYPES,
@@ -176,6 +177,9 @@ function ProfileIdentity({
     <section className="profile-identity" aria-label="Identidad">
       {children}
       <h2>{profile.displayName}</h2>
+      {profile.customStatus && (
+        <p className="profile-custom-status">{profile.customStatus}</p>
+      )}
     </section>
   );
 }
@@ -212,26 +216,7 @@ function ProfileEditForm({
       }}
     >
       <div className="profile-form-avatar">{avatar}</div>
-      <div className="profile-field">
-        <label htmlFor="profile-name">Nombre</label>
-        <input
-          id="profile-name"
-          value={editor.values.displayName}
-          maxLength={PROFILE_NAME_MAX_LENGTH + 1}
-          aria-invalid={Boolean(editor.errors.displayName)}
-          aria-describedby={
-            editor.errors.displayName ? 'profile-name-error' : undefined
-          }
-          onChange={(event) =>
-            editor.setField('displayName', event.currentTarget.value)
-          }
-        />
-        {editor.errors.displayName && (
-          <p className="profile-field-error" id="profile-name-error">
-            {editor.errors.displayName}
-          </p>
-        )}
-      </div>
+      <ProfileNameField editor={editor} />
       {editor.errors.avatar && (
         <p
           id="profile-avatar-error"
@@ -241,50 +226,18 @@ function ProfileEditForm({
           {editor.errors.avatar}
         </p>
       )}
-      <div className="profile-field profile-field--description">
-        <label htmlFor="profile-description">Descripción</label>
-        <textarea
-          id="profile-description"
-          value={editor.values.description}
-          maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
-          aria-invalid={Boolean(editor.errors.description)}
-          aria-describedby={`profile-description-help${
-            editor.errors.description ? ' profile-description-error' : ''
-          }`}
-          onChange={(event) =>
-            editor.setField('description', event.currentTarget.value)
-          }
-        />
-        <p id="profile-description-help" className="profile-field-help">
-          {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
-        </p>
-        {editor.errors.description && (
-          <p className="profile-field-error" id="profile-description-error">
-            {editor.errors.description}
-          </p>
-        )}
-      </div>
+      <ProfileStatusField editor={editor} />
+      <ProfileDescriptionField editor={editor} />
       {editor.formError && (
         <p className="profile-form-error" role="alert">
           {editor.formError}
         </p>
       )}
-      <div className="profile-form-actions">
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={editor.busy}
-          onClick={onCancel}
-        >
-          Cancelar
-        </button>
-        <button
-          className="primary-button"
-          disabled={editor.busy || !hasChanges}
-        >
-          {editor.busy ? 'Guardando…' : 'Guardar cambios'}
-        </button>
-      </div>
+      <ProfileEditActions
+        editor={editor}
+        onCancel={onCancel}
+        hasChanges={hasChanges}
+      />
     </form>
   );
 }
@@ -533,5 +486,84 @@ export function ProfileScreen(props: ProfileScreenProps) {
     >
       {present && <ProfileCard {...props} onBack={dismiss} heading={heading} />}
     </dialog>
+  );
+}
+
+function ProfileNameField({ editor }: { editor: ProfileEditor }) {
+  return (
+    <div className="profile-field">
+      <label htmlFor="profile-name">Nombre</label>
+      <input
+        id="profile-name"
+        value={editor.values.displayName}
+        maxLength={PROFILE_NAME_MAX_LENGTH + 1}
+        aria-invalid={Boolean(editor.errors.displayName)}
+        aria-describedby={
+          editor.errors.displayName ? 'profile-name-error' : undefined
+        }
+        onChange={(event) =>
+          editor.setField('displayName', event.currentTarget.value)
+        }
+      />
+      {editor.errors.displayName && (
+        <p className="profile-field-error" id="profile-name-error">
+          {editor.errors.displayName}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProfileDescriptionField({ editor }: { editor: ProfileEditor }) {
+  return (
+    <div className="profile-field profile-field--description">
+      <label htmlFor="profile-description">Descripción</label>
+      <textarea
+        id="profile-description"
+        value={editor.values.description}
+        maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
+        aria-invalid={Boolean(editor.errors.description)}
+        aria-describedby={`profile-description-help${
+          editor.errors.description ? ' profile-description-error' : ''
+        }`}
+        onChange={(event) =>
+          editor.setField('description', event.currentTarget.value)
+        }
+      />
+      <p id="profile-description-help" className="profile-field-help">
+        {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
+      </p>
+      {editor.errors.description && (
+        <p className="profile-field-error" id="profile-description-error">
+          {editor.errors.description}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProfileEditActions({
+  editor,
+  onCancel,
+  hasChanges,
+}: {
+  editor: ProfileEditor;
+  onCancel: () => void;
+  hasChanges: boolean;
+}) {
+  return (
+    <div className="profile-form-actions">
+      <button
+        className="secondary-button"
+        type="button"
+        disabled={editor.busy}
+        onClick={onCancel}
+      >
+        Cancelar
+      </button>
+      <button className="primary-button" disabled={editor.busy || !hasChanges}>
+        {editor.busy ? 'Guardando…' : 'Guardar cambios'}
+      </button>
+    </div>
   );
 }
