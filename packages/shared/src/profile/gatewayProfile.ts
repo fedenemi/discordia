@@ -1,9 +1,11 @@
+import { isValidProfileStatus } from './profile';
 import { getActiveSession } from '../auth/activeSession';
 import type {
   OwnProfile,
   ProfileAvatarUpload,
   ProfileReader,
   ProfileUpdater,
+  ProfileUpdateInput,
 } from './profile';
 
 const OWN_PROFILE_PATH = '/api/v1/users/me/profile';
@@ -60,6 +62,8 @@ function parseProfile(value: unknown): OwnProfile {
   if (
     !isRecord(value) ||
     typeof value.name !== 'string' ||
+    (value.custom_status !== undefined &&
+      !isValidProfileStatus(value.custom_status)) ||
     (value.avatar !== null && typeof value.avatar !== 'string') ||
     typeof value.description !== 'string' ||
     typeof value.registered_at !== 'string'
@@ -69,6 +73,9 @@ function parseProfile(value: unknown): OwnProfile {
 
   return {
     displayName: value.name,
+    ...(typeof value.custom_status === 'string'
+      ? { customStatus: value.custom_status }
+      : {}),
     avatarUrl: value.avatar,
     description: value.description,
     registeredAt: value.registered_at,
@@ -143,14 +150,7 @@ export function createGatewayProfileUpdater(
       );
     }
 
-    const form = new FormData();
-    if (input.displayName !== undefined) form.append('name', input.displayName);
-    if (input.description !== undefined) {
-      form.append('description', input.description);
-    }
-    if (input.avatar) {
-      appendAvatar(form, input.avatar);
-    }
+    const form = profileForm(input, appendAvatar);
 
     let response: Response;
     try {
@@ -169,25 +169,7 @@ export function createGatewayProfileUpdater(
       );
     }
 
-    if (response.status === 401) {
-      throw new GatewayProfileError(
-        'unauthorized',
-        'La sesión no permite actualizar el perfil.',
-      );
-    }
-    if (response.status === 422) {
-      throw new GatewayProfileError(
-        'invalid_profile',
-        'El servidor rechazó los datos del perfil.',
-      );
-    }
-    if (response.status === 502) {
-      throw new GatewayProfileError(
-        'avatar_unavailable',
-        'No pudimos subir la imagen en este momento.',
-      );
-    }
-    if (response.status !== 200) throw unexpectedResponse();
+    checkUpdateResponse(response);
 
     try {
       return parseProfile(await response.json());
@@ -196,4 +178,45 @@ export function createGatewayProfileUpdater(
       throw unexpectedResponse();
     }
   };
+}
+
+function checkUpdateResponse(response: Response): void {
+  if (response.status === 401) {
+    throw new GatewayProfileError(
+      'unauthorized',
+      'La sesión no permite actualizar el perfil.',
+    );
+  }
+  if (response.status === 422) {
+    throw new GatewayProfileError(
+      'invalid_profile',
+      'El servidor rechazó los datos del perfil.',
+    );
+  }
+  if (response.status === 502) {
+    throw new GatewayProfileError(
+      'avatar_unavailable',
+      'No pudimos subir la imagen en este momento.',
+    );
+  }
+  if (response.status !== 200) throw unexpectedResponse();
+}
+
+/** Preserve explicit empty strings while omitting unchanged fields. */
+function profileForm(
+  input: ProfileUpdateInput,
+  appendAvatar: (form: FormData, avatar: ProfileAvatarUpload) => void,
+): FormData {
+  const form = new FormData();
+  if (input.displayName !== undefined) form.append('name', input.displayName);
+  if (input.description !== undefined) {
+    form.append('description', input.description);
+  }
+  if (input.customStatus !== undefined)
+    form.append('custom_status', input.customStatus);
+  if (input.avatar) {
+    appendAvatar(form, input.avatar);
+  }
+
+  return form;
 }
