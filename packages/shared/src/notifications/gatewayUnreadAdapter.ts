@@ -1,3 +1,4 @@
+import { parseNotificationAlertState } from './notificationMutes';
 import { getActiveSession } from '../auth/activeSession';
 import {
   UnreadError,
@@ -61,6 +62,9 @@ function parseSnapshot(
     serverId: expectedServerId,
     hasUnread: value.has_unread,
     unreadChannelIds,
+    ...(value.alert_state
+      ? { alertState: parseNotificationAlertState(value.alert_state) }
+      : {}),
   };
 }
 
@@ -188,7 +192,7 @@ export function createGatewayUnreadAdapter({
       let value: unknown;
       if (method === 'PUT') {
         try {
-          value = await response.json();
+          value = await parseSnapshotBody(response, controller.signal);
         } catch {
           throw new UnreadError('unexpected_response');
         }
@@ -214,7 +218,7 @@ export function createGatewayUnreadAdapter({
       try {
         assertNotAborted(controller.signal);
         const response = await fetcher(
-          `${base}/${encodeURIComponent(serverId)}/unread`,
+          `${base}/${encodeURIComponent(serverId)}/unread?include_alert_state=true`,
           {
             method: 'GET',
             signal: controller.signal,
@@ -249,6 +253,19 @@ export function createGatewayUnreadAdapter({
         JSON.stringify({ sequence: String(sequence) }),
       );
       return parseProgress(value, serverId, channelId);
+    },
+    async setMute(serverId, channelId, muted, signal) {
+      const path = channelId
+        ? `${base}/${encodeURIComponent(serverId)}/channels/${encodeURIComponent(channelId)}/mute`
+        : `${base}/${encodeURIComponent(serverId)}/mute`;
+      const value = await request(
+        path,
+        'PUT',
+        signal,
+        JSON.stringify({ muted }),
+      );
+      if (!parseNotificationAlertState(value))
+        throw new UnreadError('unexpected_response');
     },
     async markAll(signal) {
       await request(`${root}/read-all`, 'POST', signal);
