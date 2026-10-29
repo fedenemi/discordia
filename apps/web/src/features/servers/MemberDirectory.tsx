@@ -190,7 +190,12 @@ function MemberCardHeading(props: CardHeadingProps) {
     >
       <span className="roles-panel__role-copy">
         <MessageAvatar src={props.avatar} />
-        <span className="roles-panel__role-name">{displayName}</span>
+        <span className="roles-panel__role-name">
+          {displayName}
+          {name?.status === 'resolved' && name.customStatus && (
+            <small className="member-custom-status">{name.customStatus}</small>
+          )}
+        </span>
       </span>
       <svg
         className="roles-panel__role-chevron"
