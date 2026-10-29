@@ -1,6 +1,13 @@
+export type NotificationAlertState = Readonly<{
+  membershipId: string;
+  serverMuted: boolean;
+  mutedChannelIds: readonly string[];
+  channelSequences: Readonly<Record<string, string>>;
+}>;
 export type ServerUnreadSnapshot = Readonly<{
   serverId: string;
   hasUnread: boolean;
+  alertState?: NotificationAlertState;
   unreadChannelIds: readonly string[];
 }>;
 
@@ -15,6 +22,12 @@ export type UnreadAdapter = Readonly<{
     sequence: number,
     signal: AbortSignal,
   ): Promise<number>;
+  setMute?(
+    serverId: string,
+    channelId: string | undefined,
+    muted: boolean,
+    signal: AbortSignal,
+  ): Promise<void>;
   markAll?(signal: AbortSignal): Promise<void>;
 }>;
 
