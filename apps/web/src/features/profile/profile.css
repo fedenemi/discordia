@@ -289,3 +289,9 @@
     min-width: 0;
   }
 }
+
+.profile-custom-status {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--color-muted);
+}
