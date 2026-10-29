@@ -44,8 +44,13 @@ def test_names_minimize_data_preserve_order_and_omit_unknowns(settings):
         )
     assert response.status_code == 200
     assert response.json() == [
-        {"user_id": str(first), "name": "Ana", "avatar": None},
-        {"user_id": str(second), "name": "Bruno", "avatar": "https://images.test/bruno.png"},
+        {"user_id": str(first), "name": "Ana", "avatar": None, "custom_status": ""},
+        {
+            "user_id": str(second),
+            "name": "Bruno",
+            "avatar": "https://images.test/bruno.png",
+            "custom_status": "",
+        },
     ]
     assert response.headers["cache-control"] == "no-store"
     assert repository.queries == [[first, unknown, second]]
@@ -116,4 +121,4 @@ def test_openapi_documents_bounded_minimal_contract(settings):
     assert request["properties"]["user_ids"]["maxItems"] == 50
     assert request["additionalProperties"] is False
     result = schema["components"]["schemas"]["ProfileNameResponse"]
-    assert set(result["properties"]) == {"user_id", "name", "avatar"}
+    assert set(result["properties"]) == {"user_id", "name", "avatar", "custom_status"}
