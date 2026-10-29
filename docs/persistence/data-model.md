@@ -86,10 +86,12 @@ flowchart LR
     activity["channel_activity<br/>PK channel_id · sequence / deletion fence"]
     scope["membership_read_scopes<br/>PK membership_id · server_id / user_id"]
     reads["channel_reads<br/>PK membership_id + channel_id"]
+    mutes["notification_mutes<br/>PK membership + type + scope · personal silence"]
     job["recovery_email_jobs<br/>PK source event_id · unique reset_id"]
     attempt["email_delivery_attempts<br/>PK id · FK job_id"]
     ack["channel_deletion_acks<br/>PK id · unique channel_id"]
     outbox["unread_publication_outbox<br/>logical scope IDs · epoch / revision"]
+    mutes -->|same server · membership cascade| scope
     reads -->|same server| scope
     reads -->|same server| activity
     attempt --> job
@@ -129,7 +131,7 @@ the local activity/read-scope rows.
 
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),
-[Notifications](notifications.md). Optional product features are excluded.
+[Notifications](notifications.md). Other deferred optional product features are excluded.
 
 Global metric records follow the [metric contract](../contracts/global-metrics-v1.md).
 Users retains one validated user/day plus immutable coverage and reuses stored
