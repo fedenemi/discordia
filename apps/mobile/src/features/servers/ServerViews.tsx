@@ -1,3 +1,4 @@
+import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
   useServerActivity,
@@ -383,6 +384,7 @@ export function ServerDetails(props: ServerDetailsProps) {
                   departed={props.departed}
                 />
               )}
+              <NotificationMutes key={props.id} server={state.data} />
               <ServerChannelNavigation
                 server={state.data}
                 stale={state.stale}
