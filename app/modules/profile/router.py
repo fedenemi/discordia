@@ -46,6 +46,7 @@ def get_avatar_settings(request: Request) -> CloudinarySettings:
 def _to_response(profile: ProfileRecord) -> ProfileResponse:
     return ProfileResponse(
         name=profile.name,
+        custom_status=profile.custom_status,
         avatar=profile.avatar,
         description=profile.description,
         registered_at=profile.registered_at,
@@ -63,7 +64,7 @@ async def get_profile_names(
 
     Gateway verifies the current session and replaces public identity headers;
     the ingress middleware protects that trust on public backend deployments.
-    Names and avatar references are visible across accounts, even without shared
+    Names, custom statuses and avatar references are visible across accounts, even without shared
     membership. This route does not reveal presence or grant channel access.
     Unknown IDs are omitted and responses are not cached. The nullable avatar is
     additive: existing clients may continue consuming only user_id and name.
@@ -71,7 +72,12 @@ async def get_profile_names(
     response.headers["Cache-Control"] = "no-store"
     names = await service.get_profile_names(body.user_ids)
     return [
-        ProfileNameResponse(user_id=target_id, name=profile.name, avatar=profile.avatar)
+        ProfileNameResponse(
+            user_id=target_id,
+            name=profile.name,
+            avatar=profile.avatar,
+            custom_status=profile.custom_status,
+        )
         for target_id, profile in names.items()
     ]
 
@@ -103,12 +109,13 @@ async def edit_my_profile(
     avatar_settings: Annotated[CloudinarySettings, Depends(get_avatar_settings)],
     name: Annotated[str | None, Form()] = None,
     description: Annotated[str | None, Form()] = None,
+    custom_status: Annotated[str | None, Form()] = None,
     avatar: Annotated[UploadFile | None, File()] = None,
 ) -> ProfileResponse:
     """Keep omitted fields unchanged while retaining explicitly empty form values.
 
     FastAPI maps empty optional form strings to None. Read presence from the
-    cached parsed form so an empty name is rejected and an empty bio clears it.
+    cached parsed form so an empty name is rejected and empty bio/status clears it.
     Image decoding checks the actual bytes before any external or database write.
     """
     response.headers["Cache-Control"] = "no-store"
@@ -117,6 +124,8 @@ async def edit_my_profile(
         name = ""
     if description is None and "description" in form:
         description = ""
+    if custom_status is None and "custom_status" in form:
+        custom_status = ""
     avatar_bytes = (
         await _read_validated_avatar(avatar, settings=avatar_settings)
         if avatar is not None
@@ -128,6 +137,7 @@ async def edit_my_profile(
         name=name,
         description=description,
         avatar_bytes=avatar_bytes,
+        custom_status=custom_status,
     )
     return _to_response(profile)
 
