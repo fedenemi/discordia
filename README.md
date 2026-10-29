@@ -54,7 +54,11 @@ LAN address changes. This local signing key and HTTP policy are unsuitable for
 public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
 for configuration and physical-phone smoke checks.
 
-The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
+The root install applies a version-pinned security backport for braces, which has no published fix. The audit gate runs regression checks against the installed code before accepting that advisory; remove the backport and its exact audit exception when a fixed upstream version is adopted.
+
+The root override pins node-forge to **1.4.2**, which includes the upstream RSA
+DigestInfo validation fix. Its installed-code regression check remains active;
+the former 1.4.0 backport and audit exception are no longer needed.
 
 The root override also pins Zod to the published collection-size fix in **4.6.6**.
 Expo CLI still declares Zod 3, so install and audit verify its installed DevTools
