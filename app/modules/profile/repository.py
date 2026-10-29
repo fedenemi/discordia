@@ -25,13 +25,15 @@ class ProfileRepository:
         leaves detached summaries, with no promise of freshness after the read.
         Missing profiles are omitted, and no channel authorization is inferred.
         """
-        statement = select(Profile.user_id, Profile.display_name, Profile.avatar_url).where(
-            Profile.user_id.in_(user_ids)
-        )
+        statement = select(
+            Profile.user_id, Profile.display_name, Profile.avatar_url, Profile.custom_status
+        ).where(Profile.user_id.in_(user_ids))
         async with self._session_factory() as session:
             rows = (await session.execute(statement)).all()
         return {
-            row.user_id: ProfileSummary(row.user_id, row.display_name, row.avatar_url)
+            row.user_id: ProfileSummary(
+                row.user_id, row.display_name, row.avatar_url, row.custom_status
+            )
             for row in rows
         }
 
@@ -43,6 +45,7 @@ class ProfileRepository:
                 Profile.display_name,
                 Profile.avatar_url,
                 Profile.bio,
+                Profile.custom_status,
                 User.created_at,
             )
             .join(User, User.id == Profile.user_id)
@@ -60,6 +63,7 @@ class ProfileRepository:
             name=row.display_name,
             avatar=row.avatar_url,
             description=row.bio,
+            custom_status=row.custom_status,
             registered_at=row.created_at,
         )
 
@@ -70,6 +74,7 @@ class ProfileRepository:
         display_name: str | None,
         bio: str | None,
         avatar_url: str | None,
+        custom_status: str | None = None,
     ) -> ProfileRecord | None:
         """Serialize partial writes and return this transaction's committed snapshot.
 
@@ -91,11 +96,14 @@ class ProfileRepository:
                 profile.bio = bio
             if avatar_url is not None:
                 profile.avatar_url = avatar_url
+            if custom_status is not None:
+                profile.custom_status = custom_status
             profile.version += 1
             registered_at = await session.scalar(select(User.created_at).where(User.id == user_id))
             result = ProfileRecord(
                 user_id=user_id,
                 name=profile.display_name,
+                custom_status=profile.custom_status,
                 avatar=profile.avatar_url,
                 description=profile.bio,
                 registered_at=registered_at,
