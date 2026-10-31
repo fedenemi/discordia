@@ -12,6 +12,7 @@ it('reads the current provider permission without adding an editable control', a
   const fetcher = vi.fn().mockResolvedValue(
     Response.json({
       roles: [{ ...wireRole, permissions: ['add_reactions'] }],
+      access_version: '1',
       next_cursor: null,
     }),
   );
