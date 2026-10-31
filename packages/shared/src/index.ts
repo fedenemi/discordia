@@ -53,6 +53,8 @@ export type {
   CreateRoleInput,
   DeleteRoleInput,
   ReplaceRolePermissionsInput,
+  ReorderRoleInput,
+  ReorderRoleResult,
   RoleErrorCode,
   RoleMember,
   RoleMemberPage,
@@ -77,6 +79,9 @@ export * from './roles/useRoleDeletionPresentation';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
 export * from './roles/useRolePermissionEditor';
+export * from './roles/roleOrdering';
+export * from './roles/useRoleOrderAuthority';
+export * from './roles/useRoleOrdering';
 export * from './roles/useRoleMembers';
 export * from './roles/memberRoleHooks';
 export * from './roles/useNamedRoleMembers';
