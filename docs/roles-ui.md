@@ -39,7 +39,8 @@ existing selection lock and uncertainty handling, and refreshes default badges
 through the follow-up read. Dirty permission drafts or pending role writes block
 selection. It affects future joins, without reassigning existing members.
 Android retains its separate default-role panel. The existing member-first
-assignment screen remains available, and reordering remains a separate capability.
+assignment screen remains available. Both role catalogs now include the shared
+hierarchy-ordering capability.
 
 DIS-184 adds a separate **Roles de miembros** action to server detail on Web
 and Android. Administrators select a current member by display name, inspect
@@ -159,6 +160,38 @@ creation snapshot with the same ID. The helper returns a sorted copy and does
 not advance the cursor or claim that missing pages were loaded. Terminal access
 loss hides both cached catalog rows and the acknowledged row; a partial or
 transient read error keeps authorized rows available with its error state.
+
+## Role hierarchy ordering
+
+Web and Android present the hierarchy in the catalog's ascending position order:
+lower positive positions are stronger. The position-zero base role is labelled
+as fixed and has no movement actions. Other rows show **Move up** and **Move
+down** only when the complete catalog and current-member observations prove an
+obvious valid movement. Rows at the member's ceiling are labelled as not
+manageable instead of relying on a failed request. These are presentation hints;
+Servers remains authoritative and may reject any command.
+
+Every movement requires a confirmation that names the role and destination.
+While a proposal or request is pending, other role mutations and movement
+controls are disabled. The confirmed catalog remains visible throughout; the UI
+does not save or render a locally persisted order and does not optimistically
+permute rows. After acknowledgement, stale-revision conflict, or an uncertain
+transport outcome, Shared reads the catalog and current authority again. The
+mutation is never retried automatically.
+
+Web uses native buttons as the complete interaction, so keyboard and screen
+reader users do not depend on drag-and-drop. The confirmation receives focus;
+cancel or settlement returns focus to the moved role's control after the keyed
+row updates. Progress, success, denial, conflict, and uncertainty use live
+status/error text. Android provides equivalent 48 dp native Pressable controls,
+scalable text, TalkBack labels, live announcements, and accessibility-focus
+return. A drag gesture may be added later as an additional shortcut, but it must
+not replace these controls.
+
+Changing server or logical session retires an active ordering owner. A late
+response cannot modify or announce state in the replacement workspace. Closing
+the modal cancels an unsubmitted proposal; a dispatched request cannot be rolled
+back, so the next view relies on the authoritative read.
 
 ## Named member view
 
