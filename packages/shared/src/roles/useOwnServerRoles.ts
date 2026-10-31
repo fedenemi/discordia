@@ -1,63 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { getActiveSession, subscribeToSession } from '../auth/activeSession';
-import type {
-  MembershipAdapter,
-  ServerMembership,
-} from '../servers/membership';
+import { useEffect } from 'react';
+import type { MembershipAdapter } from '../servers/membership';
 import type { MemberRolesAdapter } from './memberRoles';
 import { useMemberRoleAssignments } from './memberRoleAssignments';
 import { useRoleCatalog } from './hooks';
 import type { RolesAdapter } from './roles';
-
-const sessionKey = () => {
-  const identity = getActiveSession()?.identity;
-  return identity ? `${identity.userId}:${identity.sessionId}` : '';
-};
-
-/** Resolve only the caller's membership; scope changes hide old identities immediately. */
-function useOwnMembership(serverId: string, adapter: MembershipAdapter) {
-  const login = useSyncExternalStore(subscribeToSession, sessionKey, () => '');
-  const key = `${login}:${serverId}`;
-  const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<{
-    key: string;
-    adapter: MembershipAdapter;
-    member?: ServerMembership;
-    error?: string;
-  }>();
-  useEffect(() => {
-    const controller = new AbortController();
-    if (login)
-      void adapter
-        .current(serverId, controller.signal)
-        .then((member) => {
-          if (!controller.signal.aborted && sessionKey() === login)
-            setState({ key, adapter, member: member ?? undefined });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted && sessionKey() === login)
-            setState({
-              key,
-              adapter,
-              error: 'No pudimos consultar tu membresía.',
-            });
-        });
-    return () => controller.abort();
-  }, [adapter, key, login, revision, serverId]);
-  return {
-    member:
-      state?.key === key && state.adapter === adapter
-        ? state.member
-        : undefined,
-    error:
-      state?.key === key && state.adapter === adapter ? state.error : undefined,
-    loading: !!login && (state?.key !== key || state.adapter !== adapter),
-    retry: () => {
-      setState(undefined);
-      setRevision((value) => value + 1);
-    },
-  };
-}
+import { useCurrentServerMembership } from './useCurrentServerMembership';
 
 /** Both catalogs and assignments must finish their current compatible page chain. */
 function useRolePagesToCompletion({
@@ -85,7 +32,7 @@ export function useOwnServerRoles(
   membership: MembershipAdapter,
   adapter: RolesAdapter & MemberRolesAdapter,
 ) {
-  const own = useOwnMembership(serverId, membership);
+  const own = useCurrentServerMembership(serverId, membership);
   const assignments = useMemberRoleAssignments(
     serverId,
     own.member?.membershipId ?? null,
