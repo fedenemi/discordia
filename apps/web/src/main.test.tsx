@@ -49,9 +49,14 @@ it('supplies a real configured Gateway roles adapter from the production Web com
   const fetcher = vi
     .fn()
     .mockResolvedValueOnce(
-      new Response(JSON.stringify({ roles: [wireRole], next_cursor: null }), {
-        status: 200,
-      }),
+      new Response(
+        JSON.stringify({
+          roles: [wireRole],
+          access_version: '1',
+          next_cursor: null,
+        }),
+        { status: 200 },
+      ),
     )
     .mockResolvedValueOnce(
       new Response(JSON.stringify({ ...wireRole, is_default: true }), {
