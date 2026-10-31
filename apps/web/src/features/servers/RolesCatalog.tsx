@@ -1,5 +1,9 @@
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
-import { type useRoleCatalog, type ServerRole } from '@discordia/shared';
+import {
+  type useRoleCatalog,
+  type useRoleOrdering,
+  type ServerRole,
+} from '@discordia/shared';
 import { RoleMessage } from './RoleMessage';
 import { PermissionEditorPanel } from './RolePermissionCatalog';
 import type {
@@ -7,6 +11,7 @@ import type {
   useDefaultRole,
 } from '@discordia/shared';
 import { DefaultRoleOption } from './DefaultRolePanel';
+import { RoleOrderControls, RoleOrderFeedback } from './RoleOrderControls';
 type CatalogState = ReturnType<typeof useRoleCatalog>;
 type RoleCatalogProps = {
   defaultRole: ReturnType<typeof useDefaultRole>;
@@ -16,6 +21,8 @@ type RoleCatalogProps = {
   deleteActionsDisabled: boolean;
   deletionBusy: boolean;
   freshCatalogRequired: boolean;
+  ordering: ReturnType<typeof useRoleOrdering>;
+  orderActionsDisabled: boolean;
   actionRefs: RefObject<Map<string, HTMLButtonElement>>;
   catalogRef: RefObject<HTMLElement | null>;
   onDelete: (role: ServerRole) => void;
@@ -29,7 +36,8 @@ type RoleCatalogProps = {
 function RoleCatalogFeedback({
   state,
   freshCatalogRequired,
-}: Pick<RoleCatalogProps, 'state' | 'freshCatalogRequired'>) {
+  ordering,
+}: Pick<RoleCatalogProps, 'state' | 'freshCatalogRequired' | 'ordering'>) {
   return (
     <>
       {state.loading && <RoleMessage message="Cargando roles…" kind="status" />}
@@ -40,6 +48,7 @@ function RoleCatalogFeedback({
           kind="status"
         />
       )}
+      <RoleOrderFeedback ordering={ordering} />
     </>
   );
 }
@@ -52,6 +61,8 @@ export function RoleCatalog({
   deleteActionsDisabled,
   deletionBusy,
   freshCatalogRequired,
+  ordering,
+  orderActionsDisabled,
   actionRefs,
   catalogRef,
   onDelete,
@@ -74,6 +85,7 @@ export function RoleCatalog({
       <RoleCatalogFeedback
         state={state}
         freshCatalogRequired={freshCatalogRequired}
+        ordering={ordering}
       />
       <CatalogRows
         defaultRole={defaultRole}
@@ -82,6 +94,8 @@ export function RoleCatalog({
         complete={complete}
         deleteActionsDisabled={deleteActionsDisabled}
         deletionBusy={deletionBusy}
+        ordering={ordering}
+        orderActionsDisabled={orderActionsDisabled}
         actionRefs={actionRefs}
         onDelete={onDelete}
         selectedRoleId={selectedRoleId}
@@ -107,6 +121,8 @@ type CatalogRowsProps = {
   complete: boolean;
   deleteActionsDisabled: boolean;
   deletionBusy: boolean;
+  ordering: ReturnType<typeof useRoleOrdering>;
+  orderActionsDisabled: boolean;
   actionRefs: RefObject<Map<string, HTMLButtonElement>>;
   onDelete: (role: ServerRole) => void;
   selectedRoleId: string | null;
@@ -170,6 +186,12 @@ function CatalogRow(props: CatalogRowProps) {
             if (!editor.dirty) props.onSelectRole(role);
           }
         }}
+      />
+      <RoleOrderControls
+        role={role}
+        ordering={props.ordering}
+        locked={props.orderActionsDisabled}
+        roleFocusRef={toggleRef}
       />
       {expanded && (
         <div id={panelId} className="roles-panel__role-content">
