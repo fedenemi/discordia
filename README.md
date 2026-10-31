@@ -139,7 +139,11 @@ Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
 deletion requests for selected non-default roles, and member-role management
-for existing membership incarnations. The member-management hooks discover
+for existing membership incarnations. Shared also consumes Servers' versioned
+role catalog and relative reorder command. Web and Android expose confirmed
+Move up/Move down controls, keep the confirmed order visible, and reconcile
+acknowledgements, conflicts, and uncertain outcomes with fresh reads instead of
+persisting or replaying a local order. The member-management hooks discover
 current members, read selected members' assigned role IDs and Servers'
 server-level permission presentation, and grant or remove roles through
 Gateway. Web and Android provide the existing role panels and a separate
@@ -162,9 +166,10 @@ role guide](docs/roles-shared.md) for contracts and recovery flows, the
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
 `bash scripts/assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY`
-with the selected DIS-277-compatible Servers checkout as the third argument.
+with the selected DIS-64-compatible Servers checkout as the third argument.
 With three arguments, the runner selects its default `catalog` suite (or you
-can pass `catalog` fourth): it combines catalog, creation, default, permission,
+can pass `catalog` fourth): it combines versioned catalog, hierarchy ordering,
+creation, default, permission,
 and deletion acceptance with DIS-183 current-member discovery, assignment
 paging, and pair-change cases. The optional `members` suite is the separate
 DIS-194 member-by-role listing acceptance; it does not select DIS-183 member
