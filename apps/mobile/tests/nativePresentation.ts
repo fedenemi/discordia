@@ -44,4 +44,5 @@ export const nativePresentation = {
     announceForAccessibility: vi.fn(),
     setAccessibilityFocus: vi.fn(),
   },
+  findNodeHandle: vi.fn(() => 1),
 };
