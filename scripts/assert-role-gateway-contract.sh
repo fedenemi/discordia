@@ -59,17 +59,19 @@ done
 if ! grep -q 'class CreateRoleRequest' "$role_schemas" || \
   ! grep -q 'class RoleResponse' "$role_schemas" || \
   ! grep -q 'class RoleListResponse' "$role_schemas" || \
+  ! grep -q 'class ReorderRoleRequest' "$role_schemas" || \
   ! grep -q 'class DeleteRoleRequest' "$role_schemas" || \
   ! grep -q 'class ReplaceRolePermissionsRequest' "$role_schemas" || \
   ! grep -q 'async def create_role_endpoint' "$role_router" || \
   ! grep -q 'async def list_roles_endpoint' "$role_router" || \
+  ! grep -q 'async def reorder_role_endpoint' "$role_router" || \
   ! grep -q 'async def select_default_role_endpoint' "$role_router" || \
   ! grep -q 'async def delete_role_endpoint' "$role_router" || \
   ! grep -q 'async def replace_role_permissions_endpoint' "$role_router" || \
   ! grep -q 'async def assign_role_endpoint' "$role_router" || \
   ! grep -q 'action == "contexts"' "$role_probe" || \
   ! grep -q 'action == "bootstrap"' "$role_probe"; then
-  echo 'The selected Servers checkout lacks the catalog, create, selection, deletion, permission replacement, assignment, or fixture contracts.' >&2
+  echo 'The selected Servers checkout lacks the versioned catalog, role ordering, create, selection, deletion, permission replacement, assignment, or fixture contracts.' >&2
   exit 2
 fi
 
