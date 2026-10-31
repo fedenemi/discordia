@@ -10,6 +10,7 @@ import {
   type RolesAdapter,
   type ServerRole,
 } from './roles';
+import { isAccessVersion } from './memberRoles';
 
 const getSessionSnapshot = () => getSessionState().session;
 const getServerSessionSnapshot = () => undefined;
@@ -130,6 +131,7 @@ export type RoleCatalogState = Readonly<{
   loading: boolean;
   loadingMore: boolean;
   nextCursor: string | null;
+  accessVersion?: string;
   error?: RoleError;
 }>;
 
@@ -143,6 +145,25 @@ export function mergeRolePage(
   cursor: string | null,
   version: number,
 ): RoleCatalogState {
+  const invalidVersion =
+    page.accessVersion !== undefined && !isAccessVersion(page.accessVersion);
+  const stalledCursor = cursor !== null && current.nextCursor !== cursor;
+  const mixedRevision =
+    cursor !== null && current.accessVersion !== page.accessVersion;
+  if (invalidVersion || stalledCursor || mixedRevision) {
+    return {
+      ...current,
+      loading: false,
+      loadingMore: false,
+      error: new RoleError(
+        invalidVersion
+          ? 'unexpected_response'
+          : stalledCursor
+            ? 'invalid_cursor'
+            : 'version_conflict',
+      ),
+    };
+  }
   const roles =
     cursor === null
       ? [...page.roles]
@@ -157,6 +178,8 @@ export function mergeRolePage(
     loaded: true,
     loading: false,
     loadingMore: false,
+    accessVersion: page.accessVersion,
     nextCursor: page.nextCursor,
+    error: undefined,
   };
 }
