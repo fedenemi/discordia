@@ -225,6 +225,69 @@ describe(
       ]);
     });
 
+    it('reorders once with the observed catalog revision, rejects a stale command, and restores the fixture', async () => {
+      setActiveSession(owner);
+      const initial = await adapter.list(server, null, signal());
+      const observedVersion = initial.accessVersion;
+      if (!observedVersion || !adapter.reorder) {
+        throw new Error('Role ordering contract is unavailable.');
+      }
+      const moved = await adapter.reorder(
+        server,
+        {
+          roleId: created.id,
+          beforeRoleId: null,
+          accessVersion: observedVersion,
+        },
+        signal(),
+      );
+      expect(moved.role).toMatchObject({
+        id: created.id,
+        hierarchyPosition: 2,
+      });
+      expect(BigInt(moved.accessVersion)).toBeGreaterThan(
+        BigInt(observedVersion),
+      );
+      const afterMove = await adapter.list(server, null, signal());
+      expect(afterMove.roles.map((item) => item.id)).toEqual([
+        defaultId,
+        duplicate.id,
+        created.id,
+      ]);
+      await expect(
+        adapter.reorder(
+          server,
+          {
+            roleId: created.id,
+            beforeRoleId: duplicate.id,
+            accessVersion: observedVersion,
+          },
+          signal(),
+        ),
+      ).rejects.toMatchObject({ code: 'version_conflict' });
+      const restored = await adapter.reorder(
+        server,
+        {
+          roleId: created.id,
+          beforeRoleId: duplicate.id,
+          accessVersion: afterMove.accessVersion!,
+        },
+        signal(),
+      );
+      expect(restored.role).toMatchObject({
+        id: created.id,
+        hierarchyPosition: 1,
+      });
+      const catalog = await adapter.list(server, null, signal());
+      created = catalog.roles.find((item) => item.id === created.id)!;
+      duplicate = catalog.roles.find((item) => item.id === duplicate.id)!;
+      expect(catalog.roles.map((item) => item.id)).toEqual([
+        defaultId,
+        created.id,
+        duplicate.id,
+      ]);
+    });
+
     it('lets an ordinary member list but denies creation without changing rows', async () => {
       setActiveSession(member);
       const before = await adapter.list(server, null, signal());
