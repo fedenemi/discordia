@@ -539,6 +539,51 @@ class ServerBan(Base):
     revoked_by_user_id: Mapped[UUID | None] = mapped_column()
 
 
+class ModerationAuditEntry(Base):
+    """Retain immutable server moderation facts independently of membership rows.
+
+    Local mute and ban workflows write these rows in their authoritative transaction.
+    Communications events use ``source_event_id`` only for at-least-once deduplication;
+    that transport identity is never part of the public response.
+    """
+
+    __tablename__ = "moderation_audit_entries"
+    __table_args__ = (
+        UniqueConstraint(
+            "source_event_id",
+            name="uq_moderation_audit_entries_source_event_id",
+        ),
+        CheckConstraint(
+            "action IN ('member_muted', 'member_mute_revoked', 'user_banned', "
+            "'user_ban_revoked', 'message_deleted_by_moderator')",
+            name="action",
+        ),
+        CheckConstraint(
+            "(action = 'message_deleted_by_moderator' AND channel_id IS NOT NULL "
+            "AND message_id IS NOT NULL AND source_event_id IS NOT NULL) OR "
+            "(action <> 'message_deleted_by_moderator' AND channel_id IS NULL "
+            "AND message_id IS NULL AND source_event_id IS NULL)",
+            name="source_shape",
+        ),
+        Index(
+            "ix_moderation_audit_entries_server_occurred_at_id",
+            "server_id",
+            "occurred_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    server_id: Mapped[UUID] = mapped_column(ForeignKey("servers.id", ondelete="RESTRICT"))
+    action: Mapped[str] = mapped_column(String(40))
+    actor_user_id: Mapped[UUID] = mapped_column()
+    target_user_id: Mapped[UUID] = mapped_column()
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    channel_id: Mapped[UUID | None] = mapped_column()
+    message_id: Mapped[UUID | None] = mapped_column()
+    source_event_id: Mapped[UUID | None] = mapped_column()
+
+
 class OwnershipTransfer(Base):
     """Retain an explicit ownership proposal and its historical participants.
 
