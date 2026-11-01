@@ -6,8 +6,8 @@ permission-replacement, role-edit, role-deletion, member-assignment, and
 privileged member-read responses must never enter shared caches, including
 expected validation and identity failures. Other routes retain FastAPI's
 existing exception behavior.
-Ban and ownership-transfer routes use that same policy, including malformed IDs,
-strict bodies, and trusted identity failures.
+Ban, moderation-audit, and ownership-transfer routes use that same policy, including
+malformed IDs, strict bodies, and trusted identity failures.
 Self-membership reads and departures also keep identity and validation failures private.
 Settings routes use the same no-store policy, with one safe validation body for
 their staged strict input rather than framework errors that echo rejected values.
@@ -54,6 +54,7 @@ def _is_administrative_path(request: Request) -> bool:
         or (len(segments) == 6 and segments[5] in {"settings", "metrics"})
         or (len(segments) == 9 and segments[5] == "channels" and segments[7] == "role-overrides")
         or (len(segments) == 7 and segments[5] == "bans")
+        or (len(segments) == 7 and segments[5:7] == ["moderation", "audit"])
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
         or (len(segments) in {6, 7} and segments[5] == "membership")
