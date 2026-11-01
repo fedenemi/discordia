@@ -33,25 +33,198 @@ const patches = [
     ],
   },
   {
-    name: 'node-forge',
-    version: '1.4.0',
-    file: 'lib/rsa.js',
+    name: 'decode-uri-component',
+    version: '0.2.2',
+    file: 'index.js',
     replacements: [
       {
-        before:
-          '          // validate DigestInfo structure and element count\n' +
-          '          var capture = {};\n' +
-          '          var errors = [];\n' +
-          '          if(!asn1.validate(obj, digestInfoValidator, capture, errors) ||\n' +
-          '            obj.value.length !== 2) {',
-        after:
-          '          // asn1.validate ignores extra children, so validate both DigestInfo sequences.\n' +
-          '          var capture = {};\n' +
-          '          var errors = [];\n' +
-          '          if(!asn1.validate(obj, digestInfoValidator, capture, errors) ||\n' +
-          '            obj.value.length !== 2 ||\n' +
-          '            obj.value[0].value.length !==\n' +
-          "              (('parameters' in capture) ? 2 : 1)) {",
+        before: String.raw`var token = '%[a-f0-9]{2}';
+var singleMatcher = new RegExp('(' + token + ')|([^%]+?)', 'gi');
+var multiMatcher = new RegExp('(' + token + ')+', 'gi');
+
+function decodeComponents(components, split) {
+	try {
+		// Try to decode the entire string first
+		return [decodeURIComponent(components.join(''))];
+	} catch (err) {
+		// Do nothing
+	}
+
+	if (components.length === 1) {
+		return components;
+	}
+
+	split = split || 1;
+
+	// Split the array in 2 parts
+	var left = components.slice(0, split);
+	var right = components.slice(split);
+
+	return Array.prototype.concat.call([], decodeComponents(left), decodeComponents(right));
+}
+
+function decode(input) {
+	try {
+		return decodeURIComponent(input);
+	} catch (err) {
+		var tokens = input.match(singleMatcher) || [];
+
+		for (var i = 1; i < tokens.length; i++) {
+			input = decodeComponents(tokens, i).join('');
+
+			tokens = input.match(singleMatcher) || [];
+		}
+
+		return input;
+	}
+}`,
+        after: String.raw`// Match one or more consecutive percent-encoded bytes.
+var token = '%[a-f0-9]{2}';
+var multiMatcher = new RegExp('(' + token + ')+', 'gi');
+var hexPair = /^[a-f\d]{2}$/i;
+
+function parsePercentByte(input, position) {
+	if (input.codePointAt(position) !== 37 || position + 3 > input.length) {
+		return;
+	}
+
+	var digits = input.slice(position + 1, position + 3);
+	if (!hexPair.test(digits)) {
+		return;
+	}
+
+	return {byte: Number.parseInt(digits, 16), next: position + 3};
+}
+
+function utf8SequenceLength(byte) {
+	if (byte <= 0x7F) {
+		return 1;
+	}
+	if (byte >= 0xC2 && byte <= 0xDF) {
+		return 2;
+	}
+	if (byte >= 0xE0 && byte <= 0xEF) {
+		return 3;
+	}
+	if (byte >= 0xF0 && byte <= 0xF4) {
+		return 4;
+	}
+	return 0;
+}
+
+function isContinuationByte(byte) {
+	return byte >= 0x80 && byte <= 0xBF;
+}
+
+function decode(input) {
+	try {
+		return decodeURIComponent(input);
+	} catch (err) {
+		var output = '';
+		var position = 0;
+
+		while (position < input.length) {
+			if (input.codePointAt(position) !== 37) {
+				output += input.charAt(position);
+				position++;
+				continue;
+			}
+
+			var firstByte = parsePercentByte(input, position);
+			if (!firstByte) {
+				output += input.charAt(position);
+				position++;
+				continue;
+			}
+
+			var sequenceLength = utf8SequenceLength(firstByte.byte);
+			if (sequenceLength === 0) {
+				var pair = input.slice(position, position + 6);
+				if (pair === '%FE%FF' || pair === '%FF%FE') {
+					output += '\uFFFD\uFFFD';
+					position += 6;
+					continue;
+				}
+
+				output += input.slice(position, position + 3);
+				position += 3;
+				continue;
+			}
+
+			var end = firstByte.next;
+			var validSequence = true;
+			for (var index = 1; index < sequenceLength; index++) {
+				var nextByte = parsePercentByte(input, end);
+				if (!nextByte || !isContinuationByte(nextByte.byte)) {
+					validSequence = false;
+					break;
+				}
+				end = nextByte.next;
+			}
+
+			if (validSequence) {
+				var encodedSequence = input.slice(position, end);
+				try {
+					output += decodeURIComponent(encodedSequence);
+					position = end;
+					continue;
+				} catch (err) {
+					// Emit the first byte literally when the UTF-8 value is invalid.
+				}
+			}
+
+			var literal = input.slice(position, position + 3);
+			output += literal === '%C2' ? '\uFFFD' : literal;
+			position += 3;
+		}
+
+		return output;
+	}
+}`,
+      },
+      {
+        before: String.raw`function customDecodeURIComponent(input) {
+	// Keep track of all the replacements and prefill the map with the ${'`'}BOM${'`'}
+	var replaceMap = {
+		'%FE%FF': '\uFFFD\uFFFD',
+		'%FF%FE': '\uFFFD\uFFFD'
+	};
+
+	var match = multiMatcher.exec(input);
+	while (match) {
+		try {
+			// Decode as big chunks as possible
+			replaceMap[match[0]] = decodeURIComponent(match[0]);
+		} catch (err) {
+			var result = decode(match[0]);
+
+			if (result !== match[0]) {
+				replaceMap[match[0]] = result;
+			}
+		}
+
+		match = multiMatcher.exec(input);
+	}
+
+	// Add ${'`'}%C2${'`'} at the end of the map to make sure it does not replace the combinator before everything else
+	replaceMap['%C2'] = '\uFFFD';
+
+	var entries = Object.keys(replaceMap);
+
+	for (var i = 0; i < entries.length; i++) {
+		// Replace all decoded components
+		var key = entries[i];
+		input = input.replace(new RegExp(key, 'g'), replaceMap[key]);
+	}
+
+	return input;
+}`,
+        after: String.raw`function customDecodeURIComponent(input) {
+	// Decode runs in one pass so decoded output is never scanned again.
+	return input.replace(multiMatcher, function (run) {
+		return decode(run);
+	});
+}`,
       },
     ],
   },
@@ -119,7 +292,7 @@ export async function verifyNpmSecurityPatches() {
   }
 
   verifyBracesNestingLimit();
-  verifyNodeForgeDigestInfoValidation();
+  verifyDecodeUriComponentFallback();
   await verifyZodCompatibility();
 }
 
@@ -297,53 +470,26 @@ function verifyBracesNestingLimit() {
   );
 }
 
-function verifyNodeForgeDigestInfoValidation() {
-  const forge = require('node-forge');
-  const modulus = new forge.jsbn.BigInteger('1' + '0'.repeat(308), 10);
-  const exponent = new forge.jsbn.BigInteger('3', 10);
-  const publicKey = forge.pki.rsa.setPublicKey(modulus, exponent);
-  const messageDigest = forge.md.sha256.create();
-  messageDigest.update('security backport regression');
-  const digest = messageDigest.digest().getBytes();
+function verifyDecodeUriComponentFallback() {
+  const decodeUriComponent = require('decode-uri-component');
+  assert.equal(decodeUriComponent('%C3%A5%ab'), 'å%ab');
+  assert.equal(decodeUriComponent('%25C2%zz'), '%C2%zz');
+  assert.equal(decodeUriComponent('%84%D7%25%88%90'), '%84%D7%%88%90');
 
-  const sequence = (contents) =>
-    Buffer.concat([Buffer.from([0x30, contents.length]), contents]);
-  const encodeDigestInfo = (includeUnexpectedChild) => {
-    const algorithmChildren = [
-      Buffer.from('0609608648016503040201', 'hex'),
-      Buffer.from('0500', 'hex'),
-    ];
-    if (includeUnexpectedChild) {
-      algorithmChildren.push(Buffer.from('040100', 'hex'));
-    }
-    const algorithmIdentifier = sequence(Buffer.concat(algorithmChildren));
-    const digestValue = Buffer.concat([
-      Buffer.from([0x04, 0x20]),
-      Buffer.from(digest, 'binary'),
-    ]);
-    return sequence(Buffer.concat([algorithmIdentifier, digestValue])).toString(
-      'latin1',
-    );
-  };
-  const encodedBlock = (digestInfo) => {
-    const paddingLength =
-      Math.ceil(modulus.bitLength() / 8) - 3 - digestInfo.length;
-    assert.ok(paddingLength >= 8);
-    return '\x00\x01' + '\xff'.repeat(paddingLength) + '\x00' + digestInfo;
-  };
-
-  const originalDecrypt = forge.pki.rsa.decrypt;
-  try {
-    // Stub RSA exponentiation so these cases isolate DigestInfo ASN.1 validation.
-    forge.pki.rsa.decrypt = () => encodedBlock(encodeDigestInfo(false));
-    assert.equal(publicKey.verify(digest, 'stubbed-signature'), true);
-
-    forge.pki.rsa.decrypt = () => encodedBlock(encodeDigestInfo(true));
-    assert.throws(
-      () => publicKey.verify(digest, 'stubbed-signature'),
-      /ASN\.1 object does not contain a valid RSASSA-PKCS1-v1_5 DigestInfo value/,
-    );
-  } finally {
-    forge.pki.rsa.decrypt = originalDecrypt;
+  let input = '';
+  for (let index = 0; index < 32_000; index++) {
+    const high = Math.floor(index / 256)
+      .toString(16)
+      .padStart(2, '0');
+    const low = (index % 256).toString(16).padStart(2, '0');
+    input += `%${high}%${low}x`;
   }
+  input += '%zz';
+
+  const startedAt = Date.now();
+  decodeUriComponent(input);
+  assert.ok(
+    Date.now() - startedAt < 1_000,
+    'decode-uri-component fallback must remain linear for distinct encoded runs.',
+  );
 }
