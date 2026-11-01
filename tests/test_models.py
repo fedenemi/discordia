@@ -1,7 +1,14 @@
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 from app.db.base import Base
-from app.modules.community.models import Category, Channel, MemberMute, Server, ServerDeletion
+from app.modules.community.models import (
+    Category,
+    Channel,
+    MemberMute,
+    ModerationAuditEntry,
+    Server,
+    ServerDeletion,
+)
 
 EXPECTED_TABLES = {
     "servers",
@@ -14,6 +21,7 @@ EXPECTED_TABLES = {
     "role_permissions",
     "membership_roles",
     "server_bans",
+    "moderation_audit_entries",
     "ownership_transfers",
     "channel_deletions",
     "server_deletions",
@@ -128,6 +136,19 @@ def test_member_mute_access_index_matches_current_decision_query() -> None:
     assert str(index.dialect_options["postgresql"]["where"]) == "revoked_at IS NULL"
 
 
+def test_moderation_audit_preserves_source_identity_and_keyset_order() -> None:
+    constraints = {
+        constraint.name: constraint for constraint in ModerationAuditEntry.__table__.constraints
+    }
+    assert isinstance(constraints["uq_moderation_audit_entries_source_event_id"], UniqueConstraint)
+    index = next(
+        index
+        for index in ModerationAuditEntry.__table__.indexes
+        if index.name == "ix_moderation_audit_entries_server_occurred_at_id"
+    )
+    assert [column.name for column in index.columns] == ["server_id", "occurred_at", "id"]
+
+
 def test_server_deletion_has_one_terminal_event_and_unfinished_index() -> None:
     constraints = {
         constraint.name: constraint for constraint in ServerDeletion.__table__.constraints
@@ -147,7 +168,7 @@ def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
         table for table in Base.metadata.tables.values() if "server_id" in table.c
     ]
 
-    assert len(tables_with_server_id) == 15
+    assert len(tables_with_server_id) == 16
     for table in tables_with_server_id:
         assert any(
             foreign_key.parent.name == "server_id" and foreign_key.target_fullname == "servers.id"
