@@ -54,7 +54,7 @@ LAN address changes. This local signing key and HTTP policy are unsuitable for
 public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
 for configuration and physical-phone smoke checks.
 
-The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
+The root install applies two version-pinned security backports for transitive packages without compatible published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when compatible fixed upstream packages are adopted.
 
 The root override also pins Zod to the published collection-size fix in **4.6.6**.
 Expo CLI still declares Zod 3, so install and audit verify its installed DevTools
