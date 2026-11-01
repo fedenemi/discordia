@@ -634,6 +634,35 @@ class DeleteRoleRequest(BaseModel):
     )
 
 
+class ReorderRoleRequest(BaseModel):
+    """Move one non-base role before another under an access revision fence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_id: UUID
+    before_role_id: UUID | None = Field(
+        default=None,
+        description="Role that will follow the moved role; null moves it to the weakest slot",
+    )
+    access_version: MemberReadVersion
+
+    @model_validator(mode="after")
+    def reference_must_differ_from_target(self) -> "ReorderRoleRequest":
+        """Reject a command whose requested relative position has no meaning."""
+        if self.before_role_id == self.role_id:
+            raise ValueError("before_role_id must differ from role_id")
+        return self
+
+
+class ReorderRoleResponse(BaseModel):
+    """Return the moved role and the committed server access revision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: RoleResponse
+    access_version: MemberReadVersion
+
+
 class RoleListQuery(BaseModel):
     """Bound a current role-catalog page and its UUID continuation position."""
 
@@ -647,11 +676,12 @@ class RoleListQuery(BaseModel):
 
 
 class RoleListResponse(BaseModel):
-    """Return one bounded role page and its optional next role UUID."""
+    """Return one bounded role page, its access revision, and continuation."""
 
     model_config = ConfigDict(extra="forbid")
 
     roles: list[RoleResponse]
+    access_version: MemberReadVersion
     next_cursor: UUID | None
 
 

@@ -568,7 +568,7 @@ promises consumer refresh, socket eviction, or a downstream completed action.
 
 ## Role administration
 
-Role creation, catalog, default selection, permission replacement, member
+Role creation, catalog, hierarchy reordering, default selection, permission replacement, member
 role assignment and removal, role deletion, and privileged member reads use the
 existing protected `/api/v1/servers` Gateway path. Gateway supplies the
 authenticated identity. `community/roles.py` owns mutation policy;
@@ -602,13 +602,41 @@ the requested page size based on role rows and avoids a query per role. Each
 role's `is_default` value is derived from the `default_role_id` read from the
 active server for that request; later reads may reflect a changed default
 without changing the role's version. Pages are current reads, not a snapshot
-spanning requests.
+spanning requests. Each page also returns the current `Server.access_version`
+as a decimal string. Consumers compare it across pages and restart when it
+changes, because a reorder or deletion can move the UUID anchor.
 The UUID cursor is an ordering position rather than an authorization token, and
 catalog results expose no membership, profile, or assignment-audit data. Create,
 catalog, default-selection, permission-replacement, and member-listing routes
 keep successful and expected error responses out of shared caches with
 `Cache-Control: no-store`; Gateway retains its existing session and ingress
 error boundary.
+
+### Role hierarchy reordering
+
+`PUT /api/v1/servers/{server_id}/roles/order` moves one positive-position role
+immediately before another, or to the weakest slot. The active server row is the
+first mutation fence. The service then rechecks membership and current role
+authority, compares the catalog's observed `access_version`, and locks the
+complete same-server role hierarchy in stable order. Position zero is the fixed
+base role and is never a target or reference.
+
+The owner may move any positive role. For every non-owner, the minimum positive
+position among their current assignments is the hierarchy ceiling. The target
+and requested reference must both be strictly weaker. A `manage_roles` actor
+without `administrator` must additionally hold every explicit server grant and
+be able to delegate every channel-rule permission on all crossed roles. These
+checks prevent reordering from becoming a route around the existing delegation
+ceiling.
+
+Persistence permutes the existing positive position values, preserving gaps. It
+parks the target in a free positive slot and shifts crossed rows one at a time,
+so PostgreSQL's non-deferrable per-server unique constraint is never transiently
+violated. A real move increments every affected `Role.version`, advances
+`Server.access_version` once, and stages one `servers.permissions_changed.v1`
+outbox row in the same transaction. An already-satisfied relative position is a
+checked no-op. The response contains the moved role and committed server
+revision; clients reload the versioned catalog for every shifted row.
 
 ### Member-by-role listing
 
@@ -946,7 +974,7 @@ predicates shared by navigation, single-channel decisions, visibility pages and
 manager delegation checks. The general repository reexports established access
 entrypoints for existing callers without adding another workflow layer.
 
-The [v1 contract](contracts/channel-role-overrides-v1.md) defines deny precedence,
+The [v1 contract](contracts/channel-role-overrides-v1.md) defines hierarchy precedence,
 owner/admin bypass, manager ceilings, the independent persistent channel revision,
 HTTP shapes and rollback. The [short ADR](adr/0011-channel-role-overrides.md)
 explains the alternatives. A real edit commits rules, channel revision, access
@@ -1036,14 +1064,17 @@ See the [voice admission decision](adr/0004-voice-channel-admission.md) and
 
 Current decisions use the union of allowlisted grants on roles explicitly assigned
 to the current membership incarnation, combined with scoped channel allow/deny
-rows. Explicit deny wins across roles. No base-role grant is synthesized. The owner membership and an `administrator` grant
+rows. For each channel permission, the strongest assigned role with an explicit
+decision wins; absent rules inherit to the next lower role, position zero is
+evaluated last, and the server grant union applies only when no role decides.
+No base-role assignment is synthesized. The owner membership and an `administrator` grant
 bypass permission-specific grants, while membership, server scope, channel kind,
 and suspension still apply. A leave and later rejoin has a new membership ID and
 does not regain the old role assignments; suspension filters access without
 deleting that membership or its role state.
 
-Real role-permission replacements, member-role assignments and removals, and
-permitted non-default deletions advance the shared `Server.access_version` once
+Real role-permission replacements, member-role assignments and removals,
+hierarchy reorders, and permitted non-default deletions advance the shared `Server.access_version` once
 and commit one `servers.permissions_changed.v1` intent in the same transaction.
 Checked no-ops and uncommitted mutations do neither. DIS-216 implements mute
 event production and the shared publisher path; DIS-178, DIS-182, and DIS-190

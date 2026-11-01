@@ -144,7 +144,8 @@ def verify():
     for health in ("/livez", "/readyz"):
         assert request("GET", health, origin="http://servers:8000")[0] == 200, "Servers unhealthy"
     page = servers_result(request("GET", path, token=state["member"]), 200)
-    assert set(page) == {"roles", "next_cursor"} and page["next_cursor"] is None
+    assert set(page) == {"roles", "access_version", "next_cursor"}
+    assert page["access_version"] == "1" and page["next_cursor"] is None
     assert len(page["roles"]) == 1
     role_object(page["roles"][0], state)
     assert page["roles"][0]["name"] == "Member"
@@ -191,7 +192,11 @@ def assert_pages(state, path, created):
     assert len(first["roles"]) == 1 and first["next_cursor"] == state["default_role_id"]
     query = urllib.parse.urlencode({"limit": 1, "cursor": first["next_cursor"]})
     last = servers_result(request("GET", path + "?" + query, token=state["member"]), 200)
-    assert last == {"roles": [created], "next_cursor": None}
+    assert last == {
+        "roles": [created],
+        "access_version": first["access_version"],
+        "next_cursor": None,
+    }
     servers_result(
         request("GET", path + "?cursor=" + str(uuid4()), token=state["member"]),
         422,

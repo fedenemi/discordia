@@ -57,7 +57,8 @@ permission-change consumer from this work.
 ## Decision
 
 For DIS-178 (permission replacement), DIS-182 (role grant or removal),
-DIS-190 (permitted role deletion), and DIS-210 (accepted ownership transfer),
+DIS-190 (permitted role deletion), DIS-64 (role hierarchy reordering), and
+DIS-210 (accepted ownership transfer),
 advance the shared `Server.access_version` once for each committed, real
 access-bearing mutation and persist exactly one `servers.permissions_changed.v1`
 outbox row in the same transaction.
@@ -80,6 +81,8 @@ on this integration. Permission-change consumers remain unimplemented.
 | Remove an absent assignment | The pair is absent after the locked checks. | Unchanged. | None. |
 | Delete a permitted non-default role (DIS-190) | The role exists and passes that issue's authorization and default-role checks; remove its assignments, permission rows, and role together. | Advance once for the entire deletion, regardless of the number of assignments or permission rows removed. | Exactly one row. |
 | Repeat a deletion | No role remains; DIS-190 owns the absent-resource outcome. | Unchanged. | None. |
+| Reorder the positive role hierarchy (DIS-64) | One role changes relative position and every crossed role receives the corresponding persisted slot. | Advance once for the entire move. | Exactly one row. |
+| Replay an already-satisfied relative order | The target is already immediately before the reference, or already last for a null reference, after all current checks. | Unchanged. | None. |
 | Accept an ownership transfer (DIS-210) | The exact current target membership accepts a valid pending proposal. Change the owner pointer and reduce the outgoing owner to the base-role assignment in one transaction. | Advance once. | Exactly one row. |
 | Reject, cancel, or replay an ownership transfer | The proposal reaches a non-ownership terminal state, or the client repeats its already-applied terminal decision. | Unchanged. | None. |
 | Rejected or rolled-back command | Authorization, validation, server scope, protected default-role, concurrency, or transaction checks fail before commit. | Unchanged. | None. |

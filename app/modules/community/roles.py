@@ -21,6 +21,8 @@ from app.modules.community.schemas import (
     CreateRoleRequest,
     DeleteRoleRequest,
     MemberRoleResponse,
+    ReorderRoleRequest,
+    ReorderRoleResponse,
     ReplaceRolePermissionsRequest,
     RoleListResponse,
     RoleMemberListResponse,
@@ -171,6 +173,35 @@ async def _require_role_channel_ceiling(
         session, server_id, user_id, role_id
     ):
         raise HTTPException(status_code=403, detail="Missing required permission")
+
+
+async def _require_reorder_grant_ceiling(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    user_id: UUID,
+    roles: list[Role],
+    is_owner: bool,
+    actor_permissions: set[str],
+) -> dict[UUID, set[str]]:
+    """Keep a limited manager from reordering authority they cannot delegate.
+
+    Reordering changes which channel rule wins, so every crossed role matters,
+    not only the dragged role. Explicit server grants and channel rule names are
+    checked in bulk; owners and administrators retain only this grant-ceiling
+    bypass and remain subject to the hierarchy ceiling when they are not owners.
+    """
+    role_ids = [role.id for role in roles]
+    permissions_by_role = await role_repository.read_role_permissions_by_role(session, role_ids)
+    if is_owner or "administrator" in actor_permissions:
+        return permissions_by_role
+    if any(not grants.issubset(actor_permissions) for grants in permissions_by_role.values()):
+        raise HTTPException(status_code=403, detail="Missing required permission")
+    if await channel_permission_repository.has_undelegable_rules_for_roles(
+        session, server_id, user_id, role_ids
+    ):
+        raise HTTPException(status_code=403, detail="Missing required permission")
+    return permissions_by_role
 
 
 async def _require_actor_not_removing_own_administrator(
@@ -460,6 +491,123 @@ async def replace_role_permissions(
     return await _commit_role_response(session, role, desired_permissions, server.default_role_id)
 
 
+async def reorder_role(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+    request: ReorderRoleRequest,
+) -> ReorderRoleResponse:
+    """Move one positive role under current authority and hierarchy ceilings.
+
+    The active server fence serializes the entire command. The observed access
+    revision is checked after actor authorization but before target disclosure.
+    Owners may move any positive role. Every other administrator or role manager
+    may move only roles strictly below their strongest positive assignment and
+    may not place one at or above that ceiling. Limited managers must also be
+    able to delegate every crossed role's explicit server and channel powers.
+
+    A real move permutes existing positions, advances every affected role
+    revision, advances the server access revision once, and records one ordinary
+    permission invalidation. An already-satisfied relative order commits no
+    version or event change but still revalidates all current policy.
+    """
+    server = await role_repository.lock_server(session, server_id)
+    if server is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    await _require_active_member(session, user_id, server_id)
+    is_owner, actor_permissions = await repository.get_effective_permissions(
+        session, server_id, user_id
+    )
+    _require_role_edit_authority(is_owner, actor_permissions)
+    if str(server.access_version) != request.access_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Role order version conflict",
+        )
+
+    ordered_roles = await role_repository.lock_ordered_roles(session, server_id)
+    by_id = {role.id: role for role in ordered_roles}
+    role = by_id.get(request.role_id)
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    if role.hierarchy_position == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Base role cannot be reordered",
+        )
+
+    before_role = None
+    if request.before_role_id is not None:
+        before_role = by_id.get(request.before_role_id)
+        if before_role is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+        if before_role.hierarchy_position == 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Base role cannot be an order reference",
+            )
+
+    positive_roles = [item for item in ordered_roles if item.hierarchy_position > 0]
+    if not is_owner:
+        ceiling = await role_repository.strongest_assigned_role_position(
+            session, server_id, user_id
+        )
+        if (
+            ceiling is None
+            or role.hierarchy_position <= ceiling
+            or (before_role is not None and before_role.hierarchy_position <= ceiling)
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot reorder a role at or above your hierarchy",
+            )
+
+    reordered = [item for item in positive_roles if item.id != role.id]
+    new_index = (
+        len(reordered)
+        if before_role is None
+        else next(index for index, item in enumerate(reordered) if item.id == before_role.id)
+    )
+    reordered.insert(new_index, role)
+    old_index = positive_roles.index(role)
+    affected = positive_roles[min(old_index, new_index) : max(old_index, new_index) + 1]
+    permissions_by_role = await _require_reorder_grant_ceiling(
+        session,
+        server_id=server_id,
+        user_id=user_id,
+        roles=affected,
+        is_owner=is_owner,
+        actor_permissions=actor_permissions,
+    )
+
+    if [item.id for item in positive_roles] != [item.id for item in reordered]:
+        try:
+            await role_repository.reorder_roles_and_record_event(
+                session,
+                server=server,
+                current_roles=positive_roles,
+                moved_role=role,
+                new_index=new_index,
+                actor_user_id=user_id,
+                changed_at=datetime.now(UTC),
+            )
+        except OverflowError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Role version exhausted",
+            ) from exc
+
+    role_permissions = permissions_by_role.get(role.id)
+    if role_permissions is None:
+        role_permissions = set(await role_repository.read_role_permissions(session, role.id))
+    response = ReorderRoleResponse(
+        role=_role_response(role, sorted(role_permissions), server.default_role_id),
+        access_version=str(server.access_version),
+    )
+    await session.commit()
+    return response
+
+
 async def list_roles(
     session: AsyncSession,
     user_id: UUID,
@@ -471,7 +619,9 @@ async def list_roles(
 
     Membership is checked before resolving the UUID anchor. Each page reflects
     its own query state; the cursor is only an ordering position and a removed
-    anchor requires the caller to restart from the first page.
+    anchor requires the caller to restart from the first page. The access revision
+    is read after the role rows, so a concurrent reorder yields either the matching
+    revision or a conservative newer value that makes the client restart.
     """
     server = await _require_active_member(session, user_id, server_id)
     anchor = None
@@ -489,7 +639,14 @@ async def list_roles(
         _role_response(role, grants[role.id], server.default_role_id) for role in roles
     ]
     next_cursor = response_roles[-1].id if has_more and response_roles else None
-    return RoleListResponse(roles=response_roles, next_cursor=next_cursor)
+    access_version = await role_repository.read_server_access_version(session, server_id)
+    if access_version is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
+    return RoleListResponse(
+        roles=response_roles,
+        access_version=str(access_version),
+        next_cursor=next_cursor,
+    )
 
 
 async def list_role_members(

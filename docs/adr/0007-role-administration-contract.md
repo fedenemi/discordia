@@ -5,7 +5,8 @@ creation and catalog reads, DIS-178 implements permission replacement,
 DIS-186 implements default selection, DIS-182 implements member role
 assignment and removal; DIS-190 implements deletion of a permitted
 non-default role; DIS-194 implements bounded member-by-role listing; and
-DIS-277 implements privileged current-member and selected-member reads.
+DIS-277 implements privileged current-member and selected-member reads. DIS-64
+adds authoritative hierarchy reordering and precedence.
 
 ## Context and scope
 
@@ -21,7 +22,7 @@ membership-scoped assignments. DIS-174 adds
 `POST /api/v1/servers/{server_id}/roles` to create a role and
 `GET /api/v1/servers/{server_id}/roles` to read a bounded catalog. Creation returns
 an unwrapped role object with status `201`; catalog reads return status `200`
-with `roles` and `next_cursor`. DIS-186 adds
+with `roles`, `access_version`, and `next_cursor`. DIS-186 adds
 `PUT /api/v1/servers/{server_id}/default-role`, which accepts only a required
 `role_id` UUID and returns the same unwrapped seven-field role object with status
 `200`. DIS-178 adds
@@ -57,6 +58,7 @@ implementations expose their endpoint shapes in OpenAPI:
 | --- | --- | --- |
 | Read role catalog | DIS-174 | Implemented: `GET /api/v1/servers/{server_id}/roles` |
 | Create a role | DIS-174 | Implemented: `POST /api/v1/servers/{server_id}/roles` |
+| Reorder the role hierarchy | DIS-64 | Implemented: `PUT /api/v1/servers/{server_id}/roles/order` |
 | Replace role permissions | DIS-178 | Implemented: `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` |
 | Grant or remove a member's role | DIS-182 | Implemented: bodyless `PUT` and `DELETE`; see the assignment transport below. |
 | Select the default role | DIS-186 | Implemented: `PUT /api/v1/servers/{server_id}/default-role` |
@@ -128,7 +130,7 @@ behavior:
 
 Every role object uses exactly these seven fields. An endpoint may wrap it in
 its own response envelope; DIS-174 returns one unwrapped object from creation
-and wraps catalog items in `roles` with `next_cursor`. DIS-186 returns the same
+and wraps catalog items in `roles` with `access_version` and `next_cursor`. DIS-186 returns the same
 unwrapped object from default selection.
 
 | Field | JSON type | Meaning |
@@ -137,7 +139,7 @@ unwrapped object from default selection.
 | **server_id** | string | Canonical UUID for the owning server; it must match the enclosing operation's scope. |
 | **name** | string | Trimmed, non-empty display text, at most 100 characters. Equal names are allowed; IDs distinguish roles. |
 | **permissions** | array of strings | The role's explicit grants, emitted without duplicates in lexicographic order. This is not the actor's effective permissions or a channel-specific access decision. |
-| **hierarchy_position** | integer | Nonnegative display-order position, ascending in a catalog. It does not authorize or limit role administration. |
+| **hierarchy_position** | integer | Nonnegative persisted hierarchy position, ascending in a catalog. Position zero is the fixed base role; among positive positions, smaller is stronger. |
 | **version** | integer | Positive JSON integer corresponding to Role.version; used as the role's optimistic revision, not as an access lease. |
 | **is_default** | boolean | Derived from whether this role ID equals the server's current default_role_id. It is not a stored grant or assignment. |
 
@@ -170,11 +172,21 @@ non-default, and does not assign it to members. The default-selection endpoint
 changes the future-join pointer; a join explicitly assigns the selected role
 to its new membership.
 
-Hierarchy positions order catalog display only. Position 0 is the bootstrap
-position; creation appends at max(position) + 1. Deletion may leave gaps;
-there is no position compaction or reordering contract here. In particular,
-hierarchy comparisons do not authorize an actor to manage a role above or
-below them.
+Position 0 is the fixed bootstrap base-role slot and is evaluated after positive
+roles for channel override precedence. Creation appends at max(position) + 1,
+and deletion may leave gaps. DIS-64 reorders positive roles by permuting the
+existing numeric slots rather than compacting them. A smaller positive position
+is stronger. Moderation and reorder authorization compare this hierarchy; other
+role-administration operations retain their operation-specific grant ceilings.
+
+The DIS-64 command body contains exactly `role_id`, nullable `before_role_id`,
+and decimal-string `access_version`. It moves the target immediately before the
+reference, or to the weakest positive slot when the reference is null. The two
+role IDs must differ. A real move advances every crossed `Role.version`, the
+server access revision once, and one permissions-changed outbox intent in the
+same transaction. A checked no-op changes none of them. Success returns exactly
+`role` (the common moved-role object) and committed decimal-string
+`access_version`; consumers reload the catalog for other shifted revisions.
 
 A real edit to a role's explicit permission set advances that role's version
 once. Replacing it with an identical set does not. A stale supplied version
@@ -385,6 +397,7 @@ does not.
 | Read the role catalog | Allowed as a current member. | Allowed as a current member; no management grant is required. |
 | Create a role | Allowed. | The fixed initial grant set must be a subset of the actor's current grant union. |
 | Replace a role's permissions | Allowed, subject to the own-administrator guard and version check. | Both the role's existing grants and the desired grants must be subsets of the actor's current grant union. |
+| Reorder positive roles | Allowed for the owner. A non-owner administrator remains below their strongest assigned positive role. | Every affected role must be strictly below the actor's strongest positive role; every crossed role's server grants and channel-rule powers must be delegable by the actor. |
 | Grant or remove a role assignment | Allowed. | The target role's current grants must be a subset of the actor's current grant union. |
 | Select the default role | Allowed. | The selected role's current grants must be a subset of the actor's current grant union. |
 | Delete a role | Allowed, except the currently selected default and subject to the version check. | The target role's current grants must be a subset of the actor's current grant union; the default remains protected. |
@@ -397,8 +410,10 @@ operations unless that manager's own current grant union contains every
 permission required by the applicable ceiling. A failed ceiling check uses
 the ordinary missing-permission denial below.
 
-This policy deliberately does not use hierarchy position as a second
-authorization rule. It also does not invent a blanket ban on an actor
+Except for the DIS-64 reorder command, this policy deliberately does not use
+hierarchy position as a second authorization rule. Reordering is special because
+the position is the state being administered and changes channel-rule precedence.
+The contract also does not invent a blanket ban on an actor
 assigning or removing a role from their own membership: the same-server,
 membership, authority, and grant-ceiling rules apply. The own-administrator
 guard below applies to permission replacement only; assignment can remove an
@@ -471,7 +486,10 @@ this ADR does not duplicate
 its separate event, publication, or consumer contract.
 
 Every current member may read the common role catalog metadata, including
-permission names and the default marker. Permission names are not credentials.
+permission names, the default marker, and the current access revision. The
+catalog response contains exactly `roles`, decimal-string `access_version`, and
+`next_cursor`. Consumers compare the revision across pages and restart when it
+changes. Permission names are not credentials.
 Member-by-role enumeration requires owner, administrator, or manage_roles
 authority after current membership and active-server checks; the mutation grant
 ceiling does not apply to this read. The endpoint
@@ -525,6 +543,8 @@ listing members assigned to a role.
 | Input is invalid, a permission name is unknown, or a version has the wrong type or range | 422 | Use safe validation responses; do not expose internal exception details. |
 | Role-member-list cursor is not a current assignment in the requested server and role | 422 {"detail":"Invalid role member list cursor"} | Validate after actor authority and scoped role checks; restart from the first page. |
 | Supplied role version is stale | 409 {"detail":"Role version conflict"} | Do not overwrite the newer role. Check the version before treating a replacement as identical. |
+| Supplied role-order access version is stale | 409 {"detail":"Role order version conflict"} | Reauthorize first, then reject before resolving role targets. Reload the catalog. |
+| Reorder targets or references the position-zero base role | 409 base-role detail | The owner cannot bypass the fixed base slot. |
 | A scoped member-read cursor has a different access version | 409 {"detail":"Member read version conflict"} | Reauthorize first, discard accumulated assignment pages, and restart from page one. |
 | A member-read cursor is malformed, foreign, mismatched, or has a missing scoped anchor | 422 {"detail":"Invalid member read cursor"} | Resolve only inside the requested endpoint, server, actor incarnation, and selected target. |
 | Deletion targets the current default role | 409 {"detail":"Default role cannot be deleted"} | Owner and administrator cannot bypass this guard; select another role first. |
@@ -878,9 +898,9 @@ above.
 
 The permission ceiling avoids treating manage_roles as unrestricted
 delegation. A simpler unrestricted manager grant could let a limited member
-grant administrator or another permission they do not hold. Keeping hierarchy
-as display order avoids implying an unimplemented hierarchy rule. The owner
-membership remains independent from role grants, while the specific
+grant administrator or another permission they do not hold. Hierarchy is now
+persisted authority for reorder ceilings, moderation, and channel override
+precedence. The owner membership remains independent from role grants, while the specific
 own-administrator guard preserves the product acceptance rule.
 
 Role versions protect optimistic edits to one role row, including permission
@@ -888,7 +908,7 @@ replacement and deletion; server access versions protect conservative
 server-wide invalidation ordering; member-read cursors also detect
 supported changes between pages. Permission replacement uses both boundaries
 as described in [ADR 0006](0006-role-access-versioning.md). The current source
-documents creation, catalog reads, member-by-role listing, current-member and
+documents creation, catalog reads, hierarchy reordering, member-by-role listing, current-member and
 selected-member reads, default selection, permission replacement,
 assignment/removal, and permitted non-default deletion. Later changes to this v1
 contract require coordination with the endpoint owners and direct App consumers

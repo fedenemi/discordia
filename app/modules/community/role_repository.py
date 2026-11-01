@@ -1,4 +1,4 @@
-"""Persist scoped role catalog, member pages, edits, assignments, and deletion.
+"""Persist scoped role catalogs, hierarchy, edits, assignments, and deletion.
 
 The application service owns membership and grant policy. This adapter uses the
 current scoped rows for reads and bounds role and explicit member pages.
@@ -9,6 +9,7 @@ pointer; permission replacement and deletion keep grants, versions, and
 invalidation intent together.
 """
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -99,6 +100,134 @@ async def find_role_for_update(
         select(Role).where(Role.server_id == server_id, Role.id == role_id).with_for_update()
     )
     return result.scalar_one_or_none()
+
+
+async def lock_ordered_roles(session: AsyncSession, server_id: UUID) -> list[Role]:
+    """Lock the complete scoped hierarchy after the caller takes the server fence.
+
+    Position zero is included so policy can distinguish the immutable base role
+    from an absent or foreign target. Stable role order also keeps direct child
+    locks deterministic.
+    """
+    result = await session.scalars(
+        select(Role)
+        .where(Role.server_id == server_id)
+        .order_by(Role.hierarchy_position, Role.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return list(result.all())
+
+
+async def strongest_assigned_role_position(
+    session: AsyncSession,
+    server_id: UUID,
+    user_id: UUID,
+) -> int | None:
+    """Return the actor's strongest positive role, excluding the base role."""
+    return await session.scalar(
+        select(func.min(Role.hierarchy_position))
+        .select_from(Membership)
+        .join(
+            MembershipRole,
+            and_(
+                MembershipRole.server_id == Membership.server_id,
+                MembershipRole.membership_id == Membership.id,
+            ),
+        )
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(
+            Membership.server_id == server_id,
+            Membership.user_id == user_id,
+            MembershipRole.server_id == server_id,
+            Role.server_id == server_id,
+            Role.hierarchy_position > 0,
+        )
+    )
+
+
+async def read_role_permissions_by_role(
+    session: AsyncSession,
+    role_ids: Collection[UUID],
+) -> dict[UUID, set[str]]:
+    """Bulk-load explicit grant sets for hierarchy delegation checks."""
+    permissions = {role_id: set() for role_id in role_ids}
+    if not permissions:
+        return permissions
+    rows = await session.execute(
+        select(RolePermission.role_id, RolePermission.permission)
+        .where(RolePermission.role_id.in_(permissions))
+        .order_by(RolePermission.role_id, RolePermission.permission)
+    )
+    for role_id, permission in rows:
+        permissions[role_id].add(permission)
+    return permissions
+
+
+async def reorder_roles_and_record_event(
+    session: AsyncSession,
+    *,
+    server: Server,
+    current_roles: list[Role],
+    moved_role: Role,
+    new_index: int,
+    actor_user_id: UUID,
+    changed_at: datetime,
+) -> list[Role]:
+    """Persist one relative move without violating the unique position constraint.
+
+    Existing positive position values are permuted rather than compacted, so
+    intentional gaps survive. The target is parked in a free positive slot while
+    crossed roles move one at a time into the newly freed position. Every changed
+    role advances its revision exactly once, together with one server revision
+    and one invalidation intent in the caller-owned transaction.
+    """
+    old_index = current_roles.index(moved_role)
+    if old_index == new_index:
+        return []
+    changed = current_roles[min(old_index, new_index) : max(old_index, new_index) + 1]
+    if any(role.version >= 2**63 - 1 for role in changed):
+        raise OverflowError("Role version exhausted")
+
+    old_positions = [role.hierarchy_position for role in current_roles]
+    occupied = set(old_positions)
+    temporary_position = next(
+        position for position in range(1, len(occupied) + 2) if position not in occupied
+    )
+    moved_role.hierarchy_position = temporary_position
+    await session.flush([moved_role])
+
+    if new_index < old_index:
+        for index in range(old_index - 1, new_index - 1, -1):
+            role = current_roles[index]
+            role.hierarchy_position = old_positions[index + 1]
+            await session.flush([role])
+    else:
+        for index in range(old_index + 1, new_index + 1):
+            role = current_roles[index]
+            role.hierarchy_position = old_positions[index - 1]
+            await session.flush([role])
+    moved_role.hierarchy_position = old_positions[new_index]
+
+    for role in changed:
+        role.version += 1
+        role.updated_at = changed_at
+    server.access_version += 1
+    session.add(
+        CommunityOutbox(
+            server_id=server.id,
+            event_type="servers.permissions_changed.v1",
+            access_version=server.access_version,
+            payload={
+                "server_id": str(server.id),
+                "access_version": server.access_version,
+                "actor_id": str(actor_user_id),
+                "changed_at": changed_at.isoformat(),
+            },
+        )
+    )
+    await session.flush()
+    return changed
 
 
 async def is_role_assigned_to_member(
@@ -359,6 +488,23 @@ async def read_role_page(
         for role_id, permission in rows:
             grants[role_id].append(permission)
     return roles, grants, has_more
+
+
+async def read_server_access_version(session: AsyncSession, server_id: UUID) -> int | None:
+    """Read the revision after a catalog page so it is never older than its rows.
+
+    Under READ COMMITTED, a reorder may commit between the role and revision
+    statements. Returning the newer revision in that race causes a conservative
+    client restart; reading the revision first could incorrectly label newer
+    role rows with an older value.
+    """
+    return await session.scalar(
+        select(Server.access_version).where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+        )
+    )
 
 
 async def read_role_member_page(
