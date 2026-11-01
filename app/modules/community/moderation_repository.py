@@ -21,6 +21,7 @@ from app.modules.community.models import (
     MemberMute,
     Membership,
     MembershipRole,
+    ModerationAuditEntry,
     Role,
     RolePermission,
     Server,
@@ -249,6 +250,13 @@ class SqlAlchemyModerationRepository:
             .execution_options(populate_existing=True)
         )
         assert updated is not None
+        self._add_audit(
+            server_id=updated.server_id,
+            action="user_ban_revoked",
+            actor_user_id=actor_user_id,
+            target_user_id=updated.user_id,
+            occurred_at=changed_at,
+        )
         return _ban_details(updated)
 
     async def insert_ban_with_event(
@@ -280,6 +288,13 @@ class SqlAlchemyModerationRepository:
             created_at=created_at,
         )
         self._session.add(ban)
+        self._add_audit(
+            server_id=server_id,
+            action="user_banned",
+            actor_user_id=actor_user_id,
+            target_user_id=target.user_id,
+            occurred_at=created_at,
+        )
         await self._session.flush([ban])
         await cancel_pending_for_membership(
             self._session,
@@ -459,6 +474,13 @@ class SqlAlchemyModerationRepository:
             expires_at=expires_at,
         )
         self._session.add(mute)
+        self._add_audit(
+            server_id=server_id,
+            action="member_muted",
+            actor_user_id=actor_user_id,
+            target_user_id=target_user_id,
+            occurred_at=created_at,
+        )
         await self._session.flush([mute])
         version = await self._next_access_version(server_id)
         self._add_event(
@@ -491,6 +513,13 @@ class SqlAlchemyModerationRepository:
         mute, target_user_id = row
         mute.revoked_at = changed_at
         mute.revoked_by_user_id = actor_user_id
+        self._add_audit(
+            server_id=mute.server_id,
+            action="member_mute_revoked",
+            actor_user_id=actor_user_id,
+            target_user_id=target_user_id,
+            occurred_at=changed_at,
+        )
         version = await self._next_access_version(mute.server_id)
         self._add_event(
             mute=mute,
@@ -540,6 +569,26 @@ class SqlAlchemyModerationRepository:
                     "actor_id": str(actor_user_id),
                     "changed_at": changed_at.isoformat(),
                 },
+            )
+        )
+
+    def _add_audit(
+        self,
+        *,
+        server_id: UUID,
+        action: str,
+        actor_user_id: UUID,
+        target_user_id: UUID,
+        occurred_at: datetime,
+    ) -> None:
+        """Keep the immutable audit entry inside the authoritative transaction."""
+        self._session.add(
+            ModerationAuditEntry(
+                server_id=server_id,
+                action=action,
+                actor_user_id=actor_user_id,
+                target_user_id=target_user_id,
+                occurred_at=occurred_at,
             )
         )
 
