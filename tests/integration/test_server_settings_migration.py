@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core import health
 from app.modules.community.models import (
     CommunityOutbox,
+    ModerationAuditEntry,
     Server,
     ServerFirstJoin,
     ServerMembershipDay,
@@ -106,10 +107,11 @@ async def test_settings_migration_preserves_active_and_terminal_legacy_roots(
                 ).one()
             )
 
-        # Remove only disposable aggregate baselines before exercising the
-        # earlier settings rollback a second time in this legacy-schema case.
+        # Remove only disposable derived rows before exercising the earlier
+        # settings rollback a second time in this legacy-schema case.
         async with runtime_engine.begin() as connection:
             await connection.execute(delete(ServerMembershipDay))
+            await connection.execute(delete(ModerationAuditEntry))
         _migrate(integration_database, "downgrade", "0009_channel_ordering")
         async with runtime_engine.connect() as connection:
             rows = (await connection.execute(text("SELECT * FROM servers"))).mappings()
@@ -200,7 +202,7 @@ async def test_settings_downgrade_refuses_to_erase_data_or_any_retained_event(
     async with runtime_engine.connect() as connection:
         assert (
             await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0014_merge_channel_overrides"
+            == "0015_moderation_audit"
         )
         assert (
             await connection.execute(select(Server.__table__).where(Server.id == server_id))
