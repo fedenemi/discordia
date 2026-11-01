@@ -21,7 +21,7 @@
     "typecheck": "npm run typecheck --workspaces",
     "lint": "npm run lint --workspaces",
     "test": "npm run test --workspaces",
-    "test:coverage": "npm run test:coverage --workspace=@discordia/shared && npm run test:coverage --workspace=discordia-web && npm run test --workspace=discordia-mobile",
+    "test:coverage": "npm run test:coverage --workspace=@discordia/shared -- --maxWorkers=2 && npm run test:coverage --workspace=discordia-web -- --maxWorkers=2 && npm run test --workspace=discordia-mobile -- --maxWorkers=2",
     "postinstall": "node scripts/apply-npm-security-patches.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

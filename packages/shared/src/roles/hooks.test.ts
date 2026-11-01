@@ -34,6 +34,26 @@ afterEach(() => {
 });
 
 describe('shared role catalog', () => {
+  it('retains the exact revision and rejects a mixed-revision page chain', async () => {
+    const api = adapter();
+    vi.mocked(api.list)
+      .mockResolvedValueOnce({
+        roles: [role],
+        accessVersion: '7',
+        nextCursor: role.id,
+      })
+      .mockResolvedValueOnce({
+        roles: [secondRole],
+        accessVersion: '8',
+        nextCursor: null,
+      });
+    const { result } = renderHook(() => useRoleCatalog(serverId, api));
+    await waitFor(() => expect(result.current.accessVersion).toBe('7'));
+    await act(async () => result.current.loadMore());
+    expect(result.current.error?.code).toBe('version_conflict');
+    expect(result.current.complete).toBe(false);
+    expect(result.current.roles).toEqual([role]);
+  });
   it('does not call a supplied adapter without an active local session', async () => {
     clearActiveSession();
     const api = adapter();

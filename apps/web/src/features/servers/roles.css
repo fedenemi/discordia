@@ -301,6 +301,7 @@
 
 .roles-panel__dialog button:focus-visible,
 .roles-panel-entry > button:focus-visible,
+.roles-panel__order button:focus-visible,
 .roles-panel__form input:focus-visible,
 .member-roles__dialog input:focus-visible {
   outline: 3px solid #aaa8ff;
@@ -415,6 +416,63 @@
 
 .roles-panel__role-toggle[aria-expanded='true'] .roles-panel__role-chevron {
   transform: rotate(180deg);
+}
+
+.roles-panel__order {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.roles-panel__order-summary {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+}
+
+.roles-panel__order-actions,
+.roles-panel__order-confirmation,
+.roles-panel__order-feedback {
+  display: grid;
+  gap: 10px;
+}
+
+.roles-panel__order-actions,
+.roles-panel__order-confirmation .roles-panel__confirmation-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+}
+
+.roles-panel__order button {
+  min-height: 44px;
+  padding: 9px 14px;
+  border: 1px solid #55556d;
+  border-radius: 8px;
+  background: #292936;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.roles-panel__order button:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.roles-panel__order-confirmation {
+  padding: 12px;
+  border: 1px solid #7775e8;
+  border-radius: 10px;
+  background: var(--color-brand-soft);
+}
+
+.roles-panel__order-confirmation p,
+.roles-panel__order-feedback p {
+  margin: 0;
 }
 
 .roles-panel__role-content {

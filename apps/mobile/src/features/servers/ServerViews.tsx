@@ -482,6 +482,7 @@ function ServerAdministration({
           serverId={props.id}
           adapter={props.rolesAdapter ?? mobileRolesAdapter}
           assignmentsAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+          membershipAdapter={mobileServersAdapter.membership}
           namesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
         />
       }

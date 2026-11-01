@@ -568,6 +568,7 @@ export function ServerDetails({
                   serverId={state.data.id}
                   adapter={rolesAdapter}
                   memberRolesAdapter={memberRolesAdapter}
+                  membershipAdapter={adapter.membership}
                   namesReader={roleMemberNamesReader}
                   ownAvatarUrl={ownAvatarUrl}
                 />

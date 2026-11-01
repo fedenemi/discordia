@@ -12,11 +12,15 @@ import {
   type RolePage,
   type RolePermission,
   type ReplaceRolePermissionsInput,
+  type ReorderRoleInput,
+  type ReorderRoleResult,
   type RolesAdapter,
   type SelectDefaultRoleInput,
   type ServerRole,
 } from './roles';
 import {
+  compareAccessVersions,
+  isAccessVersion,
   type MemberRoleChangeResult,
   type MemberRolePage,
   type MemberRolesAdapter,
@@ -140,6 +144,7 @@ function parsePage(value: unknown, serverId: string): RolePage {
     !isRecord(value) ||
     !Array.isArray(value.roles) ||
     value.roles.length > PAGE_SIZE ||
+    !isAccessVersion(value.access_version) ||
     !(value.next_cursor === null || isCanonicalUuid(value.next_cursor))
   ) {
     return invalidResponse();
@@ -158,7 +163,36 @@ function parsePage(value: unknown, serverId: string): RolePage {
   if (value.next_cursor !== null && value.next_cursor !== roles.at(-1)?.id) {
     return invalidResponse();
   }
-  return { roles, nextCursor: value.next_cursor };
+  return {
+    roles,
+    accessVersion: value.access_version,
+    nextCursor: value.next_cursor,
+  };
+}
+
+/** Validate the complete public acknowledgement. A malformed success remains
+ * uncertain because Servers may already have committed the permutation. */
+function parseReorderResult(
+  value: unknown,
+  serverId: string,
+  input: ReorderRoleInput,
+): ReorderRoleResult {
+  try {
+    if (!isRecord(value) || !isAccessVersion(value.access_version)) {
+      throw new RoleError('reorder_uncertain');
+    }
+    const role = parseRole(value.role, serverId);
+    if (
+      role.id !== input.roleId ||
+      role.hierarchyPosition < 1 ||
+      compareAccessVersions(value.access_version, input.accessVersion) < 0
+    ) {
+      throw new RoleError('reorder_uncertain');
+    }
+    return { role, accessVersion: value.access_version };
+  } catch {
+    throw new RoleError('reorder_uncertain');
+  }
 }
 
 /** Project only public membership and user references. Membership IDs, rather
@@ -216,6 +250,7 @@ type RequestPurpose =
   | 'create'
   | 'defaultRoleSelection'
   | 'permissionReplacement'
+  | 'roleReorder'
   | 'channelOverrideRead'
   | 'channelOverrideReplacement'
   | 'delete';
@@ -244,7 +279,9 @@ function responseError(
   if (status === 404) return new RoleError('unavailable');
   if (
     status === 409 &&
-    (purpose === 'memberList' || purpose === 'memberRoles')
+    (purpose === 'memberList' ||
+      purpose === 'memberRoles' ||
+      purpose === 'roleReorder')
   ) {
     return new RoleError('version_conflict');
   }
@@ -271,6 +308,7 @@ function responseError(
   if (purpose === 'delete') return new RoleError('deletion_uncertain');
   if (purpose === 'memberRoleMutation')
     return new RoleError('assignment_uncertain');
+  if (purpose === 'roleReorder') return new RoleError('reorder_uncertain');
   return new RoleError('unexpected_response');
 }
 
@@ -339,6 +377,11 @@ type Request = Readonly<{
     | Readonly<{ name: string }>
     | Readonly<{ role_id: string }>
     | Readonly<{ version: number }>
+    | Readonly<{
+        role_id: string;
+        before_role_id: string | null;
+        access_version: string;
+      }>
     | ReplaceRolePermissionsInput
     | ReplaceChannelRoleOverrides;
   hasCursor?: boolean;
@@ -565,6 +608,7 @@ function uncertainCode(purpose: RequestPurpose): RoleError['code'] | undefined {
     return 'update_uncertain';
   if (purpose === 'delete') return 'deletion_uncertain';
   if (purpose === 'memberRoleMutation') return 'assignment_uncertain';
+  if (purpose === 'roleReorder') return 'reorder_uncertain';
   return undefined;
 }
 
@@ -650,6 +694,37 @@ async function selectDefaultRoleOperation(
     body: { role_id: input.roleId },
   });
   return parseSelectedDefaultRole(value, serverId, input.roleId);
+}
+
+async function reorderRole(
+  fetcher: typeof fetch,
+  base: string,
+  serverId: string,
+  input: ReorderRoleInput,
+  signal: AbortSignal,
+): Promise<ReorderRoleResult> {
+  if (signal.aborted) throw new RoleError('cancelled');
+  if (
+    !isRecord(input) ||
+    !isCanonicalUuid(input.roleId) ||
+    !(input.beforeRoleId === null || isCanonicalUuid(input.beforeRoleId)) ||
+    input.beforeRoleId === input.roleId ||
+    !isAccessVersion(input.accessVersion)
+  ) {
+    throw new RoleError('invalid_input');
+  }
+  const value = await requestRoleGateway(fetcher, base, {
+    path: `/${encodeURIComponent(serverId)}/roles/order`,
+    purpose: 'roleReorder',
+    method: 'PUT',
+    signal,
+    body: {
+      role_id: input.roleId,
+      before_role_id: input.beforeRoleId,
+      access_version: input.accessVersion,
+    },
+  });
+  return parseReorderResult(value, serverId, input);
 }
 
 async function deleteRole(
@@ -743,7 +818,7 @@ async function changeMemberRole(
 
 type RoleMutationOperations = Pick<
   RolesAdapter,
-  'create' | 'selectDefault' | 'replacePermissions' | 'delete'
+  'create' | 'selectDefault' | 'replacePermissions' | 'reorder' | 'delete'
 >;
 type MemberListOperation = RoleMembersAdapter['listMembers'] &
   MemberRolesAdapter['listMembers'];
@@ -801,6 +876,8 @@ function createRoleMutationOperations(
       selectDefaultRoleOperation(fetcher, base, serverId, input, signal),
     replacePermissions: (serverId, roleId, input, signal) =>
       replaceRolePermissions(fetcher, base, serverId, roleId, input, signal),
+    reorder: (serverId, input, signal) =>
+      reorderRole(fetcher, base, serverId, input, signal),
     delete: (serverId, input, signal) =>
       deleteRole(fetcher, base, serverId, input, signal),
   };
