@@ -83,6 +83,7 @@ export function wireBan(input: BanCommand = command) {
 }
 export function adapterFixture(): ModerationAdapter {
   return {
+    kick: vi.fn().mockResolvedValue(undefined),
     listBans: vi
       .fn()
       .mockResolvedValue({ serverId, bans: [banResult()], nextCursor: null }),

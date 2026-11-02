@@ -1,3 +1,4 @@
+import { KickMemberConfirmation } from './KickMemberConfirmation';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -109,28 +110,38 @@ function ModerationWorkspace({
           ownAvatarUrl={props.ownAvatarUrl}
         />
       )}
-      {state.ban.notice && (
-        <ActionToast message={state.ban.notice} tone="success" />
+      {[state.ban.notice, state.mute.notice, state.kick.notice].map(
+        (message) =>
+          message ? (
+            <ActionToast key={message} message={message} tone="success" />
+          ) : null,
       )}
-      {state.mute.notice && (
-        <ActionToast message={state.mute.notice} tone="success" />
-      )}
-      <BanConfirmation
+      <ModerationConfirmations
         state={state}
         open={open && props.enabled && state.available}
-        closePanel={close}
-      />
-      <RevokeBanConfirmation
-        state={state}
-        open={open && props.enabled && state.available}
-        closePanel={close}
-      />
-      <MuteConfirmation
-        state={state}
-        open={open && props.enabled && state.available}
-        closePanel={close}
+        close={close}
       />
     </section>
+  );
+}
+
+/** All confirmations stay under the mounted owner across panel close/reopen. */
+function ModerationConfirmations({
+  state,
+  open,
+  close,
+}: {
+  state: State;
+  open: boolean;
+  close: () => void;
+}) {
+  return (
+    <>
+      <KickMemberConfirmation kick={state.kick} open={open} close={close} />
+      <BanConfirmation state={state} open={open} closePanel={close} />
+      <RevokeBanConfirmation state={state} open={open} closePanel={close} />
+      <MuteConfirmation state={state} open={open} closePanel={close} />
+    </>
   );
 }
 
@@ -152,7 +163,10 @@ function ModerationSections({
           type="button"
           aria-pressed={section === 'members'}
           disabled={Boolean(
-            state.ban.selected || state.revoke.selected || state.mute.selected,
+            state.ban.selected ||
+            state.revoke.selected ||
+            state.mute.selected ||
+            state.kick.selected,
           )}
           onClick={() => setSection('members')}
         >
@@ -162,7 +176,10 @@ function ModerationSections({
           type="button"
           aria-pressed={section === 'bans'}
           disabled={Boolean(
-            state.ban.selected || state.revoke.selected || state.mute.selected,
+            state.ban.selected ||
+            state.revoke.selected ||
+            state.mute.selected ||
+            state.kick.selected,
           )}
           onClick={() => setSection('bans')}
         >
@@ -323,7 +340,8 @@ function ModerationMember({
   const self = member.userId === getActiveSession()?.identity.userId;
   const selected =
     state.ban.selected?.membershipId === member.membershipId ||
-    state.mute.selected?.membershipId === member.membershipId;
+    state.mute.selected?.membershipId === member.membershipId ||
+    state.kick.selected?.membershipId === member.membershipId;
   return (
     <AdministrationItem
       name={member.displayName ?? 'Nombre no disponible'}
@@ -352,6 +370,19 @@ function MemberActions({ state, member }: { state: State; member: Member }) {
     state.members.stale;
   return (
     <div className="moderation-actions">
+      {state.kick.supported && (
+        <button
+          type="button"
+          className="moderation-destructive"
+          data-moderation-kick={member.membershipId}
+          aria-label={`Expulsar a ${member.displayName ?? member.userId}`}
+          disabled={disabled}
+          onClick={() => state.kick.select(member)}
+        >
+          Expulsar
+        </button>
+      )}
+
       <button
         type="button"
         data-moderation-mute={member.membershipId}
@@ -378,14 +409,19 @@ function MemberActions({ state, member }: { state: State; member: Member }) {
 function moderationLocked(state: State) {
   return (
     Boolean(
-      state.ban.selected || state.revoke.selected || state.mute.selected,
+      state.ban.selected ||
+      state.revoke.selected ||
+      state.mute.selected ||
+      state.kick.selected,
     ) ||
     state.ban.busy ||
     state.ban.uncertain ||
     state.revoke.busy ||
     state.revoke.uncertain ||
     state.mute.busy ||
-    state.mute.uncertain
+    state.mute.uncertain ||
+    state.kick.busy ||
+    state.kick.uncertain
   );
 }
 
@@ -614,7 +650,12 @@ function ModerationHeader({
       <button
         type="button"
         onClick={close}
-        disabled={state.ban.busy || state.revoke.busy || state.mute.busy}
+        disabled={
+          state.ban.busy ||
+          state.revoke.busy ||
+          state.mute.busy ||
+          state.kick.busy
+        }
       >
         Cerrar moderación
       </button>

@@ -65,6 +65,14 @@ export type ServerBanPage = Readonly<{
  * replay contract; no automatic write retry belongs in this adapter.
  */
 export type ModerationAdapter = Readonly<{
+  /** Older injected transports can omit expulsion; the UI then hides its action.
+   * The exact membership is the retry identity and must never follow a rejoin.
+   */
+  kick?(
+    serverId: string,
+    membershipId: string,
+    signal: AbortSignal,
+  ): Promise<void>;
   listBans(
     serverId: string,
     cursor: string | null,

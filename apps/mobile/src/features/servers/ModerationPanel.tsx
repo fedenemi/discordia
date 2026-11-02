@@ -1,3 +1,4 @@
+import { KickMemberConfirmation } from './KickMemberConfirmation';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
@@ -63,37 +64,59 @@ function RosterPanel({
           La moderación ya no está disponible. Actualizá el servidor.
         </Text>
       ) : (
-        <View style={admin.workspace}>
-          <View style={admin.wrap}>
-            <ServerButton
-              title="Miembros"
-              selected={section === 'members'}
-              disabled={Boolean(
-                state.ban.selected || state.revoke.selected || state.mute.selected,
-              )}
-              onPress={() => setSection('members')}
-            />
-            <ServerButton
-              title="Baneos activos"
-              selected={section === 'bans'}
-              disabled={Boolean(
-                state.ban.selected || state.revoke.selected || state.mute.selected,
-              )}
-              onPress={() => setSection('bans')}
-            />
-          </View>
-          {section === 'members' ? (
-            <ModerationMembers state={state} />
-          ) : (
-            <BanCatalog state={state} />
-          )}
-        </View>
+        <ModerationSections state={state} section={section} setSection={setSection} />
+      )}
+      {state.available && state.kick.selected && (
+        <KickMemberConfirmation kick={state.kick} />
+      )}
+      {Boolean(state.kick.notice) && (
+        <ActionToast message={state.kick.notice} tone="success" />
       )}
       {Boolean(state.ban.notice) && (
         <ActionToast message={state.ban.notice} tone="success" />
       )}
       {Boolean(state.mute.notice) && (
         <ActionToast message={state.mute.notice} tone="success" />
+      )}
+    </View>
+  );
+}
+
+function ModerationSections({
+  state,
+  section,
+  setSection,
+}: {
+  state: State;
+  section: 'members' | 'bans';
+  setSection: (section: 'members' | 'bans') => void;
+}) {
+  const selected = Boolean(
+    state.ban.selected ||
+    state.revoke.selected ||
+    state.mute.selected ||
+    state.kick.selected,
+  );
+  return (
+    <View style={admin.workspace}>
+      <View style={admin.wrap}>
+        <ServerButton
+          title="Miembros"
+          selected={section === 'members'}
+          disabled={selected}
+          onPress={() => setSection('members')}
+        />
+        <ServerButton
+          title="Baneos activos"
+          selected={section === 'bans'}
+          disabled={selected}
+          onPress={() => setSection('bans')}
+        />
+      </View>
+      {section === 'members' ? (
+        <ModerationMembers state={state} />
+      ) : (
+        <BanCatalog state={state} />
       )}
     </View>
   );
@@ -220,7 +243,8 @@ function ModerationMemberCard({
   const [expanded, setExpanded] = useState(false);
   const muting = state.mute.selected?.membershipId === member.membershipId;
   const banning = state.ban.selected?.userId === member.userId;
-  const open = expanded || muting || banning;
+  const kicking = state.kick.selected?.membershipId === member.membershipId;
+  const open = expanded || muting || banning || kicking;
   return (
     <View style={admin.card}>
       <Pressable
@@ -268,6 +292,16 @@ function ModerationMemberActions({
     !member.displayName || locked || state.members.loading || state.members.stale;
   return (
     <View style={admin.wrap}>
+      {state.kick.supported && (
+        <ServerButton
+          title="Expulsar"
+          destructive
+          accessibilityLabel={`Expulsar a ${member.displayName ?? ''}`}
+          disabled={disabled}
+          onPress={() => state.kick.select(member)}
+        />
+      )}
+
       <ServerButton
         title={member.currentMute ? 'Levantar mute' : 'Silenciar'}
         accessibilityLabel={`${member.currentMute ? 'Levantar mute de' : 'Silenciar a'} ${member.displayName ?? ''}`}
@@ -292,7 +326,10 @@ function moderationLocked(state: State) {
     state.revoke.busy ||
     state.revoke.uncertain ||
     state.mute.busy ||
-    state.mute.uncertain
+    state.mute.uncertain ||
+    Boolean(state.kick.selected) ||
+    state.kick.busy ||
+    state.kick.uncertain
   );
 }
 

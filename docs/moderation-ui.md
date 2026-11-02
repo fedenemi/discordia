@@ -22,15 +22,16 @@ The historical verification records below describe their recorded source version
 ## Gateway contracts
 
 The existing public Gateway origin and active access token are sufficient. No
-new dependency, environment variable, migration, or backend API is introduced.
+new dependency, environment variable or client migration is introduced. The
+additive expulsion endpoint described below requires the matching Servers backend.
 
-| Operation         | Existing contract                                             | Client behavior                                                                                                                                             |
-| ----------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server navigation | `GET /api/v1/servers/{server_id}`                             | A present `can_ban_members` must be boolean; omission means false. This hint only controls presentation.                                                    |
-| Roster            | `GET /api/v1/servers/{server_id}/members?limit=50&cursor=...` | Keep membership IDs, user IDs, opaque cursors, and decimal string `access_version` without numeric conversion.                                              |
-| Names             | `POST /api/v1/users/profile-names`                            | Reuse `createGatewayProfileNamesReader`, join by user ID, and never substitute a missing name with a selectable identity.                                   |
-| Ban               | `POST /api/v1/servers/{server_id}/bans`                       | Send selected `user_id`, one UUID `request_id`, and normalized optional `reason`. Accept only a validated acknowledgement for that exact actor and command. |
-| Reconciliation    | `GET /api/v1/servers/{server_id}/bans/{user_id}/current`      | Observe current active state without replaying a write. An absent ban does not prove an uncertain request failed.                                           |
+| Operation         | Existing contract                                                        | Client behavior                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server navigation | `GET /api/v1/servers/{server_id}`                                        | A present `can_ban_members` must be boolean; omission means false. This hint only controls presentation.                                                    |
+| Roster            | `GET /api/v1/servers/{server_id}/moderation/members?limit=50&cursor=...` | Keep membership IDs, user IDs, opaque cursors, and decimal string `access_version` without numeric conversion.                                              |
+| Names             | `POST /api/v1/users/profile-names`                                       | Reuse `createGatewayProfileNamesReader`, join by user ID, and never substitute a missing name with a selectable identity.                                   |
+| Ban               | `POST /api/v1/servers/{server_id}/bans`                                  | Send selected `user_id`, one UUID `request_id`, and normalized optional `reason`. Accept only a validated acknowledgement for that exact actor and command. |
+| Reconciliation    | `GET /api/v1/servers/{server_id}/bans/{user_id}/current`                 | Observe current active state without replaying a write. An absent ban does not prove an uncertain request failed.                                           |
 
 Roster reads use explicit first-page refresh and load-more controls. A version
 conflict, invalid cursor, duplicate continuation row, or repeated cursor discards
@@ -46,9 +47,10 @@ null byte, uses Servers' Python whitespace rules, and sends blank input as null.
 This includes separator controls and U+0085, and preserves U+FEFF. The
 confirmation identifies both name and user ID and explains server-access loss
 and blocked invitation reentry. Nothing is submitted until **Banear miembro**.
-Pending controls cannot dispatch another command. Web uses a native modal dialog
-for keyboard focus and Escape cancellation; Android uses native modals and Back
-cancellation. Pending work cannot be cancelled as though a write were undone.
+Pending controls cannot dispatch another command. Confirmations are inline in
+the mounted moderation workspace; Web restores focus to the invoking row or a
+stable list control after resolution. Pending work cannot be cancelled as though
+a write were undone.
 
 ## Uncertain commands and lifetime
 
@@ -73,6 +75,44 @@ A failed reconciliation retains uncertainty. Permission/hierarchy denial,
 unavailable server/target, conflict, validation, and transport failures use safe
 client messages rather than upstream details. Stale-state command failures
 refresh access and roster observations.
+
+## Member expulsion (DIS-71)
+
+**Expulsar** is available beside the existing member actions when the adapter
+supports the operation. It requires a named, fresh roster row and hides self
+controls. Confirmation identifies the selected name/account and explains loss of
+server/channel access and possible return with another valid invitation. Selecting
+or cancelling never sends a command; **Expulsar miembro** explicitly sends bodyless
+`DELETE /api/v1/servers/{server_id}/members/{membership_id}` with the current token.
+Servers owns current authority and strict hierarchy; navigation hints never grant
+permission. Administrator does not bypass equal/superior hierarchy.
+
+`useKickMember` captures a copy of that membership incarnation. Only204 confirms
+commit; unexpected success statuses, deadlines, network failures and unknown write
+outcomes retain the exact selected identity for **Reintentar esta expulsión**.
+There is no automatic retry or user-ID retargeting. The same old membership URL is
+an authorized unchanged success after removal/rejoin and cannot expel the new
+incarnation. Unlike bans, no audit read or ban row is needed for this identity.
+
+The shared dispatch gate serializes kick with ban, mute and ban revocation,
+including same-turn imperative calls. Pending/uncertain intent cannot be replaced
+or cancelled as if the server transaction were undone. Web can close and reopen
+the panel while retaining unresolved intent. Android confirmation belongs to the
+workspace rather than the mutable member row, so a refreshed rejoin cannot hide
+its retry. Logical login/server/adapter retirement aborts local waiting and ignores
+late outcomes; same-login token renewal preserves intent. Intent remains memory-only.
+
+After confirmed success, remove only the observed membership ID, then refresh
+roster/navigation; refresh failure cannot undo the acknowledgement or erase a
+newly observed incarnation. Definite authority/unavailability failures refresh the
+current access view. Errors use safe local copy, never upstream details.
+
+Deploy the additive Servers endpoint first. New environment variables: None.
+New migrations: App0, Servers0. Expulsion creates no ban and leaves invitation
+reentry available. Fresh Servers access is denied after commit, while existing
+membership-event consumers evict sockets asynchronously; no UI acknowledgement
+claims delivery is complete. Automated checks and native exports do not establish
+physical-device acceptance.
 
 ## Active bans and revocation
 
