@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
-Notifications implements the V1/V2 PostgreSQL schema, strict event contracts,
+Notifications implements the V1–V4 PostgreSQL schema, strict event contracts,
 bounded dependency probes, operational configuration, the message-created
 channel-activity workflow, the membership read-scope projection, authenticated
 per-channel and global read progress, the per-server unread snapshot, and an
@@ -17,6 +17,8 @@ The owning code is the source of exact column mappings:
 - [JPA models](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/model/)
 - [Flyway V1](../../../discordia-notifications/src/main/resources/db/migration/V1__notification_schema.sql)
 - [Flyway V2](../../../discordia-notifications/src/main/resources/db/migration/V2__unread_publication_outbox.sql)
+- [Flyway V3](../../../discordia-notifications/src/main/resources/db/migration/V3__server_deletion_fence.sql)
+- [Flyway V4](../../../discordia-notifications/src/main/resources/db/migration/V4__notification_mutes.sql)
 - [event contracts](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/contract/)
 
 | Table | Purpose | Important invariant |
@@ -25,15 +27,24 @@ The owning code is the source of exact column mappings:
 | `membership_read_scopes` | Membership incarnation and read scope | Access version is positive; lifecycle fields are paired |
 | `channel_reads` | Per-membership channel progress | Embedded `(membership_id, channel_id)` key and same-server composite FKs |
 | `recovery_email_jobs` | Deduplicated protected recovery work | Fingerprint is 32 bytes; attempts are bounded; completed payloads are erased |
-| `email_delivery_attempts` | Controlled delivery outcomes | Attempt number is 1–5; only job-attempt cleanup cascades |
+| `email_delivery_attempts` | Controlled delivery outcomes | Attempt number is 1–5; attempts cascade from their owning job |
 | `channel_deletion_acks` | Stable deletion acknowledgement publication | One acknowledgement per channel/server pair |
 | `unread_publication_outbox` | Coalesced unread invalidations and checkpoint recovery metadata | Logical scope key has no foreign keys; pending/active scopes stay, retired resolved rows expire after 24 hours |
+| `server_deletions` | Terminal server fence and purge acknowledgement | Stable acknowledgement and no restoration after the fence |
+| `notification_mutes` | Personal server/channel silence per membership | Unique scope, server dominance, membership cascade; never changes read progress |
+
+Personal muting uses the existing current-visibility provider, server/membership locks and unread
+invalidation path. Channel deletion purges mutes before acknowledging, while membership/server
+cleanup cascades their preferences. See the [muting contract](../contracts/notification-muting-v1.md)
+for the opt-in activity snapshot and foreground behavior. V4 grants SELECT/INSERT/DELETE on its
+new table; runtime cannot truncate it or alter schema. There are nine application tables through V4.
 
 The additive V2 migration creates the outbox without changing V1. Runtime grants
-are limited to DML on the seven application tables and `SELECT` on
+are limited to the required DML on application tables and `SELECT` on
 `flyway_schema_history`; the runtime role has no DDL access. Parent deletes are
-restricted by the V1 foreign keys; only delivery attempts cascade from their
-recovery job. V2 stores logical server, channel, user, and membership identifiers
+restricted by the V1 foreign keys; delivery attempts cascade from their
+recovery job, and V4 mute preferences cascade from their owning membership. V2
+stores logical server, channel, user, and membership identifiers
 without foreign keys, so cleanup and replay safety do not depend on source rows
 that belong to another service. Bootstrap can be run again against retained data:
 it preserves migration ownership, removes runtime history mutation privileges, and
@@ -239,8 +250,8 @@ new epoch.
 ## Readiness and operations
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
-and returns `200` only when PostgreSQL responds, Flyway versions `1` and `2`
-succeeded, all seven tables and both V2 outbox indexes exist, a fresh bounded
+and returns `200` only when PostgreSQL responds, Flyway versions `1` through `4`
+succeeded, all nine tables, the V2/V3 outbox and cleanup indexes, and the V4 mute index exist, a fresh bounded
 RabbitMQ handshake succeeds, the channel-activity, channel-deletion, and
 membership listeners have active consumers, and—when recovery email is
 enabled—the recovery listener and bounded SMTP greeting/quit exchange succeed.
@@ -268,5 +279,5 @@ deletion tombstones for replay safety. A separate cleanup policy for published
 deletion acknowledgements and terminal recovery jobs remains pending; the unread
 outbox uses the 24-hour retired-scope policy described above.
 
-Push delivery/devices, notification-center history, preferences, muting, mentions,
+Push delivery/devices, notification-center history, advanced preferences, mentions,
 DMs, and other optional notification features remain deferred.
