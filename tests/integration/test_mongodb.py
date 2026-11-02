@@ -46,9 +46,10 @@ from app.db.migrations.versions.v0006_server_metrics import (
 from app.db.migrations.versions.v0007_moderator_deletion_audit import (
     MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
 )
-from app.db.migrations.versions.v0007_moderator_deletion_audit import (
-    MESSAGES_VALIDATOR as AUDITED_MESSAGES_VALIDATOR,
+from app.db.migrations.versions.v0008_message_reactions import (
+    MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
 )
+from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES, REACTIONS_VALIDATOR
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -227,7 +228,8 @@ async def test_migration_is_repeatable_and_definitions_match(
         **COLLECTION_VALIDATORS,
         **METRIC_VALIDATORS,
         **SERVER_METRIC_VALIDATORS,
-        "messages": AUDITED_MESSAGES_VALIDATOR,
+        "messages": CURRENT_MESSAGES_VALIDATOR,
+        "message_reactions": REACTIONS_VALIDATOR,
         "message_outbox": AUDITED_OUTBOX_VALIDATOR,
         "server_streams": SERVER_STREAMS_VALIDATOR,
     }
@@ -247,6 +249,7 @@ async def test_migration_is_repeatable_and_definitions_match(
     expected_index_sets["messages"] += tuple(
         {"name": name, "keys": keys} for name, keys in SEARCH_INDEXES.items()
     )
+    expected_index_sets["message_reactions"] = REACTION_INDEXES
     for collection_name, expected_indexes in expected_index_sets.items():
         current = await database[collection_name].index_information()
         assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}
@@ -299,7 +302,7 @@ async def test_message_validator_upgrade_preserves_legacy_data(
         await database.command(
             {
                 "collMod": "messages",
-                "validator": deepcopy(AUDITED_MESSAGES_VALIDATOR),
+                "validator": deepcopy(CURRENT_MESSAGES_VALIDATOR),
                 "validationLevel": "strict",
                 "validationAction": "error",
             }

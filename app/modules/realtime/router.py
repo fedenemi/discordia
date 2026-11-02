@@ -41,13 +41,15 @@ from app.modules.messages.schemas import (
     SendMessageCommand as InternalSendMessageCommand,
 )
 from app.modules.messages.service import MessageService
-from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
+from app.modules.realtime.adapter import FanoutSubscriptionError
 from app.modules.realtime.manager import (
     AlreadySubscribedError,
     ConnectionManager,
     ServerDeletedError,
     ServerSuspendedError,
 )
+from app.modules.realtime.publication import _acknowledge_and_publish
+from app.modules.realtime.reactions import handle_reaction
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
@@ -490,41 +492,6 @@ async def _publish_edited_message(
     )
 
 
-async def _acknowledge_and_publish(
-    websocket: WebSocket,
-    channel_id: UUID,
-    acknowledgement: dict[str, Any],
-    event_json: str,
-    delivery_error: str,
-    manager: ConnectionManager,
-) -> None:
-    """Attempt fan-out after persistence even if the author's socket has closed.
-
-    A failed acknowledgement cannot undo the database commit and must not prevent
-    other subscribers from seeing it. Preserve acknowledgement-before-publication
-    order for a connected author, then let a disconnected socket leave the handler
-    after the publication attempt so normal connection cleanup still runs.
-    """
-    disconnected = False
-    try:
-        await manager.send_json(websocket, acknowledgement)
-    except (WebSocketDisconnect, RuntimeError):
-        disconnected = True
-
-    try:
-        await manager.adapter.publish(channel_id, event_json)
-    except FanoutPublishError:
-        if not disconnected:
-            err = ErrorEvent(code="delivery_unavailable", message=delivery_error)
-            try:
-                await manager.send_json(websocket, err.model_dump(mode="json"))
-            except (WebSocketDisconnect, RuntimeError):
-                disconnected = True
-
-    if disconnected:
-        raise WebSocketDisconnect(code=1006)
-
-
 async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: ConnectionManager):
     """Validate voice frames without echoing negotiation data in error messages.
 
@@ -605,6 +572,8 @@ async def _dispatch_command(
         await _handle_send_message(
             websocket, user_id, data, access_verifier, message_service, manager
         )
+    elif isinstance(command_type, str) and command_type in {"add_reaction", "remove_reaction"}:
+        await handle_reaction(websocket, user_id, data, access_verifier, manager)
     elif command_type == "edit_message":
         await _handle_edit_message(
             websocket, user_id, data, access_verifier, message_service, manager

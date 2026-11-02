@@ -96,6 +96,12 @@ class ChannelAccessVerifier(Protocol):
         """Return current microphone capability, independently of participation."""
         ...
 
+    async def resolve_reaction_admission(
+        self, user_id: UUID, channel_id: UUID, *, adding: bool
+    ) -> ChannelAccessAdmission | None:
+        """Require a current text decision, using add_reactions only when adding."""
+        ...
+
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Return Servers' current decision for deleting another member's message."""
         ...
@@ -172,6 +178,12 @@ class DefaultChannelAccessVerifier:
     async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Deny signaling without the authoritative mute decision from Servers."""
         return False
+
+    async def resolve_reaction_admission(
+        self, user_id: UUID, channel_id: UUID, *, adding: bool
+    ) -> ChannelAccessAdmission | None:
+        """Require a current text decision, using add_reactions only when adding."""
+        return None
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Deny foreign-message deletion without an authoritative Servers decision."""
@@ -636,6 +648,38 @@ class HttpServersChannelAccessVerifier:
             server_id=server_id,
             permission="speak",
             require_voice=True,
+        )
+
+    async def resolve_reaction_admission(
+        self, user_id: UUID, channel_id: UUID, *, adding: bool
+    ) -> ChannelAccessAdmission | None:
+        """Fail closed on denial, malformed authority or provider unavailability.
+
+        Unlike permissive development view checks, reactions always need a real
+        Servers text-channel decision. Losing add_reactions still permits removal
+        under current visibility. The returned server scopes the storage transaction.
+        """
+        request = ChannelAccessDecisionRequest(
+            user_id=user_id,
+            channel_id=channel_id,
+            permission="add_reactions" if adding else "view_channels",
+        )
+        body = self._allowed_body(
+            await self._post_access(request.model_dump(mode="json", exclude_none=True))
+        )
+        if body is None:
+            return None
+        if type(body.get("text_channel")) is not bool:
+            raise ChannelAccessUnavailable("Servers access decision is incomplete")
+        if not body["text_channel"]:
+            return None
+        self._required_uuid(body, "membership_id")
+        version = self._required_version(body)
+        if version <= 0:
+            raise ChannelAccessUnavailable("Servers access decision is invalid")
+        return ChannelAccessAdmission(
+            server_id=self._required_uuid(body, "server_id"),
+            access_version=version,
         )
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:

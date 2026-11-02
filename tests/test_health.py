@@ -15,6 +15,7 @@ from app.db.migrations.constants import (
 )
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
+from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
 
 
 class StubAdmin:
@@ -103,6 +104,14 @@ class StubDatabase:
                 for index in indexes
             }
         )
+
+        self.search_indexes.update(
+            {
+                index["name"]: {"key": index["keys"], "unique": index["unique"]}
+                for index in REACTION_INDEXES
+            }
+        )
+        self.message_reactions = self
 
     async def list_collection_names(self) -> list[str]:
         self.list_calls += 1

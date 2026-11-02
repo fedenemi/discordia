@@ -29,6 +29,7 @@ from app.modules.messages.exceptions import (
     ServerDeletionContractError,
     ServerStreamFencedError,
 )
+from app.modules.messages.reaction_schemas import ReactionUpdatedEvent
 from app.modules.realtime.adapter import FanoutAdapter
 from app.modules.realtime.schemas import (
     ChannelDeletedErrorEvent,
@@ -890,11 +891,11 @@ class ConnectionManager:
         Mutation revisions belong to a message's original sequence and cannot
         advance the creation cursor; reconnect reads durable message state.
         """
-        try:
-            payload = json.loads(message_json)
-            event_type = payload["type"]
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise LiveSequenceGapError("live event has no valid type") from exc
+        payload = self._parse_live_payload(message_json)
+        event_type = payload["type"]
+        if event_type == "message_reaction_updated":
+            await self._deliver_reaction(channel_id, subscription, payload, message_json)
+            return
         try:
             event_channel_id = payload["channel_id"]
             message_channel_id = payload["message"]["channel_id"]
@@ -927,6 +928,32 @@ class ConnectionManager:
             )
         await subscription.websocket.send_text(message_json)
         subscription.last_sequence = sequence
+
+    @staticmethod
+    def _parse_live_payload(message_json):
+        """Reject malformed broker envelopes before choosing a delivery policy."""
+        try:
+            payload = json.loads(message_json)
+            payload["type"]
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise LiveSequenceGapError("live event has no valid type") from exc
+        return payload
+
+    async def _deliver_reaction(self, channel_id, subscription, payload, message_json) -> None:
+        """Validate actor-state events without consuming the creation-sequence cursor.
+
+        Current recipient access is required exactly as for text mutations. Older
+        clients ignore this new type; supported clients order state by reaction
+        revision and discard reactions once their message has been deleted.
+        """
+        try:
+            event = ReactionUpdatedEvent.model_validate(payload)
+        except ValueError as exc:
+            raise LiveSequenceGapError("live reaction event is invalid") from exc
+        if event.channel_id != channel_id:
+            raise LiveSequenceGapError("live reaction event channel does not match")
+        if await self._check_channel_access(channel_id, subscription):
+            await subscription.websocket.send_text(message_json)
 
     async def close(self) -> None:
         """Stop listener tasks before the application closes adapter resources.

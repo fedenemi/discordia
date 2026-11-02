@@ -100,6 +100,9 @@ def configure(path):
     support = runpy.run_path(str(Path(__file__).with_name("settings-live-probe.py")))
     support["configure"](path)
     document = json.loads(Path(path).read_text())
+    # A script mounted at / has / as sys.path[0]; the image installs app at /app.
+    # Republish with the actual application serializer rather than a test envelope.
+    document["services"]["communications"]["environment"]["PYTHONPATH"] = "/app"
     for service_name in UNRELATED_SERVICES:
         document["services"].pop(service_name)
     for service in document["services"].values():

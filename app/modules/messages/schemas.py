@@ -15,6 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.messages.reaction_schemas import ReactionSummary
+
 MAX_SIGNED_INT64 = 9_223_372_036_854_775_807
 
 
@@ -151,6 +153,7 @@ class MessageResult(BaseModel):
     sequence: int = Field(ge=1)
     content: str | None
     created_at: datetime
+    reactions_revision: int = Field(default=0, ge=0)
     revision: int = Field(default=0, ge=0)
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
@@ -167,12 +170,18 @@ class MessageResult(BaseModel):
         return self
 
 
+class HistoryMessageResult(MessageResult):
+    """Add recipient-specific reaction summaries only at the HTTP history boundary."""
+
+    reactions: list[ReactionSummary] = Field(default_factory=list)
+
+
 class ChannelHistoryResponse(BaseModel):
     """Paginated chronological channel message history."""
 
     model_config = ConfigDict(frozen=True)
 
-    items: list[MessageResult]
+    items: list[HistoryMessageResult]
     has_more: bool
     next_cursor: int | None = None
 

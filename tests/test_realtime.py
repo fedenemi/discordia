@@ -117,7 +117,7 @@ def test_mutation_events_reject_wrong_state_or_channel() -> None:
 
 
 def test_history_openapi_exposes_nullable_mutation_fields() -> None:
-    schema = app.openapi()["components"]["schemas"]["MessageResult"]
+    schema = app.openapi()["components"]["schemas"]["HistoryMessageResult"]
 
     assert "edited_at" in schema["properties"]
     assert "deleted_at" in schema["properties"]
@@ -1187,3 +1187,27 @@ def test_websocket_edit_reports_delivery_failure_after_ack(override_message_serv
         )
         assert ws.receive_json()["type"] == "message_edit_ack"
         assert ws.receive_json()["code"] == "delivery_unavailable"
+
+
+@pytest.mark.parametrize("command_type", [[], {}])
+def test_non_string_command_type_preserves_socket_and_subscription(command_type):
+    """Malformed type receives a protocol error and the same subscription still delivers."""
+    channel, server = uuid4(), uuid4()
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as socket:
+        assert socket.receive_json()["type"] == "connected"
+        socket.send_json({"type": "subscribe", "channel_id": str(channel)})
+        assert socket.receive_json()["type"] == "subscribed"
+        socket.send_json({"type": command_type})
+        error = socket.receive_json()
+        assert error["type"] == "error" and error["code"] == "unknown_command"
+        socket.send_json(
+            {
+                "type": "send_message",
+                "channel_id": str(channel),
+                "server_id": str(server),
+                "client_message_id": str(uuid4()),
+                "content": "Still subscribed",
+            }
+        )
+        assert socket.receive_json()["type"] == "message_ack"
+        assert socket.receive_json()["type"] == "message_created"

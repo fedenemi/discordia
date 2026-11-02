@@ -49,8 +49,8 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
     """Check required schema using the driver's basic collection-list command.
 
     The deployed Atlas tier rejected the previous raw command. The runtime role
-    has database-wide read access, so a plain driver listing avoids its optional
-    filter and authorization flags while handling cursor pages.
+    grants listCollections separately from collection-scoped CRUD. A plain driver
+    listing avoids optional filter/authorization flags while handling cursor pages.
     Keep failures categorized without exposing the provider's response text.
     """
     try:
@@ -73,6 +73,18 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
     expected = [{"version": version} for version in EXPECTED_SCHEMA_VERSIONS]
     if migrations != expected:
         return "schema"
+    return await _data_readiness_problem(database)
+
+
+async def _data_readiness_problem(database) -> str | None:
+    """Verify usable data indexes and immutable metric coverage after schema identity.
+
+    All probes are read-only and use the runtime identity. A recorded version alone
+    cannot prove the uniqueness or index shape required by application queries.
+    """
+    reaction_problem = await _reaction_index_readiness_problem(database)
+    if reaction_problem is not None:
+        return reaction_problem
     index_problem = await _search_index_readiness_problem(database)
     if index_problem is not None:
         return index_problem
@@ -99,6 +111,29 @@ async def _schema_readiness_problem(database: AsyncDatabase[dict[str, Any]]) -> 
                     return "server_metrics_schema"
     except OperationFailure as error:
         return _command_failure("server_metrics_schema", error)
+    return None
+
+
+async def _reaction_index_readiness_problem(database) -> str | None:
+    """Require usable reaction indexes, including uniqueness, under runtime reads.
+
+    Explain uses existing find privileges. No schema administration or listIndexes
+    permission is added to the API identity just to perform readiness checks.
+    """
+    from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
+
+    try:
+        for index in REACTION_INDEXES:
+            plan = await (
+                database.message_reactions.find({index["keys"][0][0]: None}, {"_id": 1})
+                .hint(index["name"])
+                .limit(1)
+                .explain()
+            )
+            if not _index_plan_matches(plan, index["name"], index["keys"], unique=index["unique"]):
+                return "reactions_schema"
+    except OperationFailure as error:
+        return _command_failure("reactions_schema", error)
     return None
 
 

@@ -259,6 +259,7 @@ async def test_pending_audit_survives_failure_and_a_new_processor_publishes_it(
 
 async def test_delete_stream_write_serializes_with_channel_fence(
     runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+    monkeypatch,
 ) -> None:
     client, database = runtime_database
     server_id, channel_id, author_id = (uuid4() for _ in range(3))
@@ -266,12 +267,15 @@ async def test_delete_stream_write_serializes_with_channel_fence(
     guard_written = asyncio.Event()
     release_delete = asyncio.Event()
 
-    class PausedRepository(MessageRepository):
-        async def _advance_mutation_stream_guard(self, session, guarded_channel_id):
-            result = await super()._advance_mutation_stream_guard(session, guarded_channel_id)
-            guard_written.set()
-            await release_delete.wait()
-            return result
+    from app.modules.messages.stream_guard import guard_channel_stream
+
+    async def paused_guard(database, session, guarded_channel_id):
+        result = await guard_channel_stream(database, session, guarded_channel_id)
+        guard_written.set()
+        await release_delete.wait()
+        return result
+
+    monkeypatch.setattr("app.modules.messages.repository.guard_channel_stream", paused_guard)
 
     try:
         moderator_id = uuid4()
@@ -279,7 +283,7 @@ async def test_delete_stream_write_serializes_with_channel_fence(
         command = DeleteMessageCommand(
             channel_id=channel_id, message_id=target.id, requester_id=moderator_id
         )
-        service = MessageService(repository=PausedRepository(database, client))
+        service = MessageService(repository=MessageRepository(database, client))
         delete_task = asyncio.create_task(
             service.delete_message(command, _verifier(can_manage=True))
         )

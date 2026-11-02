@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0007_moderator_deletion_audit` and every owned collection.
+ordered history through `0008_message_reactions` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -348,6 +348,15 @@ restore purged data.
 
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
+
+## Channel message reactions
+
+Standard Unicode reactions use the existing authenticated `/ws` connection and
+appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
+for commands, errors, revision ordering, recovery, permissions and real-stack verification.
+Apply `0008_message_reactions` after `0007_moderator_deletion_audit`, reconcile Infra's scoped
+MongoDB runtime role, and replace both old instances together. No new environment
+variables are required; old images reject the new migration history.
 
 ## Server message search
 

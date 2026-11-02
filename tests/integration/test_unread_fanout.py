@@ -284,6 +284,16 @@ async def test_real_queue_has_reject_publish_bound_and_exact_bindings(broker):
 
     feed.handle_event.side_effect = hold_delivery
     consumer = RabbitMQUnreadConsumer(settings, feed)
+    callback_done = asyncio.Event()
+    original_callback = consumer._on_message
+
+    async def observed_callback(message):
+        try:
+            await original_callback(message)
+        finally:
+            callback_done.set()
+
+    consumer._on_message = observed_callback
     await consumer.start()
     # Redeclaring the owning queue with expected options fails if they differ;
     # RabbitMQ's passive response does not expose arguments or exclusivity.
@@ -322,8 +332,15 @@ async def test_real_queue_has_reject_publish_bound_and_exact_bindings(broker):
             assert result.declaration_result.message_count == 4096
             assert result.declaration_result.consumer_count == 1
     finally:
+        # Stop new deliveries, then let the intentionally blocked callback finish
+        # its acknowledgement before closing the consumer's connection.
+        await consumer._queue.cancel(consumer._consumer_tag)
         release.set()
-        await consumer.stop()
+        try:
+            if entered.is_set():
+                await asyncio.wait_for(callback_done.wait(), timeout=2)
+        finally:
+            await consumer.stop()
 
 
 async def test_local_poison_dlq_contains_only_safe_metadata_and_consumer_continues(
