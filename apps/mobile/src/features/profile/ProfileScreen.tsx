@@ -16,6 +16,7 @@ import {
   type ProfileAvatarUpload,
   type ProfileReader,
   type ProfileUpdater,
+  type TwoFactorAdapter,
   useOptionalUserBlocks,
 } from '@discordia/shared';
 import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScrollView';
@@ -24,6 +25,7 @@ import { profileDescription, profileRegistrationDate } from './presentation';
 import { profileStyles as styles } from './styles';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 import { BlockedUsersPanel } from '../userBlocks/BlockedUsersPanel';
+import { TwoFactorSettings } from './TwoFactorSettings';
 
 type Props = Readonly<{
   initialEditing?: boolean;
@@ -32,6 +34,8 @@ type Props = Readonly<{
   logoutBusy: boolean;
   logoutError: string;
   configurePin: () => void;
+  sessionKey?: string;
+  twoFactorAdapter?: TwoFactorAdapter;
   reader?: ProfileReader;
   updater?: ProfileUpdater;
   pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
@@ -361,6 +365,8 @@ export function ProfileScreen({
   logoutBusy,
   logoutError,
   configurePin,
+  sessionKey,
+  twoFactorAdapter,
   reader,
   updater,
   pickAvatar,
@@ -393,6 +399,11 @@ export function ProfileScreen({
             </View>
           )}
           <View style={[styles.footer, { padding: 16, paddingTop: 0 }]}>
+            {twoFactorAdapter ? (
+              <View style={styles.securitySettings}>
+                <TwoFactorSettings adapter={twoFactorAdapter} sessionKey={sessionKey} />
+              </View>
+            ) : null}
             <View style={styles.securitySettings}>
               <Text accessibilityRole="header" style={styles.subtitle}>
                 Seguridad

@@ -10,6 +10,7 @@ import {
   type ProfileReader,
   type ProfileUpdater,
   type ProfileNamesReader,
+  type TwoFactorAdapter,
   useOptionalUserBlocks,
 } from '@discordia/shared';
 import {
@@ -25,6 +26,7 @@ import './profile.css';
 import { AccountIcon } from '../../components/ui/AccountIcon';
 import { useWorkspaceDialog } from '../../components/ui/useWorkspaceDialog';
 import { BlockedUsersPanel } from '../userBlocks/BlockedUsersPanel';
+import { TwoFactorSettings } from './TwoFactorSettings';
 
 type ProfileScreenProps = Readonly<{
   open: boolean;
@@ -33,6 +35,8 @@ type ProfileScreenProps = Readonly<{
   reader?: ProfileReader;
   updater?: ProfileUpdater;
   profileNamesReader?: ProfileNamesReader;
+  sessionKey?: string;
+  twoFactorAdapter?: TwoFactorAdapter;
 }>;
 
 type ProfileEditor = ReturnType<typeof useProfileEditor>;
@@ -495,6 +499,17 @@ function ProfileCard({
       </div>
       <div className="profile-body">
         <ProfileContent {...props} />
+        {props.twoFactorAdapter && (
+          <section
+            aria-label="Seguridad de la cuenta"
+            className="profile-security"
+          >
+            <TwoFactorSettings
+              adapter={props.twoFactorAdapter}
+              sessionKey={props.sessionKey}
+            />
+          </section>
+        )}
         {userBlocks && (
           <BlockedUsersPanel namesReader={props.profileNamesReader} />
         )}

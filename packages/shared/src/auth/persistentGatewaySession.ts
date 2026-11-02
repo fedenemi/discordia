@@ -10,9 +10,11 @@ import { createGatewayPinClient } from './gatewayPinClient';
 import {
   createGatewaySessionClient,
   GatewaySessionError,
+  isGatewayTwoFactorChallenge,
   type AuthenticatedSession,
   type SessionIdentity,
 } from './gatewaySessionClient';
+import { gatewayTwoFactorError } from './gatewayLogin';
 import { registerGatewayAccount } from './gatewayRegistration';
 import {
   PinAccessError,
@@ -292,12 +294,34 @@ export function createPersistentGatewaySession({
     async login(input) {
       return enqueue(async () => {
         try {
-          const session = await client.createSession(input);
+          const result = await client.beginPasswordSession(input);
           const email = input.email.trim().toLowerCase();
           const user = { email, displayName: displayNameFromEmail(email) };
-          await persist(session, user);
-          await retirePinForAnotherAccount(session.identity.userId);
-          return await resolvePresentationUser(session, user);
+          if (isGatewayTwoFactorChallenge(result)) {
+            return {
+              kind: 'two_factor_required' as const,
+              expiresAt: result.expiresAt,
+              complete: (factor) =>
+                enqueue(async () => {
+                  try {
+                    const session = await client.completeTwoFactorSession(
+                      result.challenge,
+                      factor,
+                    );
+                    await persist(session, user);
+                    await retirePinForAnotherAccount(session.identity.userId);
+                    return await resolvePresentationUser(session, user);
+                  } catch (error) {
+                    if (error instanceof GatewaySessionError)
+                      throw gatewayTwoFactorError(error);
+                    throw error;
+                  }
+                }),
+            };
+          }
+          await persist(result, user);
+          await retirePinForAnotherAccount(result.identity.userId);
+          return await resolvePresentationUser(result, user);
         } catch (error) {
           if (error instanceof GatewaySessionError) {
             throw new AuthError('login_failed', error.message);
