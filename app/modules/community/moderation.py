@@ -1,4 +1,4 @@
-"""Coordinate temporary mutes and durable community bans in Servers.
+"""Coordinate temporary mutes, expulsion and durable community bans in Servers.
 
 This module owns authorization, hierarchy, retry, expiry, and commit policy. The
 repository adapter owns PostgreSQL statements and row locks, while HTTP transport
@@ -8,6 +8,8 @@ A user-scoped ban removes the current membership and survives its deletion to
 prevent invitation reentry; its removal event is published after the commit.
 Revocation retains the ban audit without membership, version or event effects;
 only a later valid invitation redemption creates a new membership incarnation.
+Expulsion removes only the selected incarnation without creating durable exclusion;
+an old authorized retry cannot affect a new membership for the same user.
 """
 
 from collections.abc import Callable
@@ -180,6 +182,15 @@ class ModerationRepository(Protocol):
         self, server_id: UUID, membership_id: UUID, *, lock: bool = False
     ) -> ModerationTarget | None: ...
 
+    async def remove_member_with_event(
+        self,
+        *,
+        server_id: UUID,
+        target: ModerationTarget,
+        actor_user_id: UUID,
+        changed_at: datetime,
+    ) -> None: ...
+
     async def find_by_request(
         self, server_id: UUID, actor_user_id: UUID, request_id: UUID
     ) -> MemberMuteDetails | None: ...
@@ -242,6 +253,31 @@ class ModerationService:
     ) -> None:
         self._repository = repository
         self._clock = clock or (lambda: datetime.now(UTC))
+
+    async def kick_member(self, server_id: UUID, actor_user_id: UUID, membership_id: UUID) -> None:
+        """Expel one incarnation under current authority, without banning reentry.
+
+        The server-first fence serializes role changes, joins and removals. Actor
+        authorization precedes the exact target lookup, including retries. Missing
+        incarnations are unchanged successes: a delayed retry must never discover
+        and remove the same user's later rejoin. Existing self/owner and strict
+        hierarchy guards apply only when that exact target is still present.
+        Removal, version, event and metric commit together; downstream eviction
+        remains asynchronous and does not revoke the user's login session.
+        """
+        if not await self._repository.lock_server(server_id, active_only=True):
+            raise ModerationUnavailableError
+        actor = await self._authorize_actor(server_id, actor_user_id, active_only=True)
+        target = await self._repository.find_target(server_id, membership_id, lock=True)
+        if target is not None:
+            self._require_target(actor, target)
+            await self._repository.remove_member_with_event(
+                server_id=server_id,
+                target=target,
+                actor_user_id=actor_user_id,
+                changed_at=self._clock(),
+            )
+        await self._repository.commit()
 
     async def apply_ban(
         self,
@@ -464,7 +500,11 @@ class ModerationService:
         return actor
 
     def _require_target(self, actor: ModerationActor, target: ModerationTarget | None) -> None:
-        """Share the self, owner and strict hierarchy guards between mutes and bans."""
+        """Share self, owner and strict hierarchy guards for all targeted moderation.
+
+        Administrator grants capability without bypassing rank. Owner authority
+        bypasses rank only; neither self-expulsion nor removing the owner is safe.
+        """
         if target is None:
             raise ModerationUnavailableError
         if target.membership_id == actor.membership_id or target.is_owner:

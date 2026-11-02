@@ -8,7 +8,7 @@ expected validation and identity failures. Other routes retain FastAPI's
 existing exception behavior.
 Ban and ownership-transfer routes use that same policy, including malformed IDs,
 strict bodies, and trusted identity failures.
-Self-membership reads and departures also keep identity and validation failures private.
+Self-membership reads, departures and expulsion also keep identity and validation failures private.
 Settings routes use the same no-store policy, with one safe validation body for
 their staged strict input rather than framework errors that echo rejected values.
 """
@@ -59,6 +59,11 @@ def _is_administrative_path(request: Request) -> bool:
         or (len(segments) in {6, 7} and segments[5] == "membership")
         or (len(segments) == 6 and segments[5] in {"roles", "default-role"})
         or (len(segments) == 6 and segments[5] == "members")
+        or (
+            len(segments) == 7
+            and segments[5] == "members"
+            and request.scope.get("method") == "DELETE"
+        )
         or (len(segments) == 7 and segments[5] == "roles")
         or (
             len(segments) == 8

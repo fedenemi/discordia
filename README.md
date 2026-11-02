@@ -1518,3 +1518,30 @@ rollback removes both effects. Terminal deletion removes server-owned snapshots.
 Snapshot history blocks schema downgrade. Roll back client presentation while
 retaining compatible Servers and schema; prefer forward repair after collection.
 See the [canonical contract](../discordia-infra/docs/contracts/server-metrics-v1.md#daily-total-membership).
+
+
+## Expel a server member
+
+`DELETE /api/v1/servers/{server_id}/members/{membership_id}` is a bodyless,
+Gateway-authenticated moderation command. Current owner, administrator or
+`ban_members` capability is required. Servers rechecks current authority and
+strict target hierarchy; administrator does not bypass equal/superior protection.
+Self and owner targets are protected. The server must be active.
+
+Success is an empty, non-cacheable `204`. An authorized missing, foreign-server or
+already removed incarnation is an unchanged `204`; repeating its exact URL cannot
+remove a new membership after reentry. Missing/unavailable server or current actor
+returns `404 Server member unavailable`; a known unauthorized actor or protected
+target returns `403 Missing required permission`; malformed UUIDs return `422`.
+Expected errors are non-cacheable too. No body identity claim grants authority.
+
+Expulsion creates no ban. The removed user loses fresh server/channel access and
+can return through a valid invitation, with a new membership ID. The removal,
+role/mute cascade, pending ownership-transfer cancellation, access version,
+existing membership event and daily count share one transaction. HTTP success
+confirms commit; existing asynchronous socket eviction can arrive later and does
+not revoke login. See the [canonical lifecycle](docs/architecture.md#member-expulsion).
+
+New environment variables: None. New migrations: 0. Deploy this additive Servers
+endpoint before its App controls. Rolling back the image does not restore removed
+memberships; users must explicitly rejoin through invitations.
