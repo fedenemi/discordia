@@ -8,7 +8,7 @@ the same client lifecycle. It does not transport media.
 
 - MongoDB defines channel text history, channel counters, terminal channel/server
   deletion fences, and a metadata outbox, with versioned validators and indexes.
-  Reactions and attachments remain optional and deferred.
+  Standard Unicode reactions use separate memberships; attachments remain deferred.
 - The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
@@ -322,6 +322,19 @@ live sequence delivery stops that channel subscription and asks the client to re
 from its last cursor instead of silently skipping the missing event.
 Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
+## Message reactions
+
+`ReactionService` consumes current Servers authority; `ReactionRepository` owns
+membership/revision transactions and reuses the channel/server deletion guards.
+`HistoryRepository` reads personalized summaries together with messages in one
+snapshot and also owns bounded recovery pages and their durable high-water reads.
+The realtime reaction transport reuses committed ACK/fan-out ordering,
+while `ConnectionManager` validates the new event without advancing creation cursors.
+Message redaction removes memberships atomically; terminal scope cleanup verifies
+all reaction batches are absent before issuing its receipt. Content revisions and
+retained global metrics remain independent. The [reaction contract](message-reactions.md)
+is canonical for wire examples, ordering, recovery, rollout and its sequence diagram.
+
 ## Server message search
 
 The HTTP search transport composes `MessageSearchService` with the existing
@@ -344,7 +357,7 @@ query plans using runtime read privileges without listing indexes.
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 complete ordered migration history from `0001_message_storage` through
-`0007_moderator_deletion_audit` within a
+`0008_message_reactions` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits

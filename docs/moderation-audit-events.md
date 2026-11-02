@@ -48,9 +48,10 @@ The MongoDB transaction atomically:
 1. writes the content-free tombstone;
 2. retains the first deleting moderator and committed deletion time;
 3. retains a newly generated stable event ID;
-4. inserts the outbox intent using that same event ID.
+4. inserts the outbox intent using that same event ID;
+5. removes all reaction memberships for the deleted message.
 
-If any write rolls back, neither the tombstone nor the audit intent commits. An
+If any write rolls back, the tombstone, audit intent, and reaction cleanup all roll back. An
 author deleting their own message creates no audit intent.
 
 Repeating or racing a delete against an existing tombstone preserves the original
@@ -88,6 +89,8 @@ channel or server history is deleted.
 Migration `0007_moderator_deletion_audit` changes validators additively. It does not
 backfill historical tombstones because earlier rows did not retain the deleting
 moderator. Apply the migration before deploying writers that can emit this event.
+The following `0008_message_reactions` migration preserves this audit validator
+while adding the independent reaction revision and membership collection.
 
 ## Verification
 
