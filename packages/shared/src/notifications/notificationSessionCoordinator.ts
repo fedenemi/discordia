@@ -75,6 +75,7 @@ export class NotificationCoordinator {
     private readonly adapter: UnreadAdapter,
     private readonly liveAdapter: UnreadLiveAdapter,
     private readonly publishView: (view: SessionView) => void,
+    private readonly onActivity?: () => void,
   ) {
     this.initializeManagers();
   }
@@ -106,6 +107,7 @@ export class NotificationCoordinator {
 
   private initializeReadResults() {
     this.readResults = new NotificationSessionReadResults({
+      onActivity: this.onActivity,
       scopes: () => this.scopes,
       replacement: () => this.replacement,
       activeReady: () => Boolean(this.active?.ready),

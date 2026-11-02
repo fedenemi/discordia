@@ -144,6 +144,7 @@ export type ConnectionAttempt = {
 
 export type SessionView = Omit<
   NotificationSessionState,
+  | 'muteAdapter'
   | 'retainScopes'
   | 'removeScopes'
   | 'invalidate'

@@ -1,8 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type PropsWithChildren,
@@ -22,6 +24,7 @@ import {
   subscribeToServerRetirement,
   terminalServerIds,
 } from '../servers/serverRetirement';
+import { useActionToasts } from '../feedback/actionToasts';
 import { subscribeToSession } from '../auth/activeSession';
 
 const NotificationSessionContext = createContext<
@@ -31,6 +34,8 @@ const NotificationSessionContext = createContext<
 export function NotificationSessionProvider(
   props: NotificationSessionProps & PropsWithChildren,
 ) {
+  const { adapter, liveAdapter } = props;
+  const onActivity = useNotificationActivityNotice(props.canAlert);
   const [view, setView] = useState<SessionView>(initialNotificationSessionView);
   const key = useSyncExternalStore(
     subscribeToSession,
@@ -39,8 +44,8 @@ export function NotificationSessionProvider(
   );
   const coordinator = useMemo(
     () =>
-      new NotificationCoordinator(props.adapter, props.liveAdapter, setView),
-    [props.adapter, props.liveAdapter],
+      new NotificationCoordinator(adapter, liveAdapter, setView, onActivity),
+    [adapter, liveAdapter, onActivity],
   );
   useEffect(() => {
     coordinator.mount();
@@ -54,6 +59,7 @@ export function NotificationSessionProvider(
   const value = useMemo<NotificationSessionState>(
     () => ({
       ...view,
+      muteAdapter: adapter,
       retainScopes: (ids) => {
         if (key === serverSessionKey())
           coordinator.retain(ids.filter((id) => !isServerRetired(id)));
@@ -66,13 +72,35 @@ export function NotificationSessionProvider(
       resume: coordinator.resumeNow,
       focus: coordinator.focusNow,
     }),
-    [view, coordinator, key],
+    [view, coordinator, key, adapter],
   );
   return (
     <NotificationSessionContext.Provider value={value}>
       {props.children}
     </NotificationSessionContext.Provider>
   );
+}
+
+/** Check current platform visibility at delivery time. Updating a parent's visibility callback
+ * must not retire the live connection or its activity baselines, so the delivery callback stays
+ * stable while the committed visibility predicate changes independently.
+ */
+function useNotificationActivityNotice(
+  canAlert: NotificationSessionProps['canAlert'],
+) {
+  const publish = useActionToasts()?.publish;
+  const visibility = useRef(canAlert);
+  useEffect(() => {
+    visibility.current = canAlert;
+  }, [canAlert]);
+  return useCallback(() => {
+    if (visibility.current && !visibility.current()) return;
+    publish?.(
+      'Tenés mensajes nuevos en tus canales.',
+      'success',
+      'notification-activity',
+    );
+  }, [publish]);
 }
 
 export function useNotificationSession(): NotificationSessionState {

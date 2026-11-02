@@ -680,3 +680,23 @@ See [the shared server guide](../../../docs/servers-ui.md#shared-server-settings
 for exact operation/state behavior and the backend integration revision. Client
 fixture and lifecycle tests do not establish runtime delivery: settings APIs and
 the Communications provider must be integrated before platform acceptance.
+
+## Personal notification muting
+
+The server navigation offers **Notificaciones** to every current member, with server and individual
+text-channel switches. A server mute includes all channels; removing it preserves individual
+channel choices. Pending controls stay disabled until an authoritative reread. Failure reports a
+safe error and permits retry. Preferences are stored by Notifications and survive device/session
+changes within the same membership; leaving/rejoining creates a fresh preference scope.
+
+The existing unread adapter requests opt-in alert metadata and uses current high-water sequences
+only for generic foreground toasts. Unread badges remain unchanged. Initial/recovery reads, token
+replacement, hidden/background operation and unmuting never replay historical activity. Activity
+may coalesce. Older APIs retain badges but expose no mute controls or highlights. No push permission,
+new dependency or application environment variable is added. Notifications requires migration V4
+before this API/client combination. See the
+[canonical contract](../../../../discordia-infra/docs/contracts/notification-muting-v1.md).
+
+Browser and installed Android acceptance must check mute/unmute, retained unread state, another
+device's preference refresh, connectivity recovery and large-text/accessibility interaction.
+Automated checks and native bundle exports do not establish physical-device acceptance.
