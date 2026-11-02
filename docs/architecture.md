@@ -405,6 +405,45 @@ audit remain private. The page also identifies its `server_id` and current
 authorization lease. Every continuation rechecks current authority and target
 eligibility, and clients must still let each mutation reauthorize independently.
 
+## Member expulsion
+
+`community/kicks_router.py` exposes the bodyless
+`DELETE /api/v1/servers/{server_id}/members/{membership_id}` through the existing
+Gateway prefix. `deps.get_kick_service` maps private no-store policy errors;
+`ModerationService.kick_member` owns authorization, hierarchy and commit.
+
+Lock the active server first, recheck the actor's current owner/administrator/
+`ban_members` capability, then lock the exact same-server membership. Self/owner
+and strict hierarchy guards are shared with mute/ban creation; smaller positive
+role positions are stronger, base/unassigned positions rank last, and administrator
+never bypasses hierarchy. Role changes, invitation redemption, ownership transfer,
+suspension and removal serialize through the same database fence.
+
+An authorized absent incarnation commits an unchanged no-op. Authorization still
+precedes that lookup, and the service never resolves another current membership by
+user ID. Thus an old retry cannot expel a later rejoin. No request ID, retained kick
+row, ban or new migration is required. A valid invitation can create a fresh
+incarnation with the existing join semantics.
+
+`SqlAlchemyModerationRepository.remove_member_with_event` is the shared ban/kick
+transaction: cancel a pending transfer targeting that incarnation, delete it with
+role/mute cascades, increment access_version once, stage the unchanged
+`servers.membership_changed.v1` removal payload and update the daily membership
+count. Ban creation additionally inserts its durable ban row; kick does not.
+Rollback covers these effects together. The removed membership ID remains in the
+outbox rather than a foreign key to the deleted row.
+
+Fresh authoritative navigation/channel decisions deny access after commit. The
+existing publisher and consumers perform eventual eviction; HTTP204 does not
+prove delivery. Communications currently closes all of the user's sockets,
+including other communities, without revoking Users login; a delayed removal can
+close a socket opened after reentry but cannot revoke that new membership.
+Notifications deactivates the removed read scope under the existing version rules.
+No synchronous downstream call, new event/routing key or consumer change is added.
+The existing [departure decision](adr/0009-voluntary-membership-departure.md)
+records this consumer limitation and incarnation lifecycle. Voluntary departure
+remains a separate self-only command.
+
 ## Durable server bans
 
 The dedicated `community/bans_router.py` exposes creation, revocation, active
