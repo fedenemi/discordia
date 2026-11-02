@@ -71,10 +71,16 @@ const globalRuntimePrivileges = [
   },
 ];
 
-const runtimePrivileges = [
+const scopedMetricRuntimePrivileges = [
   ...globalRuntimePrivileges,
   ...businessPrivileges(["server_metric_days", "server_activity_days"]),
   { resource: { db: databaseName, collection: "server_metrics_state" }, actions: ["find"] },
+];
+
+// Reactions add collection-scoped CRUD without widening retained aggregate privileges.
+const runtimePrivileges = [
+  ...scopedMetricRuntimePrivileges,
+  ...businessPrivileges(["message_reactions"]),
 ];
 
 function normalizedRoles(roles) {
@@ -134,7 +140,7 @@ function ensureRuntimeRole() {
   }
   if (
     inheritedRolesMatch &&
-    [oldestRuntimePrivileges, previousRuntimePrivileges, serverRuntimePrivileges, globalRuntimePrivileges].some((knownPrivileges) =>
+    [oldestRuntimePrivileges, previousRuntimePrivileges, serverRuntimePrivileges, globalRuntimePrivileges, scopedMetricRuntimePrivileges].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),
         normalizedPrivileges(knownPrivileges),

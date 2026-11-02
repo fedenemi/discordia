@@ -32,7 +32,7 @@ same identity boundary, not a separate service.
 Communications owns `discordia_communications`. Its migration identity has
 `readWrite` and `dbAdmin` for versioned data changes and index management. The
 runtime identity has a custom role with CRUD on `server_streams`,
-`channel_streams`, `messages`, `message_outbox`, `server_metric_days`, and
+`channel_streams`, `messages`, `message_reactions`, `message_outbox`, `server_metric_days`, and
 `server_activity_days`; find/insert/update (without remove) on `usage_metric_days`;
 read-only `usage_metrics_state`, `server_metrics_state`, and
 `_schema_migrations`, and database-level
@@ -41,6 +41,12 @@ collections/indexes or write migration history. Authenticated bootstrap can narr
 the known former `readWrite` assignment or upgrade an exact previous custom role
 with readiness, server-fence or metric privileges after verifying existing identities;
 unexpected roles or privileges fail closed.
+
+The reaction bootstrap recognizes the exact previous scoped-metric role and adds
+CRUD only for `message_reactions`; unknown additional privileges or inherited roles
+still fail closed. Reconcile bootstrap before the new Communications migration and
+compatible-image replacement. See the [reaction rollout](../../discordia-communications/docs/message-reactions.md#migration-and-rollout).
+Verify reconciliation with `node scripts/assert-reactions-bootstrap.cjs`.
 
 Only one Communications migration job may run at a time because the current
 runner does not implement a distributed lock.
