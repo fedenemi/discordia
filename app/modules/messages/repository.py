@@ -45,7 +45,6 @@ from app.modules.messages.server_metrics import (
     stage_activity,
     stage_message_metrics,
 )
-
 from app.modules.messages.stream_guard import guard_channel_stream
 
 MAX_TRANSACTION_ATTEMPTS = 5
@@ -165,44 +164,15 @@ class MessageRepository:
             now = datetime.now(UTC)
             await self._touch_server_stream(session, server_id, now)
 
-            scope = {
-                "_id": command.message_id,
-                "channel_id": command.channel_id,
-                "server_id": server_id,
-            }
-            current = await self._database.messages.find_one(scope, session=session)
-            if current is None:
-                raise MessageNotFoundError("Message not found")
-
-            message = current
-            if current.get("deleted_at") is None:
-                is_moderator_deletion = current["author_id"] != command.requester_id
-                moderation_event_id = uuid4() if is_moderator_deletion else None
-                deletion_fields: dict[str, object] = {
-                    "content": None,
-                    "deleted_at": now,
-                }
-                if moderation_event_id is not None:
-                    deletion_fields.update(
-                        deleted_by_user_id=command.requester_id,
-                        moderation_event_id=moderation_event_id,
-                    )
-                message = await self._database.messages.find_one_and_update(
-                    {**scope, "deleted_at": None},
-                    {"$set": deletion_fields, "$inc": {"revision": 1}},
-                    return_document=ReturnDocument.AFTER,
-                    session=session,
-                )
-                if message is None:
-                    raise MessageDeleteUnavailableError("Message delete lost its active state")
-                if moderation_event_id is not None:
-                    outbox = self._build_moderator_deletion_outbox_document(
-                        moderation_event_id=moderation_event_id,
-                        message=message,
-                        actor_user_id=command.requester_id,
-                        deleted_at=now,
-                    )
-                    await self._database.message_outbox.insert_one(outbox, session=session)
+            message = await self._redact_message(session, command, server_id, now)
+            await self._database.message_reactions.delete_many(
+                {
+                    "message_id": command.message_id,
+                    "channel_id": command.channel_id,
+                    "server_id": server_id,
+                },
+                session=session,
+            )
             await stage_activity(self._database, session, server_id, command.requester_id, now)
             await self._database.channel_streams.update_one(
                 {"_id": command.channel_id, "deleted_at": None},
@@ -210,6 +180,53 @@ class MessageRepository:
                 session=session,
             )
         return MessageResult.model_validate(message)
+
+    async def _redact_message(self, session, command, server_id, now):
+        """Retain one audited tombstone inside the caller's deletion transaction.
+
+        Only the first foreign deletion stages an audit fact. A replay preserves
+        its actor, timestamp and event ID; the caller also removes reactions while
+        holding the same stream and message locks, preventing orphan memberships.
+        """
+        scope = {
+            "_id": command.message_id,
+            "channel_id": command.channel_id,
+            "server_id": server_id,
+        }
+        current = await self._database.messages.find_one(scope, session=session)
+        if current is None:
+            raise MessageNotFoundError("Message not found")
+
+        message = current
+        if current.get("deleted_at") is None:
+            is_moderator_deletion = current["author_id"] != command.requester_id
+            moderation_event_id = uuid4() if is_moderator_deletion else None
+            deletion_fields: dict[str, object] = {
+                "content": None,
+                "deleted_at": now,
+            }
+            if moderation_event_id is not None:
+                deletion_fields.update(
+                    deleted_by_user_id=command.requester_id,
+                    moderation_event_id=moderation_event_id,
+                )
+            message = await self._database.messages.find_one_and_update(
+                {**scope, "deleted_at": None},
+                {"$set": deletion_fields, "$inc": {"revision": 1}},
+                return_document=ReturnDocument.AFTER,
+                session=session,
+            )
+            if message is None:
+                raise MessageDeleteUnavailableError("Message delete lost its active state")
+            if moderation_event_id is not None:
+                outbox = self._build_moderator_deletion_outbox_document(
+                    moderation_event_id=moderation_event_id,
+                    message=message,
+                    actor_user_id=command.requester_id,
+                    deleted_at=now,
+                )
+                await self._database.message_outbox.insert_one(outbox, session=session)
+        return message
 
     @staticmethod
     def _build_moderator_deletion_outbox_document(
@@ -317,7 +334,6 @@ class MessageRepository:
                 session=session,
             )
         return MessageResult.model_validate(updated)
-
 
     async def get_channel_history(
         self,
@@ -718,6 +734,11 @@ class MessageRepository:
 
         Returns the number of deleted documents (0 when empty).
         """
+        removed = await self._server_deletions.purge_reactions_batch(
+            {"channel_id": channel_id, "server_id": server_id}, batch_size
+        )
+        if removed:
+            return removed
         cursor = self._database.messages.find(
             {"channel_id": channel_id, "server_id": server_id},
             projection={"_id": 1},
@@ -791,89 +812,17 @@ class MessageRepository:
                         max_commit_time_ms=3000,
                     ),
                 ):
-                    stream = await self._database.channel_streams.find_one(
-                        {"_id": channel_id},
-                        session=session,
+                    stream = await self._validate_channel_purge(
+                        session, channel_id, server_id, deletion_event_id
                     )
-                    if stream is None:
-                        raise ChannelDeletionContractError(
-                            f"Channel stream {channel_id} not found during purge finalization"
-                        )
-                    if stream["server_id"] != server_id:
-                        raise ChannelDeletionContractError(
-                            f"Channel {channel_id} belongs to server "
-                            f"{stream['server_id']}, not {server_id}"
-                        )
-                    if (
-                        stream.get("deleted_at") is None
-                        or stream.get("deletion_event_id") != deletion_event_id
-                    ):
-                        raise ChannelDeletionContractError(
-                            f"Channel stream {channel_id} fence does not match "
-                            f"deletion event {deletion_event_id}"
-                        )
-
-                    remaining_msgs = await self._database.messages.count_documents(
-                        {"channel_id": channel_id, "server_id": server_id},
-                        session=session,
-                        limit=1,
+                    return await self._complete_channel_purge(
+                        session,
+                        stream,
+                        channel_id,
+                        server_id,
+                        deletion_event_id,
+                        candidate_purge_event_id,
                     )
-                    if remaining_msgs > 0:
-                        raise RuntimeError(
-                            f"Channel {channel_id} still has remaining messages to purge"
-                        )
-
-                    remaining_outbox = await self._database.message_outbox.count_documents(
-                        {
-                            "channel_id": channel_id,
-                            "server_id": server_id,
-                            "event_type": "communications.message_created.v1",
-                        },
-                        session=session,
-                        limit=1,
-                    )
-                    if remaining_outbox > 0:
-                        raise RuntimeError(
-                            f"Channel {channel_id} still has remaining outbox events to purge"
-                        )
-
-                    now = datetime.now(UTC)
-                    if (
-                        stream.get("history_purged_at") is not None
-                        and stream.get("purge_event_id") is not None
-                    ):
-                        outbox_doc = await self._rearm_or_reconstruct_outbox_in_session(
-                            session=session,
-                            channel_id=channel_id,
-                            server_id=server_id,
-                            deletion_event_id=deletion_event_id,
-                            purge_event_id=stream["purge_event_id"],
-                            purged_at=stream["history_purged_at"],
-                        )
-                        return stream, outbox_doc
-
-                    purge_event_id = candidate_purge_event_id
-                    await self._database.channel_streams.update_one(
-                        {"_id": channel_id, "history_purged_at": None},
-                        {
-                            "$set": {
-                                "history_purged_at": now,
-                                "purge_event_id": purge_event_id,
-                            }
-                        },
-                        session=session,
-                    )
-                    outbox_doc = self._build_history_deleted_outbox_document(
-                        purge_event_id=purge_event_id,
-                        channel_id=channel_id,
-                        server_id=server_id,
-                        deletion_event_id=deletion_event_id,
-                        purged_at=now,
-                    )
-                    await self._database.message_outbox.insert_one(outbox_doc, session=session)
-                    stream["history_purged_at"] = now
-                    stream["purge_event_id"] = purge_event_id
-                    return stream, outbox_doc
             except OperationFailure as exc:
                 if not exc.has_error_label("TransientTransactionError"):
                     raise
@@ -885,6 +834,81 @@ class MessageRepository:
             f"Failed to finalize purge for channel {channel_id} "
             f"after {MAX_TRANSACTION_ATTEMPTS} attempts"
         )
+
+    async def _validate_channel_purge(self, session, channel_id, server_id, deletion_event_id):
+        """Require the matching terminal fence and complete cleanup before its receipt.
+
+        Reactions, messages and obsolete creation events must all be absent in the
+        transaction snapshot. A retained acknowledgement is deliberately excluded.
+        """
+        stream = await self._database.channel_streams.find_one({"_id": channel_id}, session=session)
+        if stream is None or stream["server_id"] != server_id:
+            raise ChannelDeletionContractError("Channel purge scope does not match")
+        if stream.get("deleted_at") is None or stream.get("deletion_event_id") != deletion_event_id:
+            raise ChannelDeletionContractError("Channel purge fence does not match")
+        scope = {"channel_id": channel_id, "server_id": server_id}
+        collections = (
+            (self._database.message_reactions, scope, "reactions"),
+            (self._database.messages, scope, "messages"),
+            (
+                self._database.message_outbox,
+                {**scope, "event_type": "communications.message_created.v1"},
+                "outbox events",
+            ),
+        )
+        for collection, query, name in collections:
+            if await collection.count_documents(query, session=session, limit=1):
+                raise RuntimeError(f"Channel still has remaining {name} to purge")
+        return stream
+
+    async def _complete_channel_purge(
+        self,
+        session,
+        stream,
+        channel_id,
+        server_id,
+        deletion_event_id,
+        candidate_purge_event_id,
+    ):
+        """Record one completion or rearm its prior receipt in the caller's transaction.
+
+        Replays preserve the original completion time and receipt ID. New receipts
+        are staged only after scope validation proves every owned collection empty.
+        """
+        now = datetime.now(UTC)
+        if stream.get("history_purged_at") is not None and stream.get("purge_event_id") is not None:
+            outbox_doc = await self._rearm_or_reconstruct_outbox_in_session(
+                session=session,
+                channel_id=channel_id,
+                server_id=server_id,
+                deletion_event_id=deletion_event_id,
+                purge_event_id=stream["purge_event_id"],
+                purged_at=stream["history_purged_at"],
+            )
+            return stream, outbox_doc
+
+        purge_event_id = candidate_purge_event_id
+        await self._database.channel_streams.update_one(
+            {"_id": channel_id, "history_purged_at": None},
+            {
+                "$set": {
+                    "history_purged_at": now,
+                    "purge_event_id": purge_event_id,
+                }
+            },
+            session=session,
+        )
+        outbox_doc = self._build_history_deleted_outbox_document(
+            purge_event_id=purge_event_id,
+            channel_id=channel_id,
+            server_id=server_id,
+            deletion_event_id=deletion_event_id,
+            purged_at=now,
+        )
+        await self._database.message_outbox.insert_one(outbox_doc, session=session)
+        stream["history_purged_at"] = now
+        stream["purge_event_id"] = purge_event_id
+        return stream, outbox_doc
 
     async def _rearm_or_reconstruct_outbox_in_session(
         self,
@@ -905,28 +929,19 @@ class MessageRepository:
             if outbox_doc["status"] == "pending":
                 return outbox_doc
 
+            rearmed = {
+                "status": "pending",
+                "available_at": now,
+                "lease_id": None,
+                "published_at": None,
+                "failed_at": None,
+                "purge_after": None,
+                "last_error_code": None,
+            }
             await self._database.message_outbox.update_one(
-                {"_id": purge_event_id},
-                {
-                    "$set": {
-                        "status": "pending",
-                        "available_at": now,
-                        "lease_id": None,
-                        "published_at": None,
-                        "failed_at": None,
-                        "purge_after": None,
-                        "last_error_code": None,
-                    }
-                },
-                session=session,
+                {"_id": purge_event_id}, {"$set": rearmed}, session=session
             )
-            outbox_doc["status"] = "pending"
-            outbox_doc["available_at"] = now
-            outbox_doc["lease_id"] = None
-            outbox_doc["published_at"] = None
-            outbox_doc["failed_at"] = None
-            outbox_doc["purge_after"] = None
-            outbox_doc["last_error_code"] = None
+            outbox_doc.update(rearmed)
             return outbox_doc
 
         reconstructed = self._build_history_deleted_outbox_document(

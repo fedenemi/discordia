@@ -161,7 +161,7 @@ class ServerDeletionRepository:
         channel purge, terminal server purge removes these user/server facts;
         identifier-free global totals remain outside this deletion path.
         """
-        for collection in ("server_metric_days", "server_activity_days"):
+        for collection in ("message_reactions", "server_metric_days", "server_activity_days"):
             removed = await self._delete_batch(collection, {"server_id": server_id}, batch_size)
             if removed:
                 return removed
@@ -181,6 +181,10 @@ class ServerDeletionRepository:
     async def purge_channel_streams_batch(self, server_id: UUID, batch_size: int = 500) -> int:
         """Delete one bounded batch of channel projections owned by a server."""
         return await self._delete_batch("channel_streams", {"server_id": server_id}, batch_size)
+
+    async def purge_reactions_batch(self, scope: dict, batch_size: int = 500) -> int:
+        """Drain one bounded batch after the owning channel/server fence is committed."""
+        return await self._delete_batch("message_reactions", scope, batch_size)
 
     async def _delete_batch(
         self,
@@ -274,6 +278,7 @@ class ServerDeletionRepository:
         server_id: UUID,
     ) -> None:
         scopes = (
+            (self._database.message_reactions, {"server_id": server_id}),
             (self._database.server_metric_days, {"server_id": server_id}),
             (self._database.server_activity_days, {"server_id": server_id}),
             (self._database.messages, {"server_id": server_id}),
