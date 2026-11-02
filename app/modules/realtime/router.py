@@ -49,6 +49,7 @@ from app.modules.realtime.manager import (
     ServerSuspendedError,
 )
 from app.modules.realtime.publication import _acknowledge_and_publish
+from app.modules.realtime.reactions import handle_reaction
 from app.modules.realtime.schemas import (
     ChannelMessageEvent,
     ConnectedEvent,
@@ -571,6 +572,8 @@ async def _dispatch_command(
         await _handle_send_message(
             websocket, user_id, data, access_verifier, message_service, manager
         )
+    elif isinstance(command_type, str) and command_type in {"add_reaction", "remove_reaction"}:
+        await handle_reaction(websocket, user_id, data, access_verifier, manager)
     elif command_type == "edit_message":
         await _handle_edit_message(
             websocket, user_id, data, access_verifier, message_service, manager
