@@ -28,15 +28,9 @@ from app.db.migrations.versions.v0001_message_storage import (
     COLLECTION_VALIDATORS,
     INDEXES,
 )
-from app.db.migrations.versions.v0002_message_mutations import (
-    MESSAGES_VALIDATOR as MUTABLE_MESSAGES_VALIDATOR,
-)
 from app.db.migrations.versions.v0002_message_mutations import upgrade as upgrade_messages
 from app.db.migrations.versions.v0003_server_deletion import (
     INDEXES as SERVER_DELETION_INDEXES,
-)
-from app.db.migrations.versions.v0003_server_deletion import (
-    MESSAGE_OUTBOX_VALIDATOR as SERVER_DELETION_OUTBOX_VALIDATOR,
 )
 from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
@@ -48,6 +42,12 @@ from app.db.migrations.versions.v0006_server_metrics import (
 )
 from app.db.migrations.versions.v0006_server_metrics import (
     INDEXES as SERVER_METRIC_INDEXES,
+)
+from app.db.migrations.versions.v0007_moderator_deletion_audit import (
+    MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0007_moderator_deletion_audit import (
+    MESSAGES_VALIDATOR as AUDITED_MESSAGES_VALIDATOR,
 )
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
@@ -227,8 +227,8 @@ async def test_migration_is_repeatable_and_definitions_match(
         **COLLECTION_VALIDATORS,
         **METRIC_VALIDATORS,
         **SERVER_METRIC_VALIDATORS,
-        "messages": MUTABLE_MESSAGES_VALIDATOR,
-        "message_outbox": SERVER_DELETION_OUTBOX_VALIDATOR,
+        "messages": AUDITED_MESSAGES_VALIDATOR,
+        "message_outbox": AUDITED_OUTBOX_VALIDATOR,
         "server_streams": SERVER_STREAMS_VALIDATOR,
     }
     for name, validator in current_validators.items():
@@ -299,7 +299,7 @@ async def test_message_validator_upgrade_preserves_legacy_data(
         await database.command(
             {
                 "collMod": "messages",
-                "validator": deepcopy(MUTABLE_MESSAGES_VALIDATOR),
+                "validator": deepcopy(AUDITED_MESSAGES_VALIDATOR),
                 "validationLevel": "strict",
                 "validationAction": "error",
             }
@@ -385,8 +385,11 @@ async def test_legacy_edited_and_deleted_messages_round_trip(
         "message_invalid_edited_at",
         "message_edited_without_revision",
         "message_deleted_without_revision",
+        "message_audit_actor_without_event",
+        "message_audit_fields_on_active_message",
         "outbox_wrong_payload",
         "outbox_payload_extra_field",
+        "outbox_audit_payload_with_content",
         "outbox_pending_with_ttl",
         "outbox_published_without_ttl",
         "outbox_failed_without_date",
@@ -451,11 +454,34 @@ async def test_strict_validators_reject_invalid_documents(
         message["content"] = None
         message["deleted_at"] = _utc_now_millis()
         collection, document = database.messages, message
+    elif case == "message_audit_actor_without_event":
+        message.update(
+            content=None,
+            deleted_at=_utc_now_millis(),
+            revision=1,
+            deleted_by_user_id=uuid4(),
+        )
+        collection, document = database.messages, message
+    elif case == "message_audit_fields_on_active_message":
+        message.update(deleted_by_user_id=uuid4(), moderation_event_id=uuid4())
+        collection, document = database.messages, message
     elif case == "outbox_wrong_payload":
         outbox["event_type"] = "communications.channel_history_deleted.v1"
         collection, document = database.message_outbox, outbox
     elif case == "outbox_payload_extra_field":
         outbox["payload"]["content"] = "must not leave the message collection"
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_audit_payload_with_content":
+        outbox["event_type"] = "communications.message_deleted_by_moderator.v1"
+        outbox["payload"] = {
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "message_id": message["_id"],
+            "actor_user_id": uuid4(),
+            "target_user_id": message["author_id"],
+            "deleted_at": _utc_now_millis(),
+            "content": "must never cross the boundary",
+        }
         collection, document = database.message_outbox, outbox
     elif case == "outbox_pending_with_ttl":
         outbox["purge_after"] = _utc_now_millis()
