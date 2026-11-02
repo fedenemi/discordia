@@ -30,8 +30,10 @@ import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.content
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.header
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -77,6 +79,47 @@ class ServerUnreadWorkflowIntegrationTests {
     fun unreadGateWithoutReadGateDoesNotRegisterGlobalReadAll() {
         val paths = mappings.handlerMethods.keys.flatMap { it.patternValues }
         assertFalse("/api/v1/notifications/read-all" in paths)
+    }
+
+    @Test
+    fun personalMutePersistsThroughHttpAndNeverMarksAnEmptyOrActiveChannelRead() {
+        val visible = channel(41)
+        upstream.page(null, listOf(visible))
+        val mutePath = "/api/v1/notifications/servers/$SERVER_ID/channels/$visible/mute"
+        mockMvc
+            .perform(
+                put(mutePath)
+                    .header("X-Discordia-User-Id", USER_ID)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"muted":true}""")
+            )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.muted_channel_ids[0]").value(visible.toString()))
+        val snapshotPath =
+            "/api/v1/notifications/servers/$SERVER_ID/unread?include_alert_state=true"
+        mockMvc
+            .perform(get(snapshotPath).header("X-Discordia-User-Id", USER_ID))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.has_unread").value(false))
+            .andExpect(jsonPath("$.alert_state.server_muted").value(false))
+            .andExpect(jsonPath("$.alert_state.muted_channel_ids[0]").value(visible.toString()))
+        seedActivity(visible, 7)
+        mockMvc
+            .perform(get(snapshotPath).header("X-Discordia-User-Id", USER_ID))
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.has_unread").value(true))
+            .andExpect(jsonPath("$.alert_state.muted_channel_ids[0]").value(visible.toString()))
+        mockMvc
+            .perform(
+                put(mutePath)
+                    .header("X-Discordia-User-Id", USER_ID)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""{"muted":false}""")
+            )
+            .andExpect(status().isOk)
+            .andExpect(jsonPath("$.muted_channel_ids").isEmpty)
+        assertSnapshot(listOf(visible))
+        assertEquals(0, count("channel_reads"))
     }
 
     @Test
@@ -197,7 +240,7 @@ class ServerUnreadWorkflowIntegrationTests {
     fun providerTimeoutAndMalformedPagesNeverReturnAPartialSnapshot() {
         val visible = channel(16)
         seedActivity(visible, 1)
-        upstream.page(null, listOf(visible), delayMillis = 250)
+        upstream.page(null, listOf(visible), delayMillis = 1500)
         assertProblem(503)
 
         upstream.reset()
@@ -271,7 +314,14 @@ class ServerUnreadWorkflowIntegrationTests {
             """{"server_id":"$SERVER_ID","has_unread":${unreadIds.isNotEmpty()},"unread_channel_ids":[$ids]}"""
         mockMvc
             .perform(unreadRequest())
-            .andExpect(status().isOk)
+            .andExpect { result ->
+                if (result.response.status != 200) {
+                    throw AssertionError(
+                        "Unread snapshot status: ${result.response.status}",
+                        result.resolvedException,
+                    )
+                }
+            }
             .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
             .andExpect(content().json(expected, JsonCompareMode.STRICT))
             .andExpect(header().doesNotExist("Access-Control-Allow-Origin"))
@@ -419,8 +469,10 @@ class ServerUnreadWorkflowIntegrationTests {
             registry.add("discordia.channel-read.unread-deadline") { "4s" }
             registry.add("discordia.channel-read.servers-base-url") { upstream.baseUrl.toString() }
             registry.add("discordia.channel-read.servers-access-path") { ACCESS_PATH }
-            registry.add("discordia.channel-read.connect-timeout") { "100ms" }
-            registry.add("discordia.channel-read.response-timeout") { "100ms" }
+            // Allow cold JVM/HTTP startup; the timeout case deliberately exceeds this fixture
+            // bound.
+            registry.add("discordia.channel-read.connect-timeout") { "1s" }
+            registry.add("discordia.channel-read.response-timeout") { "1s" }
             registry.add("discordia.channel-read.service-auth-header") { SERVICE_AUTH_HEADER }
             registry.add("discordia.channel-read.service-credential") { SERVICE_CREDENTIAL }
             registry.add("discordia.channel-read.max-response-bytes") { 16 * 1024 }
