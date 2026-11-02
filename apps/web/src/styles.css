@@ -442,3 +442,25 @@ input:focus-visible {
   display: block;
   margin: 20px auto 0;
 }
+
+.notification-mutes {
+  padding: 8px 12px;
+  font-size: 0.875rem;
+}
+.notification-mutes summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+.notification-mutes label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.notification-mutes input {
+  flex: 0 0 auto;
+}
+.notification-mutes p {
+  margin: 6px 0;
+}

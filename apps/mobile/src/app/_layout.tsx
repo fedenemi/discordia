@@ -8,7 +8,7 @@ import {
 import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 
 import {
   clearActiveSession,
@@ -59,6 +59,7 @@ export default function RootLayout() {
           <MobileServerMetadataLifecycle />
           <NotificationSessionProvider
             adapter={mobileUnreadAdapter}
+            canAlert={() => AppState.currentState === 'active'}
             liveAdapter={mobileUnreadLiveAdapter}>
             <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
               <MobileUnreadLifecycle />
