@@ -464,3 +464,12 @@ input:focus-visible {
 .notification-mutes p {
   margin: 6px 0;
 }
+
+.member-custom-status {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 0.8rem;
+  font-weight: normal;
+  color: var(--color-muted);
+}

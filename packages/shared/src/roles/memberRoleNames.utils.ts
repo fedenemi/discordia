@@ -35,3 +35,24 @@ export function readResultName(
   }
   return value;
 }
+
+/** Read identity metadata once; legacy injected readers still resolve names.
+ * Summaries share the same authenticated lookup and request cancellation.
+ */
+export async function readMemberProfiles(
+  reader: ProfileNamesReader,
+  ids: readonly string[],
+  signal: AbortSignal,
+) {
+  if (reader.readSummaries) return reader.readSummaries(ids, signal);
+  const names = await reader(ids, signal);
+  return new Map(
+    [...names].map(([id, displayName]) => [
+      id,
+      {
+        displayName: readResultName(names, id) ?? displayName,
+        avatarUrl: null,
+      },
+    ]),
+  );
+}

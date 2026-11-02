@@ -29,6 +29,12 @@ export function RoleMembers({
               <MemberAvatar name={member.displayName ?? '?'} />
               <Text style={styles.memberName}>
                 {member.displayName ?? 'Nombre no disponible'}
+                {member.customStatus ? (
+                  <Text style={admin.muted}>
+                    {'\n'}
+                    {member.customStatus}
+                  </Text>
+                ) : null}
               </Text>
             </View>
           ))}

@@ -188,3 +188,43 @@ describe('profile summaries', () => {
     );
   });
 });
+
+it('uses the same bounded reader for additive member status without a duplicate request', async () => {
+  const fetcher = vi.fn().mockResolvedValue(
+    response([
+      {
+        user_id: id(1),
+        name: 'Ana',
+        avatar: null,
+        custom_status: 'Studying',
+      },
+    ]),
+  );
+  const reader = createGatewayProfileNamesReader(
+    'https://gateway.test',
+    fetcher,
+  );
+  const result = await reader.readSummaries!(
+    [id(1)],
+    new AbortController().signal,
+  );
+  expect(result.get(id(1))?.customStatus).toBe('Studying');
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([null, false, '😀'.repeat(65), 'bad\0text'])(
+  'rejects invalid summary status %s',
+  async (custom_status) => {
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        response([{ user_id: id(1), name: 'Ana', custom_status }]),
+      );
+    await expect(
+      createGatewayProfileSummariesReader('https://gateway.test', fetcher)(
+        [id(1)],
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow();
+  },
+);

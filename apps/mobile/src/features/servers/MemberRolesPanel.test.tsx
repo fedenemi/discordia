@@ -1,7 +1,12 @@
 import { act } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession, RoleError } from '@discordia/shared';
+import {
+  refreshProfileSummaries,
+  clearActiveSession,
+  setActiveSession,
+  RoleError,
+} from '@discordia/shared';
 import {
   panelFixture,
   firstMember,
@@ -174,4 +179,25 @@ it('retires a selected membership read when the server changes', async () => {
       node => node.props.accessibilityLabel === 'Elegí un rol',
     ),
   ).toBe(false);
+});
+
+it('shows and clears custom status in the native member directory after refresh', async () => {
+  const fixture = panelFixture();
+  let status = 'Studying';
+  const summaries = vi.fn(
+    async (ids: readonly string[]) =>
+      new Map(
+        ids.map(id => [
+          id,
+          { displayName: 'Alex', avatarUrl: null, customStatus: status },
+        ]),
+      ),
+  );
+  Object.assign(fixture.profileNamesReader, { readSummaries: summaries });
+  const { root } = await show(fixture);
+  expect(text(root)).toContain('Studying');
+  status = '';
+  await act(async () => refreshProfileSummaries(true));
+  expect(text(root)).not.toContain('Studying');
+  expect(fixture.profileNamesReader).not.toHaveBeenCalled();
 });

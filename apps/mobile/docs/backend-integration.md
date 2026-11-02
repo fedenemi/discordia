@@ -700,3 +700,24 @@ before this API/client combination. See the
 Browser and installed Android acceptance must check mute/unmute, retained unread state, another
 device's preference refresh, connectivity recovery and large-text/accessibility interaction.
 Automated checks and native bundle exports do not establish physical-device acceptance.
+
+## Custom profile status
+
+The profile editor sends optional multipart `custom_status` to the existing
+Gateway PATCH `/api/v1/users/me/profile`. Omission preserves the field; empty or
+whitespace clears it. Users trims and validates at most 64 Unicode code points;
+the shared client uses the same count, including emoji. The own-profile response
+and authenticated `profile-names` summaries return it additively; older backends
+may omit it and clients show no status.
+
+The personal profile and existing member, role and voice participant lists render
+nonempty status as text next to the name. It is separate from availability and
+microphone state, with no expiry or live status event. Own saves update the current
+view immediately; profile-summary invalidation refreshes represented members on
+save, view re-entry and foreground/focus. Other open sessions do not update until
+such a refresh. Member lookup reuses the existing bounded authenticated request,
+scoped to the current login and authorized roster; it does not change membership.
+
+Deploy Users migration `0007_custom_status` and backend before the clients.
+Client migrations: none. New environment variables: none. Export/build checks do
+not establish physical Android acceptance.

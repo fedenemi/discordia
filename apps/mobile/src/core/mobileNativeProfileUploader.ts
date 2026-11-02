@@ -126,10 +126,7 @@ export function createMobileNativeProfileUploader(
           Accept: 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        parameters: {
-          ...(input.displayName !== undefined ? { name: input.displayName } : {}),
-          ...(input.description !== undefined ? { description: input.description } : {}),
-        },
+        parameters: profileParameters(input),
       });
     } catch {
       throw new GatewayProfileError(
@@ -142,5 +139,13 @@ export function createMobileNativeProfileUploader(
     if (statusError) throw statusError;
 
     return reader();
+  };
+}
+
+function profileParameters(input: Parameters<ProfileUpdater>[0]) {
+  return {
+    ...(input.customStatus !== undefined ? { custom_status: input.customStatus } : {}),
+    ...(input.displayName !== undefined ? { name: input.displayName } : {}),
+    ...(input.description !== undefined ? { description: input.description } : {}),
   };
 }

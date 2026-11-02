@@ -7,12 +7,18 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
-import type { ProfileNamesReader } from '../profile/gatewayProfileNames';
+import { subscribeToProfileRefresh } from '../profile/profileRefresh';
+import { readMemberProfiles } from './memberRoleNames.utils';
+import type {
+  ProfileSummary,
+  ProfileNamesReader,
+} from '../profile/gatewayProfileNames';
 import type { RoleMember, RoleMembersAdapter, RolesAdapter } from './roles';
 import { useRoleMembers } from './useRoleMembers';
 
 /** Users names enrich an assignment without replacing its membership identity. */
-export type NamedRoleMember = RoleMember & Readonly<{ displayName?: string }>;
+export type NamedRoleMember = RoleMember &
+  Readonly<{ displayName?: string; customStatus?: string }>;
 
 export type NamedRoleMembersState = Omit<
   ReturnType<typeof useRoleMembers>,
@@ -43,7 +49,7 @@ type NameRequest = Readonly<{
 }>;
 type NameCache = {
   version: number;
-  names: Map<string, string>;
+  names: Map<string, ProfileSummary>;
   attempted: Set<string>;
   failed: Set<string>;
   requests: Set<NameRequest>;
@@ -51,7 +57,7 @@ type NameCache = {
 };
 type NameView = Readonly<{
   version: number;
-  names: ReadonlyMap<string, string>;
+  names: ReadonlyMap<string, ProfileSummary>;
   namesLoading: boolean;
   namesError?: string;
 }>;
@@ -295,15 +301,15 @@ async function resolveNameRequest(
   request: NameRequest,
 ): Promise<void> {
   try {
-    const resolved = await context.namesReader(
+    const resolved = await readMemberProfiles(
+      context.namesReader,
       request.userIds,
       request.controller.signal,
     );
     if (!isCurrentRequest(context, cache, request)) return;
     const requested = new Set(request.userIds);
     for (const [id, name] of resolved) {
-      if (requested.has(id) && typeof name === 'string')
-        cache.names.set(id, name);
+      if (requested.has(id)) cache.names.set(id, name);
     }
     for (const id of request.userIds) cache.failed.delete(id);
   } catch {
@@ -651,11 +657,19 @@ function useMountedRef() {
 
 function enrichNames(
   members: readonly RoleMember[],
-  names: ReadonlyMap<string, string>,
+  names: ReadonlyMap<string, ProfileSummary>,
 ): readonly NamedRoleMember[] {
   return members.map((member) => {
-    const displayName = names.get(member.userId);
-    return displayName === undefined ? member : { ...member, displayName };
+    const profile = names.get(member.userId);
+    return profile === undefined
+      ? member
+      : {
+          ...member,
+          displayName: profile.displayName,
+          ...(profile.customStatus !== undefined
+            ? { customStatus: profile.customStatus }
+            : {}),
+        };
   });
 }
 
@@ -698,6 +712,7 @@ export function useNamedRoleMembers(
     names.publish,
     lookup,
   );
+  useProfileNameRefresh(names, lookup, membership.members);
   const retryNames = useRetryNames(
     scope.scopeRef,
     names.cacheRef,
@@ -714,4 +729,19 @@ export function useNamedRoleMembers(
     namesError: names.view.namesError,
     retryNames,
   };
+}
+
+function useProfileNameRefresh(
+  names: ReturnType<typeof useNameCache>,
+  lookup: (ids: readonly string[], retry: boolean) => Promise<void>,
+  members: readonly RoleMember[],
+) {
+  useEffect(
+    () =>
+      subscribeToProfileRefresh(() => {
+        clearProtectedNames(names.cache, names.publish);
+        void lookup(uniqueIds(members), false);
+      }),
+    [names.cache, names.publish, lookup, members],
+  );
 }

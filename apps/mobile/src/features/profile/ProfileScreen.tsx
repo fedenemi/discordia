@@ -1,3 +1,4 @@
+import { ProfileStatusField } from './ProfileStatusField';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -11,6 +12,7 @@ import {
   PROFILE_DESCRIPTION_MAX_LENGTH,
   PROFILE_NAME_MAX_LENGTH,
   useOwnProfile,
+  refreshProfileSummaries,
   useProfileEditor,
   type OwnProfile,
   type ProfileAvatarUpload,
@@ -105,125 +107,36 @@ function ProfileEditForm({
   updated: (profile: OwnProfile) => void;
 }) {
   const editor = useProfileEditor(profile, updater, updated);
-  const [pickerBusy, setPickerBusy] = useState(false);
-  const [pickerError, setPickerError] = useState('');
-
-  async function chooseAvatar() {
-    if (pickerBusy || editor.busy) return;
-    setPickerBusy(true);
-    setPickerError('');
-    try {
-      const avatar = await pickAvatar();
-      if (avatar) editor.setField('avatar', avatar);
-    } catch (error) {
-      setPickerError(
-        error instanceof Error
-          ? error.message
-          : 'No pudimos elegir la imagen. Intentá nuevamente.',
-      );
-    } finally {
-      setPickerBusy(false);
-    }
-  }
-
-  const avatarUri =
-    editor.values.avatar && 'uri' in editor.values.avatar
-      ? editor.values.avatar.uri
-      : undefined;
+  const { pickerBusy, pickerError, chooseAvatar } = useAvatarPicker(editor, pickAvatar);
   const changed =
     editor.values.displayName !== profile.displayName ||
     editor.values.description !== (profile.description ?? '') ||
+    (editor.values.customStatus ?? '').trim() !== (profile.customStatus ?? '') ||
     Boolean(editor.values.avatar);
   return (
     <Sheet title="Editar perfil" close={cancel} locked={editor.busy || pickerBusy}>
       <View style={styles.form} accessibilityLabel="Editar perfil">
-        <View style={styles.avatarEditor}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Elegir foto de perfil"
-            disabled={pickerBusy || editor.busy}
-            onPress={() => void chooseAvatar()}>
-            {avatarUri ? (
-              <Image source={{ uri: avatarUri }} style={styles.avatar} />
-            ) : (
-              <ProfileAvatar profile={profile} />
-            )}
-            <View style={styles.avatarPencil}>
-              <Icon name="edit" size={18} />
-            </View>
-          </Pressable>
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={styles.label}>Foto de perfil</Text>
-            <Text style={styles.hint}>
-              {pickerBusy ? 'Abriendo fotos…' : 'JPG, PNG o WebP · Hasta 5 MB'}
-            </Text>
-          </View>
-        </View>
-        {(pickerError || editor.errors.avatar) && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {pickerError || editor.errors.avatar}
-          </Text>
-        )}
-        <View style={styles.field}>
-          <Text style={styles.label}>Nombre</Text>
-          <TextInput
-            accessibilityLabel="Nombre"
-            autoCapitalize="words"
-            editable={!editor.busy}
-            maxLength={PROFILE_NAME_MAX_LENGTH + 1}
-            onChangeText={value => editor.setField('displayName', value)}
-            style={styles.input}
-            value={editor.values.displayName}
-          />
-          {editor.errors.displayName && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {editor.errors.displayName}
-            </Text>
-          )}
-        </View>
-        <View style={styles.field}>
-          <Text style={styles.label}>Descripción</Text>
-          <TextInput
-            accessibilityLabel="Descripción"
-            editable={!editor.busy}
-            maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
-            multiline
-            onChangeText={value => editor.setField('description', value)}
-            style={[styles.input, styles.textarea]}
-            textAlignVertical="top"
-            value={editor.values.description}
-          />
-          <Text style={styles.hint}>
-            {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
-          </Text>
-          {editor.errors.description && (
-            <Text accessibilityRole="alert" style={styles.error}>
-              {editor.errors.description}
-            </Text>
-          )}
-        </View>
+        <ProfileAvatarField
+          editor={editor}
+          profile={profile}
+          pickerBusy={pickerBusy}
+          pickerError={pickerError}
+          chooseAvatar={chooseAvatar}
+        />
+        <ProfileStatusField editor={editor} />
+        <ProfileNameField editor={editor} />
+        <ProfileDescriptionField editor={editor} />
         {editor.formError && (
           <Text accessibilityRole="alert" style={styles.error}>
             {editor.formError}
           </Text>
         )}
-        <View style={styles.formActions}>
-          <View style={styles.formAction}>
-            <ProfileButton
-              title="Cancelar"
-              disabled={editor.busy || pickerBusy}
-              onPress={cancel}
-            />
-          </View>
-          <View style={styles.formAction}>
-            <ProfileButton
-              title={editor.busy ? 'Guardando…' : 'Guardar cambios'}
-              disabled={editor.busy || pickerBusy || !changed}
-              primary
-              onPress={() => void editor.submit()}
-            />
-          </View>
-        </View>
+        <ProfileEditActions
+          editor={editor}
+          cancel={cancel}
+          pickerBusy={pickerBusy}
+          changed={changed}
+        />
       </View>
     </Sheet>
   );
@@ -240,24 +153,8 @@ function ProfileDetails({
   updater?: ProfileUpdater;
   pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
 }) {
-  const [visibleProfile, setVisibleProfile] = useState(profile);
-  const [editing, setEditing] = useState(initialEditing);
-  const [notice, setNotice] = useState('');
-  const previousProfile = useRef(profile);
-
-  useEffect(() => {
-    if (previousProfile.current === profile) return;
-    previousProfile.current = profile;
-    setVisibleProfile(profile);
-    setEditing(false);
-    setNotice('');
-  }, [profile]);
-
-  function updated(next: OwnProfile) {
-    setVisibleProfile(next);
-    setEditing(false);
-    setNotice('Perfil actualizado correctamente.');
-  }
+  const { visibleProfile, editing, notice, setNotice, setEditing, updated } =
+    useDisplayedProfile(profile, initialEditing);
 
   return (
     <>
@@ -271,44 +168,16 @@ function ProfileDetails({
         ]}
         pointerEvents={editing ? 'none' : 'auto'}
         importantForAccessibility={editing ? 'no-hide-descendants' : 'auto'}>
-        <View style={styles.identity} accessibilityLabel="Identidad del perfil">
-          <ProfileAvatar profile={visibleProfile} />
-          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-            <Text accessibilityRole="header" style={styles.name}>
-              {visibleProfile.displayName}
-            </Text>
-            <Text style={styles.caption}>Mi cuenta</Text>
-          </View>
-        </View>
-        <View style={styles.information} accessibilityLabel="Información del perfil">
-          <Text accessibilityRole="header" style={styles.subtitle}>
-            Acerca de mí
-          </Text>
-          <Text style={styles.text}>
-            {profileDescription(visibleProfile.description)}
-          </Text>
-          <View style={styles.metadata}>
-            <Text style={styles.label}>Miembro desde</Text>
-            <Text style={styles.text}>
-              {profileRegistrationDate(visibleProfile.registeredAt)}
-            </Text>
-          </View>
-          <ProfileButton
-            title="Editar perfil"
-            disabled={!updater || !pickAvatar}
-            primary
-            onPress={() => {
-              setNotice('');
-              setEditing(true);
-            }}
-          />
-          {(!updater || !pickAvatar) && (
-            <Text style={styles.hint}>
-              La edición no está disponible en este entorno.
-            </Text>
-          )}
-          {Boolean(notice) && <ActionToast message={notice} tone="success" />}
-        </View>
+        <ProfileIdentity profile={visibleProfile} />
+        <ProfileInformation
+          profile={visibleProfile}
+          available={Boolean(updater && pickAvatar)}
+          notice={notice}
+          edit={() => {
+            setNotice('');
+            setEditing(true);
+          }}
+        />
       </View>
       {editing && updater && pickAvatar && (
         <ProfileEditForm
@@ -436,4 +305,242 @@ export function ProfileScreen({
       )}
     </SafeAreaView>
   );
+}
+
+function useAvatarPicker(
+  editor: ReturnType<typeof useProfileEditor>,
+  pickAvatar: () => Promise<ProfileAvatarUpload | undefined>,
+) {
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [pickerError, setPickerError] = useState('');
+
+  async function chooseAvatar() {
+    if (pickerBusy || editor.busy) return;
+    setPickerBusy(true);
+    setPickerError('');
+    try {
+      const avatar = await pickAvatar();
+      if (avatar) editor.setField('avatar', avatar);
+    } catch (error) {
+      setPickerError(
+        error instanceof Error
+          ? error.message
+          : 'No pudimos elegir la imagen. Intentá nuevamente.',
+      );
+    } finally {
+      setPickerBusy(false);
+    }
+  }
+
+  return { pickerBusy, pickerError, chooseAvatar };
+}
+
+function ProfileAvatarField({
+  editor,
+  profile,
+  pickerBusy,
+  pickerError,
+  chooseAvatar,
+}: {
+  editor: ReturnType<typeof useProfileEditor>;
+  profile: OwnProfile;
+  pickerBusy: boolean;
+  pickerError: string;
+  chooseAvatar: () => Promise<void>;
+}) {
+  const avatarUri =
+    editor.values.avatar && 'uri' in editor.values.avatar
+      ? editor.values.avatar.uri
+      : undefined;
+  return (
+    <>
+      <View style={styles.avatarEditor}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Elegir foto de perfil"
+          disabled={pickerBusy || editor.busy}
+          onPress={() => void chooseAvatar()}>
+          {avatarUri ? (
+            <Image source={{ uri: avatarUri }} style={styles.avatar} />
+          ) : (
+            <ProfileAvatar profile={profile} />
+          )}
+          <View style={styles.avatarPencil}>
+            <Icon name="edit" size={18} />
+          </View>
+        </Pressable>
+        <View style={{ flex: 1, gap: 4 }}>
+          <Text style={styles.label}>Foto de perfil</Text>
+          <Text style={styles.hint}>
+            {pickerBusy ? 'Abriendo fotos…' : 'JPG, PNG o WebP · Hasta 5 MB'}
+          </Text>
+        </View>
+      </View>
+      {(pickerError || editor.errors.avatar) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {pickerError || editor.errors.avatar}
+        </Text>
+      )}
+    </>
+  );
+}
+
+function ProfileNameField({ editor }: { editor: ReturnType<typeof useProfileEditor> }) {
+  return (
+    <>
+      <View style={styles.field}>
+        <Text style={styles.label}>Nombre</Text>
+        <TextInput
+          accessibilityLabel="Nombre"
+          autoCapitalize="words"
+          editable={!editor.busy}
+          maxLength={PROFILE_NAME_MAX_LENGTH + 1}
+          onChangeText={value => editor.setField('displayName', value)}
+          style={styles.input}
+          value={editor.values.displayName}
+        />
+        {editor.errors.displayName && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {editor.errors.displayName}
+          </Text>
+        )}
+      </View>
+    </>
+  );
+}
+
+function ProfileDescriptionField({
+  editor,
+}: {
+  editor: ReturnType<typeof useProfileEditor>;
+}) {
+  return (
+    <>
+      <View style={styles.field}>
+        <Text style={styles.label}>Descripción</Text>
+        <TextInput
+          accessibilityLabel="Descripción"
+          editable={!editor.busy}
+          maxLength={PROFILE_DESCRIPTION_MAX_LENGTH + 1}
+          multiline
+          onChangeText={value => editor.setField('description', value)}
+          style={[styles.input, styles.textarea]}
+          textAlignVertical="top"
+          value={editor.values.description}
+        />
+        <Text style={styles.hint}>
+          {editor.values.description.length}/{PROFILE_DESCRIPTION_MAX_LENGTH}
+        </Text>
+        {editor.errors.description && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {editor.errors.description}
+          </Text>
+        )}
+      </View>
+    </>
+  );
+}
+
+function ProfileIdentity({ profile }: { profile: OwnProfile }) {
+  return (
+    <View style={styles.identity} accessibilityLabel="Identidad del perfil">
+      <ProfileAvatar profile={profile} />
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text accessibilityRole="header" style={styles.name}>
+          {profile.displayName}
+        </Text>
+        {profile.customStatus ? (
+          <Text style={styles.hint}>{profile.customStatus}</Text>
+        ) : null}
+        <Text style={styles.caption}>Mi cuenta</Text>
+      </View>
+    </View>
+  );
+}
+
+function ProfileInformation({
+  profile,
+  available,
+  notice,
+  edit,
+}: {
+  profile: OwnProfile;
+  available: boolean;
+  notice: string;
+  edit: () => void;
+}) {
+  return (
+    <View style={styles.information} accessibilityLabel="Información del perfil">
+      <Text accessibilityRole="header" style={styles.subtitle}>
+        Acerca de mí
+      </Text>
+      <Text style={styles.text}>{profileDescription(profile.description)}</Text>
+      <View style={styles.metadata}>
+        <Text style={styles.label}>Miembro desde</Text>
+        <Text style={styles.text}>{profileRegistrationDate(profile.registeredAt)}</Text>
+      </View>
+      <ProfileButton title="Editar perfil" disabled={!available} primary onPress={edit} />
+      {!available && (
+        <Text style={styles.hint}>La edición no está disponible en este entorno.</Text>
+      )}
+      {Boolean(notice) && <ActionToast message={notice} tone="success" />}
+    </View>
+  );
+}
+
+function ProfileEditActions({
+  editor,
+  cancel,
+  pickerBusy,
+  changed,
+}: {
+  editor: ReturnType<typeof useProfileEditor>;
+  cancel: () => void;
+  pickerBusy: boolean;
+  changed: boolean;
+}) {
+  return (
+    <View style={styles.formActions}>
+      <View style={styles.formAction}>
+        <ProfileButton
+          title="Cancelar"
+          disabled={editor.busy || pickerBusy}
+          onPress={cancel}
+        />
+      </View>
+      <View style={styles.formAction}>
+        <ProfileButton
+          title={editor.busy ? 'Guardando…' : 'Guardar cambios'}
+          disabled={editor.busy || pickerBusy || !changed}
+          primary
+          onPress={() => void editor.submit()}
+        />
+      </View>
+    </View>
+  );
+}
+
+/** Keep acknowledged edits visible until an authoritative reader replaces this profile. */
+function useDisplayedProfile(profile: OwnProfile, initialEditing: boolean) {
+  const [visibleProfile, setVisibleProfile] = useState(profile);
+  const [editing, setEditing] = useState(initialEditing);
+  const [notice, setNotice] = useState('');
+  const previousProfile = useRef(profile);
+
+  useEffect(() => {
+    if (previousProfile.current === profile) return;
+    previousProfile.current = profile;
+    setVisibleProfile(profile);
+    setEditing(false);
+    setNotice('');
+  }, [profile]);
+
+  function updated(next: OwnProfile) {
+    refreshProfileSummaries(true);
+    setVisibleProfile(next);
+    setEditing(false);
+    setNotice('Perfil actualizado correctamente.');
+  }
+
+  return { visibleProfile, editing, notice, setNotice, setEditing, updated };
 }

@@ -217,3 +217,42 @@ describe('Gateway own-profile updater', () => {
     expect(fetchImplementation).not.toHaveBeenCalled();
   });
 });
+
+it('sends explicit empty status and reads the authoritative response', async () => {
+  const fetcher = vi.fn().mockResolvedValue(
+    response({
+      name: 'Alex',
+      avatar: null,
+      description: 'Bio',
+      registered_at: '2026-09-01',
+      custom_status: '',
+    }),
+  );
+  const updated = await createGatewayProfileUpdater('https://gateway.test', {
+    fetch: fetcher,
+  })({ customStatus: '' });
+  expect(updated.customStatus).toBe('');
+  const form = fetcher.mock.calls[0][1].body as FormData;
+  expect(form.get('custom_status')).toBe('');
+  expect(form.has('description')).toBe(false);
+});
+
+it.each([null, 12, '😀'.repeat(65), 'bad\0text'])(
+  'rejects malformed status %s',
+  async (status) => {
+    const fetcher = vi.fn().mockResolvedValue(
+      response({
+        name: 'Alex',
+        avatar: null,
+        description: '',
+        registered_at: '2026-09-01',
+        custom_status: status,
+      }),
+    );
+    await expect(
+      createGatewayProfileReader('https://gateway.test', { fetch: fetcher })(
+        user,
+      ),
+    ).rejects.toMatchObject({ code: 'unexpected_response' });
+  },
+);

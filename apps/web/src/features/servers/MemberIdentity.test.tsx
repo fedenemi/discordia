@@ -42,3 +42,29 @@ it('uses the outline for null or failed images and recovers when the URL changes
     'https://images.test/new.png',
   );
 });
+
+it('shows and removes member status independently of microphone availability', () => {
+  const participant = {
+    participant_id: 'one',
+    user_id: 'one',
+    displayName: 'Ana',
+    muted: false,
+    customStatus: 'Working',
+  };
+  const view = render(
+    <VoicePresenceList
+      state={{ status: 'ready', participants: [participant] }}
+    />,
+  );
+  expect(screen.getByText('Working')).toBeInTheDocument();
+  view.rerender(
+    <VoicePresenceList
+      state={{
+        status: 'ready',
+        participants: [{ ...participant, customStatus: '' }],
+      }}
+    />,
+  );
+  expect(screen.queryByText('Working')).not.toBeInTheDocument();
+  expect(screen.getByText('Ana')).toBeInTheDocument();
+});

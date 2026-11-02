@@ -3,7 +3,11 @@ import type { VoiceParticipant } from './voiceProtocol';
 
 export const VOICE_WATCH_PAGE_SIZE = 50;
 export type NamedVoiceParticipant = VoiceParticipant &
-  Readonly<{ displayName: string; avatarUrl?: string | null }>;
+  Readonly<{
+    displayName: string;
+    avatarUrl?: string | null;
+    customStatus?: string;
+  }>;
 export type VoiceChannelPresence = Readonly<{
   status: 'loading' | 'ready' | 'unavailable' | 'error';
   participants: readonly NamedVoiceParticipant[];

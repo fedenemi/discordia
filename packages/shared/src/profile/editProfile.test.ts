@@ -107,3 +107,28 @@ describe('profile editor lifecycle', () => {
     await waitFor(() => expect(onUpdated).toHaveBeenCalledOnce());
   });
 });
+
+it('limits status by Unicode code points and distinguishes omitted, empty and unchanged text', () => {
+  const values = {
+    displayName: profile.displayName,
+    description: profile.description!,
+  };
+  expect(
+    validateProfileEdit({ ...values, customStatus: '😀'.repeat(64) }),
+  ).toEqual({});
+  expect(
+    validateProfileEdit({ ...values, customStatus: '😀'.repeat(65) })
+      .customStatus,
+  ).toBeTruthy();
+  expect(
+    validateProfileEdit({ ...values, customStatus: 'bad\0text' }).customStatus,
+  ).toBeTruthy();
+  const configured = { ...profile, customStatus: 'Busy' };
+  expect(createProfileUpdate(configured, values)).toEqual({});
+  expect(
+    createProfileUpdate(configured, { ...values, customStatus: '' }),
+  ).toEqual({ customStatus: '' });
+  expect(
+    createProfileUpdate(configured, { ...values, customStatus: ' Busy ' }),
+  ).toEqual({});
+});
