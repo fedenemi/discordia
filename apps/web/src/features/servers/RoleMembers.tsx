@@ -8,7 +8,7 @@ import { MessageAvatar } from '../messages/MessageAvatar';
 import { RoleMemberPicker } from './RoleMemberPicker';
 
 /** Render assignment identity as a name and avatar without displaying account IDs.
- * The current lookup publishes names only, so only the signed-in profile has a
+ * The lookup publishes names and statuses; only the signed-in profile has a
  * photo URL; other members use the existing avatar fallback without new reads.
  */
 export function RoleMembers({
@@ -27,31 +27,27 @@ export function RoleMembers({
   assignmentDisabled?: boolean;
 }) {
   const { session } = useAuthSession();
-  const busy = state.loading || state.loadingMore || state.namesLoading;
   return (
     <section
       className="roles-panel__members"
       role="region"
       aria-label={`Miembros de ${roleName}`}
-      aria-busy={busy}
+      aria-busy={state.loading || state.loadingMore || state.namesLoading}
     >
       <h3>Miembros</h3>
       <RoleMemberFeedback state={state} />
       {state.members.length > 0 && (
         <ul className="roles-panel__member-list">
           {state.members.map((member) => (
-            <li className="roles-panel__member-row" key={member.membershipId}>
-              <MessageAvatar
-                src={
-                  member.userId === session?.identity.userId
-                    ? ownAvatarUrl
-                    : undefined
-                }
-              />
-              <span className="roles-panel__member-name">
-                {member.displayName ?? 'Nombre no disponible'}
-              </span>
-            </li>
+            <RoleMemberRow
+              key={member.membershipId}
+              member={member}
+              ownAvatarUrl={
+                member.userId === session?.identity.userId
+                  ? ownAvatarUrl
+                  : undefined
+              }
+            />
           ))}
         </ul>
       )}
@@ -111,5 +107,25 @@ function RoleMemberActions({
         </button>
       )}
     </div>
+  );
+}
+
+function RoleMemberRow({
+  member,
+  ownAvatarUrl,
+}: {
+  member: ReturnType<typeof useNamedRoleMembers>['members'][number];
+  ownAvatarUrl?: string | null;
+}) {
+  return (
+    <li className="roles-panel__member-row">
+      <MessageAvatar src={ownAvatarUrl} />
+      <span className="roles-panel__member-name">
+        {member.displayName ?? 'Nombre no disponible'}
+        {member.customStatus && (
+          <small className="member-custom-status">{member.customStatus}</small>
+        )}
+      </span>
+    </li>
   );
 }

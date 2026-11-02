@@ -1,4 +1,5 @@
-import { useMemo, useRef } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
+import { subscribeToProfileRefresh } from '../profile/profileRefresh';
 import type { ProfileNamesReader } from '../profile/gatewayProfileNames';
 import type { MemberRolesAdapter, ServerMemberRef } from './memberRoles';
 import { useMemberScope } from './memberRoleScope';
@@ -13,15 +14,18 @@ export type { MemberRoleName, MemberRoleNames } from './memberRoleNames.types';
 function useNameScopeVersion(
   serverVersion: number,
   reader: ProfileNamesReader,
+  refresh: number,
 ): number {
-  const identity = useRef({ serverVersion, reader, version: 0 });
+  const identity = useRef({ serverVersion, reader, refresh, version: 0 });
   if (
     identity.current.serverVersion !== serverVersion ||
-    identity.current.reader !== reader
+    identity.current.reader !== reader ||
+    identity.current.refresh !== refresh
   ) {
     identity.current = {
       serverVersion,
       reader,
+      refresh,
       version: identity.current.version + 1,
     };
   }
@@ -58,7 +62,12 @@ export function useMemberRoleNames(
   adapter: MemberRolesAdapter,
 ): MemberRoleNames {
   const scope = useMemberScope(serverId, null, adapter);
-  const scopeVersion = useNameScopeVersion(scope.version, reader);
+  const [refresh, setRefresh] = useState(0);
+  useEffect(
+    () => subscribeToProfileRefresh(() => setRefresh((value) => value + 1)),
+    [],
+  );
+  const scopeVersion = useNameScopeVersion(scope.version, reader, refresh);
   const currentMembersKey = memberKey(members);
   const { runtime, stored } = useMemberRoleNameRuntime(
     scopeVersion,

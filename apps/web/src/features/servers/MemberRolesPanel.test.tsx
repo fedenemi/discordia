@@ -7,7 +7,11 @@ import {
   screen,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession } from '@discordia/shared';
+import {
+  refreshProfileSummaries,
+  clearActiveSession,
+  setActiveSession,
+} from '@discordia/shared';
 import { MemberRolesPanel } from './MemberRolesPanel';
 import {
   memberRolesPanelContract,
@@ -165,3 +169,31 @@ describe('DIS-184 Web keyboard and announcements', () => {
 function render(ui: Parameters<typeof renderBase>[0]) {
   return renderBase(ui, { wrapper: ToastProvider });
 }
+
+it.each([false, true])(
+  'shows and clears member status (inline %s) after refresh',
+  async (inline) => {
+    const fixture = panelFixture();
+    let status = 'Studying';
+    const summaries = vi.fn(
+      async (ids: readonly string[]) =>
+        new Map(
+          ids.map((id) => [
+            id,
+            { displayName: 'Alex', avatarUrl: null, customStatus: status },
+          ]),
+        ),
+    );
+    Object.assign(fixture.profileNamesReader, { readSummaries: summaries });
+    await act(async () => {
+      render(
+        <MemberRolesPanel {...fixture} serverId={serverId} inline={inline} />,
+      );
+    });
+    expect(screen.getAllByText('Studying').length).toBeGreaterThan(0);
+    status = '';
+    await act(async () => refreshProfileSummaries(true));
+    expect(screen.queryByText('Studying')).not.toBeInTheDocument();
+    expect(fixture.profileNamesReader).not.toHaveBeenCalled();
+  },
+);

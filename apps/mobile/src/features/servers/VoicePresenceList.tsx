@@ -29,9 +29,12 @@ export function VoicePresenceList({
           style={[admin.row, { minHeight: 36 }]}
           accessibilityLabel={`${participant.displayName}, ${voiceParticipantMicrophoneLabel(participant)}`}>
           <Avatar size={24} />
-          <Text numberOfLines={1} style={[styles.hint, admin.grow]}>
-            {participant.displayName}
-          </Text>
+          <View style={admin.grow}>
+            <Text style={styles.hint}>{participant.displayName}</Text>
+            {participant.customStatus ? (
+              <Text style={styles.hint}>{participant.customStatus}</Text>
+            ) : null}
+          </View>
           {participant.muted && <Icon name="microphone" muted size={16} />}
         </View>
       ))}

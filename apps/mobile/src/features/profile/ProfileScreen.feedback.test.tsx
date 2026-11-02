@@ -68,3 +68,65 @@ it('shows the application success toast on Android only after the profile save i
   expect(text(view.container)).toContain('Perfil actualizado correctamente.');
   expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);
 });
+
+it('edits a Unicode custom status and displays the saved text on Android', async () => {
+  const profile: OwnProfile = {
+    displayName: 'Original',
+    description: null,
+    avatarUrl: null,
+    registeredAt: null,
+  };
+  const updater = vi.fn(async input => ({
+    ...profile,
+    customStatus: input.customStatus ?? '',
+  }));
+  setAuthenticatedUser({ displayName: 'Original', email: 'status@example.com' });
+  view = createRoot({ textComponentTypes: ['Text'] });
+  await act(async () =>
+    view!.render(
+      <ToastProvider>
+        <ProfileScreen
+          initialEditing
+          back={vi.fn()}
+          logout={vi.fn()}
+          logoutBusy={false}
+          logoutError=""
+          configurePin={vi.fn()}
+          reader={async () => profile}
+          updater={updater}
+          pickAvatar={async () => undefined}
+        />
+      </ToastProvider>,
+    ),
+  );
+  const input = view.container.queryAll(
+    node =>
+      node.type === 'TextInput' &&
+      node.props.accessibilityLabel === 'Estado personalizado',
+  )[0];
+  await act(async () => input.props.onChangeText('😀'.repeat(65)));
+  const save = () =>
+    view!.container.queryAll(
+      node => node.type === 'Pressable' && text(node) === 'Guardar cambios',
+    )[0];
+  await act(async () => save().props.onPress());
+  expect(updater).not.toHaveBeenCalled();
+  expect(text(view.container)).toContain('Usá hasta 64 caracteres');
+  await act(async () => input.props.onChangeText('Estudiando'));
+  await act(async () => save().props.onPress());
+  expect(updater).toHaveBeenCalledWith({ customStatus: 'Estudiando' });
+  expect(text(view.container)).toContain('Estudiando');
+  const edit = view.container.queryAll(
+    node => node.type === 'Pressable' && text(node) === 'Editar perfil',
+  )[0];
+  await act(async () => edit.props.onPress());
+  const clear = view.container.queryAll(
+    node =>
+      node.type === 'TextInput' &&
+      node.props.accessibilityLabel === 'Estado personalizado',
+  )[0];
+  await act(async () => clear.props.onChangeText(''));
+  await act(async () => save().props.onPress());
+  expect(updater).toHaveBeenLastCalledWith({ customStatus: '' });
+  expect(text(view.container)).not.toContain('Estudiando');
+});

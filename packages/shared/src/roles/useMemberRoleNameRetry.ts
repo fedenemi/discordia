@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import type { ProfileNamesReader } from '../profile/gatewayProfileNames';
 import type { ScopeRef } from './memberRoleScope';
 import type { NameRead, NameRuntime } from './memberRoleNames.types';
-import { emptyNameState, readResultName } from './memberRoleNames.utils';
+import { emptyNameState, readMemberProfiles } from './memberRoleNames.utils';
 
 type RetryContext = Readonly<{
   scopeVersion: number;
@@ -32,14 +32,20 @@ function recordRetry(
   context: RetryContext,
   membershipId: string,
   status: 'missing' | 'failed' | 'resolved',
-  displayName?: string,
+  profile?: { displayName: string; customStatus?: string },
 ): void {
   context.runtime.commit(context.scopeVersion, (previous) => {
     const names = new Map(previous.names);
     names.set(
       membershipId,
       status === 'resolved'
-        ? { status, displayName: displayName ?? '' }
+        ? {
+            status,
+            displayName: profile?.displayName ?? '',
+            ...(profile?.customStatus !== undefined
+              ? { customStatus: profile.customStatus }
+              : {}),
+          }
         : { status },
     );
     return { ...previous, names };
@@ -53,14 +59,18 @@ async function performRetry(
   owner: NameRead,
 ): Promise<void> {
   try {
-    const result = await context.reader([userId], owner.controller.signal);
+    const result = await readMemberProfiles(
+      context.reader,
+      [userId],
+      owner.controller.signal,
+    );
     if (!retryIsCurrent(context, owner, membershipId, userId)) return;
-    const displayName = readResultName(result, userId);
+    const profile = result.get(userId);
     recordRetry(
       context,
       membershipId,
-      displayName === undefined ? 'missing' : 'resolved',
-      displayName,
+      profile === undefined ? 'missing' : 'resolved',
+      profile,
     );
   } catch {
     if (retryIsCurrent(context, owner, membershipId, userId))

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 
+import { isValidProfileStatus } from './profile';
 import { GatewayProfileError } from './gatewayProfile';
 import type {
   OwnProfile,
@@ -19,12 +20,13 @@ export const PROFILE_AVATAR_TYPES = [
 
 export type ProfileEditValues = Readonly<{
   displayName: string;
+  customStatus?: string;
   description: string;
   avatar?: ProfileAvatarUpload;
 }>;
 
 export type ProfileEditErrors = Partial<
-  Record<'displayName' | 'description' | 'avatar', string>
+  Record<'displayName' | 'description' | 'avatar' | 'customStatus', string>
 >;
 
 export function validateProfileEdit(
@@ -44,6 +46,11 @@ export function validateProfileEdit(
     errors.description = 'La descripción contiene un carácter no permitido.';
   } else if (values.description.length > PROFILE_DESCRIPTION_MAX_LENGTH) {
     errors.description = `Usá hasta ${PROFILE_DESCRIPTION_MAX_LENGTH} caracteres.`;
+  }
+
+  const status = values.customStatus?.trim() ?? '';
+  if (!isValidProfileStatus(status)) {
+    errors.customStatus = 'Usá hasta 64 caracteres sin caracteres nulos.';
   }
 
   if (values.avatar) {
@@ -78,6 +85,10 @@ export function createProfileUpdate(
     ...(values.description !== currentDescription
       ? { description: values.description }
       : {}),
+    ...(values.customStatus !== undefined &&
+    values.customStatus.trim() !== (profile.customStatus ?? '')
+      ? { customStatus: values.customStatus.trim() }
+      : {}),
     ...(values.avatar ? { avatar: values.avatar } : {}),
   };
 }
@@ -104,12 +115,12 @@ export function useProfileEditor(
   const [values, setValues] = useState<ProfileEditValues>({
     displayName: profile.displayName,
     description: profile.description ?? '',
+    customStatus: profile.customStatus ?? '',
   });
   const [errors, setErrors] = useState<ProfileEditErrors>({});
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
-
   function setField<K extends keyof ProfileEditValues>(
     field: K,
     value: ProfileEditValues[K],

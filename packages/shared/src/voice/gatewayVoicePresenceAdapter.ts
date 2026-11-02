@@ -312,6 +312,9 @@ function namedRoster(
     displayName:
       names?.get(p.user_id)?.displayName ?? 'Participante sin nombre',
     avatarUrl: names?.get(p.user_id)?.avatarUrl ?? null,
+    ...(names?.get(p.user_id)?.customStatus !== undefined
+      ? { customStatus: names?.get(p.user_id)?.customStatus }
+      : {}),
   }));
 }
 
