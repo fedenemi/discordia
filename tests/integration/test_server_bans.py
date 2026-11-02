@@ -329,7 +329,7 @@ async def test_failed_transaction_rolls_back_ban_deletion_version_and_event(
     invitation_client, invitation_community, runtime_engine, failure
 ):
     c = invitation_community
-    method = "_add_ban_event" if failure == "flush" else "commit"
+    method = "_add_membership_removed_event" if failure == "flush" else "commit"
     replacement = (
         AsyncMock(side_effect=RuntimeError("test rollback")) if failure == "commit" else None
     )
