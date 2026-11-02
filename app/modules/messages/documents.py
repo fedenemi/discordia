@@ -62,6 +62,7 @@ class MessageDocument(TypedDict):
     sequence: Int64
     content: str | None
     created_at: datetime
+    reactions_revision: NotRequired[int]
     revision: NotRequired[int]
     edited_at: NotRequired[datetime | None]
     deleted_at: NotRequired[datetime | None]

@@ -151,6 +151,7 @@ class MessageResult(BaseModel):
     sequence: int = Field(ge=1)
     content: str | None
     created_at: datetime
+    reactions_revision: int = Field(default=0, ge=0)
     revision: int = Field(default=0, ge=0)
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
