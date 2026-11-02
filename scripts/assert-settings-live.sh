@@ -65,7 +65,12 @@ COMPOSE_FILE="$temporary_directory/compose.json" COMPOSE_PROJECT_NAME="$project"
   setsid bash "$temporary_directory/infra/scripts/local-up.sh" >"$temporary_directory/local-up.log" 2>&1 &
 startup_pid=$!
 runtime_ready=false
-for attempt in {1..180}; do
+ready_attempts=${SETTINGS_LIVE_READY_ATTEMPTS:-180}
+if [[ ! "$ready_attempts" =~ ^[1-9][0-9]*$ ]]; then
+  echo 'SETTINGS_LIVE_READY_ATTEMPTS must be a positive integer' >&2
+  exit 1
+fi
+for ((attempt = 1; attempt <= ready_attempts; attempt++)); do
   if python3 "$repository/scripts/support/settings-probe.py" ready \
     "$temporary_directory/compose.json" "$project" >/dev/null 2>&1; then
     runtime_ready=true

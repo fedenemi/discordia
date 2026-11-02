@@ -92,14 +92,16 @@ without an acknowledgement.
 
 Delete checks current view access on every command and requires either the
 stored author or a current Servers `manage_messages` decision
-for that channel. The default standalone verifier never grants moderation; until
-Servers implements that permission, its rejected decisions fail closed. MongoDB
+for that channel. The default standalone verifier never grants moderation, and
+denied or unavailable decisions fail closed. MongoDB
 redacts text and increments revision once inside a transaction that also writes
 the stream document, forcing a conflict with a concurrent channel-deletion fence.
 An authorized retry returns and republishes the same tombstone without changing
-its revision or sequence. Clients apply repeated mutation events idempotently by
-message ID and revision. No notification-outbox event for mutations is defined
-because Notifications has no current mutation consumer.
+its revision or sequence. If the requester differs from the stored author, that
+same transaction retains `deleted_by_user_id` and a stable `moderation_event_id`
+on the tombstone and inserts one content-free moderation audit outbox row. An
+author deletion retains neither field and creates no audit event. Clients apply
+repeated mutation events idempotently by message ID and revision.
 
 ### Reconnect recovery
 
@@ -341,8 +343,8 @@ query plans using runtime read privileges without listing indexes.
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
-migration history (`0001_message_storage`, `0002_message_mutations`, then
-`0003_server_deletion`, then `0004_message_search`) within a
+complete ordered migration history from `0001_message_storage` through
+`0007_moderator_deletion_audit` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
@@ -367,15 +369,44 @@ the public endpoint retains its generic response.
 
 ## Transactional outbox publication
 
-When a channel message is created, `MessageService` atomically writes a `communications.message_created.v1`
-record with status `pending` into MongoDB's `message_outbox` collection alongside the message document and stream counter.
+When a channel message is created, `MessageService` atomically writes a
+`communications.message_created.v1` record with status `pending` into MongoDB's
+`message_outbox` collection alongside the message document and stream counter. A
+moderator deletion similarly writes its content-free
+`communications.message_deleted_by_moderator.v1` intent with the tombstone.
 
 An asynchronous background worker (`OutboxProcessor`) runs continuously during the application lifespan:
 - Atomically leases pending records (`find_one_and_update` on `available_at <= now()`) with an assigned `lease_id` to prevent duplicate concurrent processing across horizontal service instances.
 - Formats each document into an `EventEnvelope` matching the `discordia-notifications` contract, encoding `sequence` as a decimal string to preserve precision across architectures and formatting timestamps as ISO-8601 with UTC `Z`.
-- Publishes the payload to the durable topic exchange `discordia.events` with routing key `communications.message_created.v1`.
+- Publishes the payload to the durable topic exchange `discordia.events` with the exact persisted event type as its routing key.
 - On successful publication, marks the record as `published`, unsets `lease_id`, timestamps `published_at`, and computes `purge_after` for eventual TTL collection cleanup.
-- On transient failure, schedules exponential retry backoff and increments `attempt_count`. If `max_attempts` is exhausted, transitions the record to `failed` and records `last_error_code`.
+- On transient failure, schedules bounded exponential retry backoff and increments
+  `attempt_count`. Ordinary message-created events fail after the configured attempt
+  limit. Deletion acknowledgements and moderator audit facts remain pending across
+  that limit because losing them would make committed destructive actions
+  unauditable. Permanently malformed rows fail without retrying forever.
+
+### Moderator deletion audit boundary
+
+```mermaid
+flowchart LR
+  command["Authenticated delete command"]
+    --> decision["Current Servers manage_messages decision"]
+  decision --> transaction["MongoDB transaction"]
+  transaction --> tombstone["Content-free tombstone<br/>first moderator, time, event ID"]
+  transaction --> outbox["Durable audit outbox intent"]
+  outbox --> worker["Leased outbox publisher"]
+  worker --> broker["RabbitMQ discordia.events"]
+  broker --> servers["Servers idempotent audit consumer"]
+```
+
+The stored message author is the audit target; the authenticated requester is the
+actor. The command body supplies neither identity. The event ID is generated once,
+serves as both tombstone evidence and outbox `_id`, and survives command replay,
+concurrent deletion attempts, broker failure, and process restart. Delivery is at
+least once, so Servers owns consumer-side deduplication. The complete wire schema and
+privacy restrictions are maintained in
+[`moderation-audit-events.md`](moderation-audit-events.md).
 
 ## Channel deletion, stream fencing, and history purge
 

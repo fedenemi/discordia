@@ -5,7 +5,15 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 MAX_SIGNED_INT64 = 9_223_372_036_854_775_807
 
@@ -180,6 +188,31 @@ class MessageCreatedNotificationPayload(BaseModel):
     author_id: UUID
     sequence: str
     created_at: datetime
+
+
+class ModeratorMessageDeletedNotificationPayload(BaseModel):
+    """Carry the exact content-free audit fact accepted by Servers.
+
+    The actor and target are authoritative message identities captured by the
+    deletion transaction. Rejecting self-deletion here prevents a corrupt outbox
+    row from turning an author's ordinary deletion into a moderation record.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    actor_user_id: UUID
+    target_user_id: UUID
+    deleted_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_foreign_message_deletion(self) -> "ModeratorMessageDeletedNotificationPayload":
+        """Require distinct actor and target identities for a moderation fact."""
+        if self.actor_user_id == self.target_user_id:
+            raise ValueError("Moderator deletion actor and target must differ")
+        return self
 
 
 class ChannelHistoryDeletedNotificationPayload(BaseModel):

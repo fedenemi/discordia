@@ -3,7 +3,9 @@
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import aio_pika
@@ -15,6 +17,7 @@ from app.core.config import RabbitMQSettings
 from app.integrations.rabbitmq import RabbitMQEventPublisher
 from app.modules.messages import MessageService, SendMessageCommand
 from app.modules.messages.outbox import OutboxProcessor
+from app.modules.messages.schemas import DeleteMessageCommand
 
 pytest_plugins = ["tests.integration.test_mongodb"]
 
@@ -134,6 +137,95 @@ async def test_outbox_publishes_persisted_message_to_rabbitmq(
         await database.message_outbox.delete_many({"channel_id": channel_id})
         await database.messages.delete_many({"channel_id": channel_id})
         await database.channel_streams.delete_one({"_id": channel_id})
+        await queue.delete()
+        await publisher.close()
+        await connection.close()
+
+
+async def test_real_rabbitmq_publishes_exact_moderator_deletion_fact(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    service = MessageService(database=database, client=client)
+    rabbit_settings = _test_rabbitmq_settings()
+    connection = await aio_pika.connect_robust(
+        host=rabbit_settings.host,
+        port=rabbit_settings.port,
+        login=rabbit_settings.user,
+        password=rabbit_settings.password.get_secret_value(),
+        virtualhost=rabbit_settings.virtual_host,
+        timeout=rabbit_settings.connection_timeout_seconds,
+    )
+    channel = await connection.channel()
+    exchange = await channel.declare_exchange(
+        rabbit_settings.events_exchange,
+        type=aio_pika.ExchangeType.TOPIC,
+        durable=True,
+    )
+    queue = await channel.declare_queue(exclusive=True)
+    event_type = "communications.message_deleted_by_moderator.v1"
+    await queue.bind(exchange, routing_key=event_type)
+    publisher = RabbitMQEventPublisher(rabbit_settings)
+    processor = OutboxProcessor(database, publisher)
+    server_id, channel_id, author_id, moderator_id = (uuid4() for _ in range(4))
+
+    try:
+        target = await service.persist_channel_message(
+            SendMessageCommand(
+                server_id=server_id,
+                channel_id=channel_id,
+                author_id=author_id,
+                client_message_id=uuid4(),
+                content="must not enter the audit event",
+            )
+        )
+        verifier = SimpleNamespace(
+            can_view_channel=AsyncMock(return_value=True),
+            can_manage_messages=AsyncMock(return_value=True),
+        )
+        deleted = await service.delete_message(
+            DeleteMessageCommand(
+                channel_id=channel_id,
+                message_id=target.id,
+                requester_id=moderator_id,
+            ),
+            verifier,
+        )
+        await processor.process_batch(limit=10)
+
+        delivery = await queue.get(timeout=5.0)
+        await delivery.ack()
+        event = json.loads(delivery.body)
+        stored = await database.messages.find_one({"_id": target.id})
+        assert event == {
+            "id": str(stored["moderation_event_id"]),
+            "type": event_type,
+            "occurred_at": deleted.deleted_at.isoformat().replace("+00:00", "Z"),
+            "payload": {
+                "server_id": str(server_id),
+                "channel_id": str(channel_id),
+                "message_id": str(target.id),
+                "actor_user_id": str(moderator_id),
+                "target_user_id": str(author_id),
+                "deleted_at": deleted.deleted_at.isoformat().replace("+00:00", "Z"),
+            },
+        }
+        assert "content" not in event["payload"]
+        await service.delete_message(
+            DeleteMessageCommand(
+                channel_id=channel_id,
+                message_id=target.id,
+                requester_id=moderator_id,
+            ),
+            verifier,
+        )
+        assert await processor.process_batch(limit=10) == 0
+        assert await queue.get(timeout=0.2, fail=False) is None
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await database.server_streams.delete_one({"_id": server_id})
         await queue.delete()
         await publisher.close()
         await connection.close()
