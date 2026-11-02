@@ -64,14 +64,22 @@ old messages. Legacy rows read as revision zero. Version `0003_server_deletion`
 creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
-identity before deploying this service version; `/readyz` requires all four recorded
-versions (including `0004_message_search`) and all four collections. Version
+identity before deploying this service version; `/readyz` requires the complete
+ordered history through `0007_moderator_deletion_audit` and every owned collection.
+Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
 plans. See the [search rollout](docs/message-search.md#storage-and-rollout) for
 the coordinated replacement and forward-only recovery requirement. The migration
 command in a developer shell affects only the MongoDB database named by that
 shell's settings. Merging a branch does not run it.
+
+Version `0007_moderator_deletion_audit` additively admits the first deleting
+moderator and stable audit event ID on foreign-message tombstones, plus the exact
+content-free audit payload in `message_outbox`. It does not rewrite old tombstones:
+historical deletions without a retained actor cannot be reconstructed safely. Apply
+the migration before deploying writers that can commit audited deletions. Do not
+roll back the validator after such a tombstone or outbox row exists.
 
 Upgrading from a pre-server-deletion API requires a coordinated service replacement.
 Such an older API does not recognize `0003_server_deletion` and becomes unready
@@ -255,14 +263,22 @@ clients refresh history to reconcile edits older than their creation cursor.
 An authenticated author deletes one message with a WebSocket
 `{"type":"delete_message","channel_id":"<uuid>","message_id":"<uuid>"}` command.
 A member deleting another author's message also needs the current Servers-owned
-`manage_messages` decision for that channel. Servers does not yet implement that
-permission, so foreign-message deletion currently fails closed; DIS-234 adds its
-provider. The sender receives `message_delete_ack` with a content-free tombstone,
+`manage_messages` decision for that channel. A denied or unavailable decision fails
+closed. The sender receives `message_delete_ack` with a content-free tombstone,
 and current subscribers receive `message_deleted` with the same message ID,
 original sequence, and incremented revision. Missing, foreign, and fenced targets
 receive `not_found`; lost view access receives `forbidden`. A repeated authorized
 command acknowledges and republishes the unchanged tombstone. Clients should
 discard duplicate or older revisions for the same message ID.
+
+A newly committed foreign-message deletion also retains the first deleting
+moderator, deletion time, and stable audit event ID on the tombstone, and inserts a
+`communications.message_deleted_by_moderator.v1` outbox row in the same transaction.
+Self-deletion and replay of an existing tombstone do not create an audit event.
+Publication is asynchronous and retried durably; broker redelivery is expected, and
+Servers deduplicates the stable event ID. The event never contains message text,
+attachments, profile data, tokens, or client permission claims. See the
+[moderation deletion audit contract](docs/moderation-audit-events.md).
 
 The acknowledgement is attempted before transient fan-out, but a disconnected
 sender does not stop publication to other sessions. If fan-out fails after the
@@ -374,6 +390,15 @@ TEST_DATABASE_ENV_FILE=/absolute/path/to/discordia-infra/.env.test RUN_MONGODB_I
 
 The Infra multi-instance assertion is the maintained end-to-end verification through
 real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
+
+To verify the moderator-deletion event against a compatible real Servers checkout
+without changing the developer stack:
+
+```bash
+bash scripts/assert-moderation-audit-live.sh \
+  /absolute/path/to/discordia-infra \
+  /absolute/path/to/discordia-servers
+```
 
 ## Voice signaling
 
