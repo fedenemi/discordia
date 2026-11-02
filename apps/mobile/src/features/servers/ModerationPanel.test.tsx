@@ -218,3 +218,42 @@ describe('Inline Android moderation', () => {
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
 });
+
+describe('Android member expulsion', () => {
+  it('requires confirmation and cancels without dispatch', async () => {
+    const { root, adapter } = await show();
+    await expandMember(root);
+    await press(root, 'Expulsar a Alex');
+    expect(
+      texts(root).some(node => node.children.join('').includes('otra invitación válida')),
+    ).toBe(true);
+    expect(adapter.kick).not.toHaveBeenCalled();
+    await press(root, 'Cancelar expulsión');
+    expect(adapter.kick).not.toHaveBeenCalled();
+    await press(root, 'Expulsar a Alex');
+    await press(root, 'Expulsar miembro');
+    expect(adapter.kick).toHaveBeenCalledWith(
+      serverId,
+      page.members[0].membershipId,
+      expect.any(AbortSignal),
+    );
+    expect(
+      texts(root).some(node => node.children.join('').includes('miembro fue expulsado')),
+    ).toBe(true);
+  });
+  it('offers an explicit same-incarnation retry after uncertainty', async () => {
+    const { root, adapter } = await show();
+    vi.mocked(adapter.kick!).mockRejectedValueOnce(new ModerationError('uncertain'));
+    await expandMember(root);
+    await press(root, 'Expulsar a Alex');
+    await press(root, 'Expulsar miembro');
+    expect(adapter.kick).toHaveBeenCalledTimes(1);
+    expect(button(root, 'Reintentar esta expulsión')).toBeDefined();
+    expect(button(root, 'Banear a Alex').props.disabled).toBe(true);
+    await press(root, 'Reintentar esta expulsión');
+    expect(vi.mocked(adapter.kick!).mock.calls.map(call => call[1])).toEqual([
+      page.members[0].membershipId,
+      page.members[0].membershipId,
+    ]);
+  });
+});
