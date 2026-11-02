@@ -19,6 +19,7 @@ from app.modules.messages.documents import (
     MessageCreatedPayload,
     MessageDocument,
     MessageOutboxDocument,
+    ModeratorMessageDeletedPayload,
     ServerStreamDocument,
 )
 from app.modules.messages.exceptions import (
@@ -140,10 +141,12 @@ class MessageRepository:
         raise MessageDeleteUnavailableError("Message delete could not commit")
 
     async def _execute_delete_transaction(self, command: DeleteMessageCommand) -> MessageResult:
-        """Commit redaction and activity while preserving the original sequence.
+        """Commit redaction, optional audit event, and activity in one transaction.
 
         Advancing/restoring the stream time forces conflict with deletion without
-        changing creation order. Replays retain the same tombstone and revision.
+        changing creation order. Only a newly committed foreign-message deletion
+        creates an audit fact. Replays retain its timestamp, actor, stable event ID,
+        target author, outbox intent, tombstone, and revision.
         """
         async with (
             self._client.start_session() as session,
@@ -165,22 +168,39 @@ class MessageRepository:
                 "channel_id": command.channel_id,
                 "server_id": server_id,
             }
-            message = await self._database.messages.find_one_and_update(
-                {**scope, "deleted_at": None},
-                {
-                    "$set": {"content": None},
-                    "$currentDate": {"deleted_at": True},
-                    "$inc": {"revision": 1},
-                },
-                return_document=ReturnDocument.AFTER,
-                session=session,
-            )
-            if message is None:
-                message = await self._database.messages.find_one(
-                    {**scope, "deleted_at": {"$ne": None}}, session=session
+            current = await self._database.messages.find_one(scope, session=session)
+            if current is None:
+                raise MessageNotFoundError("Message not found")
+
+            message = current
+            if current.get("deleted_at") is None:
+                is_moderator_deletion = current["author_id"] != command.requester_id
+                moderation_event_id = uuid4() if is_moderator_deletion else None
+                deletion_fields: dict[str, object] = {
+                    "content": None,
+                    "deleted_at": now,
+                }
+                if moderation_event_id is not None:
+                    deletion_fields.update(
+                        deleted_by_user_id=command.requester_id,
+                        moderation_event_id=moderation_event_id,
+                    )
+                message = await self._database.messages.find_one_and_update(
+                    {**scope, "deleted_at": None},
+                    {"$set": deletion_fields, "$inc": {"revision": 1}},
+                    return_document=ReturnDocument.AFTER,
+                    session=session,
                 )
                 if message is None:
-                    raise MessageNotFoundError("Message not found")
+                    raise MessageDeleteUnavailableError("Message delete lost its active state")
+                if moderation_event_id is not None:
+                    outbox = self._build_moderator_deletion_outbox_document(
+                        moderation_event_id=moderation_event_id,
+                        message=message,
+                        actor_user_id=command.requester_id,
+                        deleted_at=now,
+                    )
+                    await self._database.message_outbox.insert_one(outbox, session=session)
             await stage_activity(self._database, session, server_id, command.requester_id, now)
             await self._database.channel_streams.update_one(
                 {"_id": command.channel_id, "deleted_at": None},
@@ -188,6 +208,45 @@ class MessageRepository:
                 session=session,
             )
         return MessageResult.model_validate(message)
+
+    @staticmethod
+    def _build_moderator_deletion_outbox_document(
+        *,
+        moderation_event_id: UUID,
+        message: MessageDocument,
+        actor_user_id: UUID,
+        deleted_at: datetime,
+    ) -> MessageOutboxDocument:
+        """Build the one stable, content-free audit fact for a foreign deletion.
+
+        The outbox identifier is also retained on the tombstone. Broker retries can
+        therefore deliver at least once without inventing a second logical action,
+        while the Servers consumer deduplicates this exact identifier.
+        """
+        payload: ModeratorMessageDeletedPayload = {
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "message_id": message["_id"],
+            "actor_user_id": actor_user_id,
+            "target_user_id": message["author_id"],
+            "deleted_at": deleted_at,
+        }
+        return {
+            "_id": moderation_event_id,
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "event_type": "communications.message_deleted_by_moderator.v1",
+            "payload": payload,
+            "created_at": deleted_at,
+            "status": "pending",
+            "available_at": deleted_at,
+            "lease_id": None,
+            "attempt_count": 0,
+            "published_at": None,
+            "failed_at": None,
+            "last_error_code": None,
+            "purge_after": None,
+        }
 
     async def edit_message(self, command: EditMessageCommand) -> MessageResult:
         """Commit an edit before a channel fence or reject it after the fence.
