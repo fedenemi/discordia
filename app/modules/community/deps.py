@@ -182,6 +182,23 @@ async def get_moderation_service(
         raise _moderation_error(422, "Mute expiry must be in the future") from exc
 
 
+async def get_kick_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[ModerationService]:
+    """Compose expulsion with private, non-cacheable operation-specific errors.
+
+    Missing servers and current actors share a safe unavailable response; target
+    no-ops are decided only after authorization in the service. The scoped session
+    rolls back rejected or unexpected failures rather than acknowledging removal.
+    """
+    try:
+        yield ModerationService(SqlAlchemyModerationRepository(session))
+    except ModerationPermissionDeniedError as exc:
+        raise _moderation_error(403, "Missing required permission") from exc
+    except ModerationUnavailableError as exc:
+        raise _moderation_error(404, "Server member unavailable") from exc
+
+
 async def get_ban_service(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AsyncIterator[ModerationService]:
