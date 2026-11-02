@@ -21,6 +21,7 @@ class ProfileNameResponse(BaseModel):
     user_id: UUID
     name: str
     avatar: str | None
+    custom_status: str
 
 
 class ProfileResponse(BaseModel):
@@ -28,5 +29,6 @@ class ProfileResponse(BaseModel):
 
     name: str
     avatar: str | None
+    custom_status: str
     description: str
     registered_at: datetime

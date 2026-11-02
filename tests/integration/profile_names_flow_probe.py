@@ -40,7 +40,9 @@ async def verify_names(client, account, participant):
     assert user_id != participant["participant_id"]
     body = {"user_ids": [user_id, str(uuid4()), user_id]}
     response = await request(client, "POST", path, account, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana", "avatar": None}]
+    assert response.json() == [
+        {"user_id": user_id, "name": "Ana", "avatar": None, "custom_status": ""}
+    ], "Unexpected profile summary"
     assert response.headers["cache-control"] == "no-store"
     stage = "authenticated name visibility without shared membership"
     outsider = (
@@ -58,7 +60,9 @@ async def verify_names(client, account, participant):
         )
     ).json()
     response = await request(client, "POST", path, outsider, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana", "avatar": None}]
+    assert response.json() == [
+        {"user_id": user_id, "name": "Ana", "avatar": None, "custom_status": ""}
+    ], "Unexpected profile summary"
     stage = "current renamed profile"
     renamed = await client.patch(
         BASE + "/api/v1/users/me/profile",
@@ -67,7 +71,25 @@ async def verify_names(client, account, participant):
     )
     assert renamed.status_code == 200
     response = await request(client, "POST", path, account, body)
-    assert response.json() == [{"user_id": user_id, "name": "Ana actualizada", "avatar": None}]
+    assert response.json() == [
+        {"user_id": user_id, "name": "Ana actualizada", "avatar": None, "custom_status": ""}
+    ]
+    stage = "custom status visibility and clearing"
+    own_headers = {"Authorization": f"Bearer {account['access_token']}"}
+    saved = await client.patch(
+        BASE + "/api/v1/users/me/profile",
+        headers=own_headers,
+        data={"custom_status": "  Studying  "},
+    )
+    assert saved.status_code == 200 and saved.json()["custom_status"] == "Studying"
+    response = await request(client, "POST", path, outsider, body)
+    assert response.json()[0]["custom_status"] == "Studying"
+    cleared = await client.patch(
+        BASE + "/api/v1/users/me/profile", headers=own_headers, data={"custom_status": ""}
+    )
+    assert cleared.status_code == 200 and cleared.json()["custom_status"] == ""
+    response = await request(client, "POST", path, outsider, body)
+    assert response.json()[0]["custom_status"] == ""
     stage = "bounds and authentication"
     await request(client, "POST", path, account, {"user_ids": [user_id] * 51}, 422)
     await request(client, "POST", path, payload=body, expected=401)
@@ -131,7 +153,7 @@ async def main():
             )
             participant = (await receive(socket, "voice_joined"))["participant"]
             await verify_names(client, account, participant)
-    print("Real voice ID, minimal/current names, bounds, forged identity and logout: passed")
+    print("Real voice ID, current names/status, bounds, forged identity and logout: passed")
 
 
 if __name__ == "__main__":
