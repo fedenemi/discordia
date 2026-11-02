@@ -91,6 +91,7 @@ class MessageService:
         self,
         channel_id: UUID,
         *,
+        user_id: UUID | None = None,
         before: int | None = None,
         limit: int = 50,
     ) -> ChannelHistoryResponse:
@@ -103,7 +104,9 @@ class MessageService:
         if before is not None and before < 1:
             raise MessageValidationError("before cursor must be greater than or equal to 1")
 
-        return await self._repository.get_channel_history(channel_id, before=before, limit=limit)
+        return await self._repository.get_channel_history(
+            channel_id, before=before, limit=limit, user_id=user_id
+        )
 
     async def get_channel_messages_after(
         self,

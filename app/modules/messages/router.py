@@ -82,6 +82,7 @@ async def search_server_messages(
 )
 async def get_channel_history(
     channel_id: UUID,
+    response: Response,
     user_id: Annotated[UUID, Depends(get_current_user_id)],
     verifier: Annotated[ChannelAccessVerifier, Depends(get_channel_access_verifier)],
     service: Annotated[MessageService, Depends(get_message_service)],
@@ -108,4 +109,7 @@ async def get_channel_history(
             detail="Access denied to channel",
         )
 
-    return await service.get_channel_history(channel_id, before=before, limit=limit)
+    response.headers["Cache-Control"] = "no-store"
+    return await service.get_channel_history(
+        channel_id, before=before, limit=limit, user_id=user_id
+    )

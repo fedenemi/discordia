@@ -30,8 +30,8 @@ from app.modules.messages.exceptions import (
     MessageNotFoundError,
     MessageValidationError,
     SequenceAllocationError,
-    ServerStreamFencedError,
 )
+from app.modules.messages.history_repository import HistoryRepository
 from app.modules.messages.metrics import ConcurrentMetricDay
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
@@ -325,36 +325,11 @@ class MessageRepository:
         *,
         before: int | None = None,
         limit: int = 50,
+        user_id: UUID | None = None,
     ) -> ChannelHistoryResponse:
-        """Retrieve chronological channel messages from database."""
-        stream = await self._database.channel_streams.find_one({"_id": channel_id})
-        if stream is not None and stream.get("deleted_at") is not None:
-            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        if stream is not None and await self.server_is_deleted(stream["server_id"]):
-            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
-
-        query: dict[str, Any] = {"channel_id": channel_id, "deleted_at": None}
-        if before is not None:
-            query["sequence"] = {"$lt": Int64(before)}
-
-        collection = self._database.messages.with_options(
-            read_preference=ReadPreference.PRIMARY,
-            read_concern=ReadConcern("majority"),
-        )
-        cursor = collection.find(query).sort("sequence", -1).limit(limit + 1)
-        docs = await cursor.to_list(length=limit + 1)
-
-        has_more = len(docs) > limit
-        if has_more:
-            docs = docs[:limit]
-
-        docs.reverse()
-        next_cursor = docs[0]["sequence"] if has_more and docs else None
-
-        return ChannelHistoryResponse(
-            items=[MessageResult.model_validate(doc) for doc in docs],
-            has_more=has_more,
-            next_cursor=next_cursor,
+        """Delegate the personalized page to the snapshot reader, never the broker."""
+        return await HistoryRepository(self._database, self._client).read(
+            channel_id, user_id, before, limit
         )
 
     async def get_channel_messages_after(
@@ -365,54 +340,16 @@ class MessageRepository:
         through: int | None = None,
         limit: int = 100,
     ) -> list[MessageResult]:
-        """Read an ordered, bounded recovery page after a client cursor.
-
-        ``through`` freezes the upper edge at the snapshot taken after live binding.
-        Without that bound, repeated pages could chase newly committed messages while
-        the listener buffers the same events, making the history-to-live handoff
-        unbounded and harder to deduplicate. Majority reads and ascending sequence
-        order preserve the durable channel ordering contract.
-        """
-        stream = await self._database.channel_streams.find_one({"_id": channel_id})
-        if stream is not None and stream.get("deleted_at") is not None:
-            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        if stream is not None and await self.server_is_deleted(stream["server_id"]):
-            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
-
-        sequence_query: dict[str, Int64] = {"$gt": Int64(after)}
-        if through is not None:
-            sequence_query["$lte"] = Int64(through)
-        query: dict[str, Any] = {"channel_id": channel_id, "sequence": sequence_query}
-
-        collection = self._database.messages.with_options(
-            read_preference=ReadPreference.PRIMARY,
-            read_concern=ReadConcern("majority"),
+        """Read bounded recovery history through the maintained history adapter."""
+        return await HistoryRepository(self._database, self._client).get_channel_messages_after(
+            channel_id, after=after, through=through, limit=limit
         )
-        cursor = collection.find(query).sort("sequence", 1).limit(limit)
-        docs = await cursor.to_list(length=limit)
-
-        return [MessageResult.model_validate(doc) for doc in docs]
 
     async def get_channel_recovery_high_water(self, channel_id: UUID) -> int:
-        """Snapshot the durable sequence that separates history from live buffering.
-
-        The caller binds live delivery before reading this value. Messages through the
-        returned sequence come from MongoDB; newer broker events remain buffered by the
-        connection manager. A missing stream has no durable messages and returns zero,
-        while a deletion fence fails recovery instead of exposing removed history.
-        """
-        collection = self._database.channel_streams.with_options(
-            read_preference=ReadPreference.PRIMARY,
-            read_concern=ReadConcern("majority"),
-        )
-        stream = await collection.find_one({"_id": channel_id})
-        if stream is None:
-            return 0
-        if stream.get("deleted_at") is not None:
-            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        if await self.server_is_deleted(stream["server_id"]):
-            raise ServerStreamFencedError(f"Server stream {stream['server_id']} is deleted")
-        return int(stream["last_sequence"])
+        """Read the durable recovery boundary through the history adapter."""
+        return await HistoryRepository(
+            self._database, self._client
+        ).get_channel_recovery_high_water(channel_id)
 
     async def server_is_deleted(self, server_id: UUID) -> bool:
         """Return whether the terminal server fence has been committed."""

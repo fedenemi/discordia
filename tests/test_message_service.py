@@ -282,6 +282,7 @@ def _mock_messages_find(database: MagicMock, docs: list[dict]) -> tuple[MagicMoc
     collection.find.return_value = cursor
     collection.with_options.return_value = collection
     database.messages = collection
+    database.message_reactions.aggregate = AsyncMock(return_value=AsyncMock())
     return collection, cursor
 
 
@@ -299,7 +300,8 @@ async def test_get_channel_history_empty_channel() -> None:
     database.channel_streams.find_one = AsyncMock(return_value=None)
     _mock_messages_find(database, [])
 
-    service = MessageService(database=database)
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
     channel_id = uuid4()
     result = await service.get_channel_history(channel_id, limit=50)
 
@@ -318,8 +320,9 @@ async def test_get_channel_history_fenced_channel_raises_error() -> None:
         return_value={"_id": channel_id, "deleted_at": datetime.now(UTC)}
     )
 
-    service = MessageService(database=database)
-    with pytest.raises(ChannelStreamFencedError, match="deleted or fenced"):
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
+    with pytest.raises(ChannelStreamFencedError, match="deleted"):
         await service.get_channel_history(channel_id)
 
 
@@ -389,7 +392,8 @@ async def test_get_channel_history_chronological_ordering_and_has_more() -> None
     ]
     _mock_messages_find(database, docs)
 
-    service = MessageService(database=database)
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
     result = await service.get_channel_history(channel_id, limit=2)
 
     # Output must be sliced to limit 2 and reversed into chronological order: seq 9, seq 10
@@ -438,7 +442,8 @@ async def test_get_channel_history_with_before_filter() -> None:
     ]
     collection, _ = _mock_messages_find(database, docs)
 
-    service = MessageService(database=database)
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
     result = await service.get_channel_history(channel_id, before=9, limit=5)
 
     # Verify query filter included sequence < 9
