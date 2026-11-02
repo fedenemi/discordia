@@ -19,6 +19,8 @@ import {
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
   createGatewayUserBlocksAdapter,
+  createGatewayTwoFactorAdapter,
+  isTwoFactorLoginChallenge,
   NotificationSessionProvider,
   ServerMetadataSessionProvider,
   createGatewayInvitationRedemption,
@@ -86,6 +88,7 @@ const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
 });
 const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
 const gatewayUserBlocksAdapter = createGatewayUserBlocksAdapter({ apiBaseUrl });
+const gatewayTwoFactorAdapter = createGatewayTwoFactorAdapter({ apiBaseUrl });
 const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
@@ -104,8 +107,15 @@ const googleLogin = googleClientId
   : undefined;
 
 const login: LoginHandler = async (input) => {
-  const user = await gatewayLogin(input);
-  return resolveWebSessionIdentity(user);
+  const result = await gatewayLogin(input);
+  if (isTwoFactorLoginChallenge(result)) {
+    return {
+      ...result,
+      complete: async (factor) =>
+        resolveWebSessionIdentity(await result.complete(factor)),
+    };
+  }
+  return resolveWebSessionIdentity(result);
 };
 
 const register: RegisterHandler = async (input) => {
@@ -170,6 +180,7 @@ async function start(rootElement: HTMLElement) {
                 ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
                 redeemInvitation={redeemInvitation}
                 initialInviteToken={initialInviteToken}
+                twoFactorAdapter={gatewayTwoFactorAdapter}
               />
             </RegistrationEnergyProvider>
           </NotificationSessionProvider>

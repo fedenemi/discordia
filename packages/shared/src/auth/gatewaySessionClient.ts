@@ -1,7 +1,12 @@
-import type { LoginInput, RegisterInput } from './types';
+import type {
+  LoginInput,
+  RegisterInput,
+  TwoFactorVerificationInput,
+} from './types';
 
 const REGISTRATION_PATH = '/api/v1/users';
 const SESSION_PATH = '/api/v1/users/sessions';
+const TWO_FACTOR_SESSION_PATH = `${SESSION_PATH}/two-factor`;
 const CURRENT_SESSION_PATH = `${SESSION_PATH}/current`;
 
 export type SessionIdentity = Readonly<{
@@ -21,6 +26,15 @@ export type AuthenticatedSession = Readonly<{
   identity: SessionIdentity;
 }>;
 
+export type GatewayTwoFactorChallenge = Readonly<{
+  kind: 'two_factor_required';
+  challenge: string;
+  expiresAt: string;
+}>;
+
+export type PasswordSessionResult =
+  AuthenticatedSession | GatewayTwoFactorChallenge;
+
 export type GatewaySessionErrorCode =
   | 'invalid_credentials'
   | 'invalid_request'
@@ -29,6 +43,10 @@ export type GatewaySessionErrorCode =
   | 'weak_password'
   | 'invalid_display_name'
   | 'registration_uncertain'
+  | 'invalid_two_factor_challenge'
+  | 'invalid_two_factor_code'
+  | 'two_factor_attempts_exceeded'
+  | 'two_factor_unavailable'
   | 'unexpected_response'
   | 'network_error';
 
@@ -45,6 +63,11 @@ export class GatewaySessionError extends Error {
 export type GatewaySessionClient = Readonly<{
   registerAccount(input: RegisterInput): Promise<AuthenticatedSession>;
   createSession(input: LoginInput): Promise<AuthenticatedSession>;
+  beginPasswordSession(input: LoginInput): Promise<PasswordSessionResult>;
+  completeTwoFactorSession(
+    challenge: string,
+    input: TwoFactorVerificationInput,
+  ): Promise<AuthenticatedSession>;
   refreshSession(refreshToken?: string): Promise<AuthenticatedSession>;
   revokeCurrentSession(refreshToken?: string): Promise<void>;
 }>;
@@ -57,6 +80,16 @@ type GatewaySessionClientOptions = Readonly<{
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
+}
+
+export function isGatewayTwoFactorChallenge(
+  result: PasswordSessionResult,
+): result is GatewayTwoFactorChallenge {
+  return 'kind' in result && result.kind === 'two_factor_required';
 }
 
 export function parseGatewaySession(
@@ -142,6 +175,54 @@ async function readSession(
   }
 }
 
+function parseTwoFactorChallenge(value: unknown): GatewayTwoFactorChallenge {
+  if (
+    !isRecord(value) ||
+    value.two_factor_required !== true ||
+    typeof value.challenge !== 'string' ||
+    value.challenge.length === 0 ||
+    value.challenge.length > 128 ||
+    !isTimestamp(value.expires_at) ||
+    value.access_token !== undefined ||
+    value.refresh_token !== undefined
+  ) {
+    throw unexpectedResponse();
+  }
+  return {
+    kind: 'two_factor_required',
+    challenge: value.challenge,
+    expiresAt: value.expires_at,
+  };
+}
+
+async function readPasswordSession(
+  response: Response,
+  delivery: RefreshTokenDelivery,
+): Promise<PasswordSessionResult> {
+  if (response.status === 201) return readSession(response, delivery);
+  if (response.status === 202) {
+    try {
+      return parseTwoFactorChallenge(await response.json());
+    } catch (error) {
+      if (error instanceof GatewaySessionError) throw error;
+      throw unexpectedResponse();
+    }
+  }
+  if (response.status === 401) {
+    throw new GatewaySessionError(
+      'invalid_credentials',
+      'El correo o la contraseña son incorrectos.',
+    );
+  }
+  if (response.status === 422) {
+    throw new GatewaySessionError(
+      'invalid_request',
+      'Los datos enviados no son válidos.',
+    );
+  }
+  throw unexpectedResponse();
+}
+
 const REGISTRATION_ERROR_CODES = [
   'email_in_use',
   'invalid_email',
@@ -177,6 +258,22 @@ async function requestSession(
   refreshTokenDelivery: RefreshTokenDelivery,
   input: LoginInput,
 ): Promise<AuthenticatedSession> {
+  const result = await requestPasswordSession(
+    fetchImplementation,
+    sessionUrl,
+    refreshTokenDelivery,
+    input,
+  );
+  if (isGatewayTwoFactorChallenge(result)) throw unexpectedResponse();
+  return result;
+}
+
+async function requestPasswordSession(
+  fetchImplementation: typeof fetch,
+  sessionUrl: string,
+  refreshTokenDelivery: RefreshTokenDelivery,
+  input: LoginInput,
+): Promise<PasswordSessionResult> {
   let response: Response;
   try {
     response = await fetchImplementation(sessionUrl, {
@@ -201,7 +298,59 @@ async function requestSession(
     );
   }
 
-  return readSession(response, refreshTokenDelivery);
+  return readPasswordSession(response, refreshTokenDelivery);
+}
+
+async function responseErrorCode(
+  response: Response,
+): Promise<string | undefined> {
+  try {
+    const body: unknown = await response.json();
+    return isRecord(body) && typeof body.code === 'string'
+      ? body.code
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readTwoFactorSession(
+  response: Response,
+  delivery: RefreshTokenDelivery,
+): Promise<AuthenticatedSession> {
+  if (response.status === 201) return readSession(response, delivery);
+  const code = await responseErrorCode(response);
+  if (response.status === 401 && code === 'invalid_two_factor_code') {
+    throw new GatewaySessionError(
+      'invalid_two_factor_code',
+      'El código es incorrecto o venció.',
+    );
+  }
+  if (response.status === 401 && code === 'invalid_two_factor_challenge') {
+    throw new GatewaySessionError(
+      'invalid_two_factor_challenge',
+      'El desafío venció. Iniciá sesión nuevamente.',
+    );
+  }
+  if (response.status === 429 && code === 'two_factor_attempts_exceeded') {
+    throw new GatewaySessionError(
+      'two_factor_attempts_exceeded',
+      'Se agotaron los intentos. Iniciá sesión nuevamente.',
+    );
+  }
+  if (response.status === 422) {
+    throw new GatewaySessionError(
+      'invalid_request',
+      'El código enviado no es válido.',
+    );
+  }
+  if (response.status >= 500 || code === 'two_factor_unavailable') {
+    throw new GatewaySessionError(
+      'two_factor_unavailable',
+      'No pudimos confirmar el acceso. Iniciá sesión nuevamente.',
+    );
+  }
+  throw unexpectedResponse();
 }
 
 /**
@@ -245,6 +394,7 @@ export function createGatewaySessionClient({
   const sessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${SESSION_PATH}`;
   const registrationUrl = `${apiBaseUrl.replace(/\/$/, '')}${REGISTRATION_PATH}`;
   const refreshSessionUrl = `${sessionUrl}/refresh`;
+  const twoFactorSessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${TWO_FACTOR_SESSION_PATH}`;
   const currentSessionUrl = `${apiBaseUrl.replace(/\/$/, '')}${CURRENT_SESSION_PATH}`;
 
   return {
@@ -289,6 +439,41 @@ export function createGatewaySessionClient({
         refreshTokenDelivery,
         input,
       );
+    },
+    async beginPasswordSession(input) {
+      return requestPasswordSession(
+        fetchImplementation,
+        sessionUrl,
+        refreshTokenDelivery,
+        input,
+      );
+    },
+    async completeTwoFactorSession(challenge, input) {
+      let response: Response;
+      try {
+        response = await fetchImplementation(twoFactorSessionUrl, {
+          method: 'POST',
+          ...(refreshTokenDelivery === 'cookie'
+            ? { credentials: 'include' as const }
+            : {}),
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            challenge,
+            ...(input.method === 'totp'
+              ? { totp_code: input.code }
+              : { recovery_code: input.code.trim() }),
+          }),
+        });
+      } catch {
+        throw new GatewaySessionError(
+          'two_factor_unavailable',
+          'No pudimos confirmar el acceso. Iniciá sesión nuevamente.',
+        );
+      }
+      return readTwoFactorSession(response, refreshTokenDelivery);
     },
     async refreshSession(refreshToken) {
       let response: Response;

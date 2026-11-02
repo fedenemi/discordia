@@ -477,7 +477,7 @@ function verifyDecodeUriComponentFallback() {
   assert.equal(decodeUriComponent('%84%D7%25%88%90'), '%84%D7%%88%90');
 
   let input = '';
-  for (let index = 0; index < 32_000; index++) {
+  for (let index = 0; index < 4_096; index++) {
     const high = Math.floor(index / 256)
       .toString(16)
       .padStart(2, '0');
@@ -486,10 +486,19 @@ function verifyDecodeUriComponentFallback() {
   }
   input += '%zz';
 
-  const startedAt = Date.now();
-  decodeUriComponent(input);
+  const originalReplace = String.prototype.replace;
+  let replacementPasses = 0;
+  String.prototype.replace = function (...arguments_) {
+    replacementPasses++;
+    return Reflect.apply(originalReplace, this, arguments_);
+  };
+  try {
+    decodeUriComponent(input);
+  } finally {
+    String.prototype.replace = originalReplace;
+  }
   assert.ok(
-    Date.now() - startedAt < 1_000,
-    'decode-uri-component fallback must remain linear for distinct encoded runs.',
+    replacementPasses <= 3,
+    'decode-uri-component fallback must use a bounded number of whole-string replacement passes.',
   );
 }

@@ -14,6 +14,7 @@ import {
   AuthError,
   GoogleLoginError,
   PinAccessError,
+  TwoFactorError,
   clearActiveSession,
 } from '@discordia/shared';
 
@@ -65,6 +66,7 @@ vi.mock('react-native', async () => {
         if (event === 'reduceMotionChanged') motionEvents.change = handler;
         return { remove: vi.fn() };
       }),
+      announceForAccessibility: vi.fn(),
     },
     BackHandler: {
       addEventListener: (_event: string, listener: () => boolean) => {
@@ -585,4 +587,93 @@ it('retires the Android Google attempt when route focus is lost', async () => {
   await settle(() => finish({ email: 'late@gmail.com', displayName: 'Late' }));
   expect(router.replace).not.toHaveBeenCalled();
   await act(async () => view.unmount());
+});
+
+it('keeps Android login pending until the TOTP challenge succeeds', async () => {
+  const complete = vi
+    .fn()
+    .mockRejectedValueOnce(new TwoFactorError('invalid_code', 'Código incorrecto'))
+    .mockResolvedValue({
+      email: 'person@example.test',
+      displayName: 'Person',
+    });
+  const login = vi.fn().mockResolvedValue({
+    kind: 'two_factor_required',
+    expiresAt: '2026-10-22T21:05:00Z',
+    complete,
+  });
+  const view = await render(<AuthScreen login={login} />);
+  await settle(() =>
+    field(view.container, 'Correo electrónico').props.onChangeText('person@example.test'),
+  );
+  await settle(() =>
+    field(view.container, 'Contraseña').props.onChangeText('correct-password'),
+  );
+  await settle(() => press(view.container, 'Iniciar sesión'));
+
+  expect(field(view.container, 'Código de seis dígitos')).toBeDefined();
+  expect(router.replace).not.toHaveBeenCalled();
+  await settle(() =>
+    field(view.container, 'Código de seis dígitos').props.onChangeText('000000'),
+  );
+  await settle(() => press(view.container, 'Verificar y entrar'));
+  expect(text(view.container, 'Código incorrecto')).toBeDefined();
+  expect(router.replace).not.toHaveBeenCalled();
+
+  await settle(() =>
+    field(view.container, 'Código de seis dígitos').props.onChangeText('123456'),
+  );
+  await settle(() => press(view.container, 'Verificar y entrar'));
+  expect(complete).toHaveBeenCalledTimes(2);
+  expect(router.replace).toHaveBeenCalledWith('/home');
+  await act(async () => view.unmount());
+});
+
+it('offers recovery login advice and can discard the Android challenge', async () => {
+  const complete = vi.fn().mockResolvedValue({
+    email: 'person@example.test',
+    displayName: 'Person',
+  });
+  const login = vi.fn().mockResolvedValue({
+    kind: 'two_factor_required',
+    expiresAt: '2026-10-22T21:05:00Z',
+    complete,
+  });
+  const view = await render(<AuthScreen login={login} />);
+  await settle(() =>
+    field(view.container, 'Correo electrónico').props.onChangeText('person@example.test'),
+  );
+  await settle(() =>
+    field(view.container, 'Contraseña').props.onChangeText('correct-password'),
+  );
+  await settle(() => press(view.container, 'Iniciar sesión'));
+  await settle(() => press(view.container, 'Código de recuperación'));
+  await settle(() =>
+    field(view.container, 'Código de recuperación').props.onChangeText('ABCD-EFGH'),
+  );
+  await settle(() => press(view.container, 'Verificar y entrar'));
+  expect(
+    text(
+      view.container,
+      'Ese código ya no sirve. Guardá los restantes y considerá renovar tu configuración 2FA desde Seguridad.',
+    ),
+  ).toBeDefined();
+  expect(router.replace).not.toHaveBeenCalled();
+  await settle(() => press(view.container, 'Continuar'));
+  expect(router.replace).toHaveBeenCalledWith('/home');
+  await act(async () => view.unmount());
+
+  const cancelled = await render(<AuthScreen login={login} />);
+  await settle(() =>
+    field(cancelled.container, 'Correo electrónico').props.onChangeText(
+      'person@example.test',
+    ),
+  );
+  await settle(() =>
+    field(cancelled.container, 'Contraseña').props.onChangeText('correct-password'),
+  );
+  await settle(() => press(cancelled.container, 'Iniciar sesión'));
+  await settle(() => press(cancelled.container, 'Volver al ingreso con contraseña'));
+  expect(field(cancelled.container, 'Contraseña').props.value).toBe('');
+  await act(async () => cancelled.unmount());
 });

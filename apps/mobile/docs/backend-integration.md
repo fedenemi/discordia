@@ -91,6 +91,23 @@ before calling Gateway. Reset success returns to login and does not create a
 session. The email opens the Web recovery page, which offers an explicit handoff
 to the native scheme. That handoff still needs a physical-device check.
 
+## Two-factor authentication (DIS-331)
+
+Android reads and mutates the protected Users 2FA state through Gateway with the
+in-memory access token. It renders a local QR plus a selectable manual key, shows
+recovery codes only once and requires the current password before desactivation.
+No secret, entered code, recovery code or challenge is stored in SecureStore or
+AsyncStorage.
+
+Password login keeps Mobile's response-body delivery mode. A challenge response is
+held only by the mounted login flow and cannot activate or persist a session. Final
+verification with TOTP or one recovery code must return the ordinary session first;
+restart, cancel or account replacement returns to email/password. Native controls
+announce the new verification step and keep numeric keyboard and enlarged-text
+support. See the [shared 2FA guide](../../../docs/two-factor-authentication.md) for
+the contract, accessibility behavior, real-service evidence and installed-APK work
+that remains.
+
 Mobile joining uses the protected redemption adapter shared with Web. The HTTPS
 landing page offers an explicit `discordia://invite` handoff; Mobile removes the
 fragment, holds the bearer in memory through login, asks for confirmation, and
