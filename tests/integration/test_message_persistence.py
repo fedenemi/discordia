@@ -291,12 +291,13 @@ async def test_restored_edit_guard_holds_fence_until_commit(
         def __getattr__(self, name: str) -> Any:
             return getattr(database, name)
 
-    repository = MessageRepository(database, client)
     fence_repository = MessageRepository(ObservedDatabase(), client)
     fence_task = None
     try:
         async with client.start_session() as session, await session.start_transaction():
-            original, _ = await repository._advance_mutation_stream_guard(session, channel_id)
+            from app.modules.messages.stream_guard import guard_channel_stream
+
+            original, _ = await guard_channel_stream(database, session, channel_id)
             await database.channel_streams.update_one(
                 {"_id": channel_id},
                 {"$set": {"last_message_at": original}},

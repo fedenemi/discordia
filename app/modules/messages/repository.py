@@ -1,7 +1,7 @@
 """MongoDB persistence repository for channel text messages and streams."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -45,6 +45,8 @@ from app.modules.messages.server_metrics import (
     stage_activity,
     stage_message_metrics,
 )
+
+from app.modules.messages.stream_guard import guard_channel_stream
 
 MAX_TRANSACTION_ATTEMPTS = 5
 RETRY_BACKOFF_SECONDS = 0.05
@@ -157,8 +159,8 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
-            original_timestamp, server_id = await self._advance_mutation_stream_guard(
-                session, command.channel_id
+            original_timestamp, server_id = await guard_channel_stream(
+                self._database, session, command.channel_id
             )
             now = datetime.now(UTC)
             await self._touch_server_stream(session, server_id, now)
@@ -286,8 +288,8 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
-            original_timestamp, server_id = await self._advance_mutation_stream_guard(
-                session, command.channel_id
+            original_timestamp, server_id = await guard_channel_stream(
+                self._database, session, command.channel_id
             )
             now = datetime.now(UTC)
             await self._touch_server_stream(session, server_id, now)
@@ -316,32 +318,6 @@ class MessageRepository:
             )
         return MessageResult.model_validate(updated)
 
-    async def _advance_mutation_stream_guard(
-        self, session: AsyncClientSession, channel_id: UUID
-    ) -> tuple[datetime | None, UUID]:
-        """Acquire the stream's real write conflict against the deletion fence.
-
-        A same-value update could be optimized away, so advance the existing
-        timestamp by at least one stored millisecond. The caller restores the
-        timestamp before committing; a failed edit or delete rolls back this write.
-        """
-        stream = await self._database.channel_streams.find_one(
-            {"_id": channel_id, "deleted_at": None}, session=session
-        )
-        if stream is None:
-            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        last_message_at = stream.get("last_message_at")
-        activity_at = datetime.now(UTC)
-        if last_message_at is not None:
-            activity_at = max(activity_at, last_message_at + timedelta(milliseconds=1))
-        guard = await self._database.channel_streams.update_one(
-            {"_id": channel_id, "deleted_at": None},
-            {"$set": {"last_message_at": activity_at}},
-            session=session,
-        )
-        if guard.modified_count != 1:
-            raise ChannelStreamFencedError(f"Channel stream {channel_id} is deleted or fenced")
-        return last_message_at, stream["server_id"]
 
     async def get_channel_history(
         self,
