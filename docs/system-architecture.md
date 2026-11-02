@@ -31,7 +31,7 @@ flowchart TB
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>6 collections")]
-    notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
