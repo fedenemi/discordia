@@ -470,3 +470,17 @@ Global activity history is forward-only. Use `SKIP_POSTGRES_SCHEMA_RESET=1` when
 reusing a provisioned isolated test database; CI does the same after migration checks.
 For a fresh test schema, recreate only the disposable Infra test database instead
 of downgrading retained metric history. Never reset a deployed database for testing.
+
+## Internal recipient existence
+
+Communications calls `POST /internal/v1/account-existence` with
+`{"user_id":"<UUID>"}`. It returns only `{"exists":true}` or `{"exists":false}`,
+including existence for suspended accounts. The internal middleware requires the
+existing `INTERNAL_SERVICE_CREDENTIAL` in `INTERNAL_SERVICE_AUTH_HEADER`, default
+`X-Service-Authorization`, before input parsing. Unlike the legacy local block
+query, this route rejects an empty configured credential. It is not exposed through
+Gateway, grants no contact permission and returns no profile/account attributes.
+Responses are non-cacheable; malformed/extra fields receive safe 422 errors.
+No new Users migration, dependency or environment variable is added. Verify with
+`.venv/bin/pytest tests/test_account_directory.py`; the Communications isolated DM
+runner also exercises this contract against real account persistence.
