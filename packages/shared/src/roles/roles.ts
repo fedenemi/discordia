@@ -4,6 +4,7 @@
  */
 export const ROLE_PERMISSION_VALUES = [
   'administrator',
+  'add_reactions',
   'ban_members',
   'connect_voice',
   'create_invites',
@@ -15,11 +16,8 @@ export const ROLE_PERMISSION_VALUES = [
   'view_channels',
 ] as const;
 
-/** Known provider vocabulary can be read before an optional editor capability ships. */
-export const ROLE_PERMISSION_READ_VALUES = [
-  ...ROLE_PERMISSION_VALUES,
-  'add_reactions',
-] as const;
+/** Role reads and editing share the Servers permission vocabulary. */
+export const ROLE_PERMISSION_READ_VALUES = ROLE_PERMISSION_VALUES;
 export type RolePermission = (typeof ROLE_PERMISSION_READ_VALUES)[number];
 
 export type ServerRole = Readonly<{
