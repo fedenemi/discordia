@@ -4,10 +4,10 @@ import { parseMemberRolePage } from './memberRolesGatewayParsing';
 import { createGatewayRolesAdapter } from './gatewayRolesAdapter';
 import { wireAssignments, membershipId } from './memberRoleTestFixtures';
 import { serverId, session, wireRole } from './testFixtures';
-import { ROLE_PERMISSION_VALUES } from './roles';
+import { ROLE_PERMISSION_READ_VALUES, ROLE_PERMISSION_VALUES } from './roles';
 
 afterEach(clearActiveSession);
-it('reads the current provider permission without adding an editable control', async () => {
+it('reads the current provider permission and makes it editable', async () => {
   setActiveSession(session);
   const fetcher = vi.fn().mockResolvedValue(
     Response.json({
@@ -21,7 +21,7 @@ it('reads the current provider permission without adding an editable control', a
   });
   const page = await adapter.list(serverId, null, new AbortController().signal);
   expect(page.roles[0].permissions).toEqual(['add_reactions']);
-  expect(ROLE_PERMISSION_VALUES).not.toContain('add_reactions');
+  expect(ROLE_PERMISSION_VALUES).toContain('add_reactions');
 });
 it('reads current self permissions and rejects malformed and unknown grants', () => {
   const presentation = {
@@ -55,3 +55,94 @@ it('reads current self permissions and rejects malformed and unknown grants', ()
       .eligibility.add_reactions,
   ).toBeUndefined();
 });
+
+it('reads all eleven grants in the editable permission catalog', async () => {
+  setActiveSession(session);
+  const fetcher = vi.fn().mockResolvedValue(
+    Response.json({
+      roles: [
+        { ...wireRole, permissions: [...ROLE_PERMISSION_READ_VALUES].sort() },
+      ],
+      next_cursor: null,
+    }),
+  );
+  const adapter = createGatewayRolesAdapter({
+    apiBaseUrl: 'https://gateway.test',
+    fetch: fetcher,
+  });
+  const roles = await adapter.list(
+    serverId,
+    null,
+    new AbortController().signal,
+  );
+  expect(roles.roles[0].permissions).toHaveLength(11);
+  const member = parseMemberRolePage(
+    {
+      ...wireAssignments,
+      permission_presentation: {
+        ...wireAssignments.permission_presentation,
+        explicit_grants: [...ROLE_PERMISSION_READ_VALUES].sort(),
+        eligibility: {
+          ...wireAssignments.permission_presentation.eligibility,
+          add_reactions: false,
+        },
+      },
+    },
+    serverId,
+    membershipId,
+  );
+  expect(member.permissionPresentation.explicitGrants).toHaveLength(11);
+  expect(member.permissionPresentation.eligibility.add_reactions).toBe(false);
+  expect(ROLE_PERMISSION_VALUES).toHaveLength(11);
+});
+
+it.each(
+  [
+    ['unknown_permission'],
+    ['add_reactions', 'unknown_permission'],
+    ['add_reactions', 'add_reactions'],
+    [null],
+    [42],
+    'add_reactions',
+  ].map((permissions) => ({ permissions })),
+)(
+  'rejects unknown or malformed role permission lists $permissions',
+  async ({ permissions }) => {
+    setActiveSession(session);
+    const fetcher = vi.fn().mockResolvedValue(
+      Response.json({
+        roles: [{ ...wireRole, permissions }],
+        next_cursor: null,
+      }),
+    );
+    const adapter = createGatewayRolesAdapter({
+      apiBaseUrl: 'https://gateway.test',
+      fetch: fetcher,
+    });
+    await expect(
+      adapter.list(serverId, null, new AbortController().signal),
+    ).rejects.toBeDefined();
+  },
+);
+
+it.each([null, 0, 'true', [], {}])(
+  'rejects malformed add_reactions eligibility %j',
+  (add_reactions) => {
+    expect(() =>
+      parseMemberRolePage(
+        {
+          ...wireAssignments,
+          permission_presentation: {
+            ...wireAssignments.permission_presentation,
+            eligibility: {
+              ...wireAssignments.permission_presentation.eligibility,
+              add_reactions,
+            },
+          },
+        },
+        serverId,
+        membershipId,
+      ),
+    ).toThrow();
+  },
+);
