@@ -444,6 +444,14 @@ Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
 
+## Shared reaction integration
+
+The existing platform socket constructor now also carries Shared's reaction
+commands, ACKs and events. `useChannelMessages` owns confirmed summaries,
+operation-local errors and retained-range recovery. The conversation provides reaction controls using this shared state. Follow the [shared interface and platform handoff](../../../docs/message-reactions.md)
+for the twelve-emoji palette, existing-emoji selection, retry and remaining
+platform interaction/accessibility acceptance.
+
 ## Own-message editing
 
 Both clients consume the Communications `edit_message`, `message_edit_ack`, and
