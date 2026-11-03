@@ -1,4 +1,5 @@
 import { validateChannelMessage, type ChannelMessage } from './channelMessages';
+import { parseReactionHistory } from './channelReactionWire';
 
 type MessageContext = Readonly<{
   serverId: string;
@@ -58,7 +59,10 @@ export function parseChannelMessage(
   const item = record(value);
   if (!item || !validIdentity(item, context) || !validMutation(item))
     return undefined;
+  const reactions = parseReactionHistory(item);
+  if (!reactions) return undefined;
   return {
+    ...reactions,
     id: item.id as string,
     serverId: context.serverId,
     channelId: context.channelId,
