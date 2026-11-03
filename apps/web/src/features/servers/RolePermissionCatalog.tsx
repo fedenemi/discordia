@@ -42,6 +42,7 @@ const permissionGroups = {
     'view_channels',
     'manage_channels',
     'send_messages',
+    'add_reactions',
     'manage_messages',
   ],
   'Canales de voz': ['connect_voice', 'speak'],
