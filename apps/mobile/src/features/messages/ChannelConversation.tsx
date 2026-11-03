@@ -5,6 +5,7 @@ import { ChannelHeader } from '../../components/ui/ChannelHeader';
 import { Icon } from '../../components/ui/Icon';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 import { MessageEditor } from './MessageEditor';
+import { ReactionChips } from './MessageReactions';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
 import { useRef, useState, type ReactNode } from 'react';
@@ -239,7 +240,7 @@ export function ChannelConversation({
                     onLongPress={() =>
                       conversation.openMessageActions(
                         message,
-                        Boolean(userBlocks && !message.own),
+                        Boolean((userBlocks && !message.own) || conversation.canReact),
                       )
                     }
                     delayLongPress={350}>
@@ -250,6 +251,7 @@ export function ChannelConversation({
                       <Text style={styles.messageContent}>{message.content}</Text>
                     )}
                     {message.editedAt && <Text style={styles.hint}>editado</Text>}
+                    <ReactionChips message={message} conversation={conversation} />
                   </Pressable>
                   <MessageActions
                     message={message}
@@ -263,6 +265,19 @@ export function ChannelConversation({
         </View>
       </ScrollView>
 
+      {Boolean(conversation.reactionOperation?.error) && (
+        <View>
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            {conversation.reactionOperation?.error}
+          </Text>
+          {!conversation.reactionOperation?.recovering && (
+            <ServerButton
+              title="Reintentar reacción"
+              onPress={() => void conversation.retryReaction()}
+            />
+          )}
+        </View>
+      )}
       {(conversation.messageFeedback || conversation.editFeedback) && (
         <Text accessibilityLiveRegion="polite" style={styles.hint}>
           {conversation.messageFeedback || conversation.editFeedback}

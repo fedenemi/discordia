@@ -43,6 +43,7 @@ export type EditableRolePermission = (typeof ROLE_PERMISSION_VALUES)[number];
 // Accept common Spanish translations without making the wording a business rule.
 export const permissionLabels: Record<EditableRolePermission, RegExp> = {
   administrator: /administrador|administración/i,
+  add_reactions: /reaccionar.*mensajes/i,
   ban_members: /(?:banear|bloquear|expulsar|prohibir).*miembros/i,
   connect_voice: /conectar.*voz/i,
   create_invites: /crear.*invitaciones/i,

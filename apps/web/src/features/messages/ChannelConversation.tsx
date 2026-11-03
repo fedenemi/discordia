@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
+import { MessageReactions } from './MessageReactions';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
 import { MessageActions, restoreMessageFocus } from './MessageActions';
@@ -140,6 +141,19 @@ export function ChannelConversation({
       </header>
 
       <div className="messages-feedback">
+        {conversation.reactionOperation?.error && (
+          <div role="alert" className="servers-error messages-error">
+            <p>{conversation.reactionOperation.error}</p>
+            {!conversation.reactionOperation.recovering && (
+              <button
+                type="button"
+                onClick={() => void conversation.retryReaction()}
+              >
+                Reintentar reacción
+              </button>
+            )}
+          </div>
+        )}
         {conversation.error && (
           <div className="servers-error messages-error" role="alert">
             <p>{conversation.error}</p>
@@ -245,6 +259,10 @@ export function ChannelConversation({
                     ) : (
                       <p>{message.content}</p>
                     )}
+                    <MessageReactions
+                      message={message}
+                      conversation={conversation}
+                    />
                     {message.editedAt && (
                       <span className="message-edited">editado</span>
                     )}

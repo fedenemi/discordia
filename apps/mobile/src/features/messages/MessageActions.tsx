@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { ReactionChoices } from './MessageReactions';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { StyleSheet, Text, View } from 'react-native';
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
@@ -22,7 +24,9 @@ export function MessageActions({
   const removable =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
   const contact = !message.own && contactAvailable;
-  if (conversation.editing || (!editable && !removable && !contact)) return null;
+  const react = conversation.canReact;
+  if (conversation.editing || (!editable && !removable && !contact && !react))
+    return null;
   return (
     <View style={styles.trigger}>
       <IconButton
@@ -31,7 +35,7 @@ export function MessageActions({
         disabled={
           conversation.sending || Boolean(conversation.editing || conversation.deleting)
         }
-        onPress={() => conversation.openMessageActions(message, contact)}
+        onPress={() => conversation.openMessageActions(message, contact || react)}
       />
     </View>
   );
@@ -44,12 +48,32 @@ function MessageOptions({
   conversation: Conversation;
   manageContact?: (message: ChannelMessage) => void;
 }) {
+  const [choosing, setChoosing] = useState(false);
   const message = conversation.messages.find(
     item => item.id === conversation.actionMessageId,
   );
   if (!message) return null;
   return (
-    <Sheet title="Mensaje" close={conversation.closeMessageActions}>
+    <Sheet
+      title={choosing ? 'Reaccionar' : 'Mensaje'}
+      close={() => {
+        setChoosing(false);
+        conversation.closeMessageActions();
+      }}>
+      {choosing ? (
+        <ReactionChoices
+          message={message}
+          conversation={conversation}
+          close={() => {
+            setChoosing(false);
+            conversation.closeMessageActions();
+          }}
+        />
+      ) : (
+        conversation.canReact && (
+          <MenuItem icon="more" label="Reaccionar" onPress={() => setChoosing(true)} />
+        )
+      )}
       <Text numberOfLines={3} style={styles.preview}>
         {message.content}
       </Text>

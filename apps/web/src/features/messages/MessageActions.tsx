@@ -1,5 +1,6 @@
 import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
 import { useLayoutEffect, useRef } from 'react';
+import { ReactionPicker } from './MessageReactions';
 
 type Props = {
   message: ChannelMessage;
@@ -96,10 +97,13 @@ export function MessageActions({
   const canDelete =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
   const canManageContact = !message.own && Boolean(manageContact);
+  const showReaction =
+    conversation.canReact ||
+    conversation.reactionOperation?.messageId === message.id;
   const disabled =
     conversation.sending ||
     Boolean(conversation.editing || conversation.deleting);
-  if (!canEdit && !canDelete && !canManageContact) return null;
+  if (!canEdit && !canDelete && !canManageContact && !showReaction) return null;
   return (
     <div
       ref={toolbar}
@@ -108,6 +112,9 @@ export function MessageActions({
       role="group"
       aria-label={`Acciones del mensaje ${message.sequence}`}
     >
+      {showReaction && (
+        <ReactionPicker message={message} conversation={conversation} />
+      )}
       {canEdit && (
         <MessageActionButton
           action="edit"

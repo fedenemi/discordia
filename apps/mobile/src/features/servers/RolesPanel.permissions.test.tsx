@@ -108,3 +108,16 @@ it('retires permission drafts when the server scope changes', async () => {
   await render({ serverId: '99999999-9999-4999-8999-999999999999' });
   expect(controls(root, 'Guardar permisos')).toHaveLength(0);
 });
+
+it('saves the reaction grant together with existing permissions', async () => {
+  const { root, api } = await open();
+  await expand(root);
+  await click(root, permissionLabels.add_reactions);
+  await click(root, 'Guardar permisos');
+  expect(api.replacePermissions).toHaveBeenCalledWith(
+    serverId,
+    role.id,
+    { permissions: [...role.permissions, 'add_reactions'].sort(), version: role.version },
+    expect.any(AbortSignal),
+  );
+});

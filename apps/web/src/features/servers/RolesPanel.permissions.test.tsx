@@ -69,7 +69,7 @@ it.each([false, true])(
     });
     await open(api);
     expandRole();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(10);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(11);
     expect(save()).toBeDisabled();
     fireEvent.click(save());
     expect(api.replacePermissions).not.toHaveBeenCalled();
@@ -113,8 +113,7 @@ it('can explicitly replace permissions with an empty set', async () => {
   const api = roleService();
   await open(api);
   expandRole();
-  for (const permission of role.permissions)
-    if (permission !== 'add_reactions') toggle(permission);
+  for (const permission of role.permissions) toggle(permission);
   click('Guardar permisos');
   await waitFor(() =>
     expect(api.replacePermissions.mock.calls[0][2]).toEqual({
@@ -285,3 +284,22 @@ it.each(['server', 'adapter', 'login'] as const)(
     expect(screen.queryByText('Cambios guardados correctamente.')).toBeNull();
   },
 );
+
+it('saves the reaction grant together with existing permissions', async () => {
+  const api = roleService();
+  await open(api);
+  expandRole();
+  toggle('add_reactions');
+  click('Guardar permisos');
+  await waitFor(() =>
+    expect(api.replacePermissions).toHaveBeenCalledWith(
+      serverId,
+      role.id,
+      {
+        permissions: [...role.permissions, 'add_reactions'].sort(),
+        version: role.version,
+      },
+      expect.any(AbortSignal),
+    ),
+  );
+});

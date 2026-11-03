@@ -814,3 +814,74 @@ describe('Android message editing controls', () => {
     }
   });
 });
+
+it('selects an existing reaction and preserves the message composer', async () => {
+  const original: ChannelMessage = {
+    id: 'm',
+    serverId: 'server-1',
+    channelId: 'channel-1',
+    authorId: 'other',
+    clientMessageId: 'i',
+    sequence: 1,
+    content: 'Hola',
+    createdAt: '2026-11-02T00:00:00Z',
+    own: false,
+    reactionsRevision: 1,
+    reactions: [
+      { emoji: { kind: 'unicode', value: '🦀' }, count: 1, reactedByMe: false },
+    ],
+  };
+  const setReaction = vi.fn(async () => ({
+    serverId: 'server-1',
+    channelId: 'channel-1',
+    messageId: 'm',
+    sequence: 1,
+    emoji: { kind: 'unicode' as const, value: '🦀' },
+    count: 2,
+    userId: 'me',
+    reactedByUser: true,
+    own: true,
+    reactionsRevision: 2,
+  }));
+  const adapter: ChannelMessagesAdapter = {
+    async loadHistory() {
+      return { messages: [original] };
+    },
+    async connect(_context, listener) {
+      listener.onStatus('connected');
+      return { send: vi.fn(), setReaction, close: vi.fn() };
+    },
+  };
+  const view = createRoot({ textComponentTypes: ['Text'] });
+  try {
+    await settle(() =>
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    await settle(() => input(view.container).props.onChangeText('Borrador'));
+    await settle(() => press(view.container, 'Acciones del mensaje 1'));
+    await settle(() => press(view.container, 'Reaccionar'));
+    await settle(() => press(view.container, 'Reaccionar con 🦀'));
+    expect(setReaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messageId: 'm',
+        emoji: { kind: 'unicode', value: '🦀' },
+        reacted: true,
+      }),
+    );
+    expect(input(view.container).props.value).toBe('Borrador');
+    expect(
+      view.container.queryAll(node => node.props.accessibilityState?.selected === true),
+    ).not.toHaveLength(0);
+  } finally {
+    await settle(() => view.unmount());
+  }
+});
