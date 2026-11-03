@@ -310,6 +310,14 @@ Fixtures establish UI behavior only. Runtime acceptance must exercise browser
 protocol negotiation, authorized history, delivery between connected clients,
 reload and reconnect through Gateway, Communications and MongoDB.
 
+## Shared reaction integration
+
+The existing platform socket constructor now also carries Shared's reaction
+commands, ACKs and events. `useChannelMessages` owns confirmed summaries,
+operation-local errors and retained-range recovery. The conversation provides reaction controls using this shared state. Follow the [shared interface and platform handoff](../../../docs/message-reactions.md)
+for the twelve-emoji palette, existing-emoji selection, retry and remaining
+platform interaction/accessibility acceptance.
+
 ## Own-message editing
 
 Both clients consume the Communications `edit_message`, `message_edit_ack`, and
