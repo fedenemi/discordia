@@ -245,6 +245,11 @@ A native bearer client delivered to Web and verified idempotent retry, invalid
 content, denied subscription and authorized history. Physical Android acceptance
 remains pending; a bearer probe and Expo exports do not prove device behavior.
 
+Shared channel-message reactions expose confirmed summaries, a twelve-emoji palette
+plus existing message reactions, desired-state commands and history recovery.
+Web and Android provide reaction controls. See the [shared interface and
+platform handoff](docs/message-reactions.md).
+
 Web and Android offer confirmed own-message deletion and foreign-message deletion
 when Servers navigation supplies the moderation hint. Shared uses the existing
 Gateway socket, preserves composer drafts, and reconciles missing historical
