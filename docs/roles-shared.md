@@ -30,7 +30,7 @@ operation.
 
 The public package barrel exports these symbols:
 
-- `RolePermission`: one of `administrator`, `ban_members`, `connect_voice`,
+- `RolePermission`: one of `administrator`, `add_reactions`, `ban_members`, `connect_voice`,
   `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`,
   `send_messages`, `speak`, or `view_channels`.
 - `ServerRole`: `{ id, serverId, name, permissions, hierarchyPosition,
