@@ -22,6 +22,7 @@ from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarS
 from app.integrations.object_storage.local_cdn_storage import LocalCdnAvatarStorage
 from app.integrations.object_storage.ports import AvatarUploadError
 from app.integrations.rabbitmq import RabbitMqIdentityEventPublisher
+from app.modules.identity.accounts.directory import router as account_directory_router
 from app.modules.identity.accounts.registration import (
     EmailAlreadyRegisteredError,
     InvalidDisplayNameError,
@@ -445,7 +446,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         InternalServiceAuthMiddleware,
         settings=(settings.internal_service if settings is not None else InternalServiceSettings()),
-        protected_prefixes=("/internal/v1/contact-decisions",),
+        protected_prefixes=("/internal/v1/contact-decisions", "/internal/v1/account-existence"),
     )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
@@ -460,6 +461,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_internal_router)
     application.include_router(user_blocks_router)
     application.include_router(user_blocks_internal_router)
+    application.include_router(account_directory_router)
     for error_type in (
         InvalidFederatedProofError,
         FederationUnavailableError,

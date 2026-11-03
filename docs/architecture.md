@@ -416,3 +416,13 @@ HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other th
 `development` rejects that switch, including when intake is disabled. Local exports
 reconcile real owner data every five seconds; production keeps 300 seconds. The
 emulator caches aggregates only and owns no domain persistence or migration.
+
+## Internal recipient directory
+
+The accounts capability provides a service-authenticated primary-key existence
+query for Communications, using Users' request-scoped SQLAlchemy session. It returns
+only a boolean without copying identity data into Communications. Suspended accounts
+still exist; session validation and private block decisions retain their independent
+contracts. The internal middleware rejects missing, duplicate, wrong or unconfigured
+credentials before the existence body is parsed. No database write, migration or
+public Gateway route is involved. See the [contract](../README.md#internal-recipient-existence).
