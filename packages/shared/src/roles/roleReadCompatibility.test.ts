@@ -12,6 +12,7 @@ it('reads the current provider permission and makes it editable', async () => {
   const fetcher = vi.fn().mockResolvedValue(
     Response.json({
       roles: [{ ...wireRole, permissions: ['add_reactions'] }],
+      access_version: '1',
       next_cursor: null,
     }),
   );
@@ -84,6 +85,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
           is_default: false,
         },
       ],
+      access_version: '1',
       next_cursor: null,
     }),
   );
@@ -133,6 +135,7 @@ it.each(
     const fetcher = vi.fn().mockResolvedValue(
       Response.json({
         roles: [{ ...wireRole, permissions }],
+        access_version: '1',
         next_cursor: null,
       }),
     );
