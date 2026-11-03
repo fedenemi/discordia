@@ -4,7 +4,7 @@ import { parseMemberRolePage } from './memberRolesGatewayParsing';
 import { createGatewayRolesAdapter } from './gatewayRolesAdapter';
 import { wireAssignments, membershipId } from './memberRoleTestFixtures';
 import { serverId, session, wireRole } from './testFixtures';
-import { ROLE_PERMISSION_READ_VALUES, ROLE_PERMISSION_VALUES } from './roles';
+import { ROLE_PERMISSION_VALUES } from './roles';
 
 afterEach(clearActiveSession);
 it('reads the current provider permission and makes it editable', async () => {
@@ -57,12 +57,23 @@ it('reads current self permissions and rejects malformed and unknown grants', ()
 });
 
 it('reads all eleven grants in the editable permission catalog', async () => {
+  const allRoleGrants = [
+    'add_reactions',
+    'administrator',
+    'ban_members',
+    'connect_voice',
+    'create_invites',
+    'manage_channels',
+    'manage_messages',
+    'manage_roles',
+    'send_messages',
+    'speak',
+    'view_channels',
+  ] as const;
   setActiveSession(session);
   const fetcher = vi.fn().mockResolvedValue(
     Response.json({
-      roles: [
-        { ...wireRole, permissions: [...ROLE_PERMISSION_READ_VALUES].sort() },
-      ],
+      roles: [{ ...wireRole, permissions: [...allRoleGrants] }],
       next_cursor: null,
     }),
   );
@@ -81,7 +92,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
       ...wireAssignments,
       permission_presentation: {
         ...wireAssignments.permission_presentation,
-        explicit_grants: [...ROLE_PERMISSION_READ_VALUES].sort(),
+        explicit_grants: [...allRoleGrants],
         eligibility: {
           ...wireAssignments.permission_presentation.eligibility,
           add_reactions: false,
@@ -93,7 +104,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
   );
   expect(member.permissionPresentation.explicitGrants).toHaveLength(11);
   expect(member.permissionPresentation.eligibility.add_reactions).toBe(false);
-  expect(ROLE_PERMISSION_VALUES).toHaveLength(11);
+  expect([...ROLE_PERMISSION_VALUES].sort()).toEqual(allRoleGrants);
 });
 
 it.each(
