@@ -73,7 +73,17 @@ it('reads all eleven grants in the editable permission catalog', async () => {
   setActiveSession(session);
   const fetcher = vi.fn().mockResolvedValue(
     Response.json({
-      roles: [{ ...wireRole, permissions: [...allRoleGrants] }],
+      roles: [
+        {
+          id: '22222222-2222-4222-8222-222222222222',
+          server_id: serverId,
+          name: 'Reaction role',
+          permissions: [...allRoleGrants],
+          hierarchy_position: 1,
+          version: 1,
+          is_default: false,
+        },
+      ],
       next_cursor: null,
     }),
   );
