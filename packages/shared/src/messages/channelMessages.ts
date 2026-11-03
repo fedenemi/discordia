@@ -1,3 +1,9 @@
+import type {
+  ChannelReaction,
+  ChannelReactionUpdate,
+  SetChannelReaction,
+} from './channelReactions';
+
 export const CHANNEL_MESSAGE_MAX_LENGTH = 2_000;
 
 export type ChannelMessage = Readonly<{
@@ -14,6 +20,9 @@ export type ChannelMessage = Readonly<{
   editedAt?: string | null;
   deletedAt?: string | null;
   own: boolean;
+  /** Absent on creation events; only personalized history establishes a baseline. */
+  reactions?: readonly ChannelReaction[];
+  reactionsRevision?: number;
 }>;
 
 export type EditChannelMessage = Readonly<{
@@ -54,6 +63,7 @@ export type ChannelMessagesListener = Readonly<{
   /** Connected means the channel is subscribed, not merely that the socket opened. */
   onStatus(status: ChannelConnectionStatus): void;
   onMessage(message: ChannelMessage): void;
+  onReaction?(update: ChannelReactionUpdate): void;
   onError(error: unknown): void;
 }>;
 
@@ -64,6 +74,8 @@ export type ChannelMessagesConnection = Readonly<{
   edit?(command: EditChannelMessage): Promise<ChannelMessage>;
   /** Read/send fixtures may omit deletion; real connections return a persisted tombstone. */
   delete?(command: DeleteChannelMessage): Promise<ChannelMessage>;
+  /** Desired own membership; the authenticated transport supplies actor identity. */
+  setReaction?(command: SetChannelReaction): Promise<ChannelReactionUpdate>;
   close(): void;
 }>;
 
