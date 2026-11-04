@@ -376,6 +376,14 @@ and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, 
 [unread decision](docs/adr/0006-web-unread-indicators.md), and the
 [canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
+## Direct messages
+
+Web and Android use a Shared session owner for direct-message conversations,
+Gateway live delivery and durable recovery, independent of server navigation.
+See [the maintained client contract](docs/direct-messages.md) for readiness,
+fixed-through pagination, stable uncertain sends, lifecycle and verification.
+No new environment variable, dependency or App migration is required.
+
 ## Shared logic and platform UI
 
 Add business rules, services, types and stateful form behavior to `packages/shared/src`. Both UIs use the same login, registration, recovery and reset hooks. They only bind fields, display feedback and navigate. Home reads the shared session store; logout clears both user and any Gateway tokens.

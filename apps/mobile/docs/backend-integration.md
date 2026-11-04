@@ -729,3 +729,12 @@ scoped to the current login and authorized roster; it does not change membership
 Deploy Users migration `0007_custom_status` and backend before the clients.
 Client migrations: none. New environment variables: none. Export/build checks do
 not establish physical Android acceptance.
+
+## Direct messages
+
+Personal messaging reuses the existing platform socket constructor and Gateway
+`/api/v1/messages/direct-conversations` reads. Admission waits for `dm.ready.v1`,
+independent of channels. Shared serializes `dm.*.v1` mutations, validates all
+responses and reconciles fixed-through history before uncertain retries. See
+[the maintained client contract](../../../docs/direct-messages.md) for session
+lifecycle, error semantics, the explicit Gateway probe and separate native acceptance.
