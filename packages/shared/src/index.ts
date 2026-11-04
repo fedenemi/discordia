@@ -143,3 +143,20 @@ export * from './roles/gatewayChannelRoleOverridesAdapter';
 export * from './roles/useChannelRoleOverrides';
 
 export * from './notifications/notificationMutes';
+
+export * from './directMessages/presentation';
+
+export { DirectError } from './directMessages/protocol';
+export type {
+  DirectAdapter,
+  DirectCommand,
+  DirectConnectionHandle,
+  DirectHistoryPage,
+  DirectListPage,
+  DirectListener,
+  DirectRow,
+  DirectSummary,
+} from './directMessages/protocol';
+export * from './directMessages/gateway';
+export * from './directMessages/provider';
+export type { DirectSession } from './directMessages/session';
