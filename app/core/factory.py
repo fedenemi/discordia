@@ -34,7 +34,11 @@ from app.integrations.rabbitmq import (
     RabbitMQRevocationConsumer,
 )
 from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
+from app.integrations.user_directory import HttpRecipientDirectory
 from app.modules.messages.deletion import DeletionEventHandler
+from app.modules.messages.direct_repository import DirectRepository
+from app.modules.messages.direct_router import router as direct_router
+from app.modules.messages.direct_service import DirectService
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
     MessageValidationError,
@@ -53,6 +57,7 @@ from app.modules.messages.router import router as messages_router
 from app.modules.messages.server_metrics import ServerMetricRepository
 from app.modules.messages.server_metrics_router import router as server_metrics_router
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
+from app.modules.realtime.direct import DirectMessaging
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
 from app.modules.realtime.notification_feed import NotificationFeed
@@ -156,10 +161,29 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
         unread_consumer = MemoryUnreadConsumer(feed=feed)
         revocation_consumer = MemoryRevocationConsumer(handler=manager)
     application.state.fanout_adapter = adapter
+    _configure_direct_runtime(application, settings, manager)
     application.state.connection_manager = manager
     application.state.notification_feed = feed
     application.state.unread_consumer = unread_consumer
     application.state.revocation_consumer = revocation_consumer
+
+
+def _configure_direct_runtime(application: FastAPI, settings: Settings, manager) -> None:
+    """Reuse the process HTTP client and broker adapter with a separate personal namespace."""
+    service = DirectService(
+        DirectRepository(application.state.mongo_database, application.state.mongo_client),
+        HttpRecipientDirectory(
+            settings.users, settings.internal_service, application.state.http_client
+        ),
+    )
+    application.state.direct_service = service
+    if settings.users.base_url:
+        adapter = (
+            RabbitMQFanoutAdapter(settings.rabbitmq, topic_prefix="dm.user")
+            if settings.rabbitmq is not None
+            else MemoryFanoutAdapter()
+        )
+        manager.direct = DirectMessaging(manager, adapter, service)
 
 
 def _configure_runtime(application: FastAPI, settings: Settings) -> None:
@@ -175,6 +199,8 @@ async def _start_runtime(application: FastAPI) -> None:
     application.state.outbox_processor.start()
     await application.state.fanout_adapter.start()
     await application.state.connection_manager.voice.start()
+    if application.state.connection_manager.direct is not None:
+        await application.state.connection_manager.direct.adapter.start()
     await application.state.revocation_consumer.start()
     await application.state.event_consumer.start()
     await application.state.unread_consumer.start()
@@ -254,6 +280,16 @@ def _configure_default_adapters(application: FastAPI) -> None:
     application.state.event_consumer = MemoryEventConsumer(_DummyDeletionHandler())
 
 
+async def private_responses(request, call_next):
+    """Prevent caching of private history, identity failures and metric responses."""
+    response = await call_next(request)
+    if request.url.path.startswith(
+        "/api/v1/messages/direct-conversations"
+    ) or request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the FastAPI application without connecting during module import.
 
@@ -274,13 +310,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
-    @application.middleware("http")
-    async def private_metric_responses(request, call_next):
-        """Prevent scoped metric responses, identity failures and validation from caching."""
-        response = await call_next(request)
-        if request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
-            response.headers["Cache-Control"] = "no-store"
-        return response
+    application.middleware("http")(private_responses)
 
     _configure_default_adapters(application)
     application.add_middleware(
@@ -298,6 +328,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
+    application.include_router(direct_router)
     application.include_router(messages_router)
     application.include_router(internal_messages_router)
     application.include_router(realtime_router)

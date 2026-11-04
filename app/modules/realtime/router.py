@@ -155,6 +155,12 @@ async def _dispatch_chat_command(
     manager: ConnectionManager,
 ) -> bool:
     """Keep the raw notification parser while dispatching every existing chat command."""
+    if str(data.get("type", "")).startswith("dm."):
+        if manager.direct is None:
+            await manager.send_json(websocket, {"type": "dm.error.v1", "code": "unavailable"})
+        else:
+            await manager.direct.handle(websocket, data)
+        return True
     return await _dispatch_command(
         websocket,
         current_user_id,
@@ -690,6 +696,8 @@ async def websocket_connection(
     await manager.send_json(websocket, ConnectedEvent().model_dump(mode="json"))
 
     try:
+        if manager.direct is not None:
+            await manager.direct.connect(websocket)
         while True:
             data, should_continue = await _receive_command_frame(websocket, manager)
             if not should_continue:
@@ -708,5 +716,7 @@ async def websocket_connection(
 
     except WebSocketDisconnect:
         pass
+    except (FanoutSubscriptionError, TimeoutError):
+        await websocket.close(code=1013)
     finally:
         await manager.disconnect(websocket)
