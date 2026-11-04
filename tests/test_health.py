@@ -16,6 +16,25 @@ from app.db.migrations.constants import (
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
+from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
+
+
+@pytest.mark.parametrize(
+    "failure", ["missing_pair", "nonunique_attempt", "wrong_sequence", "partial_page"]
+)
+async def test_private_readiness_rejects_incompatible_indexes(failure):
+    database = StubDatabase(set(REQUIRED_COLLECTIONS), list(EXPECTED_SCHEMA_VERSIONS))
+    if failure == "missing_pair":
+        database.search_indexes.pop("uq_direct_pair")
+    elif failure == "nonunique_attempt":
+        database.search_indexes["uq_direct_attempt"]["unique"] = False
+    elif failure == "wrong_sequence":
+        database.search_indexes["uq_direct_sequence"]["key"] = [("conversation_id", 1)]
+    else:
+        database.search_indexes["ix_direct_participant_page"]["partialFilterExpression"] = {
+            "active": True
+        }
+    assert await health._direct_index_readiness_problem(database) == "direct_schema"
 
 
 class StubAdmin:
@@ -112,6 +131,13 @@ class StubDatabase:
             }
         )
         self.message_reactions = self
+        self.search_indexes.update(
+            {
+                index["name"]: {"key": index["keys"], "unique": index["unique"]}
+                for indexes in DIRECT_INDEXES.values()
+                for index in indexes
+            }
+        )
 
     async def list_collection_names(self) -> list[str]:
         self.list_calls += 1
@@ -125,6 +151,8 @@ class StubDatabase:
             "server_metrics_state",
             "server_metric_days",
             "server_activity_days",
+            "direct_conversations",
+            "direct_messages",
         }:
             return self
         if name == "messages":
