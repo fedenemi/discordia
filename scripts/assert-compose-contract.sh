@@ -17,6 +17,11 @@ value() {
 
 test "$(value '.services.users.environment.AUTH_PRIVATE_KEY_PATH')" = \
   '/run/discordia/users-auth-private-key.pem'
+test "$(value '.services.users.environment.INTERNAL_SERVICE_AUTH_HEADER')" = \
+  "$(value '.services.communications.environment.INTERNAL_SERVICE_AUTH_HEADER')"
+test "$(value '.services.users.environment.INTERNAL_SERVICE_CREDENTIAL')" = \
+  "$(value '.services.communications.environment.INTERNAL_SERVICE_CREDENTIAL')"
+test "$(value '.services.communications.environment.USERS_BASE_URL')" = 'http://users:8000'
 test "$(value '.services.users.environment.AUTH_KEY_ID')" = 'discordia-local-1'
 test "$(value '.services.users.environment.AUTH_ISSUER')" = 'discordia-users'
 test "$(value '.services.users.environment.AUTH_AUDIENCE')" = 'discordia-api'
