@@ -1,0 +1,194 @@
+"""Exercise real private-message transactions, indexes and tombstones on test MongoDB."""
+
+import asyncio
+import os
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from pymongo.errors import OperationFailure
+
+from app.core.health import _direct_index_readiness_problem
+from app.db.migrations.runner import run_migrations
+from app.modules.messages.direct_repository import DirectRepository, pair_key
+from app.modules.messages.direct_schemas import DirectDelete, DirectEdit, DirectSend
+from app.modules.messages.direct_service import DirectError, DirectService
+
+pytest_plugins = ["tests.integration.test_mongodb"]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.getenv("RUN_MONGODB_INTEGRATION_TESTS") != "1", reason="requires isolated MongoDB"
+    ),
+]
+
+
+@pytest.fixture
+async def direct_store(runtime_database, migration_database):
+    client, database = runtime_database
+    _, migration = migration_database
+    await run_migrations(migration)
+    store = DirectRepository(database, client)
+    pairs = []
+    yield store, database, pairs
+    for users in pairs:
+        row = await migration.direct_conversations.find_one({"pair_key": pair_key(*users)})
+        if row is not None:
+            await migration.direct_messages.delete_many({"conversation_id": row["_id"]})
+            await migration.direct_conversations.delete_one({"_id": row["_id"]})
+
+
+def send(recipient, content="Hello", attempt=None):
+    return DirectSend(
+        type="dm.send.v1",
+        recipient_id=recipient,
+        client_message_id=attempt or uuid4(),
+        content=content,
+    )
+
+
+async def test_first_send_races_converge_and_replays_do_not_increment_sequences_or_metrics(
+    direct_store,
+):
+    store, database, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    assert await store.with_user(alice, bob) is None
+    now = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    counter = await database.usage_metric_days.find_one({"_id": now})
+    initial = counter["messages_sent"] if counter else 0
+    first, second = await asyncio.gather(store.send(alice, send(bob)), store.send(bob, send(alice)))
+    assert first.conversation_id == second.conversation_id
+    assert sorted([first.sequence, second.sequence]) == [1, 2]
+    attempt = uuid4()
+    repeats = await asyncio.gather(
+        store.send(alice, send(bob, attempt=attempt)), store.send(alice, send(bob, attempt=attempt))
+    )
+    assert repeats[0] == repeats[1]
+    assert repeats[0].sequence == 3
+    assert (await store.with_user(bob, alice)).last_sequence == 3
+    counter = await database.usage_metric_days.find_one({"_id": now})
+    assert counter["messages_sent"] == initial + 3
+    for command in (send(bob, "different", attempt), send(uuid4(), attempt=attempt)):
+        with pytest.raises(DirectError, match="conflict"):
+            await store.send(alice, command)
+    assert (await store.with_user(bob, alice)).last_sequence == 3
+    assert await _direct_index_readiness_problem(database) is None
+
+
+async def test_established_pair_sends_during_users_outage_after_concurrent_first_sends(
+    direct_store,
+):
+    store, _, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    directory = AsyncMock()
+    directory.exists.return_value = True
+    service = DirectService(store, directory)
+    first, second = await asyncio.gather(
+        service.send(alice, send(bob)), service.send(bob, send(alice))
+    )
+    assert first.conversation_id == second.conversation_id
+    assert sorted((first.sequence, second.sequence)) == [1, 2]
+    assert 1 <= directory.exists.await_count <= 2
+
+    directory.reset_mock()
+    directory.exists.side_effect = DirectError("unavailable")
+    third = await service.send(alice, send(bob))
+    fourth = await service.send(bob, send(alice))
+    assert (third.sequence, fourth.sequence) == (3, 4)
+    assert third.conversation_id == fourth.conversation_id == first.conversation_id
+    directory.exists.assert_not_awaited()
+
+    unknown = uuid4()
+    with pytest.raises(DirectError, match="unavailable"):
+        await service.send(alice, send(unknown))
+    assert await store.with_user(alice, unknown) is None
+
+
+async def test_failed_first_transaction_rolls_back_conversation_message_and_counter(
+    direct_store, monkeypatch
+):
+    store, database, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+
+    async def fail_after_inserts(*_args):
+        raise DirectError("unavailable")
+
+    monkeypatch.setattr(
+        "app.modules.messages.direct_repository.stage_global_send_count", fail_after_inserts
+    )
+    with pytest.raises(DirectError, match="unavailable"):
+        await store.send(alice, send(bob))
+    assert await store.with_user(alice, bob) is None
+    assert await database.direct_messages.count_documents({"author_id": alice}) == 0
+
+
+async def test_author_mutations_revision_order_tombstones_and_original_attempt_replay(direct_store):
+    store, database, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    command = send(bob)
+    saved = await store.send(alice, command)
+    assert await store.send(alice, command) == saved
+    directory = AsyncMock()
+    directory.exists.side_effect = DirectError("unavailable")
+    service = DirectService(store, directory)
+    assert await service.send(alice, command) == saved
+    with pytest.raises(DirectError, match="conflict"):
+        await service.send(alice, command.model_copy(update={"recipient_id": uuid4()}))
+    directory.exists.assert_not_called()
+    edit = DirectEdit(
+        type="dm.edit.v1",
+        conversation_id=saved.conversation_id,
+        message_id=saved.id,
+        content="Edited",
+    )
+    for foreign in (bob, uuid4()):
+        with pytest.raises(DirectError, match="not_found"):
+            await store.mutate(foreign, edit)
+    changes = await asyncio.gather(store.mutate(alice, edit), store.mutate(alice, edit))
+    assert sorted(change.revision for change in changes) == [1, 2]
+    delete = DirectDelete(
+        type="dm.delete.v1", conversation_id=saved.conversation_id, message_id=saved.id
+    )
+    tombstones = await asyncio.gather(store.mutate(alice, delete), store.mutate(alice, delete))
+    assert tombstones[0] == tombstones[1]
+    assert tombstones[0].revision == 3 and tombstones[0].content is None
+    assert tombstones[0].sequence == saved.sequence
+    assert (await store.send(alice, command)) == tombstones[0]
+    with pytest.raises(DirectError, match="not_found"):
+        await store.mutate(alice, edit)
+    row = await database.direct_messages.find_one({"_id": saved.id})
+    assert row["content"] is None
+    page = await store.history(saved.conversation_id, 0, None, 50)
+    assert page.items == [tombstones[0]]
+    assert page.through == 1
+    with pytest.raises(OperationFailure) as denied:
+        await database.direct_messages.delete_one({"_id": saved.id})
+    assert denied.value.code == 13
+
+
+async def test_recovery_has_finite_bound_and_conversation_pages_are_participant_scoped(
+    direct_store,
+):
+    store, _, pairs = direct_store
+    alice, bob, outsider = uuid4(), uuid4(), uuid4()
+    pairs.append((alice, bob))
+    messages = [await store.send(alice, send(bob)) for _ in range(3)]
+    page = await store.history(messages[0].conversation_id, 0, None, 2)
+    assert page.has_more and page.through == 3 and page.next_cursor == 2
+    await store.send(bob, send(alice))
+    tail = await store.history(messages[0].conversation_id, page.next_cursor, page.through, 2)
+    assert [item.sequence for item in tail.items] == [3]
+    assert not tail.has_more
+    for after, through in ((5, None), (0, 5), (3, 2)):
+        with pytest.raises(DirectError, match="invalid_request"):
+            await store.history(messages[0].conversation_id, after, through, 50)
+    assert (await store.conversations(outsider, 50, None)).items == []
+    page = await store.conversations(bob, 50, None)
+    assert messages[0].conversation_id in [item.id for item in page.items]
+    with pytest.raises(DirectError, match="invalid_request"):
+        await store.conversations(outsider, 50, messages[0].conversation_id)

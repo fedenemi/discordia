@@ -50,6 +50,12 @@ from app.db.migrations.versions.v0008_message_reactions import (
     MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
 )
 from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES, REACTIONS_VALIDATOR
+from app.db.migrations.versions.v0009_direct_messages import (
+    COLLECTION_VALIDATORS as DIRECT_VALIDATORS,
+)
+from app.db.migrations.versions.v0009_direct_messages import (
+    INDEXES as DIRECT_INDEXES,
+)
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -228,6 +234,7 @@ async def test_migration_is_repeatable_and_definitions_match(
         **COLLECTION_VALIDATORS,
         **METRIC_VALIDATORS,
         **SERVER_METRIC_VALIDATORS,
+        **DIRECT_VALIDATORS,
         "messages": CURRENT_MESSAGES_VALIDATOR,
         "message_reactions": REACTIONS_VALIDATOR,
         "message_outbox": AUDITED_OUTBOX_VALIDATOR,
@@ -243,6 +250,7 @@ async def test_migration_is_repeatable_and_definitions_match(
             *INDEXES.get(name, ()),
             *SERVER_DELETION_INDEXES.get(name, ()),
             *SERVER_METRIC_INDEXES.get(name, ()),
+            *DIRECT_INDEXES.get(name, ()),
         )
         for name in REQUIRED_COLLECTIONS
     }
