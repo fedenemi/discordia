@@ -520,3 +520,22 @@ isolation without changing the developer runtime:
 ```bash
 bash scripts/assert-channel-overrides-live.sh /absolute/path/to/discordia-infra /absolute/path/to/discordia-servers
 ```
+
+## Private direct messages
+
+The authenticated WebSocket supports `dm.send.v1`, author edits and tombstone
+redaction, with participant-only HTTP listing/history under
+`/api/v1/messages/direct-conversations`. The first message atomically creates the
+pair; matching retries never duplicate a message, sequence or global count.
+See the [DM v1 contract](docs/direct-messages.md) for wire examples, private errors,
+finite reconnect recovery, transient publication and client integration requirements.
+
+Apply **one new migration**, `0009_direct_messages`, after reconciling Infra's
+runtime grants on `direct_conversations` and `direct_messages`. Configure
+`USERS_BASE_URL` (Users' internal origin) and reuse `INTERNAL_SERVICE_CREDENTIAL`
+and `INTERNAL_SERVICE_AUTH_HEADER`; `USERS_TIMEOUT_SECONDS` defaults to 2 seconds.
+Deploy the compatible Users existence endpoint before enabling private sends.
+A missing directory URL leaves DMs unavailable while channel messaging continues.
+Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
+real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
+and DIS-315 block enforcement remain separate; this does not close DIS-37 CA3.

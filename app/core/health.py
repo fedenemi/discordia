@@ -20,6 +20,7 @@ from app.db.migrations.constants import (
 )
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
+from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -137,6 +138,32 @@ async def _reaction_index_readiness_problem(database) -> str | None:
     return None
 
 
+async def _direct_index_readiness_problem(database) -> str | None:
+    """Require usable exact private indexes without granting runtime schema privileges.
+
+    Uniqueness protects pair convergence, retry keys and creation positions. Hinted
+    explains inspect keys/uniqueness and reject partial or sparse substitutions.
+    """
+    try:
+        for collection, indexes in DIRECT_INDEXES.items():
+            for index in indexes:
+                field = index["keys"][0][0]
+                plan = (
+                    await database[collection]
+                    .find({field: None}, {"_id": 1})
+                    .hint(index["name"])
+                    .limit(1)
+                    .explain()
+                )
+                if not _index_plan_matches(
+                    plan, index["name"], index["keys"], unique=index["unique"]
+                ):
+                    return "direct_schema"
+    except OperationFailure as error:
+        return _command_failure("direct_schema", error)
+    return None
+
+
 def _index_plan_matches(plan: dict, name: str, keys: list, *, unique: bool) -> bool:
     """Verify the actual indexed plan, including uniqueness needed for exact counts.
 
@@ -186,7 +213,7 @@ async def _search_index_readiness_problem(database: AsyncDatabase[dict[str, Any]
         if error.code == 2:
             return "schema"
         return _command_failure("search_indexes", error)
-    return None
+    return await _direct_index_readiness_problem(database)
 
 
 async def _probe_mongodb(settings: Settings) -> str | None:
@@ -241,6 +268,13 @@ async def _broker_is_ready(request: Request) -> bool:
             if (
                 hasattr(request.app.state, "fanout_adapter")
                 and not await request.app.state.fanout_adapter.is_ready()
+            ):
+                return False
+            manager = getattr(request.app.state, "connection_manager", None)
+            if (
+                manager is not None
+                and manager.direct is not None
+                and not await manager.direct.adapter.is_ready()
             ):
                 return False
             if (

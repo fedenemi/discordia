@@ -597,3 +597,16 @@ The Servers [contract](../../discordia-servers/docs/contracts/channel-role-overr
 and [ADR](../../discordia-servers/docs/adr/0011-channel-role-overrides.md) own the
 channel policy, transaction and unchanged event boundary. No new schema or runtime
 setting is needed in Communications.
+
+## Private conversations
+
+`DirectService` owns participant and author policy through `DirectStore` and the
+Users-owned `RecipientDirectory` boundary. `DirectRepository` owns pair/attempt
+uniqueness, primary snapshot/majority transactions, bounded retries, durable
+creation sequences, author mutation revisions and global send counts. Private
+collections have no server/channel identifiers and remain outside community purges.
+`DirectMessaging` adds identity-derived personal subscriptions to the existing
+`ConnectionManager` lifecycle and serialized socket writer. It uses the existing
+fan-out adapter in the separate `dm.user` namespace; HTTP snapshot pages provide
+finite recovery after live admission. The [DM contract](direct-messages.md) is
+canonical for commands, ordering, privacy, failure behavior, rollout and verification.

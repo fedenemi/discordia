@@ -1,0 +1,29 @@
+# Add DM-specific settings to Infra's isolated test stack. No development volumes.
+services:
+  communications-db-test:
+    environment:
+      # Match CI on kernels >=6.19 (SERVER-121912); disposable test process only.
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
+  users-db-test:
+    ports: !reset []
+  users-migrations:
+    image: ${COMPOSE_PROJECT_NAME}-users
+  users:
+    image: ${COMPOSE_PROJECT_NAME}-users
+    ports: !reset []
+  channel-access-test:
+    image: ${COMPOSE_PROJECT_NAME}-users
+  communications-migrations-test:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+  communications:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+    environment:
+      USERS_BASE_URL: http://users:8000
+  communications-replica:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+    ports: !reset []
+    environment:
+      USERS_BASE_URL: http://users:8000
+  gateway:
+    image: ${COMPOSE_PROJECT_NAME}-gateway
+    ports: !reset []
