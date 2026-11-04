@@ -27,6 +27,8 @@ x-users-test-environment: &users-test-environment
   DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.test.example to .env.test}
   DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.test.example to .env.test}
   DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.test.example to .env.test}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   CLOUDINARY_CLOUD_NAME: ${USERS_CLOUDINARY_CLOUD_NAME:-}
   CLOUDINARY_API_KEY: ${USERS_CLOUDINARY_API_KEY:-}
   CLOUDINARY_API_SECRET: ${USERS_CLOUDINARY_API_SECRET:-}

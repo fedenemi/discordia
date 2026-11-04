@@ -30,7 +30,7 @@ flowchart TB
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
-    communicationsDb[("Communications MongoDB<br/>6 collections")]
+    communicationsDb[("Communications MongoDB<br/>Channel and private history")]
     notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
     users --> usersDb
     servers --> serversDb
@@ -54,7 +54,7 @@ flowchart TB
   communications -->|Message activity / history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
-  communications <-->|Transient per-channel realtime fan-out| broker
+  communications <-->|Transient channel/personal realtime fan-out| broker
   notifications -->|Committed unread scope invalidations and checkpoints<br/>publisher opt-in| unreadBus
   unreadBus -->|Exclusive queue per active process| communications
   communications -->|Unread controls over existing /ws| gateway
@@ -80,6 +80,7 @@ flowchart TB
   end
   notifications -->|Local recovery email delivery| smtp
   communications -->|Channel and server-metrics access decisions| servers
+  communications -->|Internal recipient existence boolean| users
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads when configured| cloudinary
@@ -331,3 +332,14 @@ joins and current administrator decisions; Communications owns activity and
 transactional send counts. Clients combine independent Gateway reads. The
 [server metrics contract](contracts/server-metrics-v1.md) owns the flow, coverage
 and rollout; Datadog remains optional for global staff graphs.
+
+Communications private sends use Users' authenticated
+`POST /internal/v1/account-existence` before durable pair creation. Users returns
+only existence; block/contact authority stays separate. The first message, private
+conversation, sequence and global send count commit in one MongoDB transaction.
+Personal `dm.user.<UUID>` routes on the existing realtime exchange copy committed
+state to each instance with that user's sessions; MongoDB HTTP history repairs
+transient loss. Session revocation removes the same personal resources. Infra
+maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
+service credential, and grants find/insert/update on the two private collections.
+See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).

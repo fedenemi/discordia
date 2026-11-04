@@ -14,6 +14,8 @@ observed by the next current access check rather than by a Communications timer.
 
 | Collection | Purpose and key invariant |
 | --- | --- |
+| `direct_conversations` | Unique canonical pair, two immutable participants and durable last sequence |
+| `direct_messages` | Unique author/attempt and conversation/sequence; author revisions and content-free tombstones |
 | `server_streams` | `_id = server_id`; write guard, terminal deletion fence, purge completion and acknowledgement ID |
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
@@ -143,3 +145,16 @@ bounded daily scans and period-wide user deduplication in MongoDB. Runtime may
 remove scoped facts only through the terminal purge, while global aggregates keep
 their retention privileges. See the [server metrics contract](../contracts/server-metrics-v1.md)
 for the fresh Servers authorization decision and client observation boundary.
+
+## Private message storage
+
+Migration `0009_direct_messages` adds the two direct collections, strict validators,
+pair/attempt/sequence uniqueness and bounded participant listing/history indexes.
+Private history has no server/channel reference and is never part of community
+purges. Its transaction counts committed new sends in the existing global metric;
+replays, edits and deletions do not change that count. Runtime has only
+find/insert/update on private collections, preserving tombstones. Readiness checks
+migration history, both collections and usable exact indexes. Apply this one new
+Communications migration after runtime-role reconciliation and before starting
+compatible writers. The [DM contract](../../../discordia-communications/docs/direct-messages.md)
+owns recovery, digest retention, retry behavior and rollout.

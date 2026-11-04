@@ -34,12 +34,13 @@ Communications owns `discordia_communications`. Its migration identity has
 runtime identity has a custom role with CRUD on `server_streams`,
 `channel_streams`, `messages`, `message_reactions`, `message_outbox`, `server_metric_days`, and
 `server_activity_days`; find/insert/update (without remove) on `usage_metric_days`;
+find/insert/update (without remove) on `direct_conversations` and `direct_messages`;
 read-only `usage_metrics_state`, `server_metrics_state`, and
 `_schema_migrations`, and database-level
 `listCollections` for the API readiness check. It cannot administer
 collections/indexes or write migration history. Authenticated bootstrap can narrow
 the known former `readWrite` assignment or upgrade an exact previous custom role
-with readiness, server-fence or metric privileges after verifying existing identities;
+with readiness, server-fence, metric or private-message privileges after verifying existing identities;
 unexpected roles or privileges fail closed.
 
 The reaction bootstrap recognizes the exact previous scoped-metric role and adds
