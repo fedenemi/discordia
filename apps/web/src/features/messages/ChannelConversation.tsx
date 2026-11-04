@@ -1,3 +1,4 @@
+import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
 import { MessageReactions } from './MessageReactions';
@@ -254,6 +255,17 @@ export function ChannelConversation({
                     >
                       {authorName}
                     </strong>
+                    {!message.own && !continuation && (
+                      <DirectMessageAction
+                        label="Mensaje directo"
+                        recipient={{
+                          userId: message.authorId,
+                          name: authorName,
+                          avatarUrl: authorProfiles.get(message.authorId)
+                            ?.avatarUrl,
+                        }}
+                      />
+                    )}
                     {conversation.editing?.messageId === message.id ? (
                       <MessageEditor conversation={conversation} />
                     ) : (
