@@ -15,6 +15,8 @@ import {
   type ChannelMessagesAdapter,
   type ChannelMessagesListener,
   type SendChannelMessage,
+  setActiveSession,
+  clearActiveSession,
 } from '@discordia/shared';
 
 import { ChannelConversation } from './ChannelConversation';
@@ -883,5 +885,71 @@ it('selects an existing reaction and preserves the message composer', async () =
     ).not.toHaveLength(0);
   } finally {
     await settle(() => view.unmount());
+  }
+});
+
+it('renders member avatar and display name when summaries reader resolves them', async () => {
+  setActiveSession({
+    accessToken: 'test-token',
+    tokenType: 'Bearer',
+    accessTokenExpiresAt: '2099-01-01T00:00:00Z',
+    sessionExpiresAt: '2099-01-08T00:00:00Z',
+    identity: { userId: 'me', sessionId: 'sess-1', isStaff: false },
+  });
+  const message: ChannelMessage = {
+    id: 'message-1',
+    serverId: 'server-1',
+    channelId: 'channel-1',
+    authorId: 'author-123',
+    clientMessageId: 'client-1',
+    sequence: 1,
+    content: 'Hola mundo',
+    createdAt: '2026-09-25T00:00:00Z',
+    own: false,
+  };
+  const adapter: ChannelMessagesAdapter = {
+    async loadHistory() {
+      return { messages: [message] };
+    },
+    async connect(_context, listener) {
+      listener.onStatus('connected');
+      return { send: vi.fn(), close: vi.fn() };
+    },
+  };
+  const summariesReader = vi.fn(
+    async () =>
+      new Map([
+        [
+          'author-123',
+          { displayName: 'Carlos', avatarUrl: 'https://cdn.discordia/carlos.png' },
+        ],
+      ]),
+  );
+  const view = createRoot({ textComponentTypes: ['Text'] });
+  try {
+    await settle(() =>
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          profileSummariesReader={summariesReader}
+          back={vi.fn()}
+        />,
+      ),
+    );
+    await settle(() => undefined);
+    expect(text(view.container, 'Carlos')).toBeDefined();
+    const images = view.container.queryAll(
+      node =>
+        node.type === 'Image' &&
+        node.props.source?.uri === 'https://cdn.discordia/carlos.png',
+    );
+    expect(images).toHaveLength(1);
+  } finally {
+    await settle(() => view.unmount());
+    clearActiveSession();
   }
 });
