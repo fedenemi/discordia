@@ -467,3 +467,16 @@ Apply **one new Servers migration**, `0013_member_growth`, after draining old
 Servers writers. App and Infra add no migrations or environment variables.
 Start compatible Servers before enabling new clients. Preserve the upgraded
 schema/history if rolling back chart presentation.
+
+## Direct-message backend rollout
+
+Communications uses the Users internal recipient directory through
+`COMMUNICATIONS_USERS_BASE_URL` (default `http://users:8000`, mapped to
+`USERS_BASE_URL`). It reuses `INTERNAL_SERVICE_CREDENTIAL` and the configured
+internal header. Deploy compatible Users before private sends. Reconcile the
+MongoDB bootstrap role, then run **one new Communications migration**,
+`0009_direct_messages`, before replacing both Communications instances. No Users
+or Infra migration is added. Runtime receives find/insert/update, without remove
+or schema privileges, on `direct_conversations` and `direct_messages`.
+The [DM contract](../discordia-communications/docs/direct-messages.md) owns recovery,
+rollback and isolated verification. Client UI and block enforcement are separate.
