@@ -137,3 +137,12 @@ original-asset selection and native crop resources belong to Mobile. The editor
 uses Expo Image Manipulator without enabling picker editing or changing pinned
 picker repairs. See [the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
 for lifecycle, recovery and separate installed-Android acceptance.
+
+## Direct messages
+
+The application root mounts Shared's `DirectMessagesProvider` around the authenticated
+workspace. It retains personal delivery independently of server/channel navigation.
+The workspace rail opens direct conversations; member actions select account IDs.
+Platform visibility bindings suspend and resume admission, while Shared owns
+validation, serialization, deduplication, recovery and private-session retirement.
+See [the maintained client contract](../../../docs/direct-messages.md).

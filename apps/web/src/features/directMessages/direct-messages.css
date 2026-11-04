@@ -1,0 +1,181 @@
+/* Direct messages sidebar and shell layout */
+.direct-messages {
+  display: grid;
+  grid-template-columns: minmax(220px, 290px) minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  color: inherit;
+}
+.dm-list {
+  padding: 1rem;
+  border-right: 1px solid #45465d;
+  overflow: auto;
+}
+.dm-list ul {
+  list-style: none;
+  padding: 0;
+}
+.dm-list li button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.7rem;
+  text-align: left;
+}
+.dm-list [aria-current] {
+  background: #45465d;
+}
+
+/* Conversation view */
+.dm-conversation {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  gap: 0;
+}
+.dm-conversation header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid #45465d;
+}
+.dm-heading-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.dm-heading-person h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.dm-conversation header [role='status'] {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.dm-history {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px;
+}
+.dm-message {
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.dm-placeholder {
+  margin: 0;
+  padding: 24px;
+  color: var(--color-muted);
+}
+.dm-conversation .dm-composer {
+  padding: 16px 24px 24px;
+}
+.dm-conversation .message-input-bar {
+  width: 100%;
+}
+.dm-composer .message-input-bar textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 160px;
+  resize: vertical;
+  border: 0;
+  padding: 11px 10px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+}
+.dm-actions {
+  display: flex;
+}
+.dm-editor {
+  display: block;
+}
+.dm-editor label {
+  display: block;
+}
+.dm-editor textarea.message-editable {
+  display: block;
+  width: 100%;
+  resize: vertical;
+}
+.dm-editor button {
+  margin: 6px 8px 0 0;
+}
+
+/* Rail navigation & author contact action */
+.servers-shell .rail-panel .dm-navigation-entry {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 48px;
+  width: 100%;
+  padding: 8px 2px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.server-rail[data-expanded='true'] .dm-navigation-entry {
+  flex-direction: row;
+  justify-content: flex-start;
+  padding: 12px;
+  gap: 12px;
+  min-height: 56px;
+  font-size: 14px;
+}
+.servers-shell
+  .server-rail[data-expanded='false']
+  .rail-panel
+  .dm-navigation-entry {
+  width: 48px;
+}
+.message-body .dm-contact-action {
+  margin-left: 10px;
+  padding: 2px 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.servers-content:has(.direct-messages) {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Responsive */
+.dm-back {
+  display: none;
+}
+@media (max-width: 700px) {
+  .direct-messages {
+    display: block;
+  }
+  .direct-messages[data-selected='true'] .dm-list,
+  .direct-messages[data-selected='false'] .dm-conversation {
+    display: none;
+  }
+  .dm-conversation {
+    height: 100%;
+  }
+  .dm-back {
+    display: inline-block;
+  }
+  .dm-conversation header {
+    padding: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .dm-history {
+    padding: 12px;
+  }
+  .dm-conversation .dm-composer {
+    padding: 12px;
+  }
+}

@@ -1,3 +1,4 @@
+import { ConnectedDirectMessages } from '../directMessages/DirectSession';
 import { ServerRail } from './ServerRail';
 import {
   ServerDeletionProvider,
@@ -320,7 +321,15 @@ function ServersWorkspace({
               {departureNotice}
             </p>
           )}
-          {page.startsWith('server/') ? (
+          {page === 'direct' ? (
+            <ConnectedDirectMessages
+              ownAvatarUrl={
+                ownProfile.state.status === 'ready'
+                  ? ownProfile.state.profile.avatarUrl
+                  : undefined
+              }
+            />
+          ) : page.startsWith('server/') ? (
             <ServerDetails
               unavailable={unavailable}
               departed={() => departed(page.split('/')[1])}

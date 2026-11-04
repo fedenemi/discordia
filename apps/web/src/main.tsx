@@ -1,8 +1,12 @@
+import { bindWebDirectLifecycle } from './features/directMessages/DirectSession';
+import { openBrowserSocket } from './core/webChannelMessagesAdapter';
 import { StrictMode } from 'react';
 import { ToastProvider } from './components/ui/ActionToast';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayDirectAdapter,
+  DirectMessagesProvider,
   createGatewayMessageSearchReader,
   createGatewayProfileNamesReader,
   createGatewayProfileSummariesReader,
@@ -61,6 +65,7 @@ const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
 const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
+const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openBrowserSocket);
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
@@ -154,36 +159,42 @@ async function start(rootElement: HTMLElement) {
             liveAdapter={webUnreadLiveAdapter}
           >
             <WebUnreadLifecycle />
-            <RegistrationEnergyProvider>
-              <App
-                login={login}
-                googleLogin={googleLogin}
-                userBlocksAdapter={gatewayUserBlocksAdapter}
-                register={register}
-                logout={logout}
-                refreshSession={refreshSession}
-                recoveryAdapter={gatewayPasswordRecovery}
-                profileReader={gatewayProfileReader}
-                profileUpdater={gatewayProfileUpdater}
-                serversAdapter={gatewayServersAdapter}
-                rolesAdapter={gatewayRolesAdapter}
-                channelRoleOverridesAdapter={channelRoleOverridesAdapter}
-                roleMemberNamesReader={gatewayProfileNamesReader}
-                memberRolesAdapter={gatewayRolesAdapter}
-                profileNamesReader={gatewayProfileNamesReader}
-                profileSummariesReader={gatewayProfileSummariesReader}
-                moderationAdapter={gatewayModerationAdapter}
-                messagesAdapter={webChannelMessagesAdapter}
-                messageSearchReader={messageSearchReader}
-                voicePresenceAdapter={webVoicePresenceAdapter}
-                invitationsAdapter={gatewayInvitationsAdapter}
-                unreadAdapter={gatewayUnreadAdapter}
-                ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-                redeemInvitation={redeemInvitation}
-                initialInviteToken={initialInviteToken}
-                twoFactorAdapter={gatewayTwoFactorAdapter}
-              />
-            </RegistrationEnergyProvider>
+            <DirectMessagesProvider
+              adapter={directAdapter}
+              names={gatewayProfileSummariesReader}
+              bindLifecycle={bindWebDirectLifecycle}
+            >
+              <RegistrationEnergyProvider>
+                <App
+                  login={login}
+                  googleLogin={googleLogin}
+                  userBlocksAdapter={gatewayUserBlocksAdapter}
+                  register={register}
+                  logout={logout}
+                  refreshSession={refreshSession}
+                  recoveryAdapter={gatewayPasswordRecovery}
+                  profileReader={gatewayProfileReader}
+                  profileUpdater={gatewayProfileUpdater}
+                  serversAdapter={gatewayServersAdapter}
+                  rolesAdapter={gatewayRolesAdapter}
+                  channelRoleOverridesAdapter={channelRoleOverridesAdapter}
+                  roleMemberNamesReader={gatewayProfileNamesReader}
+                  memberRolesAdapter={gatewayRolesAdapter}
+                  profileNamesReader={gatewayProfileNamesReader}
+                  profileSummariesReader={gatewayProfileSummariesReader}
+                  moderationAdapter={gatewayModerationAdapter}
+                  messagesAdapter={webChannelMessagesAdapter}
+                  messageSearchReader={messageSearchReader}
+                  voicePresenceAdapter={webVoicePresenceAdapter}
+                  invitationsAdapter={gatewayInvitationsAdapter}
+                  unreadAdapter={gatewayUnreadAdapter}
+                  ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+                  redeemInvitation={redeemInvitation}
+                  initialInviteToken={initialInviteToken}
+                  twoFactorAdapter={gatewayTwoFactorAdapter}
+                />
+              </RegistrationEnergyProvider>
+            </DirectMessagesProvider>
           </NotificationSessionProvider>
         </ServerMetadataSessionProvider>
       </ToastProvider>

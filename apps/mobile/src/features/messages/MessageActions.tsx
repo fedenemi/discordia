@@ -1,8 +1,13 @@
+import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useState } from 'react';
 import { ReactionChoices } from './MessageReactions';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { StyleSheet, Text, View } from 'react-native';
-import { type ChannelMessage, useChannelMessages } from '@discordia/shared';
+import {
+  type ChannelMessage,
+  type ProfileSummary,
+  useChannelMessages,
+} from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Sheet } from '../../components/ui/Sheet';
 import { Icon, IconButton, type IconName } from '../../components/ui/Icon';
@@ -25,7 +30,10 @@ export function MessageActions({
     (message.own || conversation.canManageMessages) && conversation.canDelete;
   const contact = !message.own && contactAvailable;
   const react = conversation.canReact;
-  if (conversation.editing || (!editable && !removable && !contact && !react))
+  if (
+    conversation.editing ||
+    (!editable && !removable && !contact && !react && message.own)
+  )
     return null;
   return (
     <View style={styles.trigger}>
@@ -35,7 +43,9 @@ export function MessageActions({
         disabled={
           conversation.sending || Boolean(conversation.editing || conversation.deleting)
         }
-        onPress={() => conversation.openMessageActions(message, contact || react)}
+        onPress={() =>
+          conversation.openMessageActions(message, contact || react || !message.own)
+        }
       />
     </View>
   );
@@ -44,9 +54,11 @@ export function MessageActions({
 function MessageOptions({
   conversation,
   manageContact,
+  authorProfiles,
 }: {
   conversation: Conversation;
   manageContact?: (message: ChannelMessage) => void;
+  authorProfiles?: ReadonlyMap<string, ProfileSummary>;
 }) {
   const [choosing, setChoosing] = useState(false);
   const message = conversation.messages.find(
@@ -92,6 +104,16 @@ function MessageOptions({
           onPress={() => conversation.startDelete(message)}
         />
       )}
+      {!message.own && (
+        <DirectMessageAction
+          label="Mensaje directo"
+          recipient={{
+            userId: message.authorId,
+            name: authorProfiles?.get(message.authorId)?.displayName ?? 'Miembro',
+            avatarUrl: authorProfiles?.get(message.authorId)?.avatarUrl,
+          }}
+        />
+      )}
       {!message.own && manageContact && (
         <MenuItem
           icon="user"
@@ -131,13 +153,21 @@ function MenuItem({
 export function MessageDialogs({
   conversation,
   manageContact,
+  authorProfiles,
 }: {
   conversation: Conversation;
   manageContact?: (message: ChannelMessage) => void;
+  authorProfiles?: ReadonlyMap<string, ProfileSummary>;
 }) {
   const selected = conversation.deleting;
   if (!selected)
-    return <MessageOptions conversation={conversation} manageContact={manageContact} />;
+    return (
+      <MessageOptions
+        conversation={conversation}
+        manageContact={manageContact}
+        authorProfiles={authorProfiles}
+      />
+    );
   return (
     <Sheet
       title="Eliminar mensaje"

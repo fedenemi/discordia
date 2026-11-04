@@ -46,8 +46,15 @@ export function parseReactionHistory(
 ):
   | { reactions?: readonly ChannelReaction[]; reactionsRevision?: number }
   | undefined {
-  if (item.reactions === undefined && item.reactions_revision === undefined)
-    return {};
+  // Live acknowledgements carry the shared revision but no personalized summary.
+  if (item.reactions === undefined) {
+    if (
+      item.reactions_revision === undefined ||
+      nonnegative(item.reactions_revision)
+    )
+      return {};
+    return;
+  }
   if (!nonnegative(item.reactions_revision) || !Array.isArray(item.reactions))
     return;
   const reactions: ChannelReaction[] = [];

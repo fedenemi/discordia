@@ -1,3 +1,4 @@
+import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useId, useRef, useState, type RefObject } from 'react';
 import {
   useAuthSession,
@@ -134,6 +135,16 @@ function MemberCard({
         trigger={trigger}
         expanded={expanded}
         panelId={panelId}
+      />
+      <DirectMessageAction
+        recipient={{
+          userId: member.userId,
+          name:
+            name?.status === 'resolved'
+              ? name.displayName
+              : 'Nombre no disponible',
+          avatarUrl: avatar,
+        }}
       />
       {(name?.status === 'failed' || name?.status === 'missing') && (
         <button

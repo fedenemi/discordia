@@ -1,5 +1,11 @@
 import { vi } from 'vitest';
 
+// Presentation tests do not execute Expo's native router runtime.
+vi.mock('expo-router', () => ({
+  router: { replace: vi.fn() },
+  useFocusEffect: vi.fn(),
+}));
+
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }));
 
 vi.mock('expo-secure-store', () => ({

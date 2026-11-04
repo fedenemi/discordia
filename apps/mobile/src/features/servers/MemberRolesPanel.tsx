@@ -1,3 +1,4 @@
+import { DirectMessageAction } from '../directMessages/DirectSession';
 import {
   useActionToastResult,
   getActiveSession,
@@ -167,6 +168,7 @@ function MemberCard({ model, member }: { model: MemberModel; member: Member }) {
         </View>
         <Text style={admin.muted}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
+      <DirectMessageAction recipient={{ userId: member.userId, name: display }} />
       {expanded && <MemberDetails model={model} member={member} name={name} />}
     </View>
   );

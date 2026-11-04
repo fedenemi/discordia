@@ -13,6 +13,7 @@ import {
   type RoleMembersAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   serverInitials,
   type ChannelMessagesAdapter,
   type ServerDetail,
@@ -636,6 +637,8 @@ export function ChannelRoute({
   messageSearchReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
+  ownAvatarUrl,
   refreshSession,
 }: {
   unavailable?: (id: string, reason?: string) => void;
@@ -648,6 +651,8 @@ export function ChannelRoute({
   messageSearchReader?: MessageSearchReader;
   memberRolesAdapter?: MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
+  ownAvatarUrl?: string | null;
   refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
@@ -714,6 +719,9 @@ export function ChannelRoute({
           canManageMessages={state.data.canManageMessages === true}
           refreshNavigation={state.retry}
           unreadAdapter={unreadAdapter}
+          profileNamesReader={profileNamesReader}
+          profileSummariesReader={profileSummariesReader}
+          ownAvatarUrl={ownAvatarUrl}
           back={back}
         />
       </>

@@ -146,7 +146,7 @@ describe('runtime reaction contract', () => {
     const reaction = { emoji, count: 1, reacted_by_me: true };
     for (const item of [
       { reactions: [] },
-      { reactions_revision: 0 },
+      { reactions_revision: -1 },
       { reactions: [], reactions_revision: -1 },
       { reactions: [reaction], reactions_revision: 0 },
       { reactions: [reaction, reaction], reactions_revision: 1 },

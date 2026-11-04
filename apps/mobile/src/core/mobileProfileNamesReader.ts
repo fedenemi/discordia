@@ -1,6 +1,7 @@
 import {
   createGatewayProfileNamesReader,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
 } from '@discordia/shared';
 import { loadMobileConfig } from './config';
 
@@ -10,4 +11,8 @@ let reader: ProfileNamesReader | undefined;
 export function getMobileProfileNamesReader(): ProfileNamesReader {
   reader ??= createGatewayProfileNamesReader(loadMobileConfig().apiBaseUrl);
   return reader;
+}
+
+export function getMobileProfileSummariesReader(): ProfileSummariesReader | undefined {
+  return getMobileProfileNamesReader().readSummaries;
 }
