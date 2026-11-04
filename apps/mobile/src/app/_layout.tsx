@@ -1,3 +1,7 @@
+import { randomUUID } from 'expo-crypto';
+import { bindMobileDirectLifecycle } from '../features/directMessages/DirectSession';
+import { openNativeSocket } from '../core/mobileChannelMessagesAdapter';
+import { loadMobileConfig } from '../core/config';
 import { MobileProfileLifecycle } from '../core/MobileProfileLifecycle';
 import { MotionPreference } from '../components/ui/motion';
 import { ToastProvider } from '../components/ui/ActionToast';
@@ -13,6 +17,9 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 
 import {
   clearActiveSession,
+  createGatewayDirectAdapter,
+  createGatewayProfileSummariesReader,
+  DirectMessagesProvider,
   NotificationSessionProvider,
   ServerMetadataSessionProvider,
   UserBlocksProvider,
@@ -26,6 +33,10 @@ import { ServerDeletionWorkspace } from '../features/servers/ServerDeletion';
 import { mobileServersAdapter } from '../core/mobileServersAdapter';
 import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifecycle';
 import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
+
+const { apiBaseUrl } = loadMobileConfig();
+const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openNativeSocket);
+const directNames = createGatewayProfileSummariesReader(apiBaseUrl);
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
@@ -66,9 +77,15 @@ export default function RootLayout() {
             <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
               <MobileUnreadLifecycle />
               <ServerDeletionWorkspace>
-                <RegistrationEnergyProvider>
-                  <RegistrationNavigation />
-                </RegistrationEnergyProvider>
+                <DirectMessagesProvider
+                  adapter={directAdapter}
+                  names={directNames}
+                  createId={randomUUID}
+                  bindLifecycle={bindMobileDirectLifecycle}>
+                  <RegistrationEnergyProvider>
+                    <RegistrationNavigation />
+                  </RegistrationEnergyProvider>
+                </DirectMessagesProvider>
               </ServerDeletionWorkspace>
             </UserBlocksProvider>
             <StatusBar style="light" />

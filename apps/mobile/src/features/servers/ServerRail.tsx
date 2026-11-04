@@ -1,3 +1,4 @@
+import { DirectMessagesEntry } from '../directMessages/DirectSession';
 import Animated from 'react-native-reanimated';
 import { useRailTransform } from './railMotion';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
@@ -239,6 +240,7 @@ export function ServerRail(props: Props) {
             <Text style={styles.initials}>{rail.expanded ? '‹' : '›'}</Text>
             {rail.expanded && <Text style={styles.label}>Discordia</Text>}
           </Pressable>
+          <DirectMessagesEntry expanded={rail.expanded} close={rail.close} />
           <RailServers {...props} />
           <View style={styles.footer}>
             <Pressable
