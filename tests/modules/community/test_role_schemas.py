@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from app.modules.community import schemas
 from app.modules.community.schemas import (
     CreateRoleRequest,
+    ReorderRoleRequest,
     RoleListQuery,
     RoleListResponse,
     RoleResponse,
@@ -121,8 +122,44 @@ def test_negative_position_and_unknown_permissions_are_invalid():
 def test_catalog_defaults_and_envelope():
     query = RoleListQuery()
     assert query.limit == 50 and query.cursor is None
-    page = RoleListResponse(roles=[], next_cursor=None)
-    assert page.model_dump(mode="json") == {"roles": [], "next_cursor": None}
+    page = RoleListResponse(roles=[], access_version="7", next_cursor=None)
+    assert page.model_dump(mode="json") == {
+        "roles": [],
+        "access_version": "7",
+        "next_cursor": None,
+    }
+
+
+def test_reorder_request_accepts_relative_target_and_strict_access_revision():
+    role_id, before_role_id = uuid4(), uuid4()
+    request = ReorderRoleRequest(
+        role_id=role_id,
+        before_role_id=before_role_id,
+        access_version="9007199254740993",
+    )
+    assert request.role_id == role_id and request.before_role_id == before_role_id
+    assert request.access_version == "9007199254740993"
+    assert ReorderRoleRequest(role_id=role_id, access_version="1").before_role_id is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"role_id": "invalid", "access_version": "1"},
+        {"role_id": str(uuid4()), "access_version": 1},
+        {"role_id": str(uuid4()), "access_version": "01"},
+        {"role_id": str(uuid4()), "access_version": "1", "actor_id": str(uuid4())},
+    ],
+)
+def test_reorder_request_rejects_invalid_or_private_input(payload):
+    with pytest.raises(ValidationError):
+        ReorderRoleRequest.model_validate(payload)
+
+
+def test_reorder_request_rejects_its_target_as_reference():
+    role_id = uuid4()
+    with pytest.raises(ValidationError):
+        ReorderRoleRequest(role_id=role_id, before_role_id=role_id, access_version="1")
 
 
 @pytest.mark.parametrize("limit", [1, 50, 100])

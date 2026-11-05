@@ -197,7 +197,7 @@ async def test_denial_is_channel_local_and_changes_navigation_and_pages(
         assert {"view_channels", "send_messages"} <= grants
 
 
-async def test_deny_wins_across_roles_but_owner_admin_bypass(
+async def test_stronger_role_allow_wins_lower_deny_and_owner_admin_bypass(
     client, runtime_engine, role_edit_community
 ):
     c = role_edit_community
@@ -211,7 +211,7 @@ async def test_deny_wins_across_roles_but_owner_admin_bypass(
         )
     assert (await save(client, c, allow=["send_messages"], role=c.roles["Text"])).status_code == 200
     assert (await save(client, c, deny=["send_messages"], version="2")).status_code == 200
-    assert (await access(client, c, "send_messages")).status_code == 404
+    assert (await access(client, c, "send_messages")).status_code == 200
     for user in [c.owner, c.administrator]:
         assert (await access(client, c, "send_messages", user=user)).status_code == 200
     assert (await access(client, c, "view_channels")).status_code == 200

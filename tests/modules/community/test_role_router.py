@@ -11,7 +11,7 @@ from httpx import ASGITransport, AsyncClient
 from app.core.config import GatewayIngressSettings
 from app.core.factory import create_app
 from app.db.session import get_session
-from app.modules.community.schemas import RoleListResponse, RoleResponse
+from app.modules.community.schemas import ReorderRoleResponse, RoleListResponse, RoleResponse
 
 BASELINE = ["connect_voice", "create_invites", "send_messages", "speak", "view_channels"]
 FIELDS = {"id", "server_id", "name", "permissions", "hierarchy_position", "version", "is_default"}
@@ -70,7 +70,9 @@ async def test_create_returns_unwrapped_role_and_delegates_trusted_identity(crea
 async def test_catalog_envelope_and_bounded_query_delegation(listing, client, explicit_query):
     server_id, actor, cursor = uuid4(), uuid4(), uuid4()
     role = role_response(server_id)
-    listing.return_value = RoleListResponse(roles=[role], next_cursor=role.id)
+    listing.return_value = RoleListResponse(
+        roles=[role], access_version="9007199254740993", next_cursor=role.id
+    )
     suffix = f"?limit=1&cursor={cursor}" if explicit_query else ""
     result = await client.get(
         f"/api/v1/servers/{server_id}/roles{suffix}",
@@ -78,10 +80,32 @@ async def test_catalog_envelope_and_bounded_query_delegation(listing, client, ex
     )
     assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
     assert result.json() == listing.return_value.model_dump(mode="json")
-    assert set(result.json()) == {"roles", "next_cursor"}
+    assert set(result.json()) == {"roles", "access_version", "next_cursor"}
     listing.assert_awaited_once_with(
         ANY, actor, server_id, 1 if explicit_query else 50, cursor if explicit_query else None
     )
+
+
+@patch("app.modules.community.router.reorder_role", new_callable=AsyncMock)
+async def test_reorder_delegates_relative_command_and_returns_committed_revision(reorder, client):
+    server_id, actor, role_id, before_role_id = uuid4(), uuid4(), uuid4(), uuid4()
+    role = role_response(server_id)
+    reorder.return_value = ReorderRoleResponse(role=role, access_version="8")
+    result = await client.put(
+        f"/api/v1/servers/{server_id}/roles/order",
+        json={
+            "role_id": str(role_id),
+            "before_role_id": str(before_role_id),
+            "access_version": "7",
+        },
+        headers={"X-Discordia-User-Id": str(actor)},
+    )
+    assert result.status_code == 200 and result.headers["Cache-Control"] == "no-store"
+    assert result.json() == reorder.return_value.model_dump(mode="json")
+    request = reorder.await_args.args[3]
+    assert request.role_id == role_id and request.before_role_id == before_role_id
+    assert request.access_version == "7"
+    reorder.assert_awaited_once_with(ANY, actor, server_id, request)
 
 
 @pytest.mark.parametrize("method", ["GET", "POST"])
@@ -213,10 +237,25 @@ def test_openapi_describes_common_object_routes_and_safe_outcomes(settings):
         assert response["$ref"].endswith("/" + shape)
     assert set(schemas["RoleResponse"]["properties"]) == FIELDS
     assert set(schemas["RoleResponse"]["required"]) == FIELDS
-    assert set(schemas["RoleListResponse"]["properties"]) == {"roles", "next_cursor"}
+    assert set(schemas["RoleListResponse"]["properties"]) == {
+        "roles",
+        "access_version",
+        "next_cursor",
+    }
     assert set(schemas["CreateRoleRequest"]["properties"]) == {"name"}
     assert schemas["CreateRoleRequest"]["additionalProperties"] is False
     query = {item["name"]: item for item in routes["get"]["parameters"]}
     assert query["limit"]["schema"]["minimum"] == 1
     assert query["limit"]["schema"]["maximum"] == 100
     assert query["limit"]["schema"]["default"] == 50
+    reorder = document["paths"]["/api/v1/servers/{server_id}/roles/order"]["put"]
+    assert {"401", "403", "404", "409", "422"} <= set(reorder["responses"])
+    assert reorder["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ReorderRoleResponse"
+    )
+    assert set(schemas["ReorderRoleRequest"]["properties"]) == {
+        "role_id",
+        "before_role_id",
+        "access_version",
+    }
+    assert schemas["ReorderRoleRequest"]["additionalProperties"] is False

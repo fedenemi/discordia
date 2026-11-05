@@ -395,8 +395,9 @@ request-ID or exactly-once retry contract.
 
 #### List roles
 
-`GET /api/v1/servers/{server_id}/roles` returns `200` with `roles` and
-`next_cursor`. An empty catalog is `{"roles": [], "next_cursor": null}`.
+`GET /api/v1/servers/{server_id}/roles` returns `200` with `roles`, the current
+decimal-string `access_version`, and `next_cursor`. An empty catalog is
+`{"roles": [], "access_version": "1", "next_cursor": null}`.
 Every current member of an active server may read the catalog without
 role-management grants. Each item uses the same seven-field object shown above.
 Responses contain role metadata and explicit grant names, not member
@@ -408,7 +409,50 @@ assignments, profiles, or assignment audit data.
 otherwise is `null`. Pages reflect current state independently rather than one
 frozen snapshot. If the anchor is unknown, removed, or belongs to another
 server, the API returns `422 {"detail":"Invalid role list cursor"}`; restart
-from the first page.
+from the first page. Each page repeats the access revision. If that value
+changes while accumulating pages, discard the partial catalog and restart;
+role reordering or deletion may have moved the UUID anchor.
+
+#### Reorder the role hierarchy
+
+`PUT /api/v1/servers/{server_id}/roles/order` accepts exactly:
+
+```json
+{
+  "role_id": "2a7c0df1-5bc3-48d3-94c1-0b771c001002",
+  "before_role_id": "2a7c0df1-5bc3-48d3-94c1-0b771c001003",
+  "access_version": "12"
+}
+```
+
+The target moves immediately before `before_role_id`; `null` moves it to the
+weakest slot. This relative contract remains unambiguous when deletion has left
+numeric gaps. Position `0` is the immutable base role and is outside the movable
+positive hierarchy. Among positive positions, a smaller number is stronger.
+
+The current owner may reorder any positive role. A non-owner must currently hold
+`administrator` or `manage_roles`, have at least one positive assigned role, and
+may affect only roles strictly below their strongest assigned role. They cannot
+move that ceiling role, a stronger role, or place another role at or above the
+ceiling. A manager without `administrator` must also be able to delegate every
+crossed role's server grants and channel-rule powers.
+
+The required `access_version` comes from the catalog. A stale value returns
+`409 {"detail":"Role order version conflict"}` before target disclosure. A
+real move preserves the existing set of numeric slots, increments every crossed
+role's `version`, advances the server access revision once, and commits one
+`servers.permissions_changed.v1` intent. A checked no-op changes none of them.
+Success returns the moved common role object plus the committed decimal-string
+`access_version`; clients then reload the catalog to reconcile every shifted
+role.
+
+Hierarchy is authoritative in two places. Existing moderation checks continue
+to require the actor's strongest positive role to outrank the target. For a
+channel permission, the strongest assigned role with an explicit allow or deny
+wins; roles without that rule inherit to the next lower explicit decision, and
+the server-level grant union is used only when no assigned role decides. The
+base role is evaluated after every positive role. Owner/administrator bypass,
+channel kind, visibility prerequisites, and mutes remain unchanged.
 
 #### List members assigned to a role
 
@@ -1474,3 +1518,30 @@ rollback removes both effects. Terminal deletion removes server-owned snapshots.
 Snapshot history blocks schema downgrade. Roll back client presentation while
 retaining compatible Servers and schema; prefer forward repair after collection.
 See the [canonical contract](../discordia-infra/docs/contracts/server-metrics-v1.md#daily-total-membership).
+
+
+## Expel a server member
+
+`DELETE /api/v1/servers/{server_id}/members/{membership_id}` is a bodyless,
+Gateway-authenticated moderation command. Current owner, administrator or
+`ban_members` capability is required. Servers rechecks current authority and
+strict target hierarchy; administrator does not bypass equal/superior protection.
+Self and owner targets are protected. The server must be active.
+
+Success is an empty, non-cacheable `204`. An authorized missing, foreign-server or
+already removed incarnation is an unchanged `204`; repeating its exact URL cannot
+remove a new membership after reentry. Missing/unavailable server or current actor
+returns `404 Server member unavailable`; a known unauthorized actor or protected
+target returns `403 Missing required permission`; malformed UUIDs return `422`.
+Expected errors are non-cacheable too. No body identity claim grants authority.
+
+Expulsion creates no ban. The removed user loses fresh server/channel access and
+can return through a valid invitation, with a new membership ID. The removal,
+role/mute cascade, pending ownership-transfer cancellation, access version,
+existing membership event and daily count share one transaction. HTTP success
+confirms commit; existing asynchronous socket eviction can arrive later and does
+not revoke login. See the [canonical lifecycle](docs/architecture.md#member-expulsion).
+
+New environment variables: None. New migrations: 0. Deploy this additive Servers
+endpoint before its App controls. Rolling back the image does not restore removed
+memberships; users must explicitly rejoin through invitations.

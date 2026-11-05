@@ -281,11 +281,37 @@ class SqlAlchemyModerationRepository:
         )
         self._session.add(ban)
         await self._session.flush([ban])
+        await self.remove_member_with_event(
+            server_id=server_id,
+            target=target,
+            actor_user_id=actor_user_id,
+            changed_at=created_at,
+        )
+        return _ban_details(ban)
+
+    async def remove_member_with_event(
+        self,
+        *,
+        server_id: UUID,
+        target: ModerationTarget,
+        actor_user_id: UUID,
+        changed_at: datetime,
+    ) -> None:
+        """Stage the shared ban/expulsion removal inside the caller's transaction.
+
+        The service holds the active server and exact target locks and has checked
+        hierarchy. Cancel only this incarnation's pending ownership transfer, then
+        cascade its roles and mutes. The same transaction increments access version,
+        retains the removed identity in the outbox and refreshes the daily count.
+        No ban is created here, so expulsion permits a later valid invitation.
+        Failures roll back with the caller's session; success awaits its commit,
+        never broker publication or socket eviction.
+        """
         await cancel_pending_for_membership(
             self._session,
             server_id=server_id,
             membership_id=target.membership_id,
-            resolved_at=created_at,
+            resolved_at=changed_at,
         )
         await self._session.execute(
             delete(Membership).where(
@@ -293,12 +319,11 @@ class SqlAlchemyModerationRepository:
             )
         )
         version = await self._next_access_version(server_id)
-        self._add_ban_event(server_id, target, actor_user_id, created_at, version)
+        self._add_membership_removed_event(server_id, target, actor_user_id, changed_at, version)
         await self._session.flush()
         await stage_membership_count(self._session, server_id)
-        return _ban_details(ban)
 
-    def _add_ban_event(
+    def _add_membership_removed_event(
         self,
         server_id: UUID,
         target: ModerationTarget,
@@ -308,8 +333,9 @@ class SqlAlchemyModerationRepository:
     ) -> None:
         """Retain the removed incarnation in the existing membership wire contract.
 
-        The user-scoped audit reason stays in the ban table. A stable outbox ID
-        supports publication retries; the version orders downstream read scopes.
+        Ban audit, when present, stays in its own table; expulsion has no ban row.
+        A stable outbox ID supports publication retries, and the version orders
+        downstream read scopes. The existing consumer wire contract is unchanged.
         """
         self._session.add(
             CommunityOutbox(

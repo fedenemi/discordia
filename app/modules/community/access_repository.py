@@ -2,7 +2,7 @@
 
 These SQL predicates are shared by navigation, direct decisions and bounded
 visibility pages. Rules stay in the owning Servers database, with explicit deny
-winning across assigned roles. A statement result is a snapshot, never a lease
+or allow resolved by assigned-role hierarchy. A statement result is a snapshot, never a lease
 against a later save; mute and channel-kind checks remain independent of grants.
 """
 
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import and_, exists, func, or_, select, true
+from sqlalchemy import and_, case, exists, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -21,6 +21,7 @@ from app.modules.community.models import (
     MemberMute,
     Membership,
     MembershipRole,
+    Role,
     RolePermission,
     Server,
 )
@@ -122,45 +123,54 @@ def can_manage_messages(grants: set[str], is_owner: bool, is_administrator: bool
     return can_server_permission(grants, "manage_messages", is_owner, is_administrator)
 
 
-def _channel_override_exists(permission: str, effect: str):
-    """Correlate only explicit roles from this current membership and channel.
+def _strongest_channel_override_effect(permission: str):
+    """Return the first explicit assigned-role decision in hierarchy order.
 
-    Separate aliases keep these nested existence checks independent of an outer
-    override query, including delegation-ceiling reads. No default assignment is
-    manufactured, and duplicate grants cannot duplicate result rows.
+    A smaller positive position is stronger. The immutable position-zero base
+    role is evaluated last, and roles without this permission's explicit rule
+    inherit so the next lower decision can win. The scalar subquery is correlated
+    to the current membership, server, and channel used by each access statement.
     """
     rule = aliased(ChannelRoleOverride)
     assignment = aliased(MembershipRole)
-    return exists(
-        select(1)
+    role = aliased(Role)
+    return (
+        select(rule.effect)
         .select_from(assignment)
         .join(
             rule, and_(rule.server_id == assignment.server_id, rule.role_id == assignment.role_id)
         )
+        .join(role, and_(role.server_id == assignment.server_id, role.id == assignment.role_id))
         .where(
             assignment.membership_id == Membership.id,
             assignment.server_id == Server.id,
             rule.channel_id == Channel.id,
             rule.permission == permission,
-            rule.effect == effect,
         )
+        .order_by(
+            case((role.hierarchy_position == 0, 1), else_=0),
+            role.hierarchy_position,
+            role.id,
+        )
+        .limit(1)
         .correlate(Membership, Server, Channel)
+        .scalar_subquery()
     )
 
 
 def channel_grant_exists(permission: str):
-    """Combine the server grant union and allows, then subtract every deny.
+    """Use the strongest explicit channel decision, then the server grant union.
 
-    One restrictive assigned role outweighs another role's allow or inherited
-    grant. Owner/admin and mute handling belongs to the surrounding decision,
-    so this expression cannot turn a channel allow into administrative power.
+    An explicit allow or deny on the strongest assigned role mentioning this
+    permission wins. Roles without a rule inherit to the next lower explicit
+    decision. Only when no assigned role decides does the ordinary server-level
+    grant union apply. Owner/admin and mute handling remain outside this helper.
     """
-    return and_(
-        or_(
-            _permission_grant_exists(Membership.id, Server.id, permission),
-            _channel_override_exists(permission, "allow"),
-        ),
-        ~_channel_override_exists(permission, "deny"),
+    effect = _strongest_channel_override_effect(permission)
+    return case(
+        (effect == "allow", true()),
+        (effect == "deny", false()),
+        else_=_permission_grant_exists(Membership.id, Server.id, permission),
     )
 
 

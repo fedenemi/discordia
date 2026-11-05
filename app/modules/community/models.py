@@ -295,13 +295,13 @@ class Channel(Base):
 
 
 class Role(Base):
-    """Give a server role a unique per-server display position and revision.
+    """Give a server role a unique persisted hierarchy position and revision.
 
-    The per-server position supports deterministic catalog order only; it does
-    not rank members or authorize role administration. The role row grants no
-    access by itself because permissions and membership assignments remain
-    explicit, server-scoped records. Role-changing workflows own policy and
-    increment ``version`` when the role's editable permission state changes.
+    Position zero is the fixed base role. Smaller positive values are stronger
+    for moderation, reorder ceilings, and channel-rule precedence. The role row
+    grants no access by itself because permissions and membership assignments
+    remain explicit, server-scoped records. Role-changing workflows own policy
+    and increment ``version`` when permissions or hierarchy position changes.
     """
 
     __tablename__ = "roles"
