@@ -2,6 +2,7 @@ import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useRef, useState } from 'react';
 import {
   getActiveSession,
+  useModerationAudit,
   useServerModeration,
   type ModerationAdapter,
 } from '@discordia/shared';
@@ -13,6 +14,7 @@ import {
   matchesAdministrationSearch,
 } from './AdministrationItem';
 import { MessageAvatar } from '../messages/MessageAvatar';
+import { ModerationAudit } from './ModerationAudit';
 
 type Props = {
   serverId: string;
@@ -25,6 +27,8 @@ type Props = {
   ownAvatarUrl?: string | null;
 };
 type State = ReturnType<typeof useServerModeration>;
+type AuditState = ReturnType<typeof useModerationAudit>;
+type ModerationSection = 'members' | 'bans' | 'audit';
 
 export function ModerationPanel(props: Props) {
   const [opened, setOpened] = useState(false);
@@ -78,13 +82,20 @@ function ModerationWorkspace({
   close,
   ...props
 }: Props & { open: boolean; close: () => void }) {
-  const [section, setSection] = useState<'members' | 'bans'>('members');
+  const [section, setSection] = useState<ModerationSection>('members');
   const state = useServerModeration(
     props.serverId,
     props.adapter,
     props.enabled,
     props.refreshNavigation,
     open && section === 'bans',
+  );
+  const audit = useModerationAudit(
+    props.serverId,
+    props.adapter,
+    props.enabled && state.available,
+    open && section === 'audit',
+    props.refreshNavigation,
   );
   useBanCatalogFocus(
     open && section === 'bans' && state.available && !state.revoke.selected,
@@ -104,6 +115,7 @@ function ModerationWorkspace({
       ) : (
         <ModerationSections
           state={state}
+          audit={audit}
           section={section}
           setSection={setSection}
           ownAvatarUrl={props.ownAvatarUrl}
@@ -136,13 +148,15 @@ function ModerationWorkspace({
 
 function ModerationSections({
   state,
+  audit,
   section,
   setSection,
   ownAvatarUrl,
 }: {
   state: State;
-  section: 'members' | 'bans';
-  setSection: (section: 'members' | 'bans') => void;
+  audit: AuditState;
+  section: ModerationSection;
+  setSection: (section: ModerationSection) => void;
   ownAvatarUrl?: string | null;
 }) {
   return (
@@ -168,11 +182,23 @@ function ModerationSections({
         >
           Baneos activos
         </button>
+        <button
+          type="button"
+          aria-pressed={section === 'audit'}
+          disabled={Boolean(
+            state.ban.selected || state.revoke.selected || state.mute.selected,
+          )}
+          onClick={() => setSection('audit')}
+        >
+          Registro de auditoría
+        </button>
       </div>
       {section === 'members' ? (
         <ModerationMembers state={state} ownAvatarUrl={ownAvatarUrl} />
-      ) : (
+      ) : section === 'bans' ? (
         <BanCatalog state={state} />
+      ) : (
+        <ModerationAudit state={audit} />
       )}
     </>
   );
