@@ -355,12 +355,12 @@ and the Backoffice confirmation UI remain separate capabilities.
 
 Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
 with 1–50 entries, including duplicates. It returns a JSON list of only
-`{"user_id": "<UUID>", "name": "<current name>", "avatar": null}` summaries, once per known ID in
+`{"user_id": "<UUID>", "name": "<current name>", "avatar": null, "custom_status": ""}` summaries, once per known ID in
 first-requested order. Unknown IDs are omitted; all unknown returns `[]`.
 Invalid/empty/oversized batches and extra fields receive a safe 422 response.
 Responses use `Cache-Control: no-store`.
 
-Names and nullable avatar URLs are visible to any account with a currently valid Gateway-authenticated
+Names, custom statuses and nullable avatar URLs are visible to any account with a currently valid Gateway-authenticated
 session, including accounts without a shared channel. This route does not reveal
 voice presence or grant channel access; Communications/Servers own those checks.
 Use user IDs from authorized presence, not temporary participant or session IDs.
@@ -388,11 +388,24 @@ still edit profile text but cannot upload an avatar. Complete Cloudinary credent
 take precedence over the local origin when both are supplied.
 
 Gateway-authenticated `GET /api/v1/users/me/profile` returns `name`, `avatar`,
-`description`, and `registered_at`. `PATCH` at the same path accepts multipart
-fields `name`, `description`, and `avatar`. Omitted fields remain unchanged;
+`description`, `custom_status`, and `registered_at`. `PATCH` at the same path accepts multipart
+fields `name`, `description`, `custom_status`, and `avatar`. Omitted fields remain unchanged;
 empty descriptions clear the bio, and empty/whitespace names are rejected.
 Names are trimmed and limited to 100 characters; descriptions allow 500. Null
 characters are rejected. An empty PATCH returns the existing profile unchanged.
+
+Custom status is trimmed and limited to 64 Unicode code points (not UTF-16 units).
+An omitted `custom_status` preserves it; empty/whitespace clears it. No configured
+status is the empty string in own and cross-account summaries. It is plain text,
+independent of online/away availability, with no expiration or live profile event.
+Clients apply their own saved result immediately and refresh others on view
+entry/focus. Older clients ignore this additive field; new clients tolerate its
+absence on older backends.
+
+Apply the one new migration `0007_custom_status` and deploy Users before clients.
+Existing profiles and older writers default to an empty status. Readiness requires
+this revision. No new environment variables or tables are needed. Roll back the
+application before downgrading this column; downgrade discards saved statuses.
 
 Avatars must decode as JPEG, PNG, or WebP, match the declared MIME type, fit
 5 MiB, and contain at most 16 megapixels. Invalid input returns 422 without any
@@ -470,3 +483,17 @@ Global activity history is forward-only. Use `SKIP_POSTGRES_SCHEMA_RESET=1` when
 reusing a provisioned isolated test database; CI does the same after migration checks.
 For a fresh test schema, recreate only the disposable Infra test database instead
 of downgrading retained metric history. Never reset a deployed database for testing.
+
+## Internal recipient existence
+
+Communications calls `POST /internal/v1/account-existence` with
+`{"user_id":"<UUID>"}`. It returns only `{"exists":true}` or `{"exists":false}`,
+including existence for suspended accounts. The internal middleware requires the
+existing `INTERNAL_SERVICE_CREDENTIAL` in `INTERNAL_SERVICE_AUTH_HEADER`, default
+`X-Service-Authorization`, before input parsing. Unlike the legacy local block
+query, this route rejects an empty configured credential. It is not exposed through
+Gateway, grants no contact permission and returns no profile/account attributes.
+Responses are non-cacheable; malformed/extra fields receive safe 422 errors.
+No new Users migration, dependency or environment variable is added. Verify with
+`.venv/bin/pytest tests/test_account_directory.py`; the Communications isolated DM
+runner also exercises this contract against real account persistence.

@@ -9,6 +9,8 @@ export USERS_AUTH_PRIVATE_KEY_PATH="$temporary/keys/private.pem"
 export USERS_AUTH_PUBLIC_KEY_PATH="$temporary/keys/public.pem"
 export COMMUNICATIONS_MONGODB_KEYFILE_PATH="$temporary/communications.key"
 export COMMUNICATIONS_TEST_SERVERS_BASE_URL=http://servers:8000
+# Both Users containers must build this checkout under a project-owned image tag.
+# The shared test tag could otherwise be overwritten by a sibling checkout build.
 # Override only this test's wiring: use real Servers, without starting unrelated
 # Notifications or the old channel-access fixture. No runtime config is changed.
 cat > "$temporary/voice.yaml" <<EOF
@@ -21,10 +23,12 @@ services:
     ports: !reset []
   rabbitmq-test:
     ports: !reset []
-  users-migrations-test:
+  users-migrations:
+    image: "$project-users"
     build:
       context: "$repo"
   users:
+    image: "$project-users"
     build:
       context: "$repo"
     ports: !reset []

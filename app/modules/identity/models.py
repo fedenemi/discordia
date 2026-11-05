@@ -95,7 +95,11 @@ class UserBlock(Base):
 
 
 class Profile(Base):
-    """Keep one user profile with a version for optimistic concurrent updates."""
+    """Keep profile text and a write counter; repository row locks serialize edits.
+
+    Empty custom status means absent, independent of transient availability.
+    A database default keeps pre-status writers compatible during rollout.
+    """
 
     __tablename__ = "profiles"
     __table_args__ = (
@@ -114,6 +118,7 @@ class Profile(Base):
     display_name: Mapped[str] = mapped_column(String(100))
     avatar_url: Mapped[str | None] = mapped_column(Text)
     bio: Mapped[str] = mapped_column(String(500), server_default="")
+    custom_status: Mapped[str] = mapped_column(String(64), server_default="")
     version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

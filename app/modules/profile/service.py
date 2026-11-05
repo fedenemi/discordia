@@ -7,6 +7,7 @@ from app.modules.profile.contracts import ProfileRecord, ProfileRepository, Prof
 
 MAX_NAME_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 500
+MAX_CUSTOM_STATUS_LENGTH = 64
 MAX_PROFILE_NAME_IDS = 50
 
 
@@ -27,12 +28,12 @@ class ProfileService:
         self._avatar_storage = avatar_storage
 
     async def get_profile_names(self, user_ids: list[UUID]) -> dict[UUID, ProfileSummary]:
-        """Resolve names and avatars visible to any Gateway-authenticated account.
+        """Resolve names, custom status and avatars visible to any Gateway-authenticated account.
 
         This is identity lookup, not channel access: Servers/Communications own
         presence visibility. Bound the submitted count before deduplication so
         repeated IDs cannot bypass the request limit. Preserve first-requested
-        order and omit absent profiles. Avatar references share name visibility,
+        order and omit absent profiles. Status text and avatar references share name visibility,
         including without shared membership; private profile fields stay excluded.
         Reads reflect one committed snapshot, not a promise of future freshness.
         """
@@ -58,6 +59,7 @@ class ProfileService:
         name: str | None,
         description: str | None,
         avatar_bytes: bytes | None,
+        custom_status: str | None = None,
     ) -> ProfileRecord:
         """Validate and apply only the fields the caller supplied.
 
@@ -73,11 +75,13 @@ class ProfileService:
             self._normalize_description(description) if description is not None else None
         )
 
+        normalized_status = self._normalize_status(custom_status)
+
         # Do not spend provider resources for a missing local profile. The update
         # still rechecks existence because deletion may race with the upload.
         if await self._repository.find_by_user_id(user_id) is None:
             raise ProfileNotFoundError
-        if name is None and description is None and avatar_bytes is None:
+        if all(value is None for value in (name, description, avatar_bytes, custom_status)):
             return await self.get_my_profile(user_id)
 
         avatar_url: str | None = None
@@ -90,6 +94,7 @@ class ProfileService:
             display_name=normalized_name,
             bio=normalized_description,
             avatar_url=avatar_url,
+            **({"custom_status": normalized_status} if custom_status is not None else {}),
         )
 
         if profile is None:
@@ -117,3 +122,19 @@ class ProfileService:
                 f"Description cannot exceed {MAX_DESCRIPTION_LENGTH} characters."
             )
         return description
+
+    @staticmethod
+    def _normalize_status(value: str | None) -> str | None:
+        """Empty text clears status; omission preserves it under the row lock.
+
+        Count Unicode code points, matching PostgreSQL VARCHAR and both clients.
+        Validate before any avatar upload so rejected edits have no side effects.
+        """
+        if value is None:
+            return None
+        value = value.strip()
+        if "\x00" in value or len(value) > MAX_CUSTOM_STATUS_LENGTH:
+            raise ProfileValidationError(
+                "Custom status must contain at most 64 characters and no NUL."
+            )
+        return value

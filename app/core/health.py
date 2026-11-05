@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0006_global_activity_metrics"
+EXPECTED_DATABASE_REVISION = "0007_custom_status"
 
 SCHEMA_READINESS_QUERY = """
     SELECT

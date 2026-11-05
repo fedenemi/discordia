@@ -7,7 +7,7 @@
 
 Any user with a currently valid session may resolve explicit user IDs to current
 display names, even without a shared channel. Gateway validates the session;
-Users returns only `user_id`, `name`, and nullable `avatar`. Avatar references
+Users returns only `user_id`, `name`, nullable `avatar`, and `custom_status`. Custom status and avatar references
 share the same authenticated cross-account visibility, explicitly approved even
 without shared membership. Descriptions, email and registration data remain excluded. Communications and Servers separately
 authorize voice presence using `view_channels`.
@@ -15,7 +15,7 @@ authorize voice presence using `view_channels`.
 `POST /api/v1/users/profile-names` accepts 1–50 IDs before deduplication, returns
 known profile summaries once in requested order, and omits unknown IDs. A single bounded
 profile query avoids one request/query per participant. Responses use `no-store`;
-names and avatar references remain owned by Users and are never copied into a presence projection.
+names, custom statuses and avatar references remain owned by Users and are never copied into a presence projection.
 
 ## Alternative and consequence
 
@@ -41,4 +41,9 @@ and refreshes represented IDs on focus, view re-entry, reconnect and own-profile
 save, without polling or rebuilding media. A successful omitted/null result clears
 old metadata; transient read failure may retain the last successful snapshot.
 Rolling back Users restores name-only responses; new clients treat absent avatar
-fields as null. No migration, new configuration or storage behavior is introduced.
+fields as null. Custom status extends this same visibility and refresh contract as plain text;
+it is not an availability indicator. The empty string means absent, and old
+backends may omit the additive field. Migration `0007_custom_status` adds one
+64-character column with an empty default; no new configuration is introduced.
+Apply it and deploy Users before clients. Roll back the application before
+removing the column; removing it discards saved statuses.

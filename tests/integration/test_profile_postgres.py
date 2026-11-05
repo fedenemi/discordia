@@ -350,3 +350,30 @@ async def test_name_lookup_returns_current_minimal_profiles(runtime_engine):
     finally:
         await _cleanup_user_and_profile(runtime_engine, first)
         await _cleanup_user_and_profile(runtime_engine, second)
+
+
+@pytest.mark.integration
+async def test_custom_status_persistence_visibility_clear_and_concurrent_edit(runtime_engine):
+    user_id = uuid4()
+    await _seed_user_and_profile(runtime_engine, user_id)
+    service = _profile_service(runtime_engine)
+    try:
+        assert (await service.get_my_profile(user_id)).custom_status == ""
+        await asyncio.gather(
+            service.edit_my_profile(
+                user_id, name=None, description=None, avatar_bytes=None, custom_status="😀" * 64
+            ),
+            service.edit_my_profile(
+                user_id, name=None, description="Changed bio", avatar_bytes=None
+            ),
+        )
+        profile = await service.get_my_profile(user_id)
+        assert profile.custom_status == "😀" * 64
+        assert profile.description == "Changed bio"
+        assert (await service.get_profile_names([user_id]))[user_id].custom_status == "😀" * 64
+        await service.edit_my_profile(
+            user_id, name=None, description=None, avatar_bytes=None, custom_status=""
+        )
+        assert (await service.get_profile_names([user_id]))[user_id].custom_status == ""
+    finally:
+        await _cleanup_user_and_profile(runtime_engine, user_id)

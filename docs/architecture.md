@@ -334,9 +334,9 @@ presence. It does not audit every column, constraint, index or grant.
 
 `POST /api/v1/users/profile-names` reuses the profile module and trusted Gateway
 identity dependency. Any authenticated account may resolve 1–50 explicit IDs to
-current display names and nullable avatar references; channel authorization remains outside this operation.
+current display names, custom statuses and nullable avatar references; channel authorization remains outside this operation.
 The service bounds input before deduplication and restores first-requested order.
-The repository selects only profile IDs, names and avatar references in one query; unknown profiles are
+The repository selects only profile IDs, names, custom statuses and avatar references in one query; unknown profiles are
 omitted. Responses are non-cacheable, with no copied identity data or new persisted projection.
 See [ADR 0009](adr/0009-authenticated-profile-name-lookup.md) for the visibility tradeoff.
 
@@ -349,6 +349,12 @@ The profile service validates text, checks existence, then uploads an immutable
 avatar before one repository transaction locks and updates supplied fields.
 Repository contracts keep SQLAlchemy out of application policy. Responses capture
 that transaction's snapshot before releasing the lock; an empty PATCH is read-only.
+`profiles.custom_status` stores at most 64 Unicode code points, trimmed before
+persistence. Empty means absent and explicitly clears; omitted means preserve.
+It shares the name's authenticated visibility and HTTP refresh semantics, with
+no presence projection, expiry, or new event. Migration `0007_custom_status` adds
+the non-null empty-default column and advances readiness; migrate Users before
+clients. No environment variables change.
 Cloudinary receives credentials per operation, with bounded worker concurrency
 and socket deadlines. Pillow validates uploaded content before external writes.
 See [ADR 0008](adr/0008-profile-updates-and-avatar-storage.md).
@@ -410,3 +416,13 @@ HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other th
 `development` rejects that switch, including when intake is disabled. Local exports
 reconcile real owner data every five seconds; production keeps 300 seconds. The
 emulator caches aggregates only and owns no domain persistence or migration.
+
+## Internal recipient directory
+
+The accounts capability provides a service-authenticated primary-key existence
+query for Communications, using Users' request-scoped SQLAlchemy session. It returns
+only a boolean without copying identity data into Communications. Suspended accounts
+still exist; session validation and private block decisions retain their independent
+contracts. The internal middleware rejects missing, duplicate, wrong or unconfigured
+credentials before the existence body is parsed. No database write, migration or
+public Gateway route is involved. See the [contract](../README.md#internal-recipient-existence).
