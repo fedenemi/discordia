@@ -17,7 +17,7 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.core.metrics import MetricPeriod, MetricsUnavailable
-from app.modules.messages.metrics import DAYS_COLLECTION, ConcurrentMetricDay
+from app.modules.messages.metrics import ConcurrentMetricDay, stage_global_send_count
 from app.modules.messages.server_deletion_repository import ServerDeletionRepository
 
 SERVER_DAYS = "server_metric_days"
@@ -95,9 +95,7 @@ async def stage_message_metrics(database, session, command, message_time, observ
     """
     day = datetime.combine(message_time.date(), time.min, UTC)
     try:
-        await database[DAYS_COLLECTION].update_one(
-            {"_id": day}, {"$inc": {"messages_sent": Int64(1)}}, upsert=True, session=session
-        )
+        await stage_global_send_count(database, session, message_time)
         await database[SERVER_DAYS].update_one(
             {"server_id": command.server_id, "day": day},
             {"$inc": {"messages_sent": Int64(1)}},

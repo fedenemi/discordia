@@ -64,14 +64,22 @@ old messages. Legacy rows read as revision zero. Version `0003_server_deletion`
 creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
-identity before deploying this service version; `/readyz` requires all four recorded
-versions (including `0004_message_search`) and all four collections. Version
+identity before deploying this service version; `/readyz` requires the complete
+ordered history through `0008_message_reactions` and every owned collection.
+Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
 plans. See the [search rollout](docs/message-search.md#storage-and-rollout) for
 the coordinated replacement and forward-only recovery requirement. The migration
 command in a developer shell affects only the MongoDB database named by that
 shell's settings. Merging a branch does not run it.
+
+Version `0007_moderator_deletion_audit` additively admits the first deleting
+moderator and stable audit event ID on foreign-message tombstones, plus the exact
+content-free audit payload in `message_outbox`. It does not rewrite old tombstones:
+historical deletions without a retained actor cannot be reconstructed safely. Apply
+the migration before deploying writers that can commit audited deletions. Do not
+roll back the validator after such a tombstone or outbox row exists.
 
 Upgrading from a pre-server-deletion API requires a coordinated service replacement.
 Such an older API does not recognize `0003_server_deletion` and becomes unready
@@ -255,14 +263,22 @@ clients refresh history to reconcile edits older than their creation cursor.
 An authenticated author deletes one message with a WebSocket
 `{"type":"delete_message","channel_id":"<uuid>","message_id":"<uuid>"}` command.
 A member deleting another author's message also needs the current Servers-owned
-`manage_messages` decision for that channel. Servers does not yet implement that
-permission, so foreign-message deletion currently fails closed; DIS-234 adds its
-provider. The sender receives `message_delete_ack` with a content-free tombstone,
+`manage_messages` decision for that channel. A denied or unavailable decision fails
+closed. The sender receives `message_delete_ack` with a content-free tombstone,
 and current subscribers receive `message_deleted` with the same message ID,
 original sequence, and incremented revision. Missing, foreign, and fenced targets
 receive `not_found`; lost view access receives `forbidden`. A repeated authorized
 command acknowledges and republishes the unchanged tombstone. Clients should
 discard duplicate or older revisions for the same message ID.
+
+A newly committed foreign-message deletion also retains the first deleting
+moderator, deletion time, and stable audit event ID on the tombstone, and inserts a
+`communications.message_deleted_by_moderator.v1` outbox row in the same transaction.
+Self-deletion and replay of an existing tombstone do not create an audit event.
+Publication is asynchronous and retried durably; broker redelivery is expected, and
+Servers deduplicates the stable event ID. The event never contains message text,
+attachments, profile data, tokens, or client permission claims. See the
+[moderation deletion audit contract](docs/moderation-audit-events.md).
 
 The acknowledgement is attempted before transient fan-out, but a disconnected
 sender does not stop publication to other sessions. If fan-out fails after the
@@ -333,6 +349,15 @@ restore purged data.
 See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
 adding real-time behavior.
 
+## Channel message reactions
+
+Standard Unicode reactions use the existing authenticated `/ws` connection and
+appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
+for commands, errors, revision ordering, recovery, permissions and real-stack verification.
+Apply `0008_message_reactions` after `0007_moderator_deletion_audit`, reconcile Infra's scoped
+MongoDB runtime role, and replace both old instances together. No new environment
+variables are required; old images reject the new migration history.
+
 ## Server message search
 
 Authenticated members can search text-channel messages by literal text, author,
@@ -374,6 +399,15 @@ TEST_DATABASE_ENV_FILE=/absolute/path/to/discordia-infra/.env.test RUN_MONGODB_I
 
 The Infra multi-instance assertion is the maintained end-to-end verification through
 real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
+
+To verify the moderator-deletion event against a compatible real Servers checkout
+without changing the developer stack:
+
+```bash
+bash scripts/assert-moderation-audit-live.sh \
+  /absolute/path/to/discordia-infra \
+  /absolute/path/to/discordia-servers
+```
 
 ## Voice signaling
 
@@ -486,3 +520,22 @@ isolation without changing the developer runtime:
 ```bash
 bash scripts/assert-channel-overrides-live.sh /absolute/path/to/discordia-infra /absolute/path/to/discordia-servers
 ```
+
+## Private direct messages
+
+The authenticated WebSocket supports `dm.send.v1`, author edits and tombstone
+redaction, with participant-only HTTP listing/history under
+`/api/v1/messages/direct-conversations`. The first message atomically creates the
+pair; matching retries never duplicate a message, sequence or global count.
+See the [DM v1 contract](docs/direct-messages.md) for wire examples, private errors,
+finite reconnect recovery, transient publication and client integration requirements.
+
+Apply **one new migration**, `0009_direct_messages`, after reconciling Infra's
+runtime grants on `direct_conversations` and `direct_messages`. Configure
+`USERS_BASE_URL` (Users' internal origin) and reuse `INTERNAL_SERVICE_CREDENTIAL`
+and `INTERNAL_SERVICE_AUTH_HEADER`; `USERS_TIMEOUT_SECONDS` defaults to 2 seconds.
+Deploy the compatible Users existence endpoint before enabling private sends.
+A missing directory URL leaves DMs unavailable while channel messaging continues.
+Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
+real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
+and DIS-315 block enforcement remain separate; this does not close DIS-37 CA3.

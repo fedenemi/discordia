@@ -7,6 +7,7 @@ collection has no server/channel identifiers and is never part of scoped purges.
 
 from datetime import UTC, date, datetime, time, timedelta
 
+from bson.int64 import Int64
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.errors import PyMongoError
 
@@ -14,6 +15,19 @@ from app.core.metrics import MetricPeriod, MetricsUnavailable
 
 DAYS_COLLECTION = "usage_metric_days"
 STATE_COLLECTION = "usage_metrics_state"
+
+
+async def stage_global_send_count(database, session, created_at: datetime) -> None:
+    """Count a new channel or direct send inside its owning message transaction.
+
+    Call only after resolving idempotent attempts. Counter writes must roll back
+    with message insertion; callers retry unique first-day races with that same
+    operation and never increment on publication, edits, deletes or replay.
+    """
+    day = datetime.combine(created_at.date(), time.min, UTC)
+    await database[DAYS_COLLECTION].update_one(
+        {"_id": day}, {"$inc": {"messages_sent": Int64(1)}}, upsert=True, session=session
+    )
 
 
 class ConcurrentMetricDay(Exception):

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Own an isolated real Users/Gateway/two-process DM stack and its temporary keys.
+set -Eeuo pipefail
+umask 077
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+infra="$(cd "${DISCORDIA_INFRA_ROOT:-$repo/../discordia-infra}" && pwd)"
+temporary="$(mktemp -d /tmp/discordia-direct.XXXXXX)"
+project="discordia-direct-${temporary##*.}"
+project=${project,,}
+export COMPOSE_BAKE=false
+export COMPOSE_PROJECT_NAME="$project"
+export USERS_AUTH_PRIVATE_KEY_PATH="$temporary/keys/private.pem"
+export USERS_AUTH_PUBLIC_KEY_PATH="$temporary/keys/public.pem"
+export COMMUNICATIONS_MONGODB_KEYFILE_PATH="$temporary/communications.key"
+compose=(docker compose --project-name "$project" --env-file "$infra/.env.test.example"
+  -f "$infra/compose.test.yaml" -f "$repo/tests/integration/direct-stack.compose.yaml")
+stage=prepare
+cleanup() {
+  local result=$?
+  if (( result != 0 )); then
+    echo "DM runtime assertion failed during $stage; private logs: $temporary" >&2
+    "${compose[@]}" logs --no-color >"$temporary/services.log" 2>&1 || true
+  fi
+  "${compose[@]}" down --remove-orphans >"$temporary/cleanup.log" 2>&1 || true
+  if (( result == 0 )); then rm -rf -- "$temporary"; fi
+  return "$result"
+}
+trap cleanup EXIT
+mkdir "$temporary/state"
+chmod 0777 "$temporary/state"
+bash "$infra/scripts/prepare-users-auth-keypair.sh" generate "$temporary/keys" >/dev/null
+bash "$infra/database-init/mongodb/prepare-keyfile.sh" generate "$temporary/communications.key" >/dev/null
+stage=build
+for service in users communications gateway; do
+  "${compose[@]}" build "$service" >>"$temporary/startup.log" 2>&1
+done
+stage=startup
+"${compose[@]}" up --detach --no-build --wait users communications communications-replica \
+  >>"$temporary/startup.log" 2>&1
+"${compose[@]}" up --detach --no-build --wait gateway >>"$temporary/startup.log" 2>&1
+if [[ "${1:-}" == --database-tests ]]; then
+  stage=database-tests
+  (cd "$repo" && TEST_DATABASE_ENV_FILE="$infra/.env.test.example" \
+    RUN_MONGODB_INTEGRATION_TESTS=1 RUN_RABBITMQ_INTEGRATION_TESTS=1 \
+    .venv/bin/pytest -q tests/integration/test_mongodb.py \
+      tests/integration/test_direct_persistence.py \
+      tests/integration/test_direct_fanout.py) >"$temporary/database-tests.log" 2>&1
+  tail -n 2 "$temporary/database-tests.log"
+fi
+stage=probe
+"${compose[@]}" run --rm --no-deps -T --entrypoint python \
+  --volume "$repo/tests/integration:/dm-support:ro" \
+  --volume "$temporary/state:/dm-state" communications \
+  /dm-support/direct_flow_probe.py >"$temporary/probe.log" 2>&1 &
+probe_pid=$!
+for (( attempt=0; attempt<120; attempt++ )); do
+  if [[ -f "$temporary/state/ready" ]]; then break; fi
+  if ! kill -0 "$probe_pid" 2>/dev/null; then wait "$probe_pid"; exit 1; fi
+  sleep 0.5
+done
+test -f "$temporary/state/ready"
+user_id=$(cat "$temporary/state/user")
+bindings=$("${compose[@]}" exec -T rabbitmq-test rabbitmqctl -q list_bindings source_name routing_key |
+  awk -v key="dm.user.$user_id" '$1 == "discordia.realtime.test" && $2 == key { n++ } END { print n+0 }')
+test "$bindings" -eq 2
+touch "$temporary/state/continue"
+wait "$probe_pid"
+cat "$temporary/probe.log"
+echo 'DM runtime: two broker bindings, durable recovery and authenticated private messaging passed.'

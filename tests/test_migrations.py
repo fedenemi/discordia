@@ -14,6 +14,15 @@ from app.db.migrations.versions.v0003_server_deletion import (
     MESSAGE_OUTBOX_VALIDATOR as V3_OUTBOX_VALIDATOR,
 )
 from app.db.migrations.versions.v0003_server_deletion import SERVER_STREAMS_VALIDATOR
+from app.db.migrations.versions.v0007_moderator_deletion_audit import (
+    MESSAGE_OUTBOX_VALIDATOR as V7_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0007_moderator_deletion_audit import (
+    MESSAGES_VALIDATOR as V7_MESSAGES_VALIDATOR,
+)
+from app.db.migrations.versions.v0007_moderator_deletion_audit import (
+    upgrade as upgrade_moderator_audit,
+)
 
 
 class FakeCursor:
@@ -110,6 +119,9 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0003_server_deletion",
         "0004_message_search",
         "0005_global_message_metrics",
+        "0006_server_metrics",
+        "0007_moderator_deletion_audit",
+        "0008_message_reactions",
         EXPECTED_SCHEMA_VERSION,
     ]
 
@@ -159,3 +171,63 @@ async def test_message_migration_rejects_unknown_validator() -> None:
         await upgrade_messages(database)  # type: ignore[arg-type]
 
     assert database.coll_mod_calls == 0
+
+
+class FakeAuditDatabase:
+    def __init__(self) -> None:
+        self.validators = {
+            "messages": deepcopy(V2_VALIDATOR),
+            "message_outbox": deepcopy(V3_OUTBOX_VALIDATOR),
+        }
+        self.coll_mod_calls: list[str] = []
+
+    async def command(self, command: dict[str, Any]) -> dict[str, Any]:
+        if "listCollections" in command:
+            name = command["filter"]["name"]
+            return {
+                "cursor": {
+                    "firstBatch": [
+                        {
+                            "options": {
+                                "validator": deepcopy(self.validators[name]),
+                                "validationLevel": "strict",
+                                "validationAction": "error",
+                            }
+                        }
+                    ]
+                }
+            }
+        name = command["collMod"]
+        self.validators[name] = deepcopy(command["validator"])
+        self.coll_mod_calls.append(name)
+        return {"ok": 1}
+
+
+async def test_moderator_audit_migration_is_additive_and_repeatable() -> None:
+    database = FakeAuditDatabase()
+
+    await upgrade_moderator_audit(database)  # type: ignore[arg-type]
+    await upgrade_moderator_audit(database)  # type: ignore[arg-type]
+
+    assert database.validators == {
+        "messages": V7_MESSAGES_VALIDATOR,
+        "message_outbox": V7_OUTBOX_VALIDATOR,
+    }
+    assert database.coll_mod_calls == ["messages", "message_outbox"]
+    message_schema = V7_MESSAGES_VALIDATOR["$jsonSchema"]
+    outbox_schema = V7_OUTBOX_VALIDATOR["$jsonSchema"]
+    assert "deleted_by_user_id" not in message_schema["required"]
+    assert "moderation_event_id" not in message_schema["required"]
+    assert (
+        "communications.message_deleted_by_moderator.v1"
+        in outbox_schema["properties"]["event_type"]["enum"]
+    )
+
+
+async def test_moderator_audit_migration_resumes_after_one_validator_changed() -> None:
+    database = FakeAuditDatabase()
+    database.validators["messages"] = deepcopy(V7_MESSAGES_VALIDATOR)
+
+    await upgrade_moderator_audit(database)  # type: ignore[arg-type]
+
+    assert database.coll_mod_calls == ["message_outbox"]

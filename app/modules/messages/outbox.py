@@ -24,14 +24,16 @@ from app.modules.messages.schemas import (
     ChannelHistoryDeletedNotificationPayload,
     EventEnvelope,
     MessageCreatedNotificationPayload,
+    ModeratorMessageDeletedNotificationPayload,
     ServerHistoryDeletedNotificationPayload,
 )
 
 logger = logging.getLogger(__name__)
-DELETION_ACK_EVENT_TYPES = frozenset(
+DURABLE_RETRY_EVENT_TYPES = frozenset(
     {
         "communications.channel_history_deleted.v1",
         "communications.server_history_deleted.v1",
+        "communications.message_deleted_by_moderator.v1",
     }
 )
 
@@ -40,6 +42,7 @@ def _notification_payload(
     event_type: str, payload: dict[str, Any]
 ) -> (
     MessageCreatedNotificationPayload
+    | ModeratorMessageDeletedNotificationPayload
     | ChannelHistoryDeletedNotificationPayload
     | ServerHistoryDeletedNotificationPayload
 ):
@@ -61,6 +64,15 @@ def _notification_payload(
                 payload["deletion_event_id"], field="deletion_event_id"
             ),
             purged_at=payload["purged_at"],
+        )
+    if event_type == "communications.message_deleted_by_moderator.v1":
+        return ModeratorMessageDeletedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            message_id=require_standard_uuid(payload["message_id"], field="message_id"),
+            actor_user_id=require_standard_uuid(payload["actor_user_id"], field="actor_user_id"),
+            target_user_id=require_standard_uuid(payload["target_user_id"], field="target_user_id"),
+            deleted_at=payload["deleted_at"],
         )
     if event_type == "communications.server_history_deleted.v1":
         return ServerHistoryDeletedNotificationPayload(
@@ -170,18 +182,18 @@ class OutboxProcessor:
         except Exception as exc:
             error_code = exc.__class__.__name__[:64]
             logger.warning(
-                "Failed to publish outbox event %s (attempt %d/%d): %s",
+                "Failed to publish outbox event %s (attempt %d/%d, code %s)",
                 outbox_id,
                 attempt_count,
                 self._max_attempts,
-                exc,
+                error_code,
             )
 
-            is_deletion_acknowledgement = doc.get("event_type") in DELETION_ACK_EVENT_TYPES
+            requires_durable_retry = doc.get("event_type") in DURABLE_RETRY_EVENT_TYPES
             is_permanent_corruption = isinstance(exc, (ValueError, TypeError, KeyError))
 
             if attempt_count >= self._max_attempts and (
-                not is_deletion_acknowledgement or is_permanent_corruption
+                not requires_durable_retry or is_permanent_corruption
             ):
                 failed_now = datetime.now(UTC)
                 await self._database.message_outbox.update_one(

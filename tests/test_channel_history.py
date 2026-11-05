@@ -98,6 +98,7 @@ async def test_get_history_empty_channel_returns_200(
         channel_id,
         before=None,
         limit=50,
+        user_id=user_id,
     )
 
 
@@ -123,6 +124,7 @@ async def test_get_history_forwards_before_and_limit(
         channel_id,
         before=42,
         limit=25,
+        user_id=user_id,
     )
 
 

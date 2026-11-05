@@ -8,7 +8,7 @@ the same client lifecycle. It does not transport media.
 
 - MongoDB defines channel text history, channel counters, terminal channel/server
   deletion fences, and a metadata outbox, with versioned validators and indexes.
-  Reactions and attachments remain optional and deferred.
+  Standard Unicode reactions use separate memberships; attachments remain deferred.
 - The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
@@ -92,14 +92,16 @@ without an acknowledgement.
 
 Delete checks current view access on every command and requires either the
 stored author or a current Servers `manage_messages` decision
-for that channel. The default standalone verifier never grants moderation; until
-Servers implements that permission, its rejected decisions fail closed. MongoDB
+for that channel. The default standalone verifier never grants moderation, and
+denied or unavailable decisions fail closed. MongoDB
 redacts text and increments revision once inside a transaction that also writes
 the stream document, forcing a conflict with a concurrent channel-deletion fence.
 An authorized retry returns and republishes the same tombstone without changing
-its revision or sequence. Clients apply repeated mutation events idempotently by
-message ID and revision. No notification-outbox event for mutations is defined
-because Notifications has no current mutation consumer.
+its revision or sequence. If the requester differs from the stored author, that
+same transaction retains `deleted_by_user_id` and a stable `moderation_event_id`
+on the tombstone and inserts one content-free moderation audit outbox row. An
+author deletion retains neither field and creates no audit event. Clients apply
+repeated mutation events idempotently by message ID and revision.
 
 ### Reconnect recovery
 
@@ -320,6 +322,19 @@ live sequence delivery stops that channel subscription and asks the client to re
 from its last cursor instead of silently skipping the missing event.
 Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
 
+## Message reactions
+
+`ReactionService` consumes current Servers authority; `ReactionRepository` owns
+membership/revision transactions and reuses the channel/server deletion guards.
+`HistoryRepository` reads personalized summaries together with messages in one
+snapshot and also owns bounded recovery pages and their durable high-water reads.
+The realtime reaction transport reuses committed ACK/fan-out ordering,
+while `ConnectionManager` validates the new event without advancing creation cursors.
+Message redaction removes memberships atomically; terminal scope cleanup verifies
+all reaction batches are absent before issuing its receipt. Content revisions and
+retained global metrics remain independent. The [reaction contract](message-reactions.md)
+is canonical for wire examples, ordering, recovery, rollout and its sequence diagram.
+
 ## Server message search
 
 The HTTP search transport composes `MessageSearchService` with the existing
@@ -341,8 +356,8 @@ query plans using runtime read privileges without listing indexes.
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
-migration history (`0001_message_storage`, `0002_message_mutations`, then
-`0003_server_deletion`, then `0004_message_search`) within a
+complete ordered migration history from `0001_message_storage` through
+`0008_message_reactions` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
@@ -367,15 +382,44 @@ the public endpoint retains its generic response.
 
 ## Transactional outbox publication
 
-When a channel message is created, `MessageService` atomically writes a `communications.message_created.v1`
-record with status `pending` into MongoDB's `message_outbox` collection alongside the message document and stream counter.
+When a channel message is created, `MessageService` atomically writes a
+`communications.message_created.v1` record with status `pending` into MongoDB's
+`message_outbox` collection alongside the message document and stream counter. A
+moderator deletion similarly writes its content-free
+`communications.message_deleted_by_moderator.v1` intent with the tombstone.
 
 An asynchronous background worker (`OutboxProcessor`) runs continuously during the application lifespan:
 - Atomically leases pending records (`find_one_and_update` on `available_at <= now()`) with an assigned `lease_id` to prevent duplicate concurrent processing across horizontal service instances.
 - Formats each document into an `EventEnvelope` matching the `discordia-notifications` contract, encoding `sequence` as a decimal string to preserve precision across architectures and formatting timestamps as ISO-8601 with UTC `Z`.
-- Publishes the payload to the durable topic exchange `discordia.events` with routing key `communications.message_created.v1`.
+- Publishes the payload to the durable topic exchange `discordia.events` with the exact persisted event type as its routing key.
 - On successful publication, marks the record as `published`, unsets `lease_id`, timestamps `published_at`, and computes `purge_after` for eventual TTL collection cleanup.
-- On transient failure, schedules exponential retry backoff and increments `attempt_count`. If `max_attempts` is exhausted, transitions the record to `failed` and records `last_error_code`.
+- On transient failure, schedules bounded exponential retry backoff and increments
+  `attempt_count`. Ordinary message-created events fail after the configured attempt
+  limit. Deletion acknowledgements and moderator audit facts remain pending across
+  that limit because losing them would make committed destructive actions
+  unauditable. Permanently malformed rows fail without retrying forever.
+
+### Moderator deletion audit boundary
+
+```mermaid
+flowchart LR
+  command["Authenticated delete command"]
+    --> decision["Current Servers manage_messages decision"]
+  decision --> transaction["MongoDB transaction"]
+  transaction --> tombstone["Content-free tombstone<br/>first moderator, time, event ID"]
+  transaction --> outbox["Durable audit outbox intent"]
+  outbox --> worker["Leased outbox publisher"]
+  worker --> broker["RabbitMQ discordia.events"]
+  broker --> servers["Servers idempotent audit consumer"]
+```
+
+The stored message author is the audit target; the authenticated requester is the
+actor. The command body supplies neither identity. The event ID is generated once,
+serves as both tombstone evidence and outbox `_id`, and survives command replay,
+concurrent deletion attempts, broker failure, and process restart. Delivery is at
+least once, so Servers owns consumer-side deduplication. The complete wire schema and
+privacy restrictions are maintained in
+[`moderation-audit-events.md`](moderation-audit-events.md).
 
 ## Channel deletion, stream fencing, and history purge
 
@@ -553,3 +597,16 @@ The Servers [contract](../../discordia-servers/docs/contracts/channel-role-overr
 and [ADR](../../discordia-servers/docs/adr/0011-channel-role-overrides.md) own the
 channel policy, transaction and unchanged event boundary. No new schema or runtime
 setting is needed in Communications.
+
+## Private conversations
+
+`DirectService` owns participant and author policy through `DirectStore` and the
+Users-owned `RecipientDirectory` boundary. `DirectRepository` owns pair/attempt
+uniqueness, primary snapshot/majority transactions, bounded retries, durable
+creation sequences, author mutation revisions and global send counts. Private
+collections have no server/channel identifiers and remain outside community purges.
+`DirectMessaging` adds identity-derived personal subscriptions to the existing
+`ConnectionManager` lifecycle and serialized socket writer. It uses the existing
+fan-out adapter in the separate `dm.user` namespace; HTTP snapshot pages provide
+finite recovery after live admission. The [DM contract](direct-messages.md) is
+canonical for commands, ordering, privacy, failure behavior, rollout and verification.

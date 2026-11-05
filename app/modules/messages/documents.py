@@ -7,9 +7,15 @@ from uuid import UUID
 from bson.int64 import Int64
 
 MessageEventType = Literal["communications.message_created.v1"]
+ModeratorMessageDeletedEventType = Literal["communications.message_deleted_by_moderator.v1"]
 HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
 ServerHistoryDeletedEventType = Literal["communications.server_history_deleted.v1"]
-OutboxEventType = MessageEventType | HistoryDeletedEventType | ServerHistoryDeletedEventType
+OutboxEventType = (
+    MessageEventType
+    | ModeratorMessageDeletedEventType
+    | HistoryDeletedEventType
+    | ServerHistoryDeletedEventType
+)
 OutboxStatus = Literal["pending", "published", "failed"]
 PUBLISHED_OUTBOX_RETENTION = timedelta(days=7)
 
@@ -56,9 +62,12 @@ class MessageDocument(TypedDict):
     sequence: Int64
     content: str | None
     created_at: datetime
+    reactions_revision: NotRequired[int]
     revision: NotRequired[int]
     edited_at: NotRequired[datetime | None]
     deleted_at: NotRequired[datetime | None]
+    deleted_by_user_id: NotRequired[UUID]
+    moderation_event_id: NotRequired[UUID]
 
 
 class MessageCreatedPayload(TypedDict):
@@ -81,6 +90,17 @@ class ChannelHistoryDeletedPayload(TypedDict):
     purged_at: datetime
 
 
+class ModeratorMessageDeletedPayload(TypedDict):
+    """Describe one committed foreign-message deletion without message content."""
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    actor_user_id: UUID
+    target_user_id: UUID
+    deleted_at: datetime
+
+
 class ServerHistoryDeletedPayload(TypedDict):
     """Describe the server-history deletion acknowledgement payload."""
 
@@ -96,7 +116,12 @@ class MessageOutboxDocument(TypedDict):
     server_id: UUID
     channel_id: NotRequired[UUID]
     event_type: OutboxEventType
-    payload: MessageCreatedPayload | ChannelHistoryDeletedPayload | ServerHistoryDeletedPayload
+    payload: (
+        MessageCreatedPayload
+        | ModeratorMessageDeletedPayload
+        | ChannelHistoryDeletedPayload
+        | ServerHistoryDeletedPayload
+    )
     created_at: datetime
     status: OutboxStatus
     available_at: datetime

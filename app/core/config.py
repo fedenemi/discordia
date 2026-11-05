@@ -161,6 +161,13 @@ class ServersSettings(BaseModel):
     timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
 
+class UsersSettings(BaseModel):
+    """Configure the Users-owned internal recipient directory; missing URL disables DMs."""
+
+    base_url: str | None = None
+    timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+
+
 class Settings(BaseSettings):
     """Compose runtime application settings from nested environment variables."""
 
@@ -189,6 +196,7 @@ class Settings(BaseSettings):
     rabbitmq: RabbitMQSettings | None = None
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
     servers: ServersSettings = Field(default_factory=ServersSettings)
+    users: UsersSettings = Field(default_factory=UsersSettings)
 
     @model_validator(mode="after")
     def validate_production_dependencies(self) -> "Settings":

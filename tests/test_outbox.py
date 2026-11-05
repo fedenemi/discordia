@@ -51,6 +51,34 @@ def _sample_message_created_outbox_doc(
     }
 
 
+def _sample_moderator_deletion_outbox_doc(*, attempt_count: int = 0) -> MessageOutboxDocument:
+    now = datetime.now(UTC)
+    server_id, channel_id, message_id, actor_id, target_id = (uuid4() for _ in range(5))
+    return {
+        "_id": uuid4(),
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "event_type": "communications.message_deleted_by_moderator.v1",
+        "payload": {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "message_id": message_id,
+            "actor_user_id": actor_id,
+            "target_user_id": target_id,
+            "deleted_at": now,
+        },
+        "created_at": now,
+        "status": "pending",
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": attempt_count,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
 def test_serialize_message_created_event_envelope() -> None:
     doc = _sample_message_created_outbox_doc(sequence=42)
     serialized_bytes = serialize_outbox_event(doc)
@@ -99,6 +127,27 @@ def test_serialize_channel_history_deleted_event() -> None:
     data = json.loads(serialized_bytes.decode("utf-8"))
     assert data["type"] == "communications.channel_history_deleted.v1"
     assert data["payload"]["deletion_event_id"] == str(del_event_id)
+
+
+def test_serialize_moderator_deletion_matches_servers_contract_without_content() -> None:
+    doc = _sample_moderator_deletion_outbox_doc()
+
+    data = json.loads(serialize_outbox_event(doc))
+
+    assert data == {
+        "id": str(doc["_id"]),
+        "type": "communications.message_deleted_by_moderator.v1",
+        "occurred_at": doc["created_at"].isoformat().replace("+00:00", "Z"),
+        "payload": {
+            "server_id": str(doc["payload"]["server_id"]),
+            "channel_id": str(doc["payload"]["channel_id"]),
+            "message_id": str(doc["payload"]["message_id"]),
+            "actor_user_id": str(doc["payload"]["actor_user_id"]),
+            "target_user_id": str(doc["payload"]["target_user_id"]),
+            "deleted_at": doc["payload"]["deleted_at"].isoformat().replace("+00:00", "Z"),
+        },
+    }
+    assert "content" not in data["payload"]
 
 
 def test_serialize_rejects_unsupported_event_type() -> None:
@@ -213,6 +262,24 @@ async def test_process_one_marks_failed_when_max_attempts_exhausted() -> None:
     assert update_doc["lease_id"] is None
     assert update_doc["last_error_code"] == "RuntimeError"
     assert update_doc["purge_after"] is None
+
+
+@pytest.mark.asyncio
+async def test_moderator_audit_retries_after_normal_attempt_limit() -> None:
+    doc = _sample_moderator_deletion_outbox_doc(attempt_count=5)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Broker connection timeout")
+    processor = OutboxProcessor(database=database, publisher=publisher, max_attempts=5)
+
+    assert await processor.process_one() is True
+
+    update = database.message_outbox.update_one.await_args.args[1]["$set"]
+    assert "status" not in update
+    assert update["lease_id"] is None
+    assert update["last_error_code"] == "RuntimeError"
 
 
 @pytest.mark.asyncio
