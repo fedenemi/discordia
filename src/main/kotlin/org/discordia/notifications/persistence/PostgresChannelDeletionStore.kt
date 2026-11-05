@@ -159,6 +159,7 @@ open class PostgresChannelDeletionStore(
                 .addValue("serverId", deletion.serverId)
                 .addValue("sourceEventId", deletion.eventId)
                 .addValue("readLimit", READS_PER_TRANSACTION)
+        if (deleteMuteBatch(parameters) == READS_PER_TRANSACTION) return
         jdbc.update(DELETE_READS_SQL, parameters)
         val readsRemain =
             jdbc.queryForObject(READS_REMAIN_SQL, parameters, Boolean::class.java)
@@ -219,6 +220,15 @@ open class PostgresChannelDeletionStore(
     )
 
     private data class FencedChannel(val channelId: UUID, val serverId: UUID, val eventId: UUID)
+
+    /** Purges a bounded owned preference batch before the channel can be acknowledged clean. */
+    private fun deleteMuteBatch(parameters: MapSqlParameterSource): Int =
+        jdbc.update(
+            """DELETE FROM notification_mutes WHERE ctid IN (
+            SELECT ctid FROM notification_mutes WHERE server_id=:serverId
+              AND scope_type='channel' AND scope_id=:channelId LIMIT :readLimit)""",
+            parameters,
+        )
 
     private companion object {
         /** Bounds row locks and transaction time when an old channel has many membership reads. */

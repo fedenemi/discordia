@@ -459,3 +459,16 @@ coverage. The channel-activity integration suite uses real PostgreSQL and Rabbit
 containers. Recovery workflow coverage adds real AES-GCM processing and a GreenMail
 SMTP server. The adjacent
 [`discordia-infra`](../discordia-infra/README.md) repository owns Compose.
+
+## Personal notification muting
+
+Authenticated current members can silence text channels or servers without changing unread state.
+Apply `V4__notification_mutes.sql` before the API; readiness requires V1–V4. The additive table owns
+membership-scoped mutes and runtime grants. Channel deletion clears these rows in bounded batches;
+membership purge cascades to preferences. Changed preferences reuse recipient-specific unread
+invalidations. No environment variables or dependencies are added; the existing
+`CHANNEL_UNREAD_ENABLED` gate and Servers provider are reused.
+
+See the [canonical contract](../discordia-infra/docs/contracts/notification-muting-v1.md) for
+PUT routes, the opt-in unread snapshot extension, authorization, errors, foreground coalescing,
+future push ownership and rollback. This release provides no OS push delivery.

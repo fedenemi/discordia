@@ -80,7 +80,9 @@ class ServerUnreadConfiguration {
     fun getServerUnread(
         serverUnreadVisibilityPort: ServerUnreadVisibilityPort,
         serverUnreadStore: ServerUnreadStore,
-    ): GetServerUnread = GetServerUnread(serverUnreadVisibilityPort, serverUnreadStore)
+        notificationMuteStore: org.discordia.notifications.application.NotificationMuteStore,
+    ): GetServerUnread =
+        GetServerUnread(serverUnreadVisibilityPort, serverUnreadStore, notificationMuteStore)
 
     /** Creates mark-all persistence only when the channel-read write gate is also enabled. */
     @Bean
