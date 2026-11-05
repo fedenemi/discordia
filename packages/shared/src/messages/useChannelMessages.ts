@@ -21,6 +21,7 @@ import {
 } from './channelMessages';
 import { mockChannelMessagesAdapter } from './mockChannelMessagesAdapter';
 import { useChannelHistory } from './useChannelHistory';
+import type { ChannelReactionUpdate } from './channelReactions';
 
 function createClientMessageId(): string {
   const randomUUID = globalThis.crypto?.randomUUID;
@@ -89,6 +90,7 @@ function createConnectionListener(args: {
   setConnecting: () => void;
   terminate: TerminalTransition;
   receive: (message: ChannelMessage) => void;
+  receiveReaction: (update: ChannelReactionUpdate) => void;
 }): ChannelMessagesListener {
   return {
     onStatus(status) {
@@ -107,6 +109,10 @@ function createConnectionListener(args: {
       if (!args.isCurrent() || args.lifecycle.terminal) return;
       args.receive(message);
     },
+    onReaction(update) {
+      if (!args.isCurrent() || args.lifecycle.terminal) return;
+      args.receiveReaction(update);
+    },
     onError(failure) {
       args.terminate('error', failure);
     },
@@ -122,6 +128,7 @@ type LifecycleConfig = {
   getRecoveryCursor: () => number | undefined;
   captureAdmission: () => void;
   receive: (message: ChannelMessage) => void;
+  receiveReaction: (update: ChannelReactionUpdate) => void;
   invalidateSend: () => void;
   connection: ConnectionHolder;
   lifecycleRef: LifecycleRef;
@@ -184,6 +191,7 @@ function initializeConnectionLifecycle(
     setConnecting: () => args.setStatus('connecting'),
     terminate,
     receive: args.receive,
+    receiveReaction: args.receiveReaction,
   });
   return { lifecycle, isCurrent, terminate, publishReady, listener };
 }
@@ -276,6 +284,7 @@ function useChannelConnection(
   getRecoveryCursor: () => number | undefined,
   captureAdmission: () => void,
   receive: (message: ChannelMessage) => void,
+  receiveReaction: (update: ChannelReactionUpdate) => void,
   invalidateSend: () => void,
 ) {
   const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
@@ -296,6 +305,7 @@ function useChannelConnection(
         getRecoveryCursor,
         captureAdmission,
         receive,
+        receiveReaction,
         invalidateSend,
         connection,
         lifecycleRef,
@@ -312,6 +322,7 @@ function useChannelConnection(
       captureAdmission,
       invalidateSend,
       receive,
+      receiveReaction,
       serverId,
     ],
   );
@@ -598,6 +609,7 @@ export function useChannelMessages(
     messages.getRecoveryCursor,
     admission.capture,
     messages.receive,
+    messages.receiveReaction,
     attempt.invalidate,
   );
   const history = useChannelHistory({
@@ -623,6 +635,8 @@ export function useChannelMessages(
     receive: messages.receive,
     failConnection: channel.failConnection,
     refreshHistory: history.refreshHistory,
+    receiveReaction: messages.receiveReaction,
+    generateRequestId: generateClientMessageId,
     ...options,
   });
   const send = useChannelMessageSender(

@@ -8,6 +8,7 @@ and inherit/allow/deny choices separate from a server role's explicit grants.
 catalog display merge helper, and hooks for loading a server's role catalog,
 creating roles, selecting the role used for future joins, replacing a role's
 complete explicit permission set, deleting a selected non-default role, and
+reordering the positive role hierarchy against an observed catalog revision,
 viewing members explicitly assigned to a selected role with Users-owned display
 names. `useRoleMembers` is a read-only reverse lookup; `useNamedRoleMembers`
 adds available display names to those member rows. A separate member-management
@@ -16,8 +17,7 @@ explicit assignments and permission presentation, and grants or removes roles.
 Current member names resolve through Users' existing `ProfileNamesReader`.
 Web and Mobile consume the same contracts and state; each platform owns its
 role panels, selection, navigation, and presentation. Shared hooks add no
-platform screens. These capabilities do not include role renaming or
-reordering.
+platform screens. These capabilities do not include role renaming.
 
 Servers remains the authority for role permissions, defaults, hierarchy
 positions, membership, and authorization. Shared code calls the public Gateway
@@ -30,12 +30,15 @@ operation.
 
 The public package barrel exports these symbols:
 
-- `RolePermission`: one of `administrator`, `ban_members`, `connect_voice`,
+- `RolePermission`: one of `administrator`, `add_reactions`, `ban_members`, `connect_voice`,
   `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`,
   `send_messages`, `speak`, or `view_channels`.
 - `ServerRole`: `{ id, serverId, name, permissions, hierarchyPosition,
 version, isDefault }`.
-- `RolePage`: `{ roles, nextCursor }`, where `nextCursor` is a UUID or `null`.
+- `RolePage`: `{ roles, accessVersion, nextCursor }`, where `accessVersion` is
+  the exact canonical positive signed-64-bit revision returned by Servers and
+  `nextCursor` is a UUID or `null`. The TypeScript field remains optional only
+  for older injected test adapters; production ordering is unavailable without it.
 - `RoleMember`: `{ membershipId, userId }`. `membershipId` identifies one
   membership incarnation; `userId` is the referenced account.
 - `NamedRoleMember`: a `RoleMember` with an optional Users-owned `displayName`.
@@ -67,11 +70,17 @@ version, isDefault }`.
 - `ReplaceRolePermissionsInput`: `{ permissions: readonly RolePermission[];
 version: number }`, a complete explicit grant set tied to an observed role
   revision.
+- `ReorderRoleInput`: `{ roleId, beforeRoleId, accessVersion }`. The role moves
+  immediately before the positive `beforeRoleId`, or to the weakest positive
+  position when that reference is `null`.
+- `ReorderRoleResult`: `{ role, accessVersion }`, containing the moved role and
+  the committed server access revision.
 - `RolesAdapter` defines these operations:
   - `list(serverId: string, cursor: string | null, signal: AbortSignal): Promise<RolePage>`
   - `create(serverId: string, input: CreateRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `selectDefault(serverId: string, input: SelectDefaultRoleInput, signal: AbortSignal): Promise<ServerRole>`
   - `replacePermissions(serverId: string, roleId: string, input: ReplaceRolePermissionsInput, signal: AbortSignal): Promise<ServerRole>`.
+  - optional `reorder(serverId: string, input: ReorderRoleInput, signal: AbortSignal): Promise<ReorderRoleResult>`; the Gateway adapter always supplies it.
   - `delete(serverId: string, input: DeleteRoleInput, signal: AbortSignal): Promise<void>`.
 - `RoleMembersAdapter`: `listMembers(serverId: string, roleId: string,
 cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
@@ -95,6 +104,8 @@ cursor: string | null, signal: AbortSignal): Promise<RoleMemberPage>`.
   `useRolePermissionEditor({ adapter, catalog, roles, creationBusy })`,
   `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?)`,
   `useRoleDeletionPresentation(serverId, adapter, catalog, creation)`,
+  `useRoleOrderAuthority(...)`, `roleOrderAvailability(...)`, and
+  `useRoleOrdering(...)`,
   `useRoleMembers(serverId: string, roleId: string | null, adapter: RoleMembersAdapter)`,
   `useNamedRoleMembers(serverId, roleId, membersAdapter, namesReader)`,
   `useRoleManagementMembers(serverId: string, adapter: MemberRolesAdapter)`, and
@@ -186,10 +197,11 @@ refresh the session or automatically retry.
 
 | Operation           | Request                                                                                                                                            | Success                                                                                                                                 |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page.                               |
+| Catalog             | `GET /api/v1/servers/{server_id}/roles?limit=50`, with an optional URL-encoded `cursor`                                                            | `200 { "roles": [...], "access_version": "7", "next_cursor": "<last-role-uuid>" }`; the continuation is `null` on the last page.        |
 | Create              | `POST /api/v1/servers/{server_id}/roles` with exactly `{ "name": "..." }`                                                                          | `201` with one unwrapped seven-field role object.                                                                                       |
 | Select default      | `PUT /api/v1/servers/{server_id}/default-role` with exactly `{ "role_id": "<role-uuid>" }`                                                         | `200` with one unwrapped seven-field role object for the requested role and `is_default: true`.                                         |
 | Replace permissions | `PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with exactly `{ "permissions": ["manage_messages", "view_channels"], "version": 7 }` | `200` with one unwrapped seven-field role object.                                                                                       |
+| Reorder hierarchy   | `PUT /api/v1/servers/{server_id}/roles/order` with exactly `{ "role_id": "...", "before_role_id": "..." or null, "access_version": "7" }`          | `200 { "role": { ... }, "access_version": "8" }`; the role is positive and the revision is not older than the command.                  |
 | Delete              | `DELETE /api/v1/servers/{server_id}/roles/{role_id}` with exactly `{ "version": <observed role version> }`                                         | Empty `204`; the adapter does not read a success body.                                                                                  |
 | Members             | `GET /api/v1/servers/{server_id}/roles/{role_id}/members?limit=50`, with an optional URL-encoded membership `cursor`                               | `200 { "members": [{ "membership_id": "...", "user_id": "..." }], "next_cursor": "..." }`; the continuation is `null` on the last page. |
 
@@ -214,7 +226,9 @@ snapshot or an access lease.
 
 The adapter validates that each page contains at most 50 unique roles in
 contract order and that a non-null continuation matches the page's last role
-ID. Empty pages are valid. Pages reflect current server state independently,
+ID. Empty pages are valid. Continuation pages must carry the same
+`access_version`; a mixed-revision chain is rejected rather than presented as
+one reorderable catalog. Pages reflect current server state independently,
 not one frozen multi-page snapshot. If a cursor is removed, unknown, or belongs
 to another server, Servers returns `422`; refresh from the first page.
 
@@ -704,6 +718,36 @@ older work; unmounting aborts pending requests, and late results cannot update
 the new scope. Renewal of an access token within the same logical session
 preserves hook state.
 
+### Role hierarchy ordering
+
+`useRoleOrderAuthority` combines the current membership, the complete explicit
+assignment chain, its server-level permission presentation, and the complete
+role catalog. It enables presentation controls only when the assignment and
+catalog `accessVersion` values match. Owners have no hierarchy ceiling. Every
+non-owner uses the lowest positive `hierarchyPosition` among their explicit
+assignments as the strongest-role ceiling. `administrator` and `manage_roles`
+come from Servers' permission presentation; the client never derives effective
+permissions from role rows. Missing, partial, stale, or incompatible data keeps
+ordering disabled.
+
+`roleOrderAvailability` is the pure movement model shared by Web and Android.
+It orders positive roles from strongest to weakest, excludes the fixed
+position-zero base role, and translates one-step Up/Down controls to Servers'
+relative `beforeRoleId` contract. Non-owners cannot target or reference a role
+at or above their ceiling. A `manage_roles`-only hint also disables movement
+across explicit grants absent from the actor's returned grant presentation.
+These checks prevent obvious invalid actions only; Servers repeats membership,
+authority, hierarchy, and grant-ceiling checks for every command.
+
+`useRoleOrdering` owns proposal, confirmation, pending, error, uncertainty, and
+focus-context state. It sends one `reorder` command with the catalog's exact
+revision and never changes the visible collection optimistically. Duplicate
+confirmation while the command is active is ignored. An acknowledgement,
+`version_conflict`, or `reorder_uncertain` result triggers explicit catalog and
+authority reads; a `forbidden` result refreshes authority. No failure path
+replays the mutation. Server, adapter, or logical-login changes abort and retire
+the old owner, and a late result cannot update the next scope.
+
 ### Role deletion
 
 `useDeleteRole(serverId: string, adapter: RolesAdapter, onReconcile?:
@@ -937,6 +981,7 @@ and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integ
 | `default_selection_uncertain` | A dispatched default-selection PUT whose result cannot be confirmed; it may have committed.                             |
 | `default_role`                | A locally protected default role or the exact delete `409` detail `Default role cannot be deleted`.                     |
 | `version_conflict`            | A stale role version or incompatible member-read revision; refresh the relevant read from page one.                     |
+| `reorder_uncertain`           | A dispatched role-order PUT whose result cannot be confirmed; retain the confirmed catalog and reconcile by reading.    |
 | `deletion_uncertain`          | A dispatched DELETE whose result cannot be confirmed; it may have committed.                                            |
 | `own_administrator_removal`   | Servers rejected removing administrator from a role assigned to the current actor.                                      |
 | `conflict`                    | A permission-edit `409` did not match either published conflict selector; upstream text is not exposed.                 |
@@ -945,9 +990,12 @@ and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integ
 | `cancelled`                   | A canceled read or mutation canceled before dispatch; cancellation after dispatch uses the mutation's uncertainty code. |
 
 The adapter recognizes `200` for catalog, member reads, pair mutations,
-default selection, and permission replacement, `201` for creation, and an
+default selection, permission replacement, and role ordering, `201` for creation, and an
 empty `204` for deletion. `401`, `403`, `404`, `422`, and `429` map to
 safe operation feedback. A member-read `409` maps to `version_conflict`;
+the role-order endpoint's `409` also maps to `version_conflict` without
+retaining upstream detail. A role-order `5xx`, lost response, deadline,
+malformed success, or cancellation after dispatch maps to `reorder_uncertain`.
 `422` maps to `invalid_cursor` only for a continuation. Catalog and member
 read `5xx` responses map to `service_unavailable`. For a pair mutation,
 `5xx`, an unclassified status (including `409`), a lost response, a deadline,

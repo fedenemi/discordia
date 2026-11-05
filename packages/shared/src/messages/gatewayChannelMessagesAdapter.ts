@@ -1,4 +1,9 @@
 import { parseChannelMessage } from './channelMessageWire';
+import { parseReactionUpdate, reactionRequestId } from './channelReactionWire';
+import type {
+  ChannelReactionUpdate,
+  SetChannelReaction,
+} from './channelReactions';
 import {
   ChannelMessagesError,
   type ChannelMessage,
@@ -27,6 +32,12 @@ type PendingSend = Readonly<{
   key: string;
   operation: 'send' | 'edit' | 'delete';
   resolve(message: ChannelMessage): void;
+  reject(error: ChannelMessagesError): void;
+  timer: ReturnType<typeof setTimeout>;
+}>;
+type PendingReaction = Readonly<{
+  command: SetChannelReaction;
+  resolve(update: ChannelReactionUpdate): void;
   reject(error: ChannelMessagesError): void;
   timer: ReturnType<typeof setTimeout>;
 }>;
@@ -128,6 +139,8 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   private settled = false;
   private closed = false;
   private pendingSend: PendingSend | undefined;
+  private pendingReaction: PendingReaction | undefined;
+  private lastReactionAck: string | undefined;
 
   constructor(
     private readonly socket: WebSocket,
@@ -188,6 +201,39 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     );
   }
 
+  /** Reuse command exclusion; request IDs correlate reactions without trusting client identity. */
+  setReaction(command: SetChannelReaction): Promise<ChannelReactionUpdate> {
+    if (!this.ready || this.closed || this.socket.readyState !== WebSocket.OPEN)
+      return Promise.reject(connectionError());
+    if (this.pendingSend || this.pendingReaction)
+      return Promise.reject(new ChannelMessagesError('', 'unavailable'));
+    if (
+      command.channelId !== this.context.channelId ||
+      !reactionRequestId(command.requestId)
+    )
+      return Promise.reject(new ChannelMessagesError('', 'validation'));
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => this.failConnection(new ChannelMessagesError('', 'uncertain')),
+        ACKNOWLEDGEMENT_TIMEOUT_MS,
+      );
+      this.pendingReaction = { command, resolve, reject, timer };
+      try {
+        this.socket.send(
+          JSON.stringify({
+            type: command.reacted ? 'add_reaction' : 'remove_reaction',
+            request_id: command.requestId,
+            channel_id: command.channelId,
+            message_id: command.messageId,
+            emoji: { kind: 'unicode', value: command.emoji.value },
+          }),
+        );
+      } catch {
+        this.failConnection(connectionError());
+      }
+    });
+  }
+
   /** One in-flight command lets uncorrelated protocol errors resolve safely. */
   private execute(
     operation: 'send' | 'edit' | 'delete',
@@ -201,7 +247,7 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     ) {
       return Promise.reject(connectionError());
     }
-    if (this.pendingSend) {
+    if (this.pendingSend || this.pendingReaction) {
       return Promise.reject(
         new ChannelMessagesError(
           'Esperá a que termine la operación actual.',
@@ -248,6 +294,13 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   private handleEnvelope(envelope: Record<string, unknown>): void {
+    if (
+      envelope.type === 'message_reaction_ack' ||
+      envelope.type === 'message_reaction_updated'
+    ) {
+      this.handleReaction(envelope);
+      return;
+    }
     if (envelope.type === 'message_delete_ack') {
       this.handleDeleteAcknowledgement(envelope);
       return;
@@ -268,7 +321,39 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       envelope.type === 'message_deleted'
     )
       this.handleCreated(envelope);
-    else if (envelope.type === 'error') this.handleServerError(envelope.code);
+    else if (envelope.type === 'error')
+      this.handleServerError(envelope.code, envelope.request_id);
+  }
+
+  /** Only a matching ACK settles the command; broadcasts carry actor state, not request identity. */
+  private handleReaction(envelope: Record<string, unknown>): void {
+    const acknowledgement = envelope.type === 'message_reaction_ack';
+    const pending = this.pendingReaction;
+    if (acknowledgement && envelope.request_id !== pending?.command.requestId)
+      return;
+    if (!this.ready || envelope.channel_id !== this.context.channelId) return;
+    const update = parseReactionUpdate(envelope, {
+      ...this.context,
+      userId: this.identity.userId,
+    });
+    if (
+      !update ||
+      (acknowledgement &&
+        (!pending ||
+          !update.own ||
+          update.messageId !== pending.command.messageId ||
+          update.emoji.value !== pending.command.emoji.value ||
+          update.reactedByUser !== pending.command.reacted))
+    ) {
+      this.failConnection(new ChannelMessagesError('', 'uncertain'));
+      return;
+    }
+    this.listener.onReaction?.(update);
+    if (!acknowledgement || !pending) return;
+    clearTimeout(pending.timer);
+    this.pendingReaction = undefined;
+    this.lastReactionAck = pending.command.requestId;
+    pending.resolve(update);
   }
 
   private handleConnected(): void {
@@ -372,7 +457,11 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     pending.resolve(message);
   }
 
-  private handleServerError(code: unknown): void {
+  private handleServerError(code: unknown, requestId: unknown): void {
+    if (requestId !== undefined) {
+      this.handleReactionError(code, requestId);
+      return;
+    }
     const pendingSend = this.pendingSend;
     const error = safeServerError(code, pendingSend?.operation ?? 'view');
 
@@ -407,6 +496,25 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     }
     this.rejectPending(error);
     this.listener.onError(error);
+  }
+
+  /** A reaction denial is operation-local; it never revokes the admitted conversation. */
+  private handleReactionError(code: unknown, requestId: unknown): void {
+    if (!reactionRequestId(requestId)) return;
+    if (
+      code === 'delivery_unavailable' &&
+      (requestId === this.lastReactionAck ||
+        requestId === this.pendingReaction?.command.requestId)
+    ) {
+      this.failConnection(new ChannelMessagesError('', 'delivery_failed'));
+      return;
+    }
+    if (requestId !== this.pendingReaction?.command.requestId) return;
+    const error = new ChannelMessagesError(
+      'No pudimos cambiar la reacción.',
+      code === 'not_found' ? 'not_found' : safeServerError(code).code,
+    );
+    this.rejectReaction(error);
   }
 
   private parseWireMessage(value: unknown): ChannelMessage | undefined {
@@ -456,10 +564,19 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   private rejectPending(error: ChannelMessagesError): void {
+    this.rejectReaction(error);
     if (!this.pendingSend) return;
     clearTimeout(this.pendingSend.timer);
     const pending = this.pendingSend;
     this.pendingSend = undefined;
+    pending.reject(error);
+  }
+
+  private rejectReaction(error: ChannelMessagesError): void {
+    const pending = this.pendingReaction;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingReaction = undefined;
     pending.reject(error);
   }
 

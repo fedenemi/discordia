@@ -1,3 +1,4 @@
+import { DirectMessageAction } from '../directMessages/DirectSession';
 import {
   useActionToastResult,
   getActiveSession,
@@ -153,15 +154,21 @@ function MemberCard({ model, member }: { model: MemberModel; member: Member }) {
     <View style={admin.card}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={display}
+        accessibilityLabel={`${display}${name?.status === 'resolved' && name.customStatus ? `, ${name.customStatus}` : ''}`}
         accessibilityState={{ expanded, disabled: locked }}
         disabled={locked}
         onPress={() => select(expanded ? null : member.membershipId)}
         style={[admin.row, { minHeight: 48 }]}>
         <MemberAvatar name={display} />
-        <Text style={[admin.body, admin.grow]}>{display}</Text>
+        <View style={admin.grow}>
+          <Text style={admin.body}>{display}</Text>
+          {name?.status === 'resolved' && name.customStatus ? (
+            <Text style={admin.muted}>{name.customStatus}</Text>
+          ) : null}
+        </View>
         <Text style={admin.muted}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
+      <DirectMessageAction recipient={{ userId: member.userId, name: display }} />
       {expanded && <MemberDetails model={model} member={member} name={name} />}
     </View>
   );

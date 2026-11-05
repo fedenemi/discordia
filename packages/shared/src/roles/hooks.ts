@@ -89,10 +89,13 @@ async function finishCatalogPage(
       operation.controller.signal,
     );
     if (isCurrentRead(context, operation)) {
-      context.update(operation.version, (previous) => ({
-        ...mergeRolePage(previous, page, cursor, operation.version),
-        complete: page.nextCursor === null,
-      }));
+      context.update(operation.version, (previous) => {
+        const merged = mergeRolePage(previous, page, cursor, operation.version);
+        return {
+          ...merged,
+          complete: !merged.error && page.nextCursor === null,
+        };
+      });
     }
   } catch (failure) {
     if (isCurrentRead(context, operation)) {
@@ -224,6 +227,7 @@ export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
   const actions = useCatalogActions(loadPage, state);
   return {
     roles: state.roles,
+    accessVersion: state.accessVersion,
     loaded: state.loaded,
     complete: state.complete,
     loading: state.loading,

@@ -3,7 +3,11 @@ import type { ServerMemberRef } from './memberRoles';
 
 export type MemberRoleName =
   | Readonly<{ status: 'loading' | 'missing' | 'failed' }>
-  | Readonly<{ status: 'resolved'; displayName: string }>;
+  | Readonly<{
+      status: 'resolved';
+      displayName: string;
+      customStatus?: string;
+    }>;
 
 export type MemberRoleNames = Readonly<{
   names: ReadonlyMap<string, MemberRoleName>;

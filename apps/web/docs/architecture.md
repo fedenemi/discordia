@@ -103,3 +103,12 @@ Servers authorizes every operation; navigation's capability only offers the UI.
 See the [editor guide](../../../docs/channel-role-overrides.md#web-editor) and
 [Web decision](../../../docs/adr/0024-web-channel-permissions.md) for confirmation,
 recovery and login ownership.
+
+## Direct messages
+
+The application root mounts Shared's `DirectMessagesProvider` around the authenticated
+workspace. It retains personal delivery independently of server/channel navigation.
+The workspace rail opens direct conversations; member actions select account IDs.
+Platform visibility bindings suspend and resume admission, while Shared owns
+validation, serialization, deduplication, recovery and private-session retirement.
+See [the maintained client contract](../../../docs/direct-messages.md).

@@ -15,6 +15,10 @@ export * from './auth/useGoogleLogin';
 export * from './auth/pin';
 export * from './auth/gatewayPinClient';
 export * from './auth/pinHooks';
+export * from './auth/twoFactor';
+export * from './auth/twoFactorQr';
+export * from './auth/gatewayTwoFactor';
+export * from './auth/useTwoFactor';
 export * from './config';
 export * from './servers/servers';
 export * from './servers/mockServersAdapter';
@@ -36,6 +40,8 @@ export * from './profile/gatewayProfile';
 export * from './profile/editProfile';
 export * from './profile/useOwnProfile';
 export * from './messages/channelMessages';
+export * from './messages/channelReactions';
+export type { ChannelReactionOperation } from './messages/useChannelReactions';
 export * from './messages/gatewayChannelHistory';
 export * from './messages/mockChannelMessagesAdapter';
 export * from './messages/useChannelMessages';
@@ -53,6 +59,8 @@ export type {
   CreateRoleInput,
   DeleteRoleInput,
   ReplaceRolePermissionsInput,
+  ReorderRoleInput,
+  ReorderRoleResult,
   RoleErrorCode,
   RoleMember,
   RoleMemberPage,
@@ -77,6 +85,9 @@ export * from './roles/useRoleDeletionPresentation';
 export * from './roles/defaultRole';
 export * from './roles/useEditRolePermissions';
 export * from './roles/useRolePermissionEditor';
+export * from './roles/roleOrdering';
+export * from './roles/useRoleOrderAuthority';
+export * from './roles/useRoleOrdering';
 export * from './roles/useRoleMembers';
 export * from './roles/memberRoleHooks';
 export * from './roles/useNamedRoleMembers';
@@ -130,3 +141,22 @@ export * from './servers/useServerMetrics';
 export * from './roles/channelRoleOverrides';
 export * from './roles/gatewayChannelRoleOverridesAdapter';
 export * from './roles/useChannelRoleOverrides';
+
+export * from './notifications/notificationMutes';
+
+export * from './directMessages/presentation';
+
+export { DirectError } from './directMessages/protocol';
+export type {
+  DirectAdapter,
+  DirectCommand,
+  DirectConnectionHandle,
+  DirectHistoryPage,
+  DirectListPage,
+  DirectListener,
+  DirectRow,
+  DirectSummary,
+} from './directMessages/protocol';
+export * from './directMessages/gateway';
+export * from './directMessages/provider';
+export type { DirectSession } from './directMessages/session';

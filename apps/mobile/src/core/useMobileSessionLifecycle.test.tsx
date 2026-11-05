@@ -8,6 +8,7 @@ import {
   createPersistentGatewaySession,
   getActiveSession,
   getSessionState,
+  isTwoFactorLoginChallenge,
   setActiveSession,
   setAuthenticatedUser,
   type AuthenticatedSession,
@@ -326,6 +327,8 @@ describe('Mobile session lifecycle', () => {
         email: 'new@example.test',
         password: 'secret',
       });
+      if (isTwoFactorLoginChallenge(newUser))
+        throw new Error('ordinary session expected');
       setAuthenticatedUser(newUser);
       rememberNativeInvitation(`discordia://invite#token=${invitation}`);
     });
@@ -439,6 +442,8 @@ describe('Mobile session lifecycle', () => {
         email: 'new@example.test',
         password: 'secret',
       });
+      if (isTwoFactorLoginChallenge(newUser))
+        throw new Error('ordinary session expected');
       setAuthenticatedUser(newUser);
       rememberNativeInvitation(`discordia://invite#token=${invitation}`);
     });

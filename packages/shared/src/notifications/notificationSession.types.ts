@@ -8,6 +8,7 @@ export type NotificationSessionProps = Readonly<{
   children: ReactNode;
   adapter: UnreadAdapter;
   liveAdapter: UnreadLiveAdapter;
+  canAlert?: () => boolean;
 }>;
 
 /** One owner above navigation. Scope registration is additive across loaded pages;
@@ -15,6 +16,7 @@ export type NotificationSessionProps = Readonly<{
  * Platform lifecycle bridges call these operations using browser/native events.
  */
 export type NotificationSessionState = Readonly<{
+  muteAdapter?: UnreadAdapter;
   snapshots: Readonly<Record<string, ServerUnreadSnapshot>>;
   health: UnreadHealth;
   scopeHealth: Readonly<Record<string, UnreadHealth>>;

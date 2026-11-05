@@ -244,7 +244,7 @@ describe('Gateway unread boundary', () => {
       unreadChannelIds: [channelId],
     });
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(
-      `https://gateway.test/api/v1/notifications/servers/${serverId}/unread`,
+      `https://gateway.test/api/v1/notifications/servers/${serverId}/unread?include_alert_state=true`,
       expect.objectContaining({
         method: 'GET',
         cache: 'no-store',
@@ -342,5 +342,50 @@ describe('Gateway unread boundary', () => {
     await expect(client().readServer(serverId, signal())).rejects.toMatchObject(
       { code: 'session_expired' },
     );
+  });
+});
+
+describe('notification mute transport', () => {
+  const policy = {
+    membership_id: channelId,
+    server_muted: true,
+    muted_channel_ids: [],
+    channel_sequences: { [channelId]: '7' },
+  };
+  it('opts in to validated alert metadata while keeping legacy unread values', async () => {
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        server_id: serverId,
+        has_unread: true,
+        unread_channel_ids: [channelId],
+        alert_state: policy,
+      }),
+    );
+    const result = await client().readServer(serverId, signal());
+    expect(result.alertState?.serverMuted).toBe(true);
+    expect(result.unreadChannelIds).toEqual([channelId]);
+    expect(String(fetcher.mock.calls[0][0])).toContain(
+      'include_alert_state=true',
+    );
+  });
+  it('writes only a boolean to the selected server or channel using the current authenticated session', async () => {
+    fetcher.mockImplementation(async () => Response.json(policy));
+    await client().setMute!(serverId, undefined, true, signal());
+    await client().setMute!(serverId, channelId, false, signal());
+    expect(String(fetcher.mock.calls[0][0])).toMatch(/\/mute$/);
+    expect(String(fetcher.mock.calls[1][0])).toContain(
+      `/channels/${channelId}/mute`,
+    );
+    expect(fetcher.mock.calls[0][1]?.body).toBe('{"muted":true}');
+    expect(fetcher.mock.calls[1][1]?.body).toBe('{"muted":false}');
+    expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({
+      Authorization: 'Bearer test-access',
+    });
+  });
+  it('does not accept a failed mutation as saved', async () => {
+    fetcher.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    await expect(
+      client().setMute!(serverId, undefined, true, signal()),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
   });
 });

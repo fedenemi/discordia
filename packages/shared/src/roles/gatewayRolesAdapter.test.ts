@@ -22,7 +22,7 @@ const client = () =>
   });
 const signal = () => new AbortController().signal;
 const page = (roles: unknown[] = [wireRole], next_cursor: unknown = null) =>
-  Response.json({ roles, next_cursor });
+  Response.json({ roles, access_version: '7', next_cursor });
 const created = () => Response.json(wireRole, { status: 201 });
 const create = (abortSignal = signal()) =>
   client().create(serverId, { name: '  Study  TEAM  ' }, abortSignal);
@@ -36,6 +36,12 @@ const wireDefault = {
 };
 const remove = (abortSignal = signal()) =>
   client().delete(serverId, { roleId, version: role.version }, abortSignal);
+const reorder = (abortSignal = signal()) =>
+  client().reorder!(
+    serverId,
+    { roleId, beforeRoleId: secondRoleId, accessVersion: '7' },
+    abortSignal,
+  );
 
 beforeEach(() => {
   fetcher.mockReset();
@@ -46,6 +52,73 @@ afterEach(() => {
   clearActiveSession();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+describe('Gateway role-order contract', () => {
+  it('sends one exact relative command and validates the acknowledgement', async () => {
+    fetcher.mockResolvedValue(
+      Response.json({
+        role: { ...wireRole, hierarchy_position: 2, version: 2 },
+        access_version: '8',
+      }),
+    );
+    await expect(reorder()).resolves.toEqual({
+      role: { ...role, hierarchyPosition: 2, version: 2 },
+      accessVersion: '8',
+    });
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/servers/${serverId}/roles/order`,
+      expect.objectContaining({
+        method: 'PUT',
+        cache: 'no-store',
+        body: JSON.stringify({
+          role_id: roleId,
+          before_role_id: secondRoleId,
+          access_version: '7',
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    [{ roleId: 'bad', beforeRoleId: null, accessVersion: '7' }],
+    [{ roleId, beforeRoleId: roleId, accessVersion: '7' }],
+    [{ roleId, beforeRoleId: null, accessVersion: '07' }],
+  ])('rejects an invalid command before dispatch', async (input) => {
+    await expect(
+      client().reorder!(serverId, input, signal()),
+    ).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, 'session_expired'],
+    [403, 'forbidden'],
+    [404, 'unavailable'],
+    [409, 'version_conflict'],
+    [422, 'invalid_input'],
+    [429, 'service_unavailable'],
+    [503, 'reorder_uncertain'],
+  ])('maps status %s without retrying', async (status, code) => {
+    fetcher.mockResolvedValue(
+      Response.json({ detail: 'private' }, { status: status as number }),
+    );
+    await expect(reorder()).rejects.toMatchObject({ code });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { role: wireRole },
+    { role: { ...wireRole, id: secondRoleId }, access_version: '8' },
+    { role: { ...wireRole, hierarchy_position: 0 }, access_version: '8' },
+    { role: wireRole, access_version: '6' },
+  ])('treats malformed success %j as uncertain', async (body) => {
+    fetcher.mockResolvedValue(Response.json(body));
+    await expect(reorder()).rejects.toMatchObject({
+      code: 'reorder_uncertain',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Gateway role deletion contract', () => {
@@ -312,6 +385,7 @@ describe('Gateway role transport and projection', () => {
     fetcher.mockResolvedValue(page([{ ...wireRole, audit: 'secret' }], roleId));
     expect(await client().list(serverId, roleId, signal())).toEqual({
       roles: [role],
+      accessVersion: '7',
       nextCursor: roleId,
     });
     expect(fetcher.mock.calls[0][0]).toBe(
@@ -343,6 +417,7 @@ describe('Gateway role transport and projection', () => {
     );
     expect(await client().list(serverId, null, signal())).toEqual({
       roles: [],
+      accessVersion: '7',
       nextCursor: null,
     });
     expect((await client().list(serverId, null, signal())).roles).toMatchObject(

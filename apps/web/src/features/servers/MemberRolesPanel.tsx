@@ -398,38 +398,66 @@ function MemberRows({
   disabled: boolean;
   onSelect: (membershipId: string) => void;
 }): ReactElement[] {
-  return members.map((member) => {
-    const name = names.names.get(member.membershipId);
-    const display = memberDisplayName(name);
-    return (
-      <li key={member.membershipId}>
-        <label className="member-roles__choice">
-          <input
-            type="radio"
-            name="member-roles-member"
-            value={member.membershipId}
-            aria-label={`${display} ${member.membershipId}`}
-            checked={selected === member.membershipId}
-            disabled={disabled}
-            onChange={() => onSelect(member.membershipId)}
-          />
-          <span>{display}</span>
-          <small>{member.membershipId}</small>
-        </label>
-        {(name?.status === 'missing' || name?.status === 'failed') && (
-          <button
-            type="button"
-            className="roles-panel__secondary member-roles__retry"
-            aria-label={`Reintentar nombre de ${member.membershipId}`}
-            disabled={disabled || names.loading}
-            onClick={() => void names.retry(member.membershipId)}
-          >
-            Reintentar nombre de {member.membershipId}
-          </button>
-        )}
-      </li>
-    );
-  });
+  return members.map((member) => (
+    <MemberRow
+      key={member.membershipId}
+      member={member}
+      names={names}
+      selected={selected}
+      disabled={disabled}
+      onSelect={onSelect}
+    />
+  ));
+}
+
+function MemberRow({
+  member,
+  names,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  member: ServerMemberRef;
+  names: NameState;
+  selected: string | null;
+  disabled: boolean;
+  onSelect: (membershipId: string) => void;
+}) {
+  const name = names.names.get(member.membershipId);
+  const display = memberDisplayName(name);
+  return (
+    <li key={member.membershipId}>
+      <label className="member-roles__choice">
+        <input
+          type="radio"
+          name="member-roles-member"
+          value={member.membershipId}
+          aria-label={`${display} ${member.membershipId}`}
+          checked={selected === member.membershipId}
+          disabled={disabled}
+          onChange={() => onSelect(member.membershipId)}
+        />
+        <span>
+          {display}
+          {name?.status === 'resolved' && name.customStatus && (
+            <small className="member-custom-status">{name.customStatus}</small>
+          )}
+        </span>
+        <small>{member.membershipId}</small>
+      </label>
+      {(name?.status === 'missing' || name?.status === 'failed') && (
+        <button
+          type="button"
+          className="roles-panel__secondary member-roles__retry"
+          aria-label={`Reintentar nombre de ${member.membershipId}`}
+          disabled={disabled || names.loading}
+          onClick={() => void names.retry(member.membershipId)}
+        >
+          Reintentar nombre de {member.membershipId}
+        </button>
+      )}
+    </li>
+  );
 }
 
 function memberDisplayName(name?: MemberRoleName): string {

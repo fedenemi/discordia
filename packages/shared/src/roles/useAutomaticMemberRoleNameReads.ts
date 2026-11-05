@@ -8,7 +8,8 @@ import type {
   NameRuntime,
   NameState,
 } from './memberRoleNames.types';
-import { emptyNameState, readResultName } from './memberRoleNames.utils';
+import type { ProfileSummary } from '../profile/gatewayProfileNames';
+import { emptyNameState, readMemberProfiles } from './memberRoleNames.utils';
 
 type ReadContext = Readonly<{
   scopeVersion: number;
@@ -68,20 +69,26 @@ function currentRead(runtime: NameRuntime, owner: NameRead): boolean {
 function recordBatch(
   context: ReadContext,
   batch: readonly string[],
-  resolved?: ReadonlyMap<string, string | undefined>,
+  resolved?: ReadonlyMap<string, ProfileSummary | undefined>,
 ): void {
   context.runtime.commit(context.scopeVersion, (previous) => {
     const names = new Map(previous.names);
     for (const member of context.runtime.membersRef.current.values()) {
       if (!batch.includes(member.userId)) continue;
       if (names.get(member.membershipId)?.status !== 'loading') continue;
-      const displayName = resolved?.get(member.userId);
+      const profile = resolved?.get(member.userId);
       names.set(
         member.membershipId,
         resolved
-          ? displayName === undefined
+          ? profile === undefined
             ? { status: 'missing' }
-            : { status: 'resolved', displayName }
+            : {
+                status: 'resolved',
+                displayName: profile.displayName,
+                ...(profile.customStatus !== undefined
+                  ? { customStatus: profile.customStatus }
+                  : {}),
+              }
           : { status: 'failed' },
       );
     }
@@ -98,11 +105,14 @@ async function readBatches(
     const batch = userIds.slice(offset, offset + 50);
     if (!currentRead(context.runtime, owner)) return;
     try {
-      const result = await context.reader(batch, owner.controller.signal);
+      const result = await readMemberProfiles(
+        context.reader,
+        batch,
+        owner.controller.signal,
+      );
       if (!currentRead(context.runtime, owner)) return;
-      const resolved = new Map<string, string | undefined>();
-      for (const userId of batch)
-        resolved.set(userId, readResultName(result, userId));
+      const resolved = new Map<string, ProfileSummary | undefined>();
+      for (const userId of batch) resolved.set(userId, result.get(userId));
       recordBatch(context, batch, resolved);
     } catch {
       if (!currentRead(context.runtime, owner)) return;

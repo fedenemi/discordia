@@ -304,3 +304,51 @@ describe('Web active bans', () => {
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
 });
+
+describe('Web member expulsion', () => {
+  it('confirms the named incarnation, permits cancellation and restores focus', async () => {
+    const { adapter } = await open();
+    const opener = screen.getByRole('button', { name: 'Expulsar a Alex' });
+    fireEvent.click(opener);
+    expect(
+      screen.getByRole('region', { name: 'Confirmar expulsión' }),
+    ).toBeTruthy();
+    expect(screen.getByText(/otra invitación válida/)).toBeTruthy();
+    expect(adapter.kick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar expulsión' }));
+    expect(adapter.kick).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+    fireEvent.click(opener);
+    fireEvent.click(screen.getByRole('button', { name: 'Expulsar miembro' }));
+    await screen.findByText(/miembro fue expulsado/);
+    expect(adapter.kick).toHaveBeenCalledWith(
+      serverId,
+      page.members[0].membershipId,
+      expect.any(AbortSignal),
+    );
+  });
+  it('keeps uncertain intent through close/reopen and retries only after another click', async () => {
+    const { adapter } = await open();
+    vi.mocked(adapter.kick!).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expulsar a Alex' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expulsar miembro' }));
+    await screen.findByRole('button', { name: 'Reintentar esta expulsión' });
+    expect(adapter.kick).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Volver al servidor' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    expect(
+      screen.getByRole('region', { name: 'Confirmar expulsión' }),
+    ).toBeTruthy();
+    expect(adapter.kick).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Reintentar esta expulsión' }),
+    );
+    await screen.findByText(/miembro fue expulsado/);
+    expect(vi.mocked(adapter.kick!).mock.calls.map((call) => call[1])).toEqual([
+      page.members[0].membershipId,
+      page.members[0].membershipId,
+    ]);
+  });
+});

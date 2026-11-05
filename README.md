@@ -18,7 +18,7 @@ Shared's minimal search parser and cancellable pagination owner. See the
 [search guide](docs/message-search.md) for author selection, roster permission
 limits, session cleanup and isolated integration acceptance.
 
-Member banning and retained-ban revocation share their Gateway adapter and
+Member expulsion, banning and retained-ban revocation share their Gateway adapter and
 recovery state across Web and Android. The moderation workspace lists active bans,
 enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
 uncertain-request recovery, access-loss limits, and runtime evidence.
@@ -54,7 +54,15 @@ LAN address changes. This local signing key and HTTP policy are unsuitable for
 public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
 for configuration and physical-phone smoke checks.
 
-The root install applies two version-pinned security backports for transitive packages without published fixes. The audit gate runs regression checks against the installed code before accepting those advisories; remove each backport and its exact audit exception when a fixed upstream version is adopted.
+The root install applies two version-pinned security backports for braces and
+decode-uri-component, which have no compatible published fixes for this workspace.
+The audit gate runs regression checks against the installed code before accepting
+those exact-version advisories; remove each backport and its audit exception when
+compatible fixed upstream packages are adopted.
+
+The root override pins node-forge to **1.4.2**, which includes the upstream RSA
+DigestInfo validation fix. Its installed-code regression check remains active;
+the former 1.4.0 backport and audit exception are no longer needed.
 
 The root override also pins Zod to the published collection-size fix in **4.6.6**.
 Expo CLI still declares Zod 3, so install and audit verify its installed DevTools
@@ -93,6 +101,13 @@ credential is stored under a SecureStore key separate from the refresh session; 
 PIN and access token are never persisted. Users remains authoritative for failed
 attempts and lockout, while missing or corrupt local storage falls back to full login.
 See the [PIN interaction and security boundary](docs/pin-access.md).
+
+Web and Android can activate TOTP 2FA from Profile / Security and finish password
+login with an authenticator or one-use recovery code. A password response that
+requires 2FA never activates a session. Provisioning material, codes and the opaque
+challenge remain only in the mounted flow; QR matrices are generated locally and a
+selectable manual key is always available. See the
+[2FA interaction and security boundary](docs/two-factor-authentication.md).
 
 Web and Mobile server creation, server-detail navigation, and paginated member
 discovery retain membership independently of channel visibility. Servers returns
@@ -139,7 +154,11 @@ Shared role types, validation, the Gateway adapter, catalog display merge
 helper and hooks support role catalogs, role creation, future-join selection,
 read-only member-by-role listing, complete explicit permission replacement,
 deletion requests for selected non-default roles, and member-role management
-for existing membership incarnations. The member-management hooks discover
+for existing membership incarnations. Shared also consumes Servers' versioned
+role catalog and relative reorder command. Web and Android expose confirmed
+Move up/Move down controls, keep the confirmed order visible, and reconcile
+acknowledgements, conflicts, and uncertain outcomes with fresh reads instead of
+persisting or replaying a local order. The member-management hooks discover
 current members, read selected members' assigned role IDs and Servers'
 server-level permission presentation, and grant or remove roles through
 Gateway. Web and Android provide the existing role panels and a separate
@@ -162,9 +181,10 @@ role guide](docs/roles-shared.md) for contracts and recovery flows, the
 and the [role UI guide](docs/roles-ui.md) for panel behavior and acceptance
 evidence. From the App repository root, run
 `bash scripts/assert-role-gateway-contract.sh ENV_FILE COMPOSE_FILE SERVERS_REPOSITORY`
-with the selected DIS-277-compatible Servers checkout as the third argument.
+with the selected DIS-64-compatible Servers checkout as the third argument.
 With three arguments, the runner selects its default `catalog` suite (or you
-can pass `catalog` fourth): it combines catalog, creation, default, permission,
+can pass `catalog` fourth): it combines versioned catalog, hierarchy ordering,
+creation, default, permission,
 and deletion acceptance with DIS-183 current-member discovery, assignment
 paging, and pair-change cases. The optional `members` suite is the separate
 DIS-194 member-by-role listing acceptance; it does not select DIS-183 member
@@ -244,6 +264,11 @@ Gateway restart, reconnect recovered a missed message while retaining the draft.
 A native bearer client delivered to Web and verified idempotent retry, invalid
 content, denied subscription and authorized history. Physical Android acceptance
 remains pending; a bearer probe and Expo exports do not prove device behavior.
+
+Shared channel-message reactions expose confirmed summaries, a twelve-emoji palette
+plus existing message reactions, desired-state commands and history recovery.
+Web and Android provide reaction controls. See the [shared interface and
+platform handoff](docs/message-reactions.md).
 
 Web and Android offer confirmed own-message deletion and foreign-message deletion
 when Servers navigation supplies the moderation hint. Shared uses the existing
@@ -350,6 +375,14 @@ DIS-273's integrated platform, voice, and parent latency acceptance. See the
 and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, the
 [unread decision](docs/adr/0006-web-unread-indicators.md), and the
 [canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
+
+## Direct messages
+
+Web and Android use a Shared session owner for direct-message conversations,
+Gateway live delivery and durable recovery, independent of server navigation.
+See [the maintained client contract](docs/direct-messages.md) for readiness,
+fixed-through pagination, stable uncertain sends, lifecycle and verification.
+No new environment variable, dependency or App migration is required.
 
 ## Shared logic and platform UI
 

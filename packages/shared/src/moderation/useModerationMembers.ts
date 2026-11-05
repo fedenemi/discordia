@@ -91,11 +91,31 @@ export function useModerationMembers(
     if (!state.loading && state.nextCursor) void read(state.nextCursor);
   }, [read, state.loading, state.nextCursor]);
   const retryNames = useNameRetry(scope, ref, stateRef, active, update);
+  return {
+    ...state,
+    refresh,
+    loadMore,
+    retryNames,
+    ...useMemberMutations(update),
+  };
+}
+
+/** Ban observes user-wide exclusion; kick observes one removed incarnation.
+ * Sharing the roster owner preserves scope retirement and leaves a later rejoin
+ * intact when an old kick acknowledgement arrives after a fresh observation.
+ */
+function useMemberMutations(
+  update: (change: (value: MemberState) => MemberState) => void,
+) {
   const remove = useCallback(
-    (userId: string) =>
+    (userId: string, membershipId?: string) =>
       update((previous) => ({
         ...previous,
-        members: previous.members.filter((member) => member.userId !== userId),
+        members: previous.members.filter((member) =>
+          membershipId
+            ? member.membershipId !== membershipId
+            : member.userId !== userId,
+        ),
         nextCursor: null,
       })),
     [update],
@@ -112,7 +132,7 @@ export function useModerationMembers(
       })),
     [update],
   );
-  return { ...state, refresh, loadMore, retryNames, remove, replaceMute };
+  return { remove, replaceMute };
 }
 
 type Active = { current: AbortController | null };

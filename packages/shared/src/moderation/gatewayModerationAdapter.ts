@@ -271,7 +271,30 @@ export function createGatewayModerationAdapter({
   const base = `${apiBaseUrl.replace(/\/+$/, '')}/api/v1/servers`;
   return {
     ...banCatalogOperations(fetcher, base),
+    ...membershipOperations(fetcher, base),
+    ...banCommandOperations(fetcher, base),
+    ...memberMuteOperations(fetcher, base),
     names: createGatewayProfileNamesReader(apiBaseUrl, fetcher),
+  };
+}
+
+/** Membership reads and exact-incarnation removal share transport and identity,
+ * but roster observations never authorize a command or retarget an old retry.
+ */
+function membershipOperations(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<ModerationAdapter, 'list' | 'kick'> {
+  return {
+    async kick(serverId, membershipId, signal) {
+      if (!isUuid(membershipId)) throw new ModerationError('invalid_input');
+      await request(fetcher, base, {
+        path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(membershipId)}`,
+        signal,
+        method: 'DELETE',
+        noContent: true,
+      });
+    },
     async list(serverId, cursor, signal) {
       const tail =
         cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
@@ -284,6 +307,14 @@ export function createGatewayModerationAdapter({
         serverId,
       );
     },
+  };
+}
+
+function banCommandOperations(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<ModerationAdapter, 'ban' | 'current'> {
+  return {
     async ban(serverId, command, signal) {
       if (
         !isUuid(command.userId) ||
@@ -312,14 +343,16 @@ export function createGatewayModerationAdapter({
         userId,
       );
     },
+  };
+}
+
+function memberMuteOperations(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<ModerationAdapter, 'applyMute' | 'currentMute' | 'revokeMute'> {
+  return {
     async applyMute(serverId, command, signal) {
-      if (
-        !isUuid(command.membershipId) ||
-        !isUuid(command.requestId) ||
-        !isDate(command.expiresAt) ||
-        !(command.reason === null || typeof command.reason === 'string')
-      )
-        throw new ModerationError('invalid_input');
+      validateMuteCommand(command);
       const value = await request(fetcher, base, {
         path: `/${encodeURIComponent(serverId)}/members/${encodeURIComponent(command.membershipId)}/mutes`,
         signal,
@@ -353,6 +386,16 @@ export function createGatewayModerationAdapter({
       });
     },
   };
+}
+
+function validateMuteCommand(command: MuteCommand): void {
+  if (
+    !isUuid(command.membershipId) ||
+    !isUuid(command.requestId) ||
+    !isDate(command.expiresAt) ||
+    !(command.reason === null || typeof command.reason === 'string')
+  )
+    throw new ModerationError('invalid_input');
 }
 
 /** Catalog pages are current observations, not membership-version snapshots.

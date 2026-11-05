@@ -91,6 +91,23 @@ before calling Gateway. Reset success returns to login and does not create a
 session. The email opens the Web recovery page, which offers an explicit handoff
 to the native scheme. That handoff still needs a physical-device check.
 
+## Two-factor authentication (DIS-331)
+
+Android reads and mutates the protected Users 2FA state through Gateway with the
+in-memory access token. It renders a local QR plus a selectable manual key, shows
+recovery codes only once and requires the current password before desactivation.
+No secret, entered code, recovery code or challenge is stored in SecureStore or
+AsyncStorage.
+
+Password login keeps Mobile's response-body delivery mode. A challenge response is
+held only by the mounted login flow and cannot activate or persist a session. Final
+verification with TOTP or one recovery code must return the ordinary session first;
+restart, cancel or account replacement returns to email/password. Native controls
+announce the new verification step and keep numeric keyboard and enlarged-text
+support. See the [shared 2FA guide](../../../docs/two-factor-authentication.md) for
+the contract, accessibility behavior, real-service evidence and installed-APK work
+that remains.
+
 Mobile joining uses the protected redemption adapter shared with Web. The HTTPS
 landing page offers an explicit `discordia://invite` handoff; Mobile removes the
 fragment, holds the bearer in memory through login, asks for confirmation, and
@@ -444,6 +461,14 @@ Android delivery through Gateway to Communications and receipt by a second
 connected client, including empty, oversized, forbidden, and failed-send cases,
 remains pending.
 
+## Shared reaction integration
+
+The existing platform socket constructor now also carries Shared's reaction
+commands, ACKs and events. `useChannelMessages` owns confirmed summaries,
+operation-local errors and retained-range recovery. The conversation provides reaction controls using this shared state. Follow the [shared interface and platform handoff](../../../docs/message-reactions.md)
+for the twelve-emoji palette, existing-emoji selection, retry and remaining
+platform interaction/accessibility acceptance.
+
 ## Own-message editing
 
 Both clients consume the Communications `edit_message`, `message_edit_ack`, and
@@ -663,3 +688,53 @@ See [the shared server guide](../../../docs/servers-ui.md#shared-server-settings
 for exact operation/state behavior and the backend integration revision. Client
 fixture and lifecycle tests do not establish runtime delivery: settings APIs and
 the Communications provider must be integrated before platform acceptance.
+
+## Personal notification muting
+
+The server navigation offers **Notificaciones** to every current member, with server and individual
+text-channel switches. A server mute includes all channels; removing it preserves individual
+channel choices. Pending controls stay disabled until an authoritative reread. Failure reports a
+safe error and permits retry. Preferences are stored by Notifications and survive device/session
+changes within the same membership; leaving/rejoining creates a fresh preference scope.
+
+The existing unread adapter requests opt-in alert metadata and uses current high-water sequences
+only for generic foreground toasts. Unread badges remain unchanged. Initial/recovery reads, token
+replacement, hidden/background operation and unmuting never replay historical activity. Activity
+may coalesce. Older APIs retain badges but expose no mute controls or highlights. No push permission,
+new dependency or application environment variable is added. Notifications requires migration V4
+before this API/client combination. See the
+[canonical contract](../../../../discordia-infra/docs/contracts/notification-muting-v1.md).
+
+Browser and installed Android acceptance must check mute/unmute, retained unread state, another
+device's preference refresh, connectivity recovery and large-text/accessibility interaction.
+Automated checks and native bundle exports do not establish physical-device acceptance.
+
+## Custom profile status
+
+The profile editor sends optional multipart `custom_status` to the existing
+Gateway PATCH `/api/v1/users/me/profile`. Omission preserves the field; empty or
+whitespace clears it. Users trims and validates at most 64 Unicode code points;
+the shared client uses the same count, including emoji. The own-profile response
+and authenticated `profile-names` summaries return it additively; older backends
+may omit it and clients show no status.
+
+The personal profile and existing member, role and voice participant lists render
+nonempty status as text next to the name. It is separate from availability and
+microphone state, with no expiry or live status event. Own saves update the current
+view immediately; profile-summary invalidation refreshes represented members on
+save, view re-entry and foreground/focus. Other open sessions do not update until
+such a refresh. Member lookup reuses the existing bounded authenticated request,
+scoped to the current login and authorized roster; it does not change membership.
+
+Deploy Users migration `0007_custom_status` and backend before the clients.
+Client migrations: none. New environment variables: none. Export/build checks do
+not establish physical Android acceptance.
+
+## Direct messages
+
+Personal messaging reuses the existing platform socket constructor and Gateway
+`/api/v1/messages/direct-conversations` reads. Admission waits for `dm.ready.v1`,
+independent of channels. Shared serializes `dm.*.v1` mutations, validates all
+responses and reconciles fixed-through history before uncertain retries. See
+[the maintained client contract](../../../docs/direct-messages.md) for session
+lifecycle, error semantics, the explicit Gateway probe and separate native acceptance.

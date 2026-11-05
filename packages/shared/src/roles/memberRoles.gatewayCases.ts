@@ -71,9 +71,9 @@ export function registerMemberRoleReadAndPairCases(
       restrictedPermissions: [],
       muteExpiresAt: null,
     });
-    expect(Object.values(zero.permissionPresentation.eligibility)).toEqual(
-      Array(9).fill(false),
-    );
+    const eligibility = Object.values(zero.permissionPresentation.eligibility);
+    expect(eligibility.length).toBeGreaterThan(0);
+    expect(eligibility.every((allowed) => allowed === false)).toBe(true);
   });
 
   it('grants and removes checked pairs, retains overlap until the final source, and reloads authoritative observations', async () => {
@@ -262,33 +262,57 @@ export function registerMemberRoleDenialCases(
     expect(replacement.permissionPresentation.explicitGrants).toEqual([]);
   });
 
-  it('denies all privileged member operations for ordinary members and outsiders safely', async () => {
-    for (const [session, code, status] of [
-      [context.member(), 'forbidden', 403],
-      [context.outsider(), 'unavailable', 404],
-    ] as const) {
-      setActiveSession(session);
-      for (const action of [
-        () => adapter.listMembers(server, null, signal()),
-        () => adapter.readMemberRoles(server, ordinaryMember, null, signal()),
-        () =>
-          adapter.assignRole(
-            server,
-            ordinaryMember,
-            context.created().id,
-            signal(),
-          ),
-        () =>
-          adapter.removeRole(
-            server,
-            ordinaryMember,
-            context.created().id,
-            signal(),
-          ),
-      ]) {
-        await expect(action()).rejects.toMatchObject({ code });
-        expect(requests.at(-1)?.status).toBe(status);
-      }
+  it('allows a self-assignment read but denies privileged member operations and outsider access safely', async () => {
+    setActiveSession(context.member());
+    const ownRoles = await adapter.readMemberRoles(
+      server,
+      ordinaryMember,
+      null,
+      signal(),
+    );
+    expect(ownRoles.assignedRoleIds).toEqual([context.defaultId]);
+    for (const action of [
+      () => adapter.listMembers(server, null, signal()),
+      () =>
+        adapter.assignRole(
+          server,
+          ordinaryMember,
+          context.created().id,
+          signal(),
+        ),
+      () =>
+        adapter.removeRole(
+          server,
+          ordinaryMember,
+          context.created().id,
+          signal(),
+        ),
+    ]) {
+      await expect(action()).rejects.toMatchObject({ code: 'forbidden' });
+      expect(requests.at(-1)?.status).toBe(403);
+    }
+
+    setActiveSession(context.outsider());
+    for (const action of [
+      () => adapter.listMembers(server, null, signal()),
+      () => adapter.readMemberRoles(server, ordinaryMember, null, signal()),
+      () =>
+        adapter.assignRole(
+          server,
+          ordinaryMember,
+          context.created().id,
+          signal(),
+        ),
+      () =>
+        adapter.removeRole(
+          server,
+          ordinaryMember,
+          context.created().id,
+          signal(),
+        ),
+    ]) {
+      await expect(action()).rejects.toMatchObject({ code: 'unavailable' });
+      expect(requests.at(-1)?.status).toBe(404);
     }
     setActiveSession(context.owner());
     const ordinary = await adapter.readMemberRoles(

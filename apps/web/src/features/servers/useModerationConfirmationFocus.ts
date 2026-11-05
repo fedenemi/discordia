@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react';
 export function useModerationConfirmationFocus(
   open: boolean,
   selectedId: string | undefined,
-  action: 'ban' | 'mute' | 'revoke',
+  action: 'ban' | 'mute' | 'revoke' | 'kick',
 ) {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {

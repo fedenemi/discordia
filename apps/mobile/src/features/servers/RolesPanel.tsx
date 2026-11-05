@@ -8,13 +8,16 @@ import {
   useRoleDeletionPresentation,
   useRolePermissionEditor,
   useRoleCatalog,
+  useRoleOrderAuthority,
+  useRoleOrdering,
+  type MembershipAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type RoleMembersAdapter,
   type RolesAdapter,
   type ServerRole,
 } from '@discordia/shared';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Text, TextInput, View } from 'react-native';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 
@@ -28,11 +31,13 @@ import { RoleMembers } from './RoleMembers';
 import { RoleMemberPicker, useRoleMemberPicker } from './MemberRolesPanel';
 import { admin, AdminIconButton } from './AdministrationUI';
 import { rolesPanelStyles as styles } from './rolesPanel.styles';
+import { RoleOrderControls, RoleOrderFeedback } from './RoleOrderControls';
 
 type Props = {
   serverId: string;
   adapter?: RolesAdapter & RoleMembersAdapter;
   assignmentsAdapter?: RolesAdapter & MemberRolesAdapter;
+  membershipAdapter?: MembershipAdapter;
   namesReader?: ProfileNamesReader;
 };
 type CreationState = ReturnType<typeof useCreateRole>;
@@ -45,6 +50,7 @@ export function RolesPanel({
   serverId,
   adapter = mobileRolesAdapter,
   assignmentsAdapter = mobileRolesAdapter,
+  membershipAdapter,
   namesReader = mobileRoleMemberNamesReader,
 }: Props) {
   const { session } = useAuthSession();
@@ -53,6 +59,7 @@ export function RolesPanel({
     scope,
     adapter,
     assignmentsAdapter,
+    membershipAdapter,
     namesReader,
     version: 0,
   }));
@@ -60,12 +67,14 @@ export function RolesPanel({
     owner.scope !== scope ||
     owner.adapter !== adapter ||
     owner.assignmentsAdapter !== assignmentsAdapter ||
+    owner.membershipAdapter !== membershipAdapter ||
     owner.namesReader !== namesReader
   )
     setOwner({
       scope,
       adapter,
       assignmentsAdapter,
+      membershipAdapter,
       namesReader,
       version: owner.version + 1,
     });
@@ -75,6 +84,7 @@ export function RolesPanel({
       serverId={serverId}
       adapter={adapter}
       assignmentsAdapter={assignmentsAdapter}
+      membershipAdapter={membershipAdapter}
       namesReader={namesReader}
     />
   );
@@ -84,6 +94,7 @@ function defaultRoleCatalog(state: ReturnType<typeof useDefaultRole>): CatalogSt
   const error = state.catalogError ?? state.refreshError;
   return {
     roles: state.roles,
+    accessVersion: state.accessVersion,
     loaded: state.loaded,
     complete:
       state.loaded &&
@@ -105,9 +116,29 @@ function useRolesWorkspace(
   serverId: string,
   adapter: RolesAdapter,
   assignmentLocked: boolean,
+  assignmentsAdapter: MemberRolesAdapter,
+  membershipAdapter?: MembershipAdapter,
 ) {
   const defaultRole = useDefaultRole(serverId, adapter);
   const catalog = defaultRoleCatalog(defaultRole);
+  const authority = useRoleOrderAuthority({
+    serverId,
+    roles: catalog.roles,
+    catalogComplete: catalog.complete,
+    catalogAccessVersion: catalog.accessVersion,
+    membership: membershipAdapter,
+    assignments: assignmentsAdapter,
+  });
+  const ordering = useRoleOrdering({
+    serverId,
+    adapter,
+    roles: catalog.roles,
+    catalogComplete: catalog.complete,
+    accessVersion: catalog.accessVersion,
+    authority: authority.authority,
+    refreshCatalog: catalog.refresh,
+    refreshAuthority: authority.refresh,
+  });
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
   useActionToastResult(creation.created, 'Rol creado correctamente.');
   useActionToastResult(defaultRole.selectedDefault, 'Rol predeterminado actualizado.');
@@ -122,7 +153,8 @@ function useRolesWorkspace(
       presentation.deletion.busy ||
       Boolean(presentation.intent) ||
       defaultRole.busy ||
-      assignmentLocked,
+      assignmentLocked ||
+      ordering.pending,
   });
   const deletedId = presentation.deletion.deleted?.id;
   const selectedId = editor.selected?.id;
@@ -130,19 +162,33 @@ function useRolesWorkspace(
   useEffect(() => {
     if (deletedId && selectedId === deletedId) discard();
   }, [deletedId, selectedId, discard]);
-  return { defaultRole, catalog, creation, presentation, editor };
+  return { defaultRole, catalog, creation, presentation, editor, ordering };
 }
 
 type Workspace = ReturnType<typeof useRolesWorkspace>;
+type WorkspaceProps = {
+  serverId: string;
+  adapter: RolesAdapter & RoleMembersAdapter;
+  assignmentsAdapter: RolesAdapter & MemberRolesAdapter;
+  membershipAdapter?: MembershipAdapter;
+  namesReader: ProfileNamesReader;
+};
 function RolesWorkspace({
   serverId,
   adapter,
   assignmentsAdapter,
+  membershipAdapter,
   namesReader,
-}: Required<Props>) {
+}: WorkspaceProps) {
   const picker = useRoleMemberPicker(serverId, assignmentsAdapter, namesReader);
-  const workspace = useRolesWorkspace(serverId, adapter, picker.locked);
-  const { creation, presentation, editor, defaultRole } = workspace;
+  const workspace = useRolesWorkspace(
+    serverId,
+    adapter,
+    picker.locked,
+    assignmentsAdapter,
+    membershipAdapter,
+  );
+  const { creation, presentation, editor, defaultRole, ordering } = workspace;
   usePermissionSavedToast(editor.saved);
   const members = useNamedRoleMembers(
     serverId,
@@ -151,7 +197,11 @@ function RolesWorkspace({
     namesReader,
   );
   const locked =
-    creation.busy || presentation.deletion.busy || defaultRole.busy || picker.locked;
+    creation.busy ||
+    presentation.deletion.busy ||
+    defaultRole.busy ||
+    picker.locked ||
+    ordering.pending;
   const error = presentation.accessError ?? editor.accessError;
   if (error) return <RoleFeedback message={error.message} />;
   return (
@@ -180,7 +230,7 @@ function RolesWorkspace({
 }
 
 function RoleWorkspaceFeedback({ workspace }: { workspace: Workspace }) {
-  const { catalog, presentation } = workspace;
+  const { catalog, presentation, ordering } = workspace;
   return (
     <>
       {catalog.loading && <RoleFeedback message="Cargando roles…" status />}
@@ -191,6 +241,7 @@ function RoleWorkspaceFeedback({ workspace }: { workspace: Workspace }) {
       {presentation.deletion.refreshError && (
         <RoleFeedback message={presentation.deletion.refreshError.message} />
       )}
+      <RoleOrderFeedback ordering={ordering} />
     </>
   );
 }
@@ -236,12 +287,14 @@ function RoleCard({
   children: ReactNode;
 }) {
   const { editor, presentation } = workspace;
+  const toggleRef = useRef<View>(null);
   const expanded = editor.selected?.id === role.id;
   const deleting = presentation.intent?.id === role.id;
   return (
     <View style={[admin.card, expanded && { borderColor: '#7773BE' }]}>
       <View style={admin.row}>
         <Pressable
+          ref={toggleRef}
           accessibilityRole="button"
           accessibilityLabel={role.name}
           accessibilityState={{ expanded, disabled: locked || editor.rowActionsDisabled }}
@@ -266,6 +319,18 @@ function RoleCard({
           />
         )}
       </View>
+      <RoleOrderControls
+        role={role}
+        ordering={workspace.ordering}
+        roleFocusRef={toggleRef}
+        locked={
+          locked ||
+          editor.dirty ||
+          editor.busy ||
+          catalogBusy(workspace) ||
+          presentation.freshCatalogRequired
+        }
+      />
       {deleting && (
         <RoleConfirmation
           role={role}

@@ -1,8 +1,12 @@
+import { bindWebDirectLifecycle } from './features/directMessages/DirectSession';
+import { openBrowserSocket } from './core/webChannelMessagesAdapter';
 import { StrictMode } from 'react';
 import { ToastProvider } from './components/ui/ActionToast';
 import { createRoot } from 'react-dom/client';
 import {
   clearActiveSession,
+  createGatewayDirectAdapter,
+  DirectMessagesProvider,
   createGatewayMessageSearchReader,
   createGatewayProfileNamesReader,
   createGatewayProfileSummariesReader,
@@ -19,6 +23,8 @@ import {
   createGatewayInvitationsAdapter,
   createGatewayUnreadAdapter,
   createGatewayUserBlocksAdapter,
+  createGatewayTwoFactorAdapter,
+  isTwoFactorLoginChallenge,
   NotificationSessionProvider,
   ServerMetadataSessionProvider,
   createGatewayInvitationRedemption,
@@ -59,6 +65,7 @@ const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
 const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
+const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openBrowserSocket);
 const gatewayLogin = createGatewayLogin(apiBaseUrl, 'cookie');
 const gatewayRegister = createGatewayRegistration(apiBaseUrl, 'cookie');
 const gatewayPasswordRecovery = createGatewayPasswordRecovery(apiBaseUrl);
@@ -86,6 +93,7 @@ const gatewayInvitationsAdapter = createGatewayInvitationsAdapter({
 });
 const gatewayUnreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
 const gatewayUserBlocksAdapter = createGatewayUserBlocksAdapter({ apiBaseUrl });
+const gatewayTwoFactorAdapter = createGatewayTwoFactorAdapter({ apiBaseUrl });
 const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 
@@ -104,8 +112,15 @@ const googleLogin = googleClientId
   : undefined;
 
 const login: LoginHandler = async (input) => {
-  const user = await gatewayLogin(input);
-  return resolveWebSessionIdentity(user);
+  const result = await gatewayLogin(input);
+  if (isTwoFactorLoginChallenge(result)) {
+    return {
+      ...result,
+      complete: async (factor) =>
+        resolveWebSessionIdentity(await result.complete(factor)),
+    };
+  }
+  return resolveWebSessionIdentity(result);
 };
 
 const register: RegisterHandler = async (input) => {
@@ -140,38 +155,46 @@ async function start(rootElement: HTMLElement) {
           <WebServerMetadataLifecycle />
           <NotificationSessionProvider
             adapter={gatewayUnreadAdapter}
+            canAlert={() => document.visibilityState === 'visible'}
             liveAdapter={webUnreadLiveAdapter}
           >
             <WebUnreadLifecycle />
-            <RegistrationEnergyProvider>
-              <App
-                login={login}
-                googleLogin={googleLogin}
-                userBlocksAdapter={gatewayUserBlocksAdapter}
-                register={register}
-                logout={logout}
-                refreshSession={refreshSession}
-                recoveryAdapter={gatewayPasswordRecovery}
-                profileReader={gatewayProfileReader}
-                profileUpdater={gatewayProfileUpdater}
-                serversAdapter={gatewayServersAdapter}
-                rolesAdapter={gatewayRolesAdapter}
-                channelRoleOverridesAdapter={channelRoleOverridesAdapter}
-                roleMemberNamesReader={gatewayProfileNamesReader}
-                memberRolesAdapter={gatewayRolesAdapter}
-                profileNamesReader={gatewayProfileNamesReader}
-                profileSummariesReader={gatewayProfileSummariesReader}
-                moderationAdapter={gatewayModerationAdapter}
-                messagesAdapter={webChannelMessagesAdapter}
-                messageSearchReader={messageSearchReader}
-                voicePresenceAdapter={webVoicePresenceAdapter}
-                invitationsAdapter={gatewayInvitationsAdapter}
-                unreadAdapter={gatewayUnreadAdapter}
-                ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-                redeemInvitation={redeemInvitation}
-                initialInviteToken={initialInviteToken}
-              />
-            </RegistrationEnergyProvider>
+            <DirectMessagesProvider
+              adapter={directAdapter}
+              names={gatewayProfileSummariesReader}
+              bindLifecycle={bindWebDirectLifecycle}
+            >
+              <RegistrationEnergyProvider>
+                <App
+                  login={login}
+                  googleLogin={googleLogin}
+                  userBlocksAdapter={gatewayUserBlocksAdapter}
+                  register={register}
+                  logout={logout}
+                  refreshSession={refreshSession}
+                  recoveryAdapter={gatewayPasswordRecovery}
+                  profileReader={gatewayProfileReader}
+                  profileUpdater={gatewayProfileUpdater}
+                  serversAdapter={gatewayServersAdapter}
+                  rolesAdapter={gatewayRolesAdapter}
+                  channelRoleOverridesAdapter={channelRoleOverridesAdapter}
+                  roleMemberNamesReader={gatewayProfileNamesReader}
+                  memberRolesAdapter={gatewayRolesAdapter}
+                  profileNamesReader={gatewayProfileNamesReader}
+                  profileSummariesReader={gatewayProfileSummariesReader}
+                  moderationAdapter={gatewayModerationAdapter}
+                  messagesAdapter={webChannelMessagesAdapter}
+                  messageSearchReader={messageSearchReader}
+                  voicePresenceAdapter={webVoicePresenceAdapter}
+                  invitationsAdapter={gatewayInvitationsAdapter}
+                  unreadAdapter={gatewayUnreadAdapter}
+                  ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+                  redeemInvitation={redeemInvitation}
+                  initialInviteToken={initialInviteToken}
+                  twoFactorAdapter={gatewayTwoFactorAdapter}
+                />
+              </RegistrationEnergyProvider>
+            </DirectMessagesProvider>
           </NotificationSessionProvider>
         </ServerMetadataSessionProvider>
       </ToastProvider>

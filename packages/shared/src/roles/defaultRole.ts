@@ -22,6 +22,7 @@ type DefaultRoleState = Readonly<{
   loading: boolean;
   loadingMore: boolean;
   nextCursor: string | null;
+  accessVersion?: string;
   catalogError?: RoleError;
   defaultStatus: 'unresolved' | 'confirmed';
   defaultRole?: ServerRole;
@@ -138,22 +139,26 @@ function mergeDefaultCatalog(
   version: number,
 ): RoleCatalogState {
   const previous = context.stateRef.current;
-  return mergeRolePage(
+  const merged = mergeRolePage(
     {
       version: previous.version,
       roles: previous.roles,
       loaded: previous.loaded,
       loading: previous.loading,
       loadingMore: previous.loadingMore,
+      accessVersion: previous.accessVersion,
       nextCursor: previous.nextCursor,
     },
     {
       roles: page.roles.filter((role) => role.serverId === context.serverId),
+      accessVersion: page.accessVersion,
       nextCursor: page.nextCursor,
     },
     cursor,
     version,
   );
+  if (merged.error) throw merged.error;
+  return merged;
 }
 
 /** Merge the scoped page before deriving default authority. A unique marker may
@@ -187,6 +192,7 @@ function applyDefaultPage(
     loading: false,
     loadingMore: false,
     nextCursor: catalog.nextCursor,
+    accessVersion: catalog.accessVersion,
     catalogError: undefined,
     refreshError: undefined,
     defaultStatus: observed.role ? 'confirmed' : 'unresolved',
@@ -220,6 +226,7 @@ function recordDefaultReadFailure(
           roles: [],
           loaded: false,
           nextCursor: null,
+          accessVersion: undefined,
           defaultStatus: 'unresolved' as const,
           defaultRole: undefined,
           selectedRoleId: null,
@@ -461,6 +468,7 @@ function recordDefaultSelectionFailure(
           defaultStatus: 'unresolved' as const,
           defaultRole: undefined,
           nextCursor: null,
+          accessVersion: undefined,
         }
       : {}),
   }));
@@ -536,6 +544,7 @@ async function acknowledgeDefaultSelection(
     defaultStatus: 'unresolved',
     defaultRole: undefined,
     nextCursor: null,
+    accessVersion: undefined,
   }));
   await loadPage(null, true, undefined, true);
 }
@@ -714,6 +723,7 @@ export function useDefaultRole(serverId: string, adapter: RolesAdapter) {
   const actions = useDefaultRoleActions(context, loadPage);
   return {
     roles: state.roles,
+    accessVersion: state.accessVersion,
     loaded: state.loaded,
     loading: state.loading,
     loadingMore: state.loadingMore,

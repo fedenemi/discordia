@@ -1,14 +1,20 @@
+import { isValidProfileStatus } from './profile';
 import { getActiveSession } from '../auth/activeSession';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type ProfileNamesReader = (
+export type ProfileNamesReader = ((
   userIds: readonly string[],
   signal: AbortSignal,
-) => Promise<ReadonlyMap<string, string>>;
+) => Promise<ReadonlyMap<string, string>>) &
+  Readonly<{
+    /** Reuse this reader's transport for member metadata without a second request. */
+    readSummaries?: ProfileSummariesReader;
+  }>;
 
 export type ProfileSummary = Readonly<{
   displayName: string;
+  customStatus?: string;
   avatarUrl: string | null;
 }>;
 export type ProfileSummariesReader = (
@@ -23,8 +29,9 @@ function parseNames(value: unknown, requested: readonly string[]) {
   for (const item of value) {
     if (!item || typeof item !== 'object')
       throw new Error('Invalid profile name');
-    const { user_id: userId, name, avatar } = item;
+    const { user_id: userId, name, avatar, custom_status: customStatus } = item;
     if (
+      (customStatus !== undefined && !isValidProfileStatus(customStatus)) ||
       typeof userId !== 'string' ||
       !requested.includes(userId) ||
       names.has(userId) ||
@@ -34,7 +41,11 @@ function parseNames(value: unknown, requested: readonly string[]) {
       (avatar !== undefined && avatar !== null && typeof avatar !== 'string')
     )
       throw new Error('Invalid profile name');
-    names.set(userId, { displayName: name, avatarUrl: avatar ?? null });
+    names.set(userId, {
+      displayName: name,
+      avatarUrl: avatar ?? null,
+      ...(customStatus !== undefined ? { customStatus } : {}),
+    });
   }
   return names;
 }
@@ -85,13 +96,14 @@ export function createGatewayProfileNamesReader(
     apiBaseUrl,
     fetchImplementation,
   );
-  return async (ids, signal) =>
+  const reader: ProfileNamesReader = async (ids, signal) =>
     new Map(
       [...(await summaries(ids, signal))].map(([id, profile]) => [
         id,
         profile.displayName,
       ]),
     );
+  return Object.assign(reader, { readSummaries: summaries });
 }
 
 /** Read additive identity fields; old name-only deployments have no avatar.

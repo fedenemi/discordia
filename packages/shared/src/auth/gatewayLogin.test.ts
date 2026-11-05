@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGatewayLogin } from './gatewayLogin';
+import { isTwoFactorLoginChallenge } from './types';
 import {
   clearActiveSession,
   getActiveSession,
@@ -40,6 +41,7 @@ describe('Gateway login and session lifecycle', () => {
         delivery,
       )({ email: ' USER@example.test ', password: 'secret' });
       expect(user).toEqual({ email: 'user@example.test', displayName: 'user' });
+      if (isTwoFactorLoginChallenge(user)) throw new Error('session expected');
       expect(getActiveSession()?.accessToken).toBe('access');
       expect(getActiveSession()?.refreshToken).toBe(
         delivery === 'body' ? 'refresh' : undefined,

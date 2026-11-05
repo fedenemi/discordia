@@ -40,22 +40,21 @@ function ParticipantRow({
     inCall &&
     !muted &&
     Boolean(call?.state.speakingParticipants?.has(participant.participant_id));
-  const status = silenced
-    ? 'Audio y micrófono silenciados'
-    : muted
-      ? 'Micrófono silenciado'
-      : speaking
-        ? 'Hablando'
-        : '';
+  const status = microphoneStatus(Boolean(silenced), Boolean(muted), speaking);
   return (
     <li
       className="voice-presence-participant"
       data-speaking={speaking}
-      aria-label={`${participant.displayName}${status ? `, ${status}` : ''}`}
+      aria-label={`${participant.displayName}${participant.customStatus ? `, ${participant.customStatus}` : ''}${status ? `, ${status}` : ''}`}
     >
       <MessageAvatar src={participant.avatarUrl} />
       <span className="voice-presence-name" title={participant.displayName}>
         {participant.displayName}
+        {participant.customStatus && (
+          <small className="member-custom-status">
+            {participant.customStatus}
+          </small>
+        )}
       </span>
       {(silenced || muted) && (
         <span
@@ -85,4 +84,18 @@ export function VoicePresenceList({ state, ...props }: Props) {
       </ul>
     </div>
   );
+}
+
+function microphoneStatus(
+  silenced: boolean,
+  muted: boolean,
+  speaking: boolean,
+): string {
+  return silenced
+    ? 'Audio y micrófono silenciados'
+    : muted
+      ? 'Micrófono silenciado'
+      : speaking
+        ? 'Hablando'
+        : '';
 }

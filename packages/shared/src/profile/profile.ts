@@ -3,6 +3,7 @@ import type { AuthenticatedUser } from '../auth/types';
 /** Stable presentation model used by mock and Gateway-backed readers. */
 export type OwnProfile = Readonly<{
   displayName: string;
+  customStatus?: string;
   avatarUrl: string | null;
   description: string | null;
   registeredAt: string | null;
@@ -23,6 +24,7 @@ export type ProfileAvatarUpload =
 
 export type ProfileUpdateInput = Readonly<{
   displayName?: string;
+  customStatus?: string;
   description?: string;
   avatar?: ProfileAvatarUpload;
 }>;
@@ -56,3 +58,14 @@ export const readMockProfile: ProfileReader = async (user) => {
     registeredAt: '2026-09-01',
   };
 };
+
+/** PostgreSQL/Python count code points; JS string.length would split emoji. */
+export const PROFILE_STATUS_MAX_LENGTH = 64;
+export const profileStatusLength = (text: string) => Array.from(text).length;
+export function isValidProfileStatus(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    !value.includes('\0') &&
+    profileStatusLength(value) <= PROFILE_STATUS_MAX_LENGTH
+  );
+}

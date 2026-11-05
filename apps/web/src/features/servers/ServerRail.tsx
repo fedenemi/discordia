@@ -1,3 +1,4 @@
+import { DirectMessagesEntry } from '../directMessages/DirectSession';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -389,6 +390,7 @@ export function ServerRail(props: Props) {
             </span>
             <span className="rail-label">Discordia</span>
           </button>
+          <DirectMessagesEntry expanded={rail.expanded} close={rail.close} />
           <RailSearch
             expanded={rail.expanded}
             expand={rail.expand}

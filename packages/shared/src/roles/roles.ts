@@ -4,6 +4,7 @@
  */
 export const ROLE_PERMISSION_VALUES = [
   'administrator',
+  'add_reactions',
   'ban_members',
   'connect_voice',
   'create_invites',
@@ -15,11 +16,8 @@ export const ROLE_PERMISSION_VALUES = [
   'view_channels',
 ] as const;
 
-/** Known provider vocabulary can be read before an optional editor capability ships. */
-export const ROLE_PERMISSION_READ_VALUES = [
-  ...ROLE_PERMISSION_VALUES,
-  'add_reactions',
-] as const;
+/** Role reads and editing share the Servers permission vocabulary. */
+export const ROLE_PERMISSION_READ_VALUES = ROLE_PERMISSION_VALUES;
 export type RolePermission = (typeof ROLE_PERMISSION_READ_VALUES)[number];
 
 export type ServerRole = Readonly<{
@@ -59,6 +57,9 @@ function compareRoles(left: ServerRole, right: ServerRole): number {
 
 export type RolePage = Readonly<{
   roles: readonly ServerRole[];
+  /** Exact Servers access revision observed with this catalog page. Legacy
+   * test adapters may omit it, but ordering remains disabled without it. */
+  accessVersion?: string;
   nextCursor: string | null;
 }>;
 
@@ -80,6 +81,20 @@ export type CreateRoleInput = Readonly<{ name: string }>;
 
 export type DeleteRoleInput = Readonly<{ roleId: string; version: number }>;
 
+/** Move one positive role immediately before another positive role. A null
+ * reference moves it to the weakest positive position. Servers owns every
+ * authority, hierarchy and grant-ceiling decision. */
+export type ReorderRoleInput = Readonly<{
+  roleId: string;
+  beforeRoleId: string | null;
+  accessVersion: string;
+}>;
+
+export type ReorderRoleResult = Readonly<{
+  role: ServerRole;
+  accessVersion: string;
+}>;
+
 /** A complete explicit grant replacement tied to the role revision observed
  * in the catalog. A real replacement advances that revision on Servers; a
  * checked no-op may retain it, so clients must never increment it themselves.
@@ -93,7 +108,7 @@ export type ReplaceRolePermissionsInput = Readonly<{
  * Servers rechecks every selection, permission edit, and deletion; returned
  * grant metadata never authorizes a client command. Cancellation can stop
  * local waiting but cannot roll back a dispatched mutation, so uncertain create,
- * selection, permission replacement, and deletion outcomes are not retried.
+ * selection, permission replacement, ordering, and deletion outcomes are not retried.
  */
 export type RolesAdapter = Readonly<{
   list(
@@ -117,6 +132,11 @@ export type RolesAdapter = Readonly<{
     input: ReplaceRolePermissionsInput,
     signal: AbortSignal,
   ): Promise<ServerRole>;
+  reorder?(
+    serverId: string,
+    input: ReorderRoleInput,
+    signal: AbortSignal,
+  ): Promise<ReorderRoleResult>;
   delete(
     serverId: string,
     input: DeleteRoleInput,
@@ -153,6 +173,7 @@ export type RoleErrorCode =
   | 'default_selection_uncertain'
   | 'default_role'
   | 'version_conflict'
+  | 'reorder_uncertain'
   | 'deletion_uncertain'
   | 'own_administrator_removal'
   | 'conflict'
@@ -180,6 +201,8 @@ const roleErrorMessages: Record<RoleErrorCode, string> = {
   default_role: 'No se puede eliminar el rol predeterminado.',
   version_conflict:
     'El estado cambió desde que lo cargaste. Actualizá la información y revisá los cambios antes de volver a intentar.',
+  reorder_uncertain:
+    'No pudimos confirmar el nuevo orden. Conservamos el orden confirmado y volvimos a consultar el catálogo; revisalo antes de decidir si querés intentar otro movimiento.',
   deletion_uncertain:
     'No pudimos confirmar si se eliminó el rol. Actualizá la lista y reconocé el riesgo antes de volver a intentar.',
   own_administrator_removal:

@@ -1,3 +1,4 @@
+import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
   useServerActivity,
@@ -12,6 +13,7 @@ import {
   type RoleMembersAdapter,
   type MemberRolesAdapter,
   type ProfileNamesReader,
+  type ProfileSummariesReader,
   serverInitials,
   type ChannelMessagesAdapter,
   type ServerDetail,
@@ -383,6 +385,7 @@ export function ServerDetails(props: ServerDetailsProps) {
                   departed={props.departed}
                 />
               )}
+              <NotificationMutes key={props.id} server={state.data} />
               <ServerChannelNavigation
                 server={state.data}
                 stale={state.stale}
@@ -482,6 +485,7 @@ function ServerAdministration({
           serverId={props.id}
           adapter={props.rolesAdapter ?? mobileRolesAdapter}
           assignmentsAdapter={props.memberRolesAdapter ?? mobileRolesAdapter}
+          membershipAdapter={mobileServersAdapter.membership}
           namesReader={props.profileNamesReader ?? getMobileProfileNamesReader()}
         />
       }
@@ -633,6 +637,8 @@ export function ChannelRoute({
   messageSearchReader,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
+  ownAvatarUrl,
   refreshSession,
 }: {
   unavailable?: (id: string, reason?: string) => void;
@@ -645,6 +651,8 @@ export function ChannelRoute({
   messageSearchReader?: MessageSearchReader;
   memberRolesAdapter?: MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
+  ownAvatarUrl?: string | null;
   refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
@@ -711,6 +719,9 @@ export function ChannelRoute({
           canManageMessages={state.data.canManageMessages === true}
           refreshNavigation={state.retry}
           unreadAdapter={unreadAdapter}
+          profileNamesReader={profileNamesReader}
+          profileSummariesReader={profileSummariesReader}
+          ownAvatarUrl={ownAvatarUrl}
           back={back}
         />
       </>

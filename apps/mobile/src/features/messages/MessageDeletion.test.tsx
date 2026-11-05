@@ -132,7 +132,16 @@ async function selectDelete(view: Root, sequence = 1) {
 describe('Android native message deletion controls', () => {
   it('presents native author actions and cancel/back without issuing a command', async () => {
     const test = await fixture();
-    expect(() => button(test.view.container, 'Acciones del mensaje 2')).toThrow();
+    await settle(() =>
+      button(test.view.container, 'Acciones del mensaje 2').props.onPress(),
+    );
+    expect(text(test.view.container, 'Mensaje directo')).toBeDefined();
+    expect(text(test.view.container, 'Eliminar mensaje')).toBeUndefined();
+    await settle(() =>
+      test.view.container
+        .queryAll(node => node.type === 'Modal')[0]
+        .props.onRequestClose(),
+    );
     const trigger = button(test.view.container, 'Acciones del mensaje 1');
     expect(trigger.props.style.flat()).toContainEqual(
       expect.objectContaining({ minWidth: 48, minHeight: 48 }),

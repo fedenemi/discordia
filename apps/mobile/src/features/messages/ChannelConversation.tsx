@@ -5,9 +5,10 @@ import { ChannelHeader } from '../../components/ui/ChannelHeader';
 import { Icon } from '../../components/ui/Icon';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
 import { MessageEditor } from './MessageEditor';
+import { ReactionChips } from './MessageReactions';
 import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -20,11 +21,15 @@ import {
   CHANNEL_MESSAGE_MAX_LENGTH,
   useChannelMessages,
   useChannelAuthorNames,
+  useChannelAuthorSummaries,
+  refreshProfileSummaries,
   useAuthSession,
   useOptionalUserBlocks,
   type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
   type UnreadAdapter,
+  type ProfileNamesReader,
+  type ProfileSummariesReader,
 } from '@discordia/shared';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
@@ -47,6 +52,9 @@ type Props = Readonly<{
   back: () => void;
   topInset?: number;
   observeReading?: () => void;
+  ownAvatarUrl?: string | null;
+  profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
@@ -76,6 +84,9 @@ export function ChannelConversation({
   back,
   topInset = 0,
   observeReading,
+  ownAvatarUrl,
+  profileNamesReader,
+  profileSummariesReader,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const { user } = useAuthSession();
@@ -89,11 +100,32 @@ export function ChannelConversation({
     Crypto.randomUUID,
     { canManageMessages, refreshNavigation },
   );
+  const previouslyConnected = useRef(false);
+  useEffect(() => {
+    if (conversation.status !== 'connected') return;
+    if (previouslyConnected.current) refreshProfileSummaries();
+    previouslyConnected.current = true;
+  }, [conversation.status]);
+
+  const defaultNamesReader = getMobileProfileNamesReader();
+  const effectiveSummariesReader =
+    profileSummariesReader ??
+    profileNamesReader?.readSummaries ??
+    (profileNamesReader ? undefined : defaultNamesReader?.readSummaries);
+  const effectiveNamesReader =
+    profileNamesReader ?? (effectiveSummariesReader ? undefined : defaultNamesReader);
+
+  const authorProfiles = useChannelAuthorSummaries(
+    serverId,
+    channelId,
+    conversation.messages,
+    effectiveSummariesReader,
+  );
   const authorNames = useChannelAuthorNames(
     serverId,
     channelId,
     conversation.messages,
-    getMobileProfileNamesReader(),
+    effectiveNamesReader,
   );
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const read = useViewedReadProgress({
@@ -217,7 +249,12 @@ export function ChannelConversation({
                 conversation.messages[index - 1].authorId === message.authorId;
               const author = message.own
                 ? (user?.displayName ?? 'Vos')
-                : (authorNames.get(message.authorId) ?? 'Miembro');
+                : (authorProfiles.get(message.authorId)?.displayName ??
+                  authorNames.get(message.authorId) ??
+                  'Miembro');
+              const avatarUrl =
+                authorProfiles.get(message.authorId)?.avatarUrl ??
+                (message.own ? ownAvatarUrl : null);
               const editing = conversation.editing?.messageId === message.id;
               return (
                 <MotionView
@@ -232,14 +269,16 @@ export function ChannelConversation({
                     continued && { paddingTop: 2 },
                     editing && { backgroundColor: '#282945' },
                   ]}>
-                  <View style={{ width: 32 }}>{!continued && <Avatar size={32} />}</View>
+                  <View style={{ width: 32 }}>
+                    {!continued && <Avatar size={32} uri={avatarUrl} />}
+                  </View>
                   <Pressable
                     style={styles.messageCopy}
                     accessibilityLabel={continued ? author : undefined}
                     onLongPress={() =>
                       conversation.openMessageActions(
                         message,
-                        Boolean(userBlocks && !message.own),
+                        Boolean(!message.own || conversation.canReact),
                       )
                     }
                     delayLongPress={350}>
@@ -250,6 +289,7 @@ export function ChannelConversation({
                       <Text style={styles.messageContent}>{message.content}</Text>
                     )}
                     {message.editedAt && <Text style={styles.hint}>editado</Text>}
+                    <ReactionChips message={message} conversation={conversation} />
                   </Pressable>
                   <MessageActions
                     message={message}
@@ -263,6 +303,19 @@ export function ChannelConversation({
         </View>
       </ScrollView>
 
+      {Boolean(conversation.reactionOperation?.error) && (
+        <View>
+          <Text accessibilityLiveRegion="polite" style={styles.hint}>
+            {conversation.reactionOperation?.error}
+          </Text>
+          {!conversation.reactionOperation?.recovering && (
+            <ServerButton
+              title="Reintentar reacción"
+              onPress={() => void conversation.retryReaction()}
+            />
+          )}
+        </View>
+      )}
       {(conversation.messageFeedback || conversation.editFeedback) && (
         <Text accessibilityLiveRegion="polite" style={styles.hint}>
           {conversation.messageFeedback || conversation.editFeedback}
@@ -275,13 +328,17 @@ export function ChannelConversation({
       )}
       <MessageDialogs
         conversation={conversation}
+        authorProfiles={authorProfiles}
         manageContact={
           userBlocks
             ? message => {
                 setContactNotice('');
                 setBlockTarget({
                   userId: message.authorId,
-                  name: authorNames.get(message.authorId) ?? 'Usuario',
+                  name:
+                    authorProfiles.get(message.authorId)?.displayName ??
+                    authorNames.get(message.authorId) ??
+                    'Usuario',
                 });
               }
             : undefined

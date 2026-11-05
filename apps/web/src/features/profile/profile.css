@@ -265,6 +265,9 @@
 .profile-feedback .secondary-button {
   width: auto;
 }
+.profile-security {
+  margin-top: 16px;
+}
 @media (max-width: 600px) {
   .profile-dialog {
     width: min(480px, calc(100% - 24px));
@@ -288,4 +291,10 @@
     width: 100%;
     min-width: 0;
   }
+}
+
+.profile-custom-status {
+  overflow-wrap: anywhere;
+  min-width: 0;
+  color: var(--color-muted);
 }

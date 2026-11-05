@@ -7,6 +7,9 @@ import {
   useRoleDeletionPresentation,
   useRolePermissionEditor,
   useRoleCatalog,
+  useRoleOrderAuthority,
+  useRoleOrdering,
+  type MembershipAdapter,
   type ProfileNamesReader,
   type RoleMembersAdapter,
   type MemberRolesAdapter,
@@ -41,6 +44,7 @@ type Props = Readonly<{
   serverId: string;
   adapter: RolesAdapter & RoleMembersAdapter;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
+  membershipAdapter?: MembershipAdapter;
   namesReader?: ProfileNamesReader;
   ownAvatarUrl?: string | null;
   inline?: boolean;
@@ -70,6 +74,7 @@ export function RolesPanel({
   serverId,
   adapter,
   memberRolesAdapter,
+  membershipAdapter,
   namesReader,
   ownAvatarUrl,
   inline,
@@ -117,6 +122,8 @@ export function RolesPanel({
             key={workspaceKey}
             serverId={serverId}
             adapter={adapter}
+            memberRolesAdapter={memberRolesAdapter}
+            membershipAdapter={membershipAdapter}
             namesReader={namesReader}
             ownAvatarUrl={ownAvatarUrl}
             inline={inline}
@@ -139,6 +146,7 @@ export function RolesPanel({
 type WorkspaceContext = {
   assignmentBusy: boolean;
   defaultRole: ReturnType<typeof useDefaultRole>;
+  ordering: ReturnType<typeof useRoleOrdering>;
   ownAvatarUrl?: string | null;
   editor: ReturnType<typeof useRolePermissionEditor>;
   catalog: CatalogState;
@@ -185,6 +193,8 @@ function useRoleSelection(serverId: string, open: boolean) {
 function RolesWorkspace({
   serverId,
   adapter,
+  memberRolesAdapter,
+  membershipAdapter,
   namesReader = unavailableNamesReader,
   ownAvatarUrl,
   open,
@@ -193,11 +203,14 @@ function RolesWorkspace({
 }: Props & { open: boolean; onClose: () => void }) {
   const assignment = useRoleMemberAssignment();
   const assignmentBusy = Boolean(assignment?.assignments.busy);
-  const { catalog, editor, presentation, defaultRole } = useRoleWorkspaceData(
-    serverId,
-    adapter,
-    assignmentBusy,
-  );
+  const { catalog, editor, presentation, defaultRole, ordering } =
+    useRoleWorkspaceData(
+      serverId,
+      adapter,
+      assignmentBusy,
+      membershipAdapter,
+      memberRolesAdapter,
+    );
   useActionToastResult(
     presentation.deletion.deleted,
     'Rol eliminado correctamente.',
@@ -229,6 +242,7 @@ function RolesWorkspace({
             catalog,
             assignmentBusy,
             defaultRole,
+            ordering,
             editor,
             presentation,
             focus,
@@ -250,9 +264,29 @@ function useRoleWorkspaceData(
   serverId: string,
   adapter: RolesAdapter,
   assignmentBusy: boolean,
+  membershipAdapter?: MembershipAdapter,
+  memberRolesAdapter?: MemberRolesAdapter,
 ) {
   const defaultRole = useDefaultRole(serverId, adapter);
   const catalog = defaultRoleCatalog(defaultRole);
+  const authority = useRoleOrderAuthority({
+    serverId,
+    roles: catalog.roles,
+    catalogComplete: catalog.complete,
+    catalogAccessVersion: catalog.accessVersion,
+    membership: membershipAdapter,
+    assignments: memberRolesAdapter,
+  });
+  const ordering = useRoleOrdering({
+    serverId,
+    adapter,
+    roles: catalog.roles,
+    catalogComplete: catalog.complete,
+    accessVersion: catalog.accessVersion,
+    authority: authority.authority,
+    refreshCatalog: catalog.refresh,
+    refreshAuthority: authority.refresh,
+  });
   const creation = useCreateRole(serverId, adapter, () => catalog.refresh());
   useActionToastResult(creation.created, 'Rol creado correctamente.');
   useActionToastResult(
@@ -274,7 +308,8 @@ function useRoleWorkspaceData(
       deletion.deletion.busy ||
       Boolean(deletion.intent) ||
       defaultRole.busy ||
-      assignmentBusy,
+      assignmentBusy ||
+      ordering.pending,
   });
   const deletedId = deletion.deletion.deleted?.id;
   const selectedPermissionId = editor.selected?.id;
@@ -286,7 +321,7 @@ function useRoleWorkspaceData(
     ...deletion,
     accessError: deletion.accessError ?? editor.accessError,
   };
-  return { catalog, editor, presentation, defaultRole };
+  return { catalog, editor, presentation, defaultRole, ordering };
 }
 
 /** Reuse the default setting's bounded reads for the entire role workspace.
@@ -299,6 +334,7 @@ function defaultRoleCatalog(
   const error = state.catalogError ?? state.refreshError;
   return {
     roles: state.roles,
+    accessVersion: state.accessVersion,
     loaded: state.loaded,
     complete:
       state.loaded &&
@@ -390,11 +426,16 @@ function RolesWorkspaceView({
   const { intent, deletion, creation } = presentation;
   const close = () => {
     presentation.cancel();
+    context.ordering.cancel();
     focus.focusRequest.current = undefined;
     onClearSelection();
     onClose();
   };
   const cancel = () => {
+    if (context.ordering.intent && !context.ordering.busy) {
+      context.ordering.cancel();
+      return;
+    }
     if (!intent || deletion.busy) return;
     focus.focusRequest.current = { kind: 'role', roleId: intent.id };
     presentation.cancel();
@@ -405,10 +446,11 @@ function RolesWorkspaceView({
     <RoleDialog
       closeButtonRef={focus.closeButton}
       onClose={close}
-      onEscape={intent ? cancel : close}
+      onEscape={intent || context.ordering.intent ? cancel : close}
       closeDisabled={
         creation.busy ||
         deletion.busy ||
+        context.ordering.busy ||
         context.assignmentBusy ||
         (context.editor.busy && !presentation.accessError)
       }
@@ -436,8 +478,9 @@ function InlineRolesWorkspace({
       onKeyDown={(event) => {
         if (
           event.key === 'Escape' &&
-          presentation.intent &&
-          !presentation.deletion.busy
+          (presentation.intent || context.ordering.intent) &&
+          !presentation.deletion.busy &&
+          !context.ordering.busy
         ) {
           event.preventDefault();
           onCancel();
@@ -505,6 +548,7 @@ function permissionOrReadLocked({
   catalog,
   defaultRole,
   assignmentBusy,
+  ordering,
 }: WorkspaceContext) {
   return (
     editor.busy ||
@@ -512,7 +556,8 @@ function permissionOrReadLocked({
     catalog.loading ||
     catalog.loadingMore ||
     defaultRole.busy ||
-    assignmentBusy
+    assignmentBusy ||
+    ordering.pending
   );
 }
 
@@ -541,8 +586,20 @@ function RolesCatalogContent({ context }: { context: WorkspaceContext }) {
           freshCatalogRequired ||
           permissionOrReadBusy
         }
-        deletionBusy={deletion.busy}
+        deletionBusy={deletion.busy || context.ordering.pending}
         freshCatalogRequired={freshCatalogRequired}
+        ordering={context.ordering}
+        orderActionsDisabled={
+          creation.busy ||
+          deletion.busy ||
+          freshCatalogRequired ||
+          context.editor.busy ||
+          context.editor.dirty ||
+          context.defaultRole.busy ||
+          context.assignmentBusy ||
+          catalog.loading ||
+          catalog.loadingMore
+        }
         actionRefs={focus.deleteActions}
         catalogRef={focus.catalog}
         onDelete={(role) => {
@@ -556,7 +613,7 @@ function RolesCatalogContent({ context }: { context: WorkspaceContext }) {
             <RoleMembers
               state={members}
               roleName={selectedRoleName}
-              disabled={deletion.busy}
+              disabled={deletion.busy || context.ordering.pending}
               role={context.editor.selected}
               assignmentDisabled={
                 deletion.busy ||
@@ -565,7 +622,8 @@ function RolesCatalogContent({ context }: { context: WorkspaceContext }) {
                 context.editor.dirty ||
                 context.defaultRole.busy ||
                 catalog.loading ||
-                catalog.loadingMore
+                catalog.loadingMore ||
+                context.ordering.pending
               }
               ownAvatarUrl={context.ownAvatarUrl}
             />
@@ -579,7 +637,8 @@ function RolesCatalogContent({ context }: { context: WorkspaceContext }) {
               deletion.busy ||
               context.editor.busy ||
               context.defaultRole.busy ||
-              context.assignmentBusy
+              context.assignmentBusy ||
+              context.ordering.pending
             }
           />
         }

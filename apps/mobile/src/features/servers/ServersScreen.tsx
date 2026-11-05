@@ -1,3 +1,4 @@
+import { ConnectedDirectMessages } from '../directMessages/DirectSession';
 import { mobileMessageSearchReader } from '../../core/mobileMessageSearch';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
@@ -15,7 +16,9 @@ import {
   useRetiredServerIds,
   useServerUnreadSnapshots,
   useOptionalNotificationSession,
+  useOwnProfile,
   type ProfileReader,
+  type ProfileSummariesReader,
   type AuthenticatedUser,
   type ChannelMessagesAdapter,
   type ServerSummary,
@@ -28,6 +31,7 @@ import {
   type OwnershipTransfersAdapter,
   type MessageSearchReader,
 } from '@discordia/shared';
+import { mobileProfileReader } from '../../core/mobileProfileReader';
 import { mobileChannelMessagesAdapter } from '../../core/mobileChannelMessagesAdapter';
 import { mobileUnreadAdapter } from '../../core/mobileUnreadAdapter';
 import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
@@ -46,6 +50,7 @@ export function ServersScreen({
   rolesAdapter,
   memberRolesAdapter,
   profileNamesReader,
+  profileSummariesReader,
   messagesAdapter = mobileChannelMessagesAdapter,
   messageSearchReader = mobileMessageSearchReader,
   unreadAdapter = mobileUnreadAdapter,
@@ -58,12 +63,16 @@ export function ServersScreen({
   rolesAdapter?: RolesAdapter & RoleMembersAdapter;
   memberRolesAdapter?: RolesAdapter & MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
+  profileSummariesReader?: ProfileSummariesReader;
   messagesAdapter?: ChannelMessagesAdapter;
   messageSearchReader?: MessageSearchReader;
   unreadAdapter?: UnreadAdapter;
   voicePresenceAdapter?: VoicePresenceAdapter;
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
 }) {
+  const ownProfile = useOwnProfile(profileReader ?? mobileProfileReader);
+  const ownAvatarUrl =
+    ownProfile.state.status === 'ready' ? ownProfile.state.profile.avatarUrl : undefined;
   const insets = useSafeAreaInsets();
   const portrait = usePortraitLayout();
   const railWidth = portrait ? 88 : 64;
@@ -209,7 +218,13 @@ export function ServersScreen({
             style={styles.body}
             replayKey={`${view}/${server}/${channel}`}
             distance={viewingChannel ? 0 : 12}>
-            {server && channel ? (
+            {view === 'direct' ? (
+              <ConnectedDirectMessages
+                topInset={insets.top}
+                navigationExpanded={rail.expanded}
+                ownAvatarUrl={ownAvatarUrl}
+              />
+            ) : server && channel ? (
               <ChannelRoute
                 unavailable={unavailable}
                 topInset={insets.top}
@@ -221,6 +236,8 @@ export function ServersScreen({
                 messageSearchReader={messageSearchReader}
                 memberRolesAdapter={memberRolesAdapter}
                 profileNamesReader={profileNamesReader}
+                profileSummariesReader={profileSummariesReader}
+                ownAvatarUrl={ownAvatarUrl}
                 unreadAdapter={unreadAdapter}
                 back={backToServer}
               />

@@ -21,9 +21,14 @@ describe('configured native roles adapter (DIS-188)', () => {
     const fetcher = vi
       .fn()
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ roles: [wireRole], next_cursor: null }), {
-          status: 200,
-        }),
+        new Response(
+          JSON.stringify({
+            roles: [wireRole],
+            access_version: '1',
+            next_cursor: null,
+          }),
+          { status: 200 },
+        ),
       )
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ ...wireRole, is_default: true }), { status: 200 }),
