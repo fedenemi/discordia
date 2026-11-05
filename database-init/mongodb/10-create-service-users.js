@@ -71,10 +71,25 @@ const globalRuntimePrivileges = [
   },
 ];
 
-const runtimePrivileges = [
+const scopedMetricRuntimePrivileges = [
   ...globalRuntimePrivileges,
   ...businessPrivileges(["server_metric_days", "server_activity_days"]),
   { resource: { db: databaseName, collection: "server_metrics_state" }, actions: ["find"] },
+];
+
+// Reactions add collection-scoped CRUD without widening retained aggregate privileges.
+const reactionRuntimePrivileges = [
+  ...scopedMetricRuntimePrivileges,
+  ...businessPrivileges(["message_reactions"]),
+];
+
+// Private messages retain tombstones; the runtime never removes private history.
+const runtimePrivileges = [
+  ...reactionRuntimePrivileges,
+  ...["direct_conversations", "direct_messages"].map((collection) => ({
+    resource: { db: databaseName, collection },
+    actions: ["find", "insert", "update"],
+  })),
 ];
 
 function normalizedRoles(roles) {
@@ -134,7 +149,14 @@ function ensureRuntimeRole() {
   }
   if (
     inheritedRolesMatch &&
-    [oldestRuntimePrivileges, previousRuntimePrivileges, serverRuntimePrivileges, globalRuntimePrivileges].some((knownPrivileges) =>
+    [
+      oldestRuntimePrivileges,
+      previousRuntimePrivileges,
+      serverRuntimePrivileges,
+      globalRuntimePrivileges,
+      scopedMetricRuntimePrivileges,
+      reactionRuntimePrivileges,
+    ].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),
         normalizedPrivileges(knownPrivileges),

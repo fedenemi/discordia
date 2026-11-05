@@ -9,7 +9,7 @@ import asyncio
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -120,7 +120,7 @@ async def authority_and_ranges(client, staff, member, factory):
     for owner, path in zip(["users", "servers", "communications"], PATHS, strict=True):
         async with httpx.AsyncClient(base_url=f"http://{owner}:8000") as direct:
             await request(direct, "GET", path, 401, headers=forged)
-    today = datetime.now(UTC).date()
+    today = datetime.now(timezone.utc).date()
     for path in PATHS:
         for start, end in [
             (today, today - timedelta(days=1)),

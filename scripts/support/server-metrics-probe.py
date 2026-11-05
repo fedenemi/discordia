@@ -7,7 +7,7 @@ Tokens, invitation links, headers and upstream bodies never enter test output.
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
@@ -100,7 +100,7 @@ def authority(owner, member, staff, limited, server_id):
         request("GET", path, member, 403, extra=forged)
         request("GET", path, limited, 403)
         request("GET", path, staff, 404)
-        today = datetime.now(UTC).date()
+        today = datetime.now(timezone.utc).date()
         for start, end in [(today, today - timedelta(days=1)), (today, today + timedelta(days=1)),
                            (today - timedelta(days=90), today)]:
             request("GET", path + f"?start_date={start}&end_date={end}", owner, 422)

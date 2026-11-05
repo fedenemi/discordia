@@ -10,7 +10,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 sys.path.insert(0, "/app")
@@ -84,7 +84,7 @@ async def mongo_probe(mode):
     channel_id = UUID(os.environ["TEST_CHANNEL_ID"])
     try:
         if mode == "seed-message":
-            now = datetime.now(UTC)
+            now = datetime.now(timezone.utc)
             await database.channel_streams.insert_one(
                 {
                     "_id": channel_id,

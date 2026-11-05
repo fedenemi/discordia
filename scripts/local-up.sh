@@ -47,6 +47,7 @@ fi
 
 python3 - <<'PY'
 from pathlib import Path
+import base64
 import hashlib
 import os
 import secrets
@@ -79,6 +80,10 @@ if not environment.exists():
         USERS_AUTH_PUBLIC_KEY_PATH=str(secret_directory / "users" / "public.pem"),
         COMMUNICATIONS_MONGODB_KEYFILE_PATH=str(secret_directory / "communications.key"),
         RECOVERY_ENVELOPE_KEY=secrets.token_urlsafe(32),
+        TOTP_ENVELOPE_KEY=base64.urlsafe_b64encode(
+            secrets.token_bytes(32)
+        ).decode().rstrip("="),
+        TWO_FACTOR_ENABLED="true",
         USERS_RECOVERY_ENABLED="true",
         USERS_RECOVERY_PUBLISHER_ENABLED="true",
         NOTIFICATIONS_RECOVERY_EMAIL_ENABLED="true",

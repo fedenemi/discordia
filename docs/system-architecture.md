@@ -6,7 +6,7 @@ service owner or top-level communication path changes.
 
 | Component | Ownership | Data |
 | --- | --- | --- |
-| Users | Accounts, authentication, sessions, recovery, global staff state and profiles; blocks are optional/deferred | PostgreSQL |
+| Users | Accounts, authentication, sessions, TOTP 2FA, recovery, global staff state and profiles; blocks are optional/deferred | PostgreSQL |
 | Servers | Community servers and icon references, membership, invitations, channels, roles, permissions, moderation, and ownership | PostgreSQL |
 | Communications | Message history, realtime connections, presence, and WebRTC signaling | MongoDB |
 | Notifications | Notification state, preferences, email, push delivery, and delivery attempts | PostgreSQL |
@@ -24,14 +24,14 @@ flowchart TB
   backoffice -. "HTTP integration" .-> gateway
 
   subgraph services["Business services · persistence and health implemented"]
-    users["Users<br/>Sessions, administrative suspension, and password recovery implemented;<br/>other identity flows pending"]
+    users["Users<br/>Sessions, TOTP 2FA, administrative suspension,<br/>and password recovery implemented; other identity flows pending"]
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
-    communicationsDb[("Communications MongoDB<br/>6 collections")]
-    notificationsDb[("Notifications PostgreSQL<br/>7 tables")]
+    communicationsDb[("Communications MongoDB<br/>Channel and private history")]
+    notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -54,7 +54,7 @@ flowchart TB
   communications -->|Message activity / history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
-  communications <-->|Transient per-channel realtime fan-out| broker
+  communications <-->|Transient channel/personal realtime fan-out| broker
   notifications -->|Committed unread scope invalidations and checkpoints<br/>publisher opt-in| unreadBus
   unreadBus -->|Exclusive queue per active process| communications
   communications -->|Unread controls over existing /ws| gateway
@@ -80,6 +80,7 @@ flowchart TB
   end
   notifications -->|Local recovery email delivery| smtp
   communications -->|Channel and server-metrics access decisions| servers
+  communications -->|Internal recipient existence boolean| users
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
   users -->|Immutable avatar uploads when configured| cloudinary
@@ -250,6 +251,13 @@ service. Avatar and server-icon bytes belong in configured image storage, while
 Users and Servers retain only their own profile or server metadata and image URLs.
 Other media objects still need a future external object store.
 
+Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
+session creation. Infra maps the dedicated TOTP encryption key only to Users after
+its additive migration; Gateway exposes the exact challenge-completion route and
+applies edge limits without receiving that key or deciding factor validity. Disabling
+the Users capability never authorizes password-only fallback for an account with
+active 2FA. See the [2FA deployment guide](two-factor-deployment.md).
+
 Backoffice business indicators come from Discordia services through the gateway.
 The approved global-usage Datadog dashboard may be securely embedded as an
 optional external read-only surface; Datadog credentials never belong in a client build.
@@ -324,3 +332,14 @@ joins and current administrator decisions; Communications owns activity and
 transactional send counts. Clients combine independent Gateway reads. The
 [server metrics contract](contracts/server-metrics-v1.md) owns the flow, coverage
 and rollout; Datadog remains optional for global staff graphs.
+
+Communications private sends use Users' authenticated
+`POST /internal/v1/account-existence` before durable pair creation. Users returns
+only existence; block/contact authority stays separate. The first message, private
+conversation, sequence and global send count commit in one MongoDB transaction.
+Personal `dm.user.<UUID>` routes on the existing realtime exchange copy committed
+state to each instance with that user's sessions; MongoDB HTTP history repairs
+transient loss. Session revocation removes the same personal resources. Infra
+maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
+service credential, and grants find/insert/update on the two private collections.
+See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).

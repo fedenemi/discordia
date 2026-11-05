@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 METRICS = {
     "discordia.usage.active_users_daily": "discordia-users",
@@ -52,7 +52,9 @@ class LocalMetrics:
         series = payload["series"]
         if not isinstance(series, list) or not 1 <= len(series) <= 3:
             raise InvalidRequest
-        today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        today = datetime.now(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         lower, upper = (
             int((today - timedelta(days=89)).timestamp()),
             int(today.timestamp()),

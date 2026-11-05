@@ -32,8 +32,9 @@ and restores the normal provider configuration. See
 [local Datadog setup](docs/observability/datadog.md#local-development-emulator).
 
 This one command creates an ignored `.env` with distinct random local credentials,
-generates missing Users and MongoDB keys, creates missing persistent volumes, builds
-every image, waits for migrations and healthy services, and starts Web at
+including dedicated recovery and TOTP encryption keys, generates missing Users and
+MongoDB key files, creates missing persistent volumes, builds every image, waits for
+migrations and healthy services, and starts Web at
 `http://localhost:18008`. Mailpit is at `http://127.0.0.1:8025`. It preserves an
 existing `.env`, keys, and volumes. It also builds a standalone Android testing APK
 at `.local/android/discordia-local.apk`, using the PC's current IPv4 Gateway URL. The first
@@ -156,6 +157,21 @@ the same `RECOVERY_ENVELOPE_KEY_ID` and key. This AES key protects recovery deli
 data and must never be reused as the Users RSA signing key. The local stack reuses its
 single RabbitMQ development credential for both services; production should provision
 separate least-privileged producer and consumer identities.
+
+TOTP two-factor authentication uses a different Users-only encryption key. Generate
+one dedicated 32-byte unpadded-Base64URL value:
+
+```bash
+python3 -c 'import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("="))'
+```
+
+Place it in `TOTP_ENVELOPE_KEY`, keep a stable identifier in
+`TOTP_ENVELOPE_KEY_ID`, and enable `TWO_FACTOR_ENABLED` only after Users migration
+`0005_two_factor_authentication` and compatible Users/Gateway revisions are deployed.
+Fresh `.env` files produced by `scripts/local-up.sh` generate and enable this key;
+existing files are preserved. Never copy it into Gateway or a client. See the
+[2FA deployment guide](docs/two-factor-deployment.md) for rollout, verification and
+non-destructive rollback.
 
 Diagnostic API and data ports bind to `127.0.0.1`; Gateway, Web and images
 bind to `0.0.0.0` for direct phone access. Containers use Compose DNS names
@@ -287,6 +303,19 @@ caller, that a repeated suspension is idempotent, and that the target's login, o
 access token, refresh credential, and profile requests are rejected. It also checks
 the committed Users status, security version, staff audit action, session revocation,
 and outbox counts before removing the isolated stack.
+
+Verify TOTP configuration, migration ordering, encrypted persistence across Users and
+PostgreSQL restarts, disabled behavior, Gateway login flows and log hygiene:
+
+```bash
+bash scripts/assert-two-factor-deployment.sh \
+  .env.test.example compose.test.yaml \
+  ../discordia-users ../discordia-gateway
+```
+
+The assertion owns a temporary Compose project, key material and PostgreSQL volume and
+removes them on exit. The [2FA deployment guide](docs/two-factor-deployment.md)
+documents the production-sensitive ordering and rollback limits.
 
 Verify authenticated persisted delivery through Kong and two Communications
 processes:
@@ -438,3 +467,16 @@ Apply **one new Servers migration**, `0013_member_growth`, after draining old
 Servers writers. App and Infra add no migrations or environment variables.
 Start compatible Servers before enabling new clients. Preserve the upgraded
 schema/history if rolling back chart presentation.
+
+## Direct-message backend rollout
+
+Communications uses the Users internal recipient directory through
+`COMMUNICATIONS_USERS_BASE_URL` (default `http://users:8000`, mapped to
+`USERS_BASE_URL`). It reuses `INTERNAL_SERVICE_CREDENTIAL` and the configured
+internal header. Deploy compatible Users before private sends. Reconcile the
+MongoDB bootstrap role, then run **one new Communications migration**,
+`0009_direct_messages`, before replacing both Communications instances. No Users
+or Infra migration is added. Runtime receives find/insert/update, without remove
+or schema privileges, on `direct_conversations` and `direct_messages`.
+The [DM contract](../discordia-communications/docs/direct-messages.md) owns recovery,
+rollback and isolated verification. Client UI and block enforcement are separate.
