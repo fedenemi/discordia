@@ -26,6 +26,21 @@ const wirePage = {
   ],
   next_cursor: null,
 };
+const auditCursor = 'abcdefghijklmnopqrstuv';
+const wireAuditEntry = {
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  action: 'message_deleted_by_moderator',
+  actor_user_id: session.identity.userId,
+  target_user_id: userId,
+  occurred_at: '2026-10-31T12:00:00Z',
+  channel_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  message_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+};
+const wireAuditPage = {
+  server_id: serverId,
+  entries: [wireAuditEntry],
+  next_cursor: auditCursor,
+};
 beforeEach(() => {
   fetcher.mockReset();
   setActiveSession(session);
@@ -36,6 +51,70 @@ afterEach(() => {
 });
 
 describe('moderation Gateway boundary', () => {
+  it('reads the exact protected audit page without interpreting its cursor', async () => {
+    fetcher.mockResolvedValue(Response.json(wireAuditPage));
+    const page = await client().listAudit(serverId, null, signal());
+    expect(page).toEqual({
+      serverId,
+      entries: [
+        {
+          id: wireAuditEntry.id,
+          action: wireAuditEntry.action,
+          actorUserId: wireAuditEntry.actor_user_id,
+          targetUserId: wireAuditEntry.target_user_id,
+          occurredAt: wireAuditEntry.occurred_at,
+          channelId: wireAuditEntry.channel_id,
+          messageId: wireAuditEntry.message_id,
+        },
+      ],
+      nextCursor: auditCursor,
+    });
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+      `https://gateway.test/api/v1/servers/${serverId}/moderation/audit?limit=50`,
+      expect.objectContaining({ method: 'GET', cache: 'no-store' }),
+    );
+  });
+  it('encodes an opaque audit continuation and maps its rejection', async () => {
+    fetcher
+      .mockResolvedValueOnce(
+        Response.json({ ...wireAuditPage, next_cursor: null }),
+      )
+      .mockResolvedValueOnce(Response.json({}, { status: 422 }));
+    await client().listAudit(serverId, auditCursor, signal());
+    expect(fetcher.mock.calls[0][0]).toContain(`cursor=${auditCursor}`);
+    await expect(
+      client().listAudit(serverId, auditCursor, signal()),
+    ).rejects.toMatchObject({ code: 'invalid_cursor' });
+  });
+  it.each([
+    { ...wireAuditPage, private_profile: 'leak' },
+    { ...wireAuditPage, entries: [{ ...wireAuditEntry, content: 'deleted' }] },
+    {
+      ...wireAuditPage,
+      entries: [{ ...wireAuditEntry, action: 'unknown_action' }],
+    },
+    {
+      ...wireAuditPage,
+      entries: [
+        { ...wireAuditEntry, occurred_at: '2026-10-30T12:00:00Z' },
+        { ...wireAuditEntry, id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' },
+      ],
+    },
+    {
+      ...wireAuditPage,
+      entries: [
+        {
+          ...wireAuditEntry,
+          action: 'user_banned',
+        },
+      ],
+    },
+  ])('rejects an invalid or content-bearing audit success', async (payload) => {
+    fetcher.mockResolvedValue(Response.json(payload));
+    await expect(
+      client().listAudit(serverId, null, signal()),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+  });
   it('preserves lossless versions and sends one protected bounded no-store roster read', async () => {
     fetcher.mockResolvedValue(Response.json(wirePage));
     const page = await client().list(serverId, null, signal());
