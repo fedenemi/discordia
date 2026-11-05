@@ -65,6 +65,11 @@ export type ServerBanPage = Readonly<{
  * replay contract; no automatic write retry belongs in this adapter.
  */
 export type ModerationAdapter = Readonly<{
+  listAudit(
+    serverId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<import('./moderationAudit').ModerationAuditPage>;
   listBans(
     serverId: string,
     cursor: string | null,
