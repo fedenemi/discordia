@@ -22,6 +22,10 @@ Member expulsion, banning and retained-ban revocation share their Gateway adapte
 recovery state across Web and Android. The moderation workspace lists active bans,
 enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
 uncertain-request recovery, access-loss limits, and runtime evidence.
+The same workspace exposes the Servers-owned moderation audit log with explicit
+refresh and pagination. Audit entries remain memory-only, keep stable UUID
+fallbacks when profiles are unavailable, and are cleared on authorization or
+session loss.
 
 | Directory         | Responsibility                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------ |

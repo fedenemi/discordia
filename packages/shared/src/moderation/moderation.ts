@@ -73,6 +73,11 @@ export type ModerationAdapter = Readonly<{
     membershipId: string,
     signal: AbortSignal,
   ): Promise<void>;
+  listAudit(
+    serverId: string,
+    cursor: string | null,
+    signal: AbortSignal,
+  ): Promise<import('./moderationAudit').ModerationAuditPage>;
   listBans(
     serverId: string,
     cursor: string | null,

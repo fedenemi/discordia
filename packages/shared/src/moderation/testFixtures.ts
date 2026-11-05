@@ -8,6 +8,10 @@ import type {
   MuteCommand,
   ServerBan,
 } from './moderation';
+import type {
+  ModerationAuditEntry,
+  ModerationAuditPage,
+} from './moderationAudit';
 
 export const serverId = '11111111-1111-4111-8111-111111111111';
 export const userId = '22222222-2222-4222-8222-222222222222';
@@ -33,6 +37,20 @@ export const page: ModerationPage = {
   serverId,
   accessVersion: '9007199254740993',
   members: [member],
+  nextCursor: null,
+};
+export const auditEntry: ModerationAuditEntry = {
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  action: 'user_banned',
+  actorUserId: session.identity.userId,
+  targetUserId: userId,
+  occurredAt: '2026-10-31T12:00:00Z',
+  channelId: null,
+  messageId: null,
+};
+export const auditPage: ModerationAuditPage = {
+  serverId,
+  entries: [auditEntry],
   nextCursor: null,
 };
 export const command: BanCommand = {
@@ -84,6 +102,7 @@ export function wireBan(input: BanCommand = command) {
 export function adapterFixture(): ModerationAdapter {
   return {
     kick: vi.fn().mockResolvedValue(undefined),
+    listAudit: vi.fn().mockResolvedValue(auditPage),
     listBans: vi
       .fn()
       .mockResolvedValue({ serverId, bans: [banResult()], nextCursor: null }),

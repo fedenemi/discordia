@@ -16,10 +16,22 @@ import {
   type ServerBan,
   type ServerBanPage,
 } from './moderation';
+import {
+  moderationAuditActions,
+  type ModerationAuditAction,
+  type ModerationAuditEntry,
+  type ModerationAuditPage,
+} from './moderationAudit';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const record = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
+const exactKeys = (
+  value: Record<string, unknown>,
+  expected: readonly string[],
+) =>
+  Object.keys(value).length === expected.length &&
+  expected.every((key) => Object.hasOwn(value, key));
 const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && uuid.test(value);
 const isDate = (value: unknown): value is string =>
@@ -28,6 +40,95 @@ const isDate = (value: unknown): value is string =>
   Number.isFinite(Date.parse(value));
 const nullableDate = (value: unknown) => value === null || isDate(value);
 const nullableUuid = (value: unknown) => value === null || isUuid(value);
+const auditActions = new Set<string>(moderationAuditActions);
+const auditCursor = /^[A-Za-z0-9_-]{22}$/;
+
+/** Reject an incoherent success instead of presenting client-invented audit facts.
+ * Exact fields prevent accidental profile/content exposure. The action determines
+ * whether channel/message context is present, and Servers' tuple order remains the
+ * only visible order used by clients.
+ */
+function parseAuditPage(value: unknown, serverId: string): ModerationAuditPage {
+  if (
+    !record(value) ||
+    !exactKeys(value, ['server_id', 'entries', 'next_cursor']) ||
+    value.server_id !== serverId ||
+    !Array.isArray(value.entries) ||
+    value.entries.length > 50 ||
+    !(
+      value.next_cursor === null ||
+      (typeof value.next_cursor === 'string' &&
+        auditCursor.test(value.next_cursor))
+    )
+  )
+    throw new ModerationError('service_unavailable');
+  const entries = value.entries.map(parseAuditEntry);
+  if (
+    new Set(entries.map((entry) => entry.id)).size !== entries.length ||
+    (value.next_cursor !== null && entries.length === 0) ||
+    entries.some(
+      (entry, index) =>
+        index > 0 && compareAuditEntries(entries[index - 1], entry) <= 0,
+    )
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    serverId,
+    entries,
+    nextCursor: value.next_cursor as string | null,
+  };
+}
+
+function parseAuditEntry(value: unknown): ModerationAuditEntry {
+  const fields = [
+    'id',
+    'action',
+    'actor_user_id',
+    'target_user_id',
+    'occurred_at',
+    'channel_id',
+    'message_id',
+  ];
+  if (
+    !record(value) ||
+    !exactKeys(value, fields) ||
+    !isUuid(value.id) ||
+    typeof value.action !== 'string' ||
+    !auditActions.has(value.action) ||
+    !isUuid(value.actor_user_id) ||
+    !isUuid(value.target_user_id) ||
+    !isDate(value.occurred_at) ||
+    !nullableUuid(value.channel_id) ||
+    !nullableUuid(value.message_id)
+  )
+    throw new ModerationError('service_unavailable');
+  const messageAction = value.action === 'message_deleted_by_moderator';
+  const messageContext = value.channel_id !== null && value.message_id !== null;
+  if (
+    messageAction !== messageContext ||
+    (value.channel_id === null) !== (value.message_id === null)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    id: value.id,
+    action: value.action as ModerationAuditAction,
+    actorUserId: value.actor_user_id,
+    targetUserId: value.target_user_id,
+    occurredAt: value.occurred_at,
+    channelId: value.channel_id as string | null,
+    messageId: value.message_id as string | null,
+  };
+}
+
+function compareAuditEntries(
+  left: ModerationAuditEntry,
+  right: ModerationAuditEntry,
+): number {
+  return (
+    Date.parse(left.occurredAt) - Date.parse(right.occurredAt) ||
+    left.id.localeCompare(right.id)
+  );
+}
 
 function parsePage(value: unknown, serverId: string): ModerationPage {
   if (
@@ -274,7 +375,28 @@ export function createGatewayModerationAdapter({
     ...membershipOperations(fetcher, base),
     ...banCommandOperations(fetcher, base),
     ...memberMuteOperations(fetcher, base),
+    ...auditOperations(fetcher, base),
     names: createGatewayProfileNamesReader(apiBaseUrl, fetcher),
+  };
+}
+
+function auditOperations(
+  fetcher: typeof fetch,
+  base: string,
+): Pick<ModerationAdapter, 'listAudit'> {
+  return {
+    async listAudit(serverId, cursor, signal) {
+      const tail =
+        cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`;
+      return parseAuditPage(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/moderation/audit?limit=50${tail}`,
+          signal,
+          cursor: cursor !== null,
+        }),
+        serverId,
+      );
+    },
   };
 }
 

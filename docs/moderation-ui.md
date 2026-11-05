@@ -167,6 +167,68 @@ were undone. Both platforms retain loading, empty, partial, stale and safe error
 feedback. These client changes introduce no environment variables, migrations,
 backend contracts or dependencies.
 
+## Moderation audit log
+
+The third **Registro de auditoría** section consumes only:
+
+```text
+GET /api/v1/servers/{server_id}/moderation/audit?limit=50&cursor=<opaque>
+```
+
+Servers supplies the immutable action, actor and target IDs, authoritative time,
+optional channel/message IDs, and newest-first order. Shared accepts only the exact
+page and entry fields, the five published actions, canonical UUIDs, timezone-aware
+timestamps and opaque 22-character cursors. A message-deletion action requires both
+channel and message IDs; other actions cannot invent message context. Unknown fields,
+duplicate rows and incoherent order are rejected.
+
+`useModerationAudit` owns one memory-only observation for the current server and
+logical login. Opening the section reads the first page. **Actualizar registro**
+replaces it with a fresh authoritative page and **Cargar más acciones** follows the
+opaque cursor without polling. Duplicate continuation IDs or cursor cycles discard
+the incoherent catalog. A transient continuation failure retains confirmed rows as
+stale and disables further pagination until refresh succeeds.
+
+Actor and target names reuse the existing bounded Users profile-name reader. Names
+decorate stable IDs but never replace identity or authorization. Missing/deleted
+profiles remain visible by UUID; a temporary name-read failure keeps all audit facts
+and offers **Reintentar nombres** without rereading Servers. No deleted message
+content, ban reason, profile cache or locally reconstructed moderation history is
+displayed.
+
+A `401`, `403`, unavailable membership/server, disabled moderation hint, server
+change or logical-login change clears protected rows and retires pending reads. The
+navigation hint only controls presentation; Servers reauthorizes every page. Audit
+entries are never written to `localStorage`, `sessionStorage`, `AsyncStorage`,
+`SecureStore` or another durable client cache.
+
+Web uses native buttons for keyboard operation and visible focus, wraps controls and
+identifiers at enlarged text, and exposes loading/errors through status and alert
+semantics. Android uses the same Shared state with 48-dp native controls, selectable
+IDs, enlarged-text-safe cards and TalkBack announcements containing the action,
+time, actor, target and optional message context.
+
+The production adapter assertion is:
+
+```sh
+bash scripts/assert-moderation-audit-gateway-contract.sh \
+  ../discordia-infra/.env.test.example \
+  ../discordia-infra/compose.test.yaml \
+  ../discordia-servers
+```
+
+It uses real Users, Gateway, Servers and PostgreSQL and verifies mute creation,
+mute revocation, ban creation, ban revocation, name enrichment, newest-first order
+and ordinary-member denial. The compatible Servers revision is
+`52b06486eed3e4cdc689e60349044d73c4dabf06`.
+
+Moderator message deletion remains asynchronous. The compatible Communications
+revision `7101dea98d838c44c480cacbc05d67309e4765a5` owns the MongoDB tombstone and
+RabbitMQ event; refresh displays its Servers entry only after delivery. Its isolated
+combined-stack assertion remains required before claiming browser/APK end-to-end
+acceptance. App unit/component tests and bundle exports do not prove broker delivery
+or installed-device TalkBack behavior.
+
 ### Ban Gateway assertion
 
 From the App repository root, using Node 22.22.3 and npm 11.19.0:
