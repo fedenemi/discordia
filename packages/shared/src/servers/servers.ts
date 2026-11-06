@@ -2,6 +2,7 @@ import type { NavigationLiveAdapter } from './navigationLive';
 import type { MembershipAdapter } from './membership';
 import type { ServerDeletionAdapter } from './serverDeletion';
 import type { ServerSettingsAdapter } from './settings';
+import type { ForbiddenWordsAdapter } from './forbiddenWords';
 import type { ServerMetricsAdapter } from './serverMetrics';
 import type { SettingsLiveAdapter } from './settingsLive';
 
@@ -43,6 +44,8 @@ export type ServerDetail = ServerSummary &
     canDeleteChannels?: boolean;
     /** Presentation only; Communications checks current authority on every deletion. */
     canManageMessages?: boolean;
+    /** Presentation hint; Servers checks current moderation authority. */
+    canManageForbiddenWords?: boolean;
     /** Presentation only; Servers rechecks current authority and target hierarchy. */
     canBanMembers?: boolean;
     canManageServerSettings?: boolean;
@@ -137,6 +140,7 @@ export type ServersAdapter = Readonly<{
   membership?: MembershipAdapter;
   navigationLive?: NavigationLiveAdapter;
   settings?: ServerSettingsAdapter;
+  forbiddenWords?: ForbiddenWordsAdapter;
   metrics?: ServerMetricsAdapter;
   settingsLive?: SettingsLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;

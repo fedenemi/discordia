@@ -1,4 +1,5 @@
 import { createGatewayServerMetricsAdapter } from './serverMetrics';
+import { createGatewayForbiddenWordsAdapter } from './gatewayForbiddenWordsAdapter';
 import {
   ServerError,
   isNavigationOrderVersion,
@@ -334,6 +335,8 @@ function parseDetailWithCategories(
     !isNavigationOrderVersion(value.order_version) ||
     ('can_manage_messages' in value &&
       typeof value.can_manage_messages !== 'boolean') ||
+    ('can_manage_forbidden_words' in value &&
+      typeof value.can_manage_forbidden_words !== 'boolean') ||
     ('can_ban_members' in value &&
       typeof value.can_ban_members !== 'boolean') ||
     ('can_view_metrics' in value &&
@@ -367,6 +370,11 @@ function parseDetailWithCategories(
       (left, right) => left.position - right.position,
     ),
     canManageMessages: value.can_manage_messages === true,
+    canManageForbiddenWords:
+      value.can_manage_forbidden_words === true ||
+      (value.can_manage_forbidden_words === undefined &&
+        (value.can_manage_server_settings === true ||
+          value.can_manage_messages === true)),
     canBanMembers: value.can_ban_members === true,
     ...(typeof value.can_delete_channels === 'boolean'
       ? { canDeleteChannels: value.can_delete_channels }
@@ -701,6 +709,11 @@ export function createGatewayServersAdapter({
       getAuthorization,
       fetch: fetchImplementation,
       settingsMultipart,
+    }),
+    forbiddenWords: createGatewayForbiddenWordsAdapter({
+      apiBaseUrl,
+      getAuthorization,
+      fetch: fetchImplementation,
     }),
     async list(cursor = null) {
       const url = cursor

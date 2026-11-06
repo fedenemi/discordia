@@ -60,6 +60,7 @@ const detail = {
   canManageServerSettings: false,
   canViewMetrics: false,
   canManageMessages: false,
+  canManageForbiddenWords: false,
   canBanMembers: false,
   id: creationResponse.server.id,
   name: 'La Taberna',
@@ -1162,4 +1163,35 @@ describe('navigation member banning hint', () => {
       ).rejects.toBeInstanceOf(ServerError);
     },
   );
+});
+
+describe('forbidden words navigation hint', () => {
+  it.each([true, false])(
+    'maps the dedicated %s capability independently',
+    async (capability) => {
+      const { adapter } = setup(
+        jsonResponse({
+          ...navigationFixture,
+          categories: [],
+          can_manage_forbidden_words: capability,
+          can_manage_messages: false,
+        }),
+      );
+      await expect(
+        adapter.open(creationResponse.server.id),
+      ).resolves.toMatchObject({ canManageForbiddenWords: capability });
+    },
+  );
+  it('rejects malformed capabilities', async () => {
+    const { adapter } = setup(
+      jsonResponse({
+        ...navigationFixture,
+        categories: [],
+        can_manage_forbidden_words: 'true',
+      }),
+    );
+    await expect(
+      adapter.open(creationResponse.server.id),
+    ).rejects.toBeInstanceOf(ServerError);
+  });
 });
