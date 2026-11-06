@@ -127,12 +127,75 @@
 .moderation-entry--inline
   .moderation-actions[aria-label='Secciones de moderación']
   button {
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 14px;
   border-color: transparent;
   border-radius: 8px;
   background: transparent;
   font-size: 12px;
+}
+
+.moderation-audit {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+.moderation-audit header,
+.moderation-audit header div {
+  display: grid;
+  gap: 0.375rem;
+}
+.moderation-audit h2,
+.moderation-audit h3,
+.moderation-audit p,
+.moderation-audit dl,
+.moderation-audit dd {
+  margin: 0;
+}
+.moderation-audit-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.moderation-audit-controls button {
+  min-height: 44px;
+}
+.moderation-audit-list {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.moderation-audit-list > li {
+  display: grid;
+  min-width: 0;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.moderation-audit-list time {
+  color: #babacc;
+}
+.moderation-audit-identity,
+.moderation-audit-context dd {
+  overflow-wrap: anywhere;
+}
+.moderation-audit-identity small {
+  margin-top: 0.25rem;
+}
+.moderation-audit-context {
+  display: grid;
+  gap: 0.5rem;
+}
+.moderation-audit-context div {
+  display: grid;
+  gap: 0.25rem;
+}
+.moderation-audit-context dt {
+  font-weight: 700;
 }
 .moderation-entry--inline .moderation-actions {
   gap: 8px;
