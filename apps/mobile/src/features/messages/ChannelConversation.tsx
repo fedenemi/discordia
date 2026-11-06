@@ -172,17 +172,6 @@ export function ChannelConversation({
         onScroll={event => read.onScroll(event.nativeEvent.contentOffset.y)}
         scrollEventThrottle={16}
         style={styles.messageScroll}>
-        {Boolean(conversation.error) && (
-          <View style={styles.errorBox}>
-            <Text accessibilityRole="alert" style={styles.error}>
-              {conversation.error}
-            </Text>
-            {(conversation.status === 'error' || conversation.forbidden) && (
-              <ServerButton title="Reintentar conexión" onPress={conversation.retry} />
-            )}
-          </View>
-        )}
-
         {adapter.loadHistory &&
           !conversation.historyReady &&
           !conversation.historyError && (
@@ -358,6 +347,16 @@ export function ChannelConversation({
         />
       )}
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
+        {Boolean(conversation.error) && (
+          <View style={styles.errorBox}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {conversation.error}
+            </Text>
+            {(conversation.status === 'error' || conversation.forbidden) && (
+              <ServerButton title="Reintentar conexión" onPress={conversation.retry} />
+            )}
+          </View>
+        )}
         <View style={styles.messageComposerRow}>
           <TextInput
             accessibilityLabel={`Mensaje para #${channelName}`}

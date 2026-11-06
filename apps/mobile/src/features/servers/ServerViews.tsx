@@ -1,3 +1,4 @@
+import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
@@ -499,11 +500,22 @@ function ServerAdministration({
       }
       invitations={<InvitationsPanel serverId={props.id} />}
       moderation={
-        <ModerationPanel
-          serverId={props.id}
-          enabled={server.canBanMembers === true && !state.error}
-          refreshNavigation={state.retry}
-        />
+        <>
+          <ForbiddenWordsPanel
+            serverId={server.id}
+            adapter={mobileServersAdapter}
+            allowed={
+              (server.canManageForbiddenWords ?? server.canManageServerSettings) ===
+                true && !state.error
+            }
+            active={section === 'moderation'}
+          />
+          <ModerationPanel
+            serverId={props.id}
+            enabled={server.canBanMembers === true && !state.error}
+            refreshNavigation={state.retry}
+          />
+        </>
       }
     />
   );
