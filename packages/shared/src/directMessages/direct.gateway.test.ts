@@ -6,9 +6,12 @@ import {
   type AuthenticatedSession,
 } from '../auth/gatewaySessionClient';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
+import { createGatewayUserBlocksAdapter } from '../userBlocks/gatewayUserBlocksAdapter';
 import { createGatewayDirectAdapter } from './gateway';
 import type { DirectConnectionHandle, DirectRow } from './protocol';
-const base = 'http://127.0.0.1:18006';
+const base = process.env.DIRECT_GATEWAY_BASE_URL ?? 'http://127.0.0.1:18006';
+const websocketBase = new URL('/ws', base);
+websocketBase.protocol = websocketBase.protocol === 'https:' ? 'wss:' : 'ws:';
 const accounts: AuthenticatedSession[] = [];
 const sockets: WebSocket[] = [];
 const controllers: AbortController[] = [];
@@ -101,7 +104,7 @@ afterEach(async () => {
       ).status,
     ).toBe(204);
 });
-it('exchanges, deduplicates, edits, deletes and recovers between two Gateway accounts', async () => {
+it('integrates direct history and directional blocks between two Gateway accounts', async () => {
   const client = createGatewaySessionClient({
     apiBaseUrl: base,
     refreshTokenDelivery: 'body',
@@ -116,11 +119,12 @@ it('exchanges, deduplicates, edits, deletes and recovers between two Gateway acc
     );
   const [sender, recipient] = accounts;
   const receive = inbox(
-    browserSocket('ws://127.0.0.1:18006/ws', recipient.accessToken),
+    browserSocket(websocketBase.toString(), recipient.accessToken),
   );
   await receive('dm.ready.v1');
   setActiveSession(sender);
   const adapter = createGatewayDirectAdapter(base, browserSocket);
+  const blocks = createGatewayUserBlocksAdapter({ apiBaseUrl: base });
   const connection = await connect(adapter);
   const signal = controllers[0].signal;
   expect(
@@ -160,12 +164,34 @@ it('exchanges, deduplicates, edits, deletes and recovers between two Gateway acc
       history.items[0].content === null &&
       history.items[0].revision === 2,
   ).toBe(true);
-  connection.close();
+
+  const blockController = new AbortController();
+  controllers.push(blockController);
+  setActiveSession(recipient);
+  await blocks.block(sender.identity.userId, blockController.signal);
+  expect(
+    await blocks.state(sender.identity.userId, blockController.signal),
+  ).toBe(true);
+  setActiveSession(sender);
+  await expect(
+    connection.command({
+      type: 'dm.send.v1',
+      recipient_id: recipient.identity.userId,
+      client_message_id: randomUUID(),
+      content: 'Denied integration message',
+    }),
+  ).rejects.toMatchObject({ code: 'not_found' });
+  const retained = await adapter.history(
+    saved.conversation_id,
+    controllers[0].signal,
+  );
+  expect(retained.items).toHaveLength(1);
+
   setActiveSession(recipient);
   const recipientConnection = await connect(adapter);
   const recipientHistory = await adapter.history(
     saved.conversation_id,
-    controllers[1].signal,
+    controllers[2].signal,
   );
   expect(recipientHistory.items[0].deleted_at !== null).toBe(true);
   await recipientConnection.command({
@@ -176,10 +202,27 @@ it('exchanges, deduplicates, edits, deletes and recovers between two Gateway acc
   });
   const recovered = await adapter.history(
     saved.conversation_id,
-    controllers[1].signal,
+    controllers[2].signal,
     '1',
   );
   expect(
     recovered.items.length === 1 && recovered.items[0].sequence === '2',
   ).toBe(true);
+  await blocks.unblock(sender.identity.userId, blockController.signal);
+  expect(
+    await blocks.state(sender.identity.userId, blockController.signal),
+  ).toBe(false);
+  setActiveSession(sender);
+  const restored = await connection.command({
+    type: 'dm.send.v1',
+    recipient_id: recipient.identity.userId,
+    client_message_id: randomUUID(),
+    content: 'Restored integration message',
+  });
+  expect(restored.sequence).toBe('3');
+  const finalHistory = await adapter.history(
+    saved.conversation_id,
+    controllers[0].signal,
+  );
+  expect(finalHistory.items).toHaveLength(3);
 }, 60000);
