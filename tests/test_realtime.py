@@ -144,6 +144,8 @@ def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
             created_at="2026-09-15T12:00:00Z",
         )
 
+    mock_service.find_send_retry.return_value = None
+    mock_service.edit_target_server.return_value = uuid4()
     mock_service.persist_channel_message.side_effect = mock_persist
     mock_service.get_channel_messages_after.return_value = []
     mock_service.get_channel_recovery_high_water.return_value = 0
@@ -883,6 +885,9 @@ async def test_disconnected_sender_does_not_block_live_publication(
         ),
     )
     service = SimpleNamespace(
+        find_send_retry=AsyncMock(return_value=None),
+        edit_target_server=AsyncMock(return_value=server_id),
+        check_message_filter=AsyncMock(),
         persist_channel_message=AsyncMock(return_value=message),
         edit_message=AsyncMock(return_value=message),
     )
@@ -1211,3 +1216,28 @@ def test_non_string_command_type_preserves_socket_and_subscription(command_type)
         )
         assert socket.receive_json()["type"] == "message_ack"
         assert socket.receive_json()["type"] == "message_created"
+
+
+def test_filter_rejection_keeps_websocket_open(override_message_service) -> None:
+    """A correlated rejection does not prevent a later accepted command."""
+    from app.modules.messages.forbidden_words import ForbiddenWordError
+
+    override_message_service.check_message_filter.side_effect = [ForbiddenWordError(), None]
+    server_id, channel_id, first, second = (uuid4() for _ in range(4))
+    with TestClient(app).websocket_connect("/ws", headers=DEFAULT_AUTH_HEADERS) as socket:
+        assert socket.receive_json()["type"] == "connected"
+        command = {
+            "type": "send_message",
+            "server_id": str(server_id),
+            "channel_id": str(channel_id),
+            "client_message_id": str(first),
+            "content": "blocked",
+        }
+        socket.send_json(command)
+        error = socket.receive_json()
+        assert error["code"] == "forbidden_word"
+        assert error["channel_id"] == str(channel_id)
+        assert error["client_message_id"] == str(first)
+        socket.send_json({**command, "client_message_id": str(second), "content": "allowed"})
+        assert socket.receive_json()["type"] == "message_ack"
+    assert override_message_service.persist_channel_message.await_count == 1

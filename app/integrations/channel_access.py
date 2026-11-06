@@ -608,21 +608,50 @@ class HttpServersChannelAccessVerifier:
             user_id, channel_id, server_id=server_id, permission="send_messages"
         )
 
+    async def _message_decision(
+        self, user_id: UUID, channel_id: UUID, server_id: UUID | None, permission: str
+    ) -> ChannelAccessAdmission | None:
+        """Distinguish a confirmed denial from an unavailable message decision.
+
+        A positive decision must identify a text channel and its current server;
+        incomplete responses cannot authorize a write or select a filter list.
+        """
+        request = ChannelAccessDecisionRequest(
+            user_id=user_id, channel_id=channel_id, server_id=server_id, permission=permission
+        )
+        body = self._allowed_body(
+            await self._post_access(request.model_dump(mode="json", exclude_none=True))
+        )
+        if body is None:
+            return None
+        try:
+            decision = ChannelAccessDecisionResponse.model_validate(body)
+            if (
+                type(body.get("text_channel")) is not bool
+                or decision.server_id is None
+                or type(body.get("access_version")) is not int
+                or decision.access_version is None
+                or decision.access_version <= 0
+                or (server_id is not None and decision.server_id != server_id)
+            ):
+                raise ChannelAccessUnavailable("Servers access decision is invalid")
+            if not decision.text_channel:
+                return None
+            return ChannelAccessAdmission(decision.server_id, decision.access_version)
+        except (ValidationError, TypeError, ValueError) as exc:
+            raise ChannelAccessUnavailable("Servers access decision is invalid") from exc
+
+    async def resolve_message_view_admission(
+        self, user_id: UUID, channel_id: UUID
+    ) -> ChannelAccessAdmission | None:
+        """Resolve an edit's current view authority without treating outage as denial."""
+        return await self._message_decision(user_id, channel_id, None, "view_channels")
+
     async def resolve_send_admission(
         self, user_id: UUID, channel_id: UUID, server_id: UUID
     ) -> ChannelAccessAdmission | None:
         """Require a scoped, versioned, text-channel send decision."""
-        decision = await self._decision(user_id, channel_id, server_id, "send_messages")
-        if (
-            decision is None
-            or not decision.allowed
-            or decision.server_id != server_id
-            or decision.access_version is None
-            or decision.access_version <= 0
-            or not decision.text_channel
-        ):
-            return None
-        return ChannelAccessAdmission(server_id=server_id, access_version=decision.access_version)
+        return await self._message_decision(user_id, channel_id, server_id, "send_messages")
 
     async def can_connect_voice(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Ask Servers for current permission; visibility alone never admits voice.

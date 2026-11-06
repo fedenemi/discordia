@@ -107,6 +107,10 @@ class MessageRepository:
             f"Failed to allocate sequence for channel {command.channel_id}"
         )
 
+    async def find_send_retry(self, command: SendMessageCommand) -> MessageResult | None:
+        """Delegate the majority-read retry lookup to the message read boundary."""
+        return await HistoryRepository(self._database, self._client).find_send_retry(command)
+
     async def get_delete_target(self, channel_id: UUID, message_id: UUID) -> tuple[UUID, UUID]:
         """Read only ownership and server scope for a current authorization decision."""
         collection = self._database.messages.with_options(

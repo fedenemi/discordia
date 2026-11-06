@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.integrations.channel_access import (
     ChannelAccessAdmission,
+    ChannelAccessUnavailable,
     ChannelAccessVerifier,
     get_channel_access_verifier,
 )
@@ -30,6 +31,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
     ServerStreamFencedError,
 )
+from app.modules.messages.forbidden_words import ForbiddenWordError, MessageFilterUnavailable
 from app.modules.messages.schemas import DeleteMessageCommand as InternalDeleteMessageCommand
 from app.modules.messages.schemas import (
     EditMessageCommand as InternalEditMessageCommand,
@@ -348,6 +350,115 @@ async def _handle_subscribe(
     return True
 
 
+async def _message_filter_error(
+    websocket: WebSocket,
+    manager: ConnectionManager,
+    channel_id: UUID,
+    operation_id: UUID,
+    *,
+    edit: bool,
+    forbidden: bool,
+) -> None:
+    """Send a correlated, content-free error while retaining the socket."""
+    await manager.send_json(
+        websocket,
+        {
+            "type": "error",
+            "channel_id": str(channel_id),
+            "message_id" if edit else "client_message_id": str(operation_id),
+            "code": "forbidden_word" if forbidden else "message_filter_unavailable",
+            "message": "Message contains a forbidden word"
+            if forbidden
+            else "Message filter temporarily unavailable",
+        },
+    )
+
+
+async def _message_scope_active(
+    websocket: WebSocket, manager: ConnectionManager, channel_id: UUID, server_id: UUID
+) -> bool:
+    """Recheck local lifecycle fences after I/O and immediately before a write.
+
+    The durable MongoDB transaction also fences deletion. The final suspension
+    check must follow the awaited deletion lookup so an event arriving during that
+    lookup cannot be overwritten by an earlier positive admission.
+    """
+    if await manager.server_is_deleted(server_id):
+        await _send_server_deleted(websocket, manager, server_id)
+        return False
+    if manager.server_is_suspended(server_id):
+        event = ServerSuspendedErrorEvent(channel_id=channel_id, server_id=server_id)
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+        return False
+    return True
+
+
+async def _send_admitted(
+    websocket: WebSocket,
+    user_id: UUID,
+    cmd: SendMessageCommand,
+    verifier: ChannelAccessVerifier,
+    manager: ConnectionManager,
+) -> bool:
+    """Require a current scoped grant and distinguish provider failure from denial."""
+    try:
+        admission = await verifier.resolve_send_admission(user_id, cmd.channel_id, cmd.server_id)
+    except ChannelAccessUnavailable:
+        await _message_filter_error(
+            websocket, manager, cmd.channel_id, cmd.client_message_id, edit=False, forbidden=False
+        )
+        return False
+    if admission is None or admission.server_id not in (None, cmd.server_id):
+        event = (
+            ServerSuspendedErrorEvent(channel_id=cmd.channel_id, server_id=cmd.server_id)
+            if manager.server_is_suspended(cmd.server_id)
+            else ErrorEvent(code="forbidden", message="Access denied to channel")
+        )
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+        return False
+    if admission.access_version is not None:
+        await manager.observe_server_access_grant(cmd.server_id, admission.access_version)
+    if manager.server_is_suspended(cmd.server_id):
+        event = ServerSuspendedErrorEvent(channel_id=cmd.channel_id, server_id=cmd.server_id)
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+        return False
+    return True
+
+
+async def _save_filtered_message(
+    websocket: WebSocket,
+    cmd: InternalSendMessageCommand,
+    service: MessageService,
+    manager: ConnectionManager,
+) -> MessageResult | None:
+    """Return a committed result or emit a safe error without writing on rejection."""
+    try:
+        retry = await service.find_send_retry(cmd)
+        if retry is None:
+            await service.check_message_filter(cmd.server_id, cmd.content)
+        if not await _message_scope_active(websocket, manager, cmd.channel_id, cmd.server_id):
+            return None
+        return await service.persist_channel_message(cmd)
+    except (ForbiddenWordError, MessageFilterUnavailable) as exc:
+        await _message_filter_error(
+            websocket,
+            manager,
+            cmd.channel_id,
+            cmd.client_message_id,
+            edit=False,
+            forbidden=isinstance(exc, ForbiddenWordError),
+        )
+    except (MessageValidationError, SequenceAllocationError) as exc:
+        event = ErrorEvent(code="validation_error", message=str(exc))
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except ServerStreamFencedError:
+        await _send_server_deleted(websocket, manager, cmd.server_id)
+    except ChannelStreamFencedError:
+        event = ErrorEvent(code="not_found", message="Channel not found or deleted")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    return None
+
+
 async def _handle_send_message(
     websocket: WebSocket,
     current_user_id: UUID,
@@ -356,49 +467,16 @@ async def _handle_send_message(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> None:
-    """Authorize, commit, and fan out a new channel message.
-
-    Servers checks membership and write permission for this specific channel. Once
-    persistence commits, delivery unavailable must not pretend the write failed. The
-    command retains no mute state, so a future unmute or PostgreSQL expiry is resolved
-    only by the next current Servers decision without disconnecting the socket.
-    """
+    """Authorize a send, commit it under current policy, then acknowledge and publish."""
     try:
         cmd = SendMessageCommand.model_validate(data)
-    except ValidationError as e:
-        err = ErrorEvent(code="invalid_format", message=str(e))
-        await manager.send_json(websocket, err.model_dump(mode="json"))
-        return
-    admission = await access_verifier.resolve_send_admission(
-        current_user_id,
-        cmd.channel_id,
-        cmd.server_id,
-    )
-    if admission is None or admission.server_id not in (None, cmd.server_id):
-        if manager.server_is_suspended(cmd.server_id):
-            err = ServerSuspendedErrorEvent(
-                channel_id=cmd.channel_id,
-                server_id=cmd.server_id,
-            )
-        else:
-            err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
-        return
-
-    if admission.access_version is not None:
-        await manager.observe_server_access_grant(cmd.server_id, admission.access_version)
-
-    # The external permission check yields control. If the suspension event
-    # arrived while it was in flight, its local fence must win over the stale
-    # positive answer before any durable message is written.
-    if manager.server_is_suspended(cmd.server_id):
-        err = ServerSuspendedErrorEvent(
-            channel_id=cmd.channel_id,
-            server_id=cmd.server_id,
+    except ValidationError as exc:
+        await manager.send_json(
+            websocket, ErrorEvent(code="invalid_format", message=str(exc)).model_dump(mode="json")
         )
-        await manager.send_json(websocket, err.model_dump(mode="json"))
         return
-
+    if not await _send_admitted(websocket, current_user_id, cmd, access_verifier, manager):
+        return
     internal_cmd = InternalSendMessageCommand(
         server_id=cmd.server_id,
         channel_id=cmd.channel_id,
@@ -406,21 +484,9 @@ async def _handle_send_message(
         client_message_id=cmd.client_message_id,
         content=cmd.content,
     )
-
-    try:
-        result = await message_service.persist_channel_message(internal_cmd)
-    except (MessageValidationError, SequenceAllocationError) as e:
-        err = ErrorEvent(code="validation_error", message=str(e))
-        await manager.send_json(websocket, err.model_dump(mode="json"))
+    result = await _save_filtered_message(websocket, internal_cmd, message_service, manager)
+    if result is None:
         return
-    except ServerStreamFencedError:
-        await _send_server_deleted(websocket, manager, cmd.server_id)
-        return
-    except ChannelStreamFencedError:
-        err = ErrorEvent(code="not_found", message="Channel not found or deleted")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
-        return
-
     ack = MessageAckEvent(client_message_id=cmd.client_message_id, message=result)
     event = ChannelMessageEvent(channel_id=cmd.channel_id, message=result)
     await _acknowledge_and_publish(
@@ -433,6 +499,66 @@ async def _handle_send_message(
     )
 
 
+async def _edit_admission(
+    websocket: WebSocket,
+    user_id: UUID,
+    cmd: EditMessageCommand,
+    verifier: ChannelAccessVerifier,
+    manager: ConnectionManager,
+) -> ChannelAccessAdmission | None:
+    """Resolve current view access without interpreting an outage as denial."""
+    try:
+        resolver = getattr(verifier, "resolve_message_view_admission", None)
+        admission = (
+            await resolver(user_id, cmd.channel_id)
+            if resolver
+            else await _resolve_view_admission(verifier, user_id, cmd.channel_id)
+        )
+    except ChannelAccessUnavailable:
+        await _message_filter_error(
+            websocket, manager, cmd.channel_id, cmd.message_id, edit=True, forbidden=False
+        )
+        return None
+    if admission is None:
+        event = ErrorEvent(code="forbidden", message="Access denied to channel")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    return admission
+
+
+async def _save_filtered_edit(
+    websocket: WebSocket,
+    cmd: InternalEditMessageCommand,
+    admission: ChannelAccessAdmission,
+    service: MessageService,
+    manager: ConnectionManager,
+) -> MessageResult | None:
+    """Check stored ownership and current policy before the author-scoped transaction."""
+    try:
+        server_id = await service.edit_target_server(cmd)
+        if admission.server_id is not None and admission.server_id != server_id:
+            raise MessageNotFoundError("Message not found")
+        await service.check_message_filter(server_id, cmd.content)
+        if not await _message_scope_active(websocket, manager, cmd.channel_id, server_id):
+            return None
+        return await service.edit_message(cmd)
+    except (ForbiddenWordError, MessageFilterUnavailable) as exc:
+        await _message_filter_error(
+            websocket,
+            manager,
+            cmd.channel_id,
+            cmd.message_id,
+            edit=True,
+            forbidden=isinstance(exc, ForbiddenWordError),
+        )
+    except (MessageNotFoundError, ChannelStreamFencedError):
+        event = ErrorEvent(code="not_found", message="Message not found")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except MessageEditUnavailableError:
+        event = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    return None
+
+
 async def _handle_edit_message(
     websocket: WebSocket,
     current_user_id: UUID,
@@ -441,42 +567,25 @@ async def _handle_edit_message(
     message_service: MessageService,
     manager: ConnectionManager,
 ) -> None:
-    """Check current channel access, commit an author's edit, then publish it.
-
-    Subscription admission can predate a permission change, so each edit asks
-    Servers for current view access. MongoDB checks author ownership in the update
-    predicate. A durable acknowledgement precedes transient fan-out, matching the
-    send path's honest response if the broker is unavailable.
-    """
+    """Authorize an author's edit and publish only the committed message state."""
     try:
         cmd = EditMessageCommand.model_validate(data)
     except ValidationError:
-        err = ErrorEvent(code="invalid_format", message="Invalid edit message command")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
+        event = ErrorEvent(code="invalid_format", message="Invalid edit message command")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
         return
-    if not await access_verifier.can_view_channel(current_user_id, cmd.channel_id):
-        err = ErrorEvent(code="forbidden", message="Access denied to channel")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
+    admission = await _edit_admission(websocket, current_user_id, cmd, access_verifier, manager)
+    if admission is None:
         return
-
     internal_cmd = InternalEditMessageCommand(
         channel_id=cmd.channel_id,
         message_id=cmd.message_id,
         author_id=current_user_id,
         content=cmd.content,
     )
-    try:
-        result = await message_service.edit_message(internal_cmd)
-    except (MessageNotFoundError, ChannelStreamFencedError):
-        err = ErrorEvent(code="not_found", message="Message not found")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
-        return
-    except MessageEditUnavailableError:
-        err = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")
-        await manager.send_json(websocket, err.model_dump(mode="json"))
-        return
-
-    await _publish_edited_message(websocket, cmd.channel_id, result, manager)
+    result = await _save_filtered_edit(websocket, internal_cmd, admission, message_service, manager)
+    if result is not None:
+        await _publish_edited_message(websocket, cmd.channel_id, result, manager)
 
 
 async def _publish_edited_message(
