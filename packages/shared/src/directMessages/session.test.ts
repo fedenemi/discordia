@@ -257,7 +257,7 @@ describe('private session owner', () => {
     f.view().edit(row().id, 'Another');
     await waitFor(() => expect(f.command).toHaveBeenCalledTimes(2));
   });
-  it('keeps confirmed rows after delivery failure and preserves rejected drafts', async () => {
+  it('keeps history and the draft after a neutral contact denial, then permits a later send', async () => {
     const f = setup();
     await connected(f);
     f.owner.select(recipient);
@@ -269,8 +269,20 @@ describe('private session owner', () => {
     f.view().setDraft('Draft');
     f.view().send();
     await waitFor(() => expect(f.view().pending).toBe(false));
+    expect(f.view().messages).toHaveLength(1);
     expect(f.view().draft).toBe('Draft');
     expect(f.view().uncertain).toBe(false);
+    expect(f.view().error).toContain('contacto privado no está disponible');
+    expect(f.view().error).not.toContain('bloque');
+    f.command.mockResolvedValueOnce({
+      ...row('2'),
+      client_message_id: id(99),
+      content: 'Draft',
+    });
+    f.view().send();
+    await waitFor(() => expect(f.view().pending).toBe(false));
+    expect(f.view().messages).toHaveLength(2);
+    expect(f.view().draft).toBe('');
   });
   it('does not apply delayed reads or commands after logout or login replacement', async () => {
     const f = setup();
