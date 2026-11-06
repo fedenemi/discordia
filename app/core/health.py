@@ -10,13 +10,36 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0014_merge_channel_overrides"
+EXPECTED_DATABASE_REVISION = "0015_forbidden_words"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
         (SELECT count(*) = 1 AND min(version_num) = $1
          FROM alembic_version) AS revision_ready,
-        to_regclass('public.servers') IS NOT NULL
+        to_regclass('public.forbidden_words') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM pg_attribute a
+            JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass('public.servers')
+            AND a.attname = 'forbidden_words_version' AND a.atttypid = 'bigint'::regtype
+            AND a.attnotnull AND NOT a.attisdropped
+            AND pg_get_expr(d.adbin, d.adrelid) IN ('1', '''1''::bigint'))
+        AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.servers')
+            AND conname = 'ck_servers_forbidden_words_version' AND convalidated
+            AND pg_get_constraintdef(oid) = 'CHECK ((forbidden_words_version > 0))')
+        AND EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.forbidden_words')
+            AND contype = 'p' AND convalidated
+            AND pg_get_constraintdef(oid) = 'PRIMARY KEY (server_id, word)')
+        AND (SELECT count(*) = 2 FROM pg_attribute
+            WHERE attrelid = to_regclass('public.forbidden_words') AND NOT attisdropped
+            AND attnotnull AND ((attname = 'server_id' AND atttypid = 'uuid'::regtype)
+            OR (attname = 'word' AND atttypid = 'varchar'::regtype AND atttypmod = 68)))
+        AND EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.forbidden_words')
+            AND contype = 'f' AND convalidated
+            AND pg_get_constraintdef(oid) =
+                'FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE RESTRICT')
+        AND to_regclass('public.servers') IS NOT NULL
         AND to_regclass('public.memberships') IS NOT NULL
         AND to_regclass('public.invitations') IS NOT NULL
         AND to_regclass('public.categories') IS NOT NULL

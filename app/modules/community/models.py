@@ -59,6 +59,7 @@ class Server(Base):
         CheckConstraint("access_version > 0", name="access_version"),
         CheckConstraint("order_version > 0", name="order_version"),
         CheckConstraint("settings_version > 0", name="settings_version"),
+        CheckConstraint("forbidden_words_version > 0", name="forbidden_words_version"),
         CheckConstraint(
             "(suspended_at IS NULL) = (suspended_by_user_id IS NULL) "
             "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
@@ -114,6 +115,7 @@ class Server(Base):
     icon_url: Mapped[str | None] = mapped_column(Text)
     banner_url: Mapped[str | None] = mapped_column(Text)
     settings_version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
+    forbidden_words_version: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     created_by_user_id: Mapped[UUID] = mapped_column()
     creation_request_id: Mapped[UUID] = mapped_column()
     owner_membership_id: Mapped[UUID | None] = mapped_column()
@@ -790,3 +792,14 @@ class ServerMembershipDay(Base):
     )
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     member_count: Mapped[int] = mapped_column(BigInteger)
+
+
+class ForbiddenWord(Base):
+    """Store a normalized word belonging to one server."""
+
+    __tablename__ = "forbidden_words"
+
+    server_id: Mapped[UUID] = mapped_column(
+        ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
+    )
+    word: Mapped[str] = mapped_column(String(64), primary_key=True)
