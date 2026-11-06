@@ -781,3 +781,84 @@ describe('Gateway message deletion', () => {
     expect(live.listener.onMessage).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['forbidden_word', 'message_filter_unavailable'] as const)(
+  'correlates %s sends, ignores unrelated envelopes and keeps the admitted socket',
+  async (code) => {
+    const live = await connect();
+    const pending = live.connection.send(sendCommand);
+    const rejection = expect(pending).rejects.toMatchObject({ code });
+    for (const envelope of [
+      { channel_id: CHANNEL_ID, client_message_id: 'other' },
+      { channel_id: SERVER_ID, client_message_id: CLIENT_MESSAGE_ID },
+      { client_message_id: CLIENT_MESSAGE_ID },
+      { channel_id: CHANNEL_ID, message_id: CLIENT_MESSAGE_ID },
+      {
+        channel_id: CHANNEL_ID,
+        client_message_id: CLIENT_MESSAGE_ID,
+        request_id: 'reaction',
+      },
+    ])
+      live.socket.emit({ type: 'error', code, ...envelope });
+    expect(live.listener.onError).not.toHaveBeenCalled();
+    live.socket.emit({
+      type: 'error',
+      code,
+      channel_id: CHANNEL_ID,
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: 'private detail',
+    });
+    await rejection;
+    expect(live.socket.closeCalls).toBe(0);
+    expect(live.listener.onError).not.toHaveBeenCalled();
+    const corrected = live.connection.send({
+      ...sendCommand,
+      content: 'Corrected',
+    });
+    live.socket.emit({
+      type: 'message_ack',
+      client_message_id: CLIENT_MESSAGE_ID,
+      message: { ...wireMessage(), content: 'Corrected' },
+    });
+    await expect(corrected).resolves.toMatchObject({ content: 'Corrected' });
+    live.connection.close();
+  },
+);
+it.each(['forbidden_word', 'message_filter_unavailable'] as const)(
+  'correlates %s edits without mutating the visible message or closing the socket',
+  async (code) => {
+    const live = await connect();
+    const command = {
+      channelId: CHANNEL_ID,
+      messageId: wireMessage().id,
+      content: 'Draft',
+    };
+    const pending = live.connection.edit!(command);
+    const rejection = expect(pending).rejects.toMatchObject({ code });
+    live.socket.emit({
+      type: 'error',
+      code,
+      channel_id: CHANNEL_ID,
+      client_message_id: command.messageId,
+    });
+    live.socket.emit({
+      type: 'error',
+      code,
+      channel_id: CHANNEL_ID,
+      message_id: command.messageId,
+    });
+    await rejection;
+    expect(live.socket.closeCalls).toBe(0);
+    expect(live.listener.onMessage).not.toHaveBeenCalled();
+    expect(live.listener.onError).not.toHaveBeenCalled();
+    // A late refusal with no pending command does not revoke channel admission.
+    live.socket.emit({
+      type: 'error',
+      code,
+      channel_id: CHANNEL_ID,
+      message_id: command.messageId,
+    });
+    expect(live.listener.onError).not.toHaveBeenCalled();
+    live.connection.close();
+  },
+);

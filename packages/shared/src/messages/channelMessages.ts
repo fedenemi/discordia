@@ -104,6 +104,8 @@ export class ChannelMessagesError extends Error {
       | 'connection'
       | 'forbidden'
       | 'validation'
+      | 'forbidden_word'
+      | 'message_filter_unavailable'
       | 'unavailable'
       | 'delivery_failed'
       | 'not_found'
@@ -135,6 +137,10 @@ export function channelMessagesErrorMessage(error: unknown): string {
       return 'No tenés permiso para usar este canal.';
     case 'validation':
       return 'El mensaje no es válido.';
+    case 'forbidden_word':
+      return 'El mensaje contiene una palabra prohibida por este servidor.';
+    case 'message_filter_unavailable':
+      return 'No pudimos verificar el filtro del servidor. El cambio no se guardó; intentá nuevamente.';
     case 'delivery_failed':
       return 'Se interrumpió la entrega en vivo. El resultado de un mensaje pendiente puede ser incierto.';
     case 'not_found':

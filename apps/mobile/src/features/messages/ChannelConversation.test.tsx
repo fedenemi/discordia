@@ -316,6 +316,42 @@ describe('Mobile channel conversation', () => {
     await act(async () => view.unmount());
   });
 
+  it('shows a filter rejection beside the retained composer draft', async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValue(new ChannelMessagesError('', 'forbidden_word'));
+    const adapter: ChannelMessagesAdapter = {
+      async connect(_context, listener) {
+        listener.onStatus('connected');
+        return { send, close: vi.fn() };
+      },
+    };
+    const view: Root = createRoot({ textComponentTypes: ['Text'] });
+    await act(async () => {
+      view.render(
+        <ChannelConversation
+          serverName="Comunidad"
+          serverId="server-1"
+          channelName="general"
+          channelId="channel-1"
+          adapter={adapter}
+          back={vi.fn()}
+        />,
+      );
+    });
+    await settle(() => input(view.container).props.onChangeText('Palabra prohibida'));
+    await settle(() => press(view.container, 'Enviar mensaje'));
+    const composer = view.container.queryAll(
+      node => node.props.accessibilityLabel === 'Compositor de mensajes',
+    )[0];
+    expect(
+      text(composer, 'El mensaje contiene una palabra prohibida por este servidor.'),
+    ).toBeDefined();
+    expect(input(view.container).props.value).toBe('Palabra prohibida');
+    expect(input(view.container).props.editable).toBe(true);
+    await act(async () => view.unmount());
+  });
+
   it('preserves a forbidden draft and reconnects to recheck current permission', async () => {
     const send = vi
       .fn()

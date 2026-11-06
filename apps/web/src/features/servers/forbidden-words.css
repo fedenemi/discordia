@@ -1,0 +1,82 @@
+.forbidden-words {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 720px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-surface);
+}
+.forbidden-words h4,
+.forbidden-words h5,
+.forbidden-words p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.forbidden-words header {
+  display: grid;
+  gap: 6px;
+}
+.forbidden-words form {
+  display: grid;
+  gap: 8px;
+}
+.forbidden-words-entry,
+.forbidden-words-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.forbidden-words input {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 10px;
+  color: var(--color-text);
+  background: var(--color-input);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+.forbidden-words button,
+.forbidden-words input {
+  min-height: 44px;
+}
+.forbidden-words-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 320px;
+  overflow: auto;
+}
+.forbidden-words-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.forbidden-words-list span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.forbidden-words-error {
+  color: var(--color-danger);
+}
+.forbidden-words-recovery {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.forbidden-words-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.forbidden-words-comparison ul {
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
