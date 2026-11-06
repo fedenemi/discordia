@@ -32,6 +32,10 @@ would incorrectly discard live edits until a history reload.
 
 ## Editor and failures
 
+Correlated forbidden-word and filter-unavailable errors retain the edit draft and
+leave the socket usable. See the [Shared filter contract](forbidden-words-shared.md#message-refusal-handling)
+for operation identity and manual correction.
+
 Editing has a separate draft from the new-message composer. Save waits for the
 persisted acknowledgement; Cancel and Web Escape discard an unsent edit. Web
 focus returns to the action after the editor closes. Android uses a multiline

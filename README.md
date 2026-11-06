@@ -1,5 +1,10 @@
 # Discordia
 
+Shared exposes versioned forbidden-word management and correlated channel-message
+refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
+for the adapter, editor lifecycle, recovery actions and isolated Gateway checks.
+Web and Android expose the editor under Administration → Moderation.
+
 Shared channel permission exceptions provide one Gateway adapter and editor owner
 for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
 inherit/allow/deny, versioned saves, recovery and the provider integration check.
