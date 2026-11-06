@@ -539,3 +539,28 @@ A missing directory URL leaves DMs unavailable while channel messaging continues
 Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
 real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
 and DIS-315 block enforcement remain separate; this does not close DIS-37 CA3.
+
+### Channel forbidden-word filtering
+
+Channel sends and edits consult the current Servers forbidden-word snapshot after
+channel authorization. Matching uses NFC, case folding, and NFC again, with Unicode
+letters, numbers, and marks forming complete words. Accents remain significant and
+stored content is unchanged. Empty lists permit messages. Both owners and members
+are subject to the same policy.
+
+WebSocket `forbidden_word` and `message_filter_unavailable` errors include
+`channel_id` and either `client_message_id` (send) or `message_id` (edit). They
+contain neither the matched word nor the list. The socket stays open; the client may
+retry manually. An unavailable Servers authorization or filter blocks the write.
+A confirmed idempotent send retry returns its existing message before reading a new
+list when the payload matches the stored message. The existing storage contract
+retains only current content: after an edit or deletion it cannot validate the
+original creation payload, so such a retry fails payload validation. A filter
+snapshot cannot be atomic with a concurrent Servers update, so an update may apply
+to the next attempt.
+
+Run `bash tests/integration/assert-forbidden-words-flow.sh` for an isolated real
+Servers, Gateway, MongoDB and RabbitMQ flow, including outage and recovery.
+
+Deploy Servers with the compatible internal forbidden-word endpoint before this
+Communications version. This feature adds no environment variables or migrations.
