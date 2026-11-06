@@ -1311,3 +1311,11 @@ row; reads carry unchanged days forward without scanning all retained history.
 Coverage is independent of first joins and cannot be rewritten by runtime.
 Terminal purge removes snapshots; they contain no user identifiers. The canonical
 contract defines end-date stock semantics, unknown coverage and ordered rollout.
+
+## Forbidden words
+
+Servers owns a versioned list per server. Current owners and administrators read
+and replace it through Gateway; the active-server fence serializes replacement
+with authority and lifecycle changes. Communications reads committed snapshots
+through a separately authenticated internal endpoint. The [contract](forbidden-words.md)
+describes validation, concurrency and deployment.
