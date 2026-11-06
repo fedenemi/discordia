@@ -145,4 +145,7 @@ workspace. It retains personal delivery independently of server/channel navigati
 The workspace rail opens direct conversations; member actions select account IDs.
 Platform visibility bindings suspend and resume admission, while Shared owns
 validation, serialization, deduplication, recovery and private-session retirement.
+The selected participant header reuses the workspace `UserBlocksProvider` sheet.
+That provider reconciles Users state independently; a neutral Communications send
+denial retains the DM owner's history and draft without exposing block direction.
 See [the maintained client contract](../../../docs/direct-messages.md).
