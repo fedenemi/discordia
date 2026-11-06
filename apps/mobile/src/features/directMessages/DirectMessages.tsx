@@ -17,6 +17,7 @@ import { Sheet } from '../../components/ui/Sheet';
 import { theme } from '../../components/ui/theme';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
+import { UserBlockSheet } from '../userBlocks/UserBlockSheet';
 
 const labels = {
   connecting: 'Conectando…',
@@ -41,6 +42,7 @@ export function DirectMessages({
   const [deletingMessage, setDeletingMessage] = useState<DirectMessage | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [managingContact, setManagingContact] = useState(false);
 
   if (!model.selected) {
     return (
@@ -144,6 +146,13 @@ export function DirectMessages({
         status={labels[model.connection]}
         connected={model.connection === 'connected'}
         back={model.back}
+        action={
+          <IconButton
+            icon="user"
+            label={`Administrar contacto privado con ${model.selected.name}`}
+            onPress={() => setManagingContact(true)}
+          />
+        }
       />
 
       <ScrollView
@@ -359,6 +368,10 @@ export function DirectMessages({
             />
           </View>
         </Sheet>
+      )}
+
+      {managingContact && (
+        <UserBlockSheet target={model.selected} close={() => setManagingContact(false)} />
       )}
     </KeyboardAvoidingView>
   );
