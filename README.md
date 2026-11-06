@@ -534,8 +534,11 @@ Apply **one new migration**, `0009_direct_messages`, after reconciling Infra's
 runtime grants on `direct_conversations` and `direct_messages`. Configure
 `USERS_BASE_URL` (Users' internal origin) and reuse `INTERNAL_SERVICE_CREDENTIAL`
 and `INTERNAL_SERVICE_AUTH_HEADER`; `USERS_TIMEOUT_SECONDS` defaults to 2 seconds.
-Deploy the compatible Users existence endpoint before enabling private sends.
-A missing directory URL leaves DMs unavailable while channel messaging continues.
+Deploy compatible Users account-existence and directed-contact decision endpoints
+before enabling private sends. Communications asks Users before every new message,
+including an established conversation; a block denies that direction without hiding
+history, while unblocking permits the next send. A missing Users URL or an uncertain
+decision leaves DMs unavailable while channel messaging continues.
 Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
 real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
-and DIS-315 block enforcement remain separate; this does not close DIS-37 CA3.
+inside the DM surface and private-call block enforcement remain separate.
