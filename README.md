@@ -282,12 +282,14 @@ reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
 
 Web and Android let a user confirm a Users-owned block or unblock from an existing
-server-message author and reverse it from the own-block list in the profile. Shared
-uses Gateway, rereads every mutation, retires state on session changes, and never
-stores a divergent block list. Server messages remain visible because the policy
-applies only to private contact. See [user blocking](docs/user-blocking.md) for the
-contract, accessible interaction, real-service runner, and the pending
-Communications enforcement dependency.
+server-message author or direct-conversation participant and reverse it from the
+own-block list in the profile. Shared uses Gateway, rereads every mutation, retires
+state on session changes, and never stores a divergent block list. Confirmed message
+history remains visible because the policy applies only to new private contact.
+Communications supplies a neutral contact-unavailable denial without revealing who
+blocked whom, and rejected direct sends retain their draft. See
+[user blocking](docs/user-blocking.md) for the contract, accessible interaction,
+and real-service verification.
 
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
@@ -385,7 +387,8 @@ and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, 
 Web and Android use a Shared session owner for direct-message conversations,
 Gateway live delivery and durable recovery, independent of server navigation.
 See [the maintained client contract](docs/direct-messages.md) for readiness,
-fixed-through pagination, stable uncertain sends, lifecycle and verification.
+fixed-through pagination, stable uncertain sends, user-block integration,
+lifecycle and verification.
 No new environment variable, dependency or App migration is required.
 
 ## Shared logic and platform UI

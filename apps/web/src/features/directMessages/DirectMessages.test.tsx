@@ -1,10 +1,50 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { DirectMessagesViewModel } from '@discordia/shared';
+import {
+  UserBlocksProvider,
+  clearActiveSession,
+  setActiveSession,
+  type DirectMessagesViewModel,
+  type UserBlocksAdapter,
+} from '@discordia/shared';
 import { DirectMessages } from './DirectMessages';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearActiveSession();
+});
 const recipient = { userId: 'account-1', name: 'Ana' };
+const directRecipient = {
+  userId: '10000000-0000-4000-8000-000000000003',
+  name: 'Ana',
+};
+const session = {
+  accessToken: 'access-token',
+  tokenType: 'Bearer' as const,
+  accessTokenExpiresAt: '2099-01-01T00:00:00Z',
+  sessionExpiresAt: '2099-01-08T00:00:00Z',
+  identity: {
+    userId: '10000000-0000-4000-8000-000000000001',
+    sessionId: '10000000-0000-4000-8000-000000000002',
+    isStaff: false,
+  },
+};
+function blocks(overrides: Partial<UserBlocksAdapter>): UserBlocksAdapter {
+  return {
+    list: vi.fn(async () => ({ blocks: [], nextCursor: null })),
+    state: vi.fn(async () => false),
+    block: vi.fn(async () => undefined),
+    unblock: vi.fn(async () => undefined),
+    ...overrides,
+  };
+}
 function fixture(): DirectMessagesViewModel {
   return {
     conversations: [{ id: 'conversation-1', recipient }],
@@ -122,4 +162,80 @@ it('keeps deletion confirmation open while pending and offers recovery on error'
   expect(model.retry).toHaveBeenCalledOnce();
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('blocks from the direct header while preserving history, draft, and composer access', async () => {
+  setActiveSession(session);
+  const userBlocks = blocks({
+    state: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true),
+  });
+  const model = {
+    ...fixture(),
+    selected: directRecipient,
+    conversations: [{ id: 'conversation-1', recipient: directRecipient }],
+    error:
+      'El contacto privado no está disponible. Tu borrador y el historial se conservaron.',
+  };
+  render(
+    <UserBlocksProvider adapter={userBlocks}>
+      <DirectMessages model={model} />
+    </UserBlocksProvider>,
+  );
+  const action = screen.getByRole('button', {
+    name: 'Administrar contacto privado con Ana',
+  });
+  action.focus();
+  fireEvent.click(action);
+  const dialog = await screen.findByRole('dialog');
+  expect(
+    await within(dialog).findByRole('heading', { name: '¿Bloquear a Ana?' }),
+  ).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  expect(action).toHaveFocus();
+  expect(userBlocks.block).not.toHaveBeenCalled();
+
+  fireEvent.click(action);
+  fireEvent.click(
+    await within(await screen.findByRole('dialog')).findByRole('button', {
+      name: 'Bloquear',
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(userBlocks.block).toHaveBeenCalledOnce();
+  expect(screen.getByText('Hola')).toBeInTheDocument();
+  expect(screen.getByLabelText('Mensaje para Ana')).toHaveValue('Un borrador');
+  expect(screen.getByRole('button', { name: 'Enviar' })).toBeEnabled();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'El contacto privado no está disponible.',
+  );
+});
+
+it('unblocks the selected direct participant through the same header action', async () => {
+  setActiveSession(session);
+  const userBlocks = blocks({
+    state: vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false),
+  });
+  render(
+    <UserBlocksProvider adapter={userBlocks}>
+      <DirectMessages
+        model={{
+          ...fixture(),
+          selected: directRecipient,
+          conversations: [{ id: 'conversation-1', recipient: directRecipient }],
+        }}
+      />
+    </UserBlocksProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Administrar contacto privado con Ana',
+    }),
+  );
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.click(
+    await within(dialog).findByRole('button', { name: 'Desbloquear' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(userBlocks.unblock).toHaveBeenCalledOnce();
+  expect(screen.getByText('Hola')).toBeInTheDocument();
 });
