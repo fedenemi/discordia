@@ -1545,3 +1545,10 @@ not revoke login. See the [canonical lifecycle](docs/architecture.md#member-expu
 New environment variables: None. New migrations: 0. Deploy this additive Servers
 endpoint before its App controls. Rolling back the image does not restore removed
 memberships; users must explicitly rejoin through invitations.
+
+## Forbidden words
+
+Owners and administrators can manage a versioned per-server list; approved
+services can read it using the internal credential. See the [contract and
+migration instructions](docs/forbidden-words.md). Applying the filter to messages
+and client controls are separate integrations.

@@ -21,6 +21,7 @@ from app.modules.community.community_events import (
     CommunityOutboxPublisherWorker,
     DeletionAcknowledgementHandler,
 )
+from app.modules.community.forbidden_words_router import router as forbidden_words_router
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.kicks_router import router as kicks_router
 from app.modules.community.member_reads_router import router as member_reads_router
@@ -153,6 +154,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
         protected_prefixes=("/api/v1/servers",),
     )
+
+    @application.middleware("http")
+    async def private_forbidden_words(request, call_next):
+        response = await call_next(request)
+        if request.url.path.endswith("/forbidden-words"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    application.include_router(forbidden_words_router)
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)

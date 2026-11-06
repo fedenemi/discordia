@@ -136,6 +136,16 @@ async def _validation_error(request: Request, error: RequestValidationError):
             content={"detail": "Invalid channel permission request"},
             headers={"Cache-Control": "no-store"},
         )
+    if (
+        len(segments) == 6
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5] == "forbidden-words"
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid forbidden words request"},
+            headers={"Cache-Control": "no-store"},
+        )
     if _is_settings_path(request):
         return JSONResponse(
             status_code=422,

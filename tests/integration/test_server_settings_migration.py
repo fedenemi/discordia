@@ -200,7 +200,7 @@ async def test_settings_downgrade_refuses_to_erase_data_or_any_retained_event(
     async with runtime_engine.connect() as connection:
         assert (
             await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0014_merge_channel_overrides"
+            == "0015_forbidden_words"
         )
         assert (
             await connection.execute(select(Server.__table__).where(Server.id == server_id))
