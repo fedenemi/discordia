@@ -8,6 +8,7 @@ export default defineConfig({
       'src/messages/messageSearch.gateway.test.ts',
       ...configDefaults.exclude,
       'src/servers/settings.gateway.test.tsx',
+      'src/servers/forbiddenWords.gateway.test.ts',
       'src/roles/gatewayRolesAdapter.gateway.test.ts',
       'src/roles/gatewayChannelRoleOverridesAdapter.gateway.test.ts',
       'src/roles/gatewayRoleMembersAdapter.gateway.test.ts',
