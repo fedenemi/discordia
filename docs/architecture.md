@@ -600,8 +600,10 @@ setting is needed in Communications.
 
 ## Private conversations
 
-`DirectService` owns participant and author policy through `DirectStore` and the
-Users-owned `RecipientDirectory` boundary. `DirectRepository` owns pair/attempt
+`DirectService` owns participant and author policy through `DirectStore` and consumes
+Users-owned recipient-existence and directed-contact decisions. Every non-replay send
+rechecks the contact decision, including established conversations; denied or
+unavailable decisions fail closed without changing durable history. `DirectRepository` owns pair/attempt
 uniqueness, primary snapshot/majority transactions, bounded retries, durable
 creation sequences, author mutation revisions and global send counts. Private
 collections have no server/channel identifiers and remain outside community purges.
