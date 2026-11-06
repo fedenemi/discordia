@@ -22,10 +22,15 @@ type History = {
 };
 type Attempt = { command: DirectCommand; recipient: string };
 const freshHistory = (): History => ({ rows: [], cursor: '0', more: false });
-const safeError = (error: unknown) =>
-  error instanceof DirectError && error.code === 'delivery_unavailable'
-    ? 'El mensaje está guardado, pero se interrumpió la entrega en vivo.'
-    : 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+const safeError = (error: unknown, command?: DirectCommand) => {
+  if (!(error instanceof DirectError))
+    return 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+  if (error.code === 'delivery_unavailable')
+    return 'El mensaje está guardado, pero se interrumpió la entrega en vivo.';
+  if (error.code === 'not_found' && command?.type === 'dm.send.v1')
+    return 'El contacto privado no está disponible. Tu borrador y el historial se conservaron.';
+  return 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+};
 
 /** Private in-memory state belongs to one immutable login. Navigation never owns
  * the socket. Recovery buffers events, rereads loaded positions for mutations,
@@ -639,7 +644,7 @@ export class DirectSession {
         if (this.uncertain) this.needsReconciliation = true;
         else this.attempt = undefined;
       }
-      this.error = safeError(error);
+      this.error = safeError(error, attempt.command);
     } finally {
       if (this.current()) {
         this.pending = false;
