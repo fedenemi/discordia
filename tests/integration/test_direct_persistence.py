@@ -77,31 +77,44 @@ async def test_first_send_races_converge_and_replays_do_not_increment_sequences_
     assert await _direct_index_readiness_problem(database) is None
 
 
-async def test_established_pair_sends_during_users_outage_after_concurrent_first_sends(
+async def test_established_pair_rechecks_blocks_and_recovers_after_users_outage_or_unblock(
     direct_store,
 ):
     store, _, pairs = direct_store
     alice, bob = uuid4(), uuid4()
     pairs.append((alice, bob))
-    directory = AsyncMock()
-    directory.exists.return_value = True
-    service = DirectService(store, directory)
+    users = AsyncMock()
+    users.exists.return_value = True
+    users.allows_contact.return_value = True
+    service = DirectService(store, users)
     first, second = await asyncio.gather(
         service.send(alice, send(bob)), service.send(bob, send(alice))
     )
     assert first.conversation_id == second.conversation_id
     assert sorted((first.sequence, second.sequence)) == [1, 2]
-    assert 1 <= directory.exists.await_count <= 2
+    assert 1 <= users.exists.await_count <= 2
+    assert users.allows_contact.await_count == 2
 
-    directory.reset_mock()
-    directory.exists.side_effect = DirectError("unavailable")
-    third = await service.send(alice, send(bob))
-    fourth = await service.send(bob, send(alice))
+    users.reset_mock()
+    users.allows_contact.side_effect = DirectError("unavailable")
+    with pytest.raises(DirectError, match="unavailable"):
+        await service.send(alice, send(bob))
+    assert (await store.with_user(alice, bob)).last_sequence == 2
+
+    users.reset_mock()
+    users.allows_contact.side_effect = [False, True, True]
+    with pytest.raises(DirectError, match="not_found"):
+        await service.send(alice, send(bob))
+    third = await service.send(bob, send(alice))
+    fourth = await service.send(alice, send(bob))
     assert (third.sequence, fourth.sequence) == (3, 4)
     assert third.conversation_id == fourth.conversation_id == first.conversation_id
-    directory.exists.assert_not_awaited()
+    users.exists.assert_not_awaited()
 
     unknown = uuid4()
+    users.allows_contact.side_effect = None
+    users.allows_contact.return_value = True
+    users.exists.side_effect = DirectError("unavailable")
     with pytest.raises(DirectError, match="unavailable"):
         await service.send(alice, send(unknown))
     assert await store.with_user(alice, unknown) is None
