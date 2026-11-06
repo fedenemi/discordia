@@ -321,8 +321,7 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       envelope.type === 'message_deleted'
     )
       this.handleCreated(envelope);
-    else if (envelope.type === 'error')
-      this.handleServerError(envelope.code, envelope.request_id);
+    else if (envelope.type === 'error') this.handleServerError(envelope);
   }
 
   /** Only a matching ACK settles the command; broadcasts carry actor state, not request identity. */
@@ -457,7 +456,37 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     pending.resolve(message);
   }
 
-  private handleServerError(code: unknown, requestId: unknown): void {
+  /** Filter refusals settle only their matching command and never retire channel admission. */
+  private handleFilterError(envelope: Record<string, unknown>): void {
+    const pending = this.pendingSend;
+    if (
+      !this.ready ||
+      !pending ||
+      envelope.channel_id !== this.context.channelId
+    )
+      return;
+    const matches =
+      pending.operation === 'send'
+        ? envelope.client_message_id === pending.key &&
+          envelope.message_id === undefined
+        : pending.operation === 'edit' &&
+          envelope.message_id === pending.key &&
+          envelope.client_message_id === undefined;
+    if (!matches || envelope.request_id !== undefined) return;
+    this.rejectPending(
+      new ChannelMessagesError(
+        '',
+        envelope.code as 'forbidden_word' | 'message_filter_unavailable',
+      ),
+    );
+  }
+
+  private handleServerError(envelope: Record<string, unknown>): void {
+    const { code, request_id: requestId } = envelope;
+    if (code === 'forbidden_word' || code === 'message_filter_unavailable') {
+      this.handleFilterError(envelope);
+      return;
+    }
     if (requestId !== undefined) {
       this.handleReactionError(code, requestId);
       return;
