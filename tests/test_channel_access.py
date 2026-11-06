@@ -205,8 +205,11 @@ async def test_http_verifier_scopes_versioned_text_and_voice_admissions() -> Non
     mock_client.post.return_value = httpx.Response(200, json=response | {"text_channel": False})
     assert await verifier.resolve_send_admission(user_id, channel_id, server_id) is None
 
+    from app.integrations.channel_access import ChannelAccessUnavailable
+
     mock_client.post.return_value = httpx.Response(200, json=response | {"server_id": str(uuid4())})
-    assert await verifier.resolve_send_admission(user_id, channel_id, server_id) is None
+    with pytest.raises(ChannelAccessUnavailable):
+        await verifier.resolve_send_admission(user_id, channel_id, server_id)
 
     mock_client.post.return_value = httpx.Response(200, json=response | {"text_channel": False})
     assert await verifier.resolve_voice_admission(

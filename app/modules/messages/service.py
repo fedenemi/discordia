@@ -12,6 +12,12 @@ from app.modules.messages.exceptions import (
     MessageNotFoundError,
     MessageValidationError,
 )
+from app.modules.messages.forbidden_words import (
+    ForbiddenWordError,
+    ForbiddenWordsProvider,
+    MessageFilterUnavailable,
+    contains_forbidden_word,
+)
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
     MAX_SIGNED_INT64,
@@ -36,6 +42,7 @@ class MessageService:
         repository: MessageRepository | None = None,
         database: AsyncDatabase[dict[str, Any]] | None = None,
         client: AsyncMongoClient[dict[str, Any]] | None = None,
+        forbidden_words: ForbiddenWordsProvider | None = None,
     ) -> None:
         if repository is not None:
             self._repository = repository
@@ -44,9 +51,32 @@ class MessageService:
         else:
             raise ValueError("Either repository or database must be provided to MessageService")
 
+        self._forbidden_words = forbidden_words
+
         # Retain backward-compatible references for application state assertions
         self._database = getattr(self._repository, "_database", database)
         self._client = getattr(self._repository, "_client", client)
+
+    async def find_send_retry(self, command: SendMessageCommand) -> MessageResult | None:
+        """Recognize committed retries before consulting a potentially newer list."""
+        return await self._repository.find_send_retry(command)
+
+    async def check_message_filter(self, server_id: UUID, content: str) -> None:
+        """Check one current Servers snapshot; no list or matched word is exposed."""
+        if self._forbidden_words is None:
+            raise MessageFilterUnavailable("Message filter unavailable")
+        words = await self._forbidden_words.get_words(server_id)
+        if contains_forbidden_word(content, words):
+            raise ForbiddenWordError("Message contains a forbidden word")
+
+    async def edit_target_server(self, command: EditMessageCommand) -> UUID:
+        """Derive scope from stored ownership, never from the editing client."""
+        author_id, server_id = await self._repository.get_delete_target(
+            command.channel_id, command.message_id
+        )
+        if author_id != command.author_id:
+            raise MessageNotFoundError("Message not found")
+        return server_id
 
     async def persist_channel_message(self, command: SendMessageCommand) -> MessageResult:
         """Return the durable message result produced by one atomic send operation.

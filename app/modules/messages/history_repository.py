@@ -14,8 +14,17 @@ from bson.int64 import Int64
 from pymongo import ReadPreference
 from pymongo.read_concern import ReadConcern
 
-from app.modules.messages.exceptions import ChannelStreamFencedError, ServerStreamFencedError
-from app.modules.messages.schemas import ChannelHistoryResponse, HistoryMessageResult, MessageResult
+from app.modules.messages.exceptions import (
+    ChannelStreamFencedError,
+    MessageValidationError,
+    ServerStreamFencedError,
+)
+from app.modules.messages.schemas import (
+    ChannelHistoryResponse,
+    HistoryMessageResult,
+    MessageResult,
+    SendMessageCommand,
+)
 from app.modules.messages.server_deletion_repository import ServerDeletionRepository
 
 
@@ -26,6 +35,23 @@ class HistoryRepository:
         self._database = database
         self._client = client
         self._server_deletions = ServerDeletionRepository(database, client)
+
+    async def find_send_retry(self, command: SendMessageCommand) -> MessageResult | None:
+        """Read a committed idempotency key before applying a newer policy snapshot.
+
+        A reused key with different content or scope is never a valid retry. The
+        transactional unique index still resolves concurrent first attempts.
+        """
+        message = await self._database.messages.find_one(
+            {"author_id": command.author_id, "client_message_id": command.client_message_id}
+        )
+        if message is None:
+            return None
+        if any(
+            message[key] != getattr(command, key) for key in ("server_id", "channel_id", "content")
+        ):
+            raise MessageValidationError("Client message already exists with differing payload")
+        return MessageResult.model_validate(message)
 
     async def read(
         self, channel_id: UUID, user_id: UUID | None, before, limit
