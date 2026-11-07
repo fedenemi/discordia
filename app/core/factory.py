@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI
 
 from app.core.config import GatewayIngressSettings, Settings
@@ -12,6 +13,7 @@ from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.communications import HttpMessageReportTargetReader
 from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
@@ -31,6 +33,7 @@ from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
     router as ownership_transfers_router,
 )
+from app.modules.community.reports_router import router as reports_router
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 from app.modules.community.server_deletion_router import router as server_deletion_router
@@ -103,6 +106,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         transport = None
         worker = None
         task = None
+        communications_client = None
+        application.state.message_report_target_reader = None
+
+        if resolved_settings.communications is not None:
+            assert resolved_settings.internal is not None
+            communications_client = httpx.AsyncClient(
+                base_url=str(resolved_settings.communications.base_url).rstrip("/"),
+                timeout=resolved_settings.communications.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            )
+            application.state.message_report_target_reader = HttpMessageReportTargetReader(
+                communications_client,
+                resolved_settings.internal.service_auth_header,
+                resolved_settings.internal.service_credential.get_secret_value(),
+            )
 
         try:
             if resolved_settings.rabbitmq is not None:
@@ -131,6 +150,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await task
             if transport is not None:
                 await transport.close()
+            if communications_client is not None:
+                await communications_client.aclose()
             await engine.dispose()
 
     application = FastAPI(
@@ -182,6 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(internal_community_router, tags=["internal"])
     application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
+    application.include_router(reports_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(kicks_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(membership_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
