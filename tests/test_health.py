@@ -113,12 +113,15 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0014_merge_channel_overrides"
+    assert health.EXPECTED_DATABASE_REVISION == "0015_moderation_reports"
     assert "server_deletions" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_name" in health.SCHEMA_READINESS_QUERY
     assert "ix_member_mutes_server_membership_expires_at" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_position" in health.SCHEMA_READINESS_QUERY
     assert "uq_channels_server_id_category_id_position" in health.SCHEMA_READINESS_QUERY
+    assert "uq_moderation_reports_pending_user" in health.SCHEMA_READINESS_QUERY
+    assert "ck_moderation_reports_reason_normalized" in health.SCHEMA_READINESS_QUERY
+    assert "ck_moderation_reports_resolution_state" in health.SCHEMA_READINESS_QUERY
     assert connector.calls == 1
     assert connector.last_kwargs["timeout"] == settings.health.readiness_timeout_seconds
     assert connector.last_kwargs["command_timeout"] == settings.health.readiness_timeout_seconds
