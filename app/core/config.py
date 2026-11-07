@@ -51,10 +51,10 @@ class GatewayIngressSettings(BaseSettings):
 class InternalServiceIngressSettings(BaseSettings):
     """Authenticate internal service calls independently from public Gateway traffic.
 
-    Notifications uses the internal credential for the exact-sequence contract, while
-    the Gateway credential protects public API ingress. An empty internal credential
-    must reject every request; production startup also rejects that configuration so a
-    missing Compose or deployment mapping cannot silently expose the decision endpoint.
+    Notifications and Servers use the internal credential for exact message metadata
+    contracts, while the Gateway credential protects public API ingress. An empty
+    internal credential must reject every request; production startup also rejects
+    that configuration so a missing deployment mapping cannot expose either decision.
     """
 
     model_config = SettingsConfigDict(env_prefix="INTERNAL_SERVICE_", extra="ignore")
