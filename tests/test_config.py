@@ -1,7 +1,12 @@
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import DatabaseMigrationSettings, DatabaseSettings, Settings
+from app.core.config import (
+    CommunicationsSettings,
+    DatabaseMigrationSettings,
+    DatabaseSettings,
+    Settings,
+)
 
 
 @pytest.mark.parametrize(
@@ -115,6 +120,39 @@ def test_settings_loads_secret_internal_service_authentication(
     assert internal.service_auth_header == "X-Discordia-Internal"
     assert internal.service_credential.get_secret_value() == "test-only-shared-credential"
     assert "test-only-shared-credential" not in repr(settings)
+
+
+def test_settings_loads_optional_communications_target_reader(monkeypatch) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("INTERNAL_SERVICE_CREDENTIAL", "test-only-shared-credential")
+    monkeypatch.setenv("COMMUNICATIONS_BASE_URL", "http://communications:8003")
+    monkeypatch.setenv("COMMUNICATIONS_TIMEOUT_SECONDS", "1.5")
+
+    settings = Settings(_env_file=None)
+
+    assert str(settings.communications.base_url) == "http://communications:8003/"
+    assert settings.communications.timeout_seconds == 1.5
+
+
+def test_communications_configuration_requires_internal_authentication(monkeypatch) -> None:
+    _set_runtime_environment(monkeypatch)
+    monkeypatch.setenv("COMMUNICATIONS_BASE_URL", "https://communications.example")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://communications.example",
+        "https://user:password@communications.example",
+        "https://communications.example?token=private",
+        "https://communications.example#fragment",
+    ],
+)
+def test_communications_configuration_rejects_unsafe_urls(url) -> None:
+    with pytest.raises(ValidationError):
+        CommunicationsSettings(base_url=url)
 
 
 @pytest.mark.parametrize(
