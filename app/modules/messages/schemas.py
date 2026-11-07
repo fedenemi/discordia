@@ -90,6 +90,34 @@ class CommittedChannelSequenceValidationResponse(BaseModel):
     sequence: str
 
 
+class MessageReportTargetDecisionRequest(BaseModel):
+    """Identify one exact server message without accepting caller-owned identity."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+
+    @field_validator("server_id", "channel_id", "message_id", mode="before")
+    @classmethod
+    def validate_canonical_identifier(cls, value: object) -> UUID:
+        """Require the canonical spelling echoed by the internal service contract."""
+        return _parse_canonical_uuid(value)
+
+
+class MessageReportTargetDecisionResponse(BaseModel):
+    """Expose stable report metadata without reading or serializing message content."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    author_user_id: UUID
+    message_created_at: AwareDatetime
+
+
 class SendMessageCommand(BaseModel):
     """Command payload to validate and persist a channel text message."""
 
