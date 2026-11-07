@@ -405,6 +405,64 @@ audit remain private. The page also identifies its `server_id` and current
 authorization lease. Every continuation rechecks current authority and target
 eligibility, and clients must still let each mutation reauthorize independently.
 
+## Moderation reports
+
+`community/reports.py` owns report creation, retry identity, pending-target
+deduplication, moderator reads, and terminal review policy. The strict HTTP models
+live in `community/report_schemas.py`; `community/report_repository.py` owns
+PostgreSQL locks and keyset reads. Reports retain user IDs and content-free message
+metadata independently of memberships and messages so later removal does not rewrite
+review evidence. Terminal server deletion still purges this server-owned aggregate.
+
+Creation requires a current active membership. User reports resolve another current
+same-server member under the server mutation fence. Message reports have a two-phase
+boundary: Servers first proves current membership and text-channel visibility in a
+read-only transaction, rolls it back, then asks Communications for the exact
+message's author and creation time. Servers subsequently locks the server and repeats
+every local check before inserting. It never holds a PostgreSQL transaction over the
+network, and Communications never receives the reason, reporter identity, or a
+client-provided permission claim. A provider failure creates no partial report.
+
+The external message decision is a current snapshot, not a lease. A message can be
+deleted after confirmation while its stable IDs remain in the report. A committed
+`request_id` retry is recovered before another provider call, even after the target
+disappears, but the reporter must still be a current member. Different input under
+that identity conflicts. Partial unique indexes enforce one pending report for each
+`(server, reporter, exact target)` under concurrent or noncooperating writers.
+
+List pages are newest-first by `(created_at, id)` and contain pending reports only.
+The retained report UUID cursor is server-scoped and positional, not a snapshot or
+authority lease; current owner, administrator, or `ban_members` capability is
+rechecked on every page and mutation. A resolution stores the first reviewer,
+timestamp, and `reviewed` or `dismissed` outcome. It does not perform another
+moderation action or advance access state. Public records exclude content,
+attachments, profiles, emails, account state, and internal credentials. The exact
+[public and internal contract](contracts/moderation-reports-v1.md) defines shapes,
+safe failures, and rollout.
+
+```mermaid
+sequenceDiagram
+    actor Member
+    actor Moderator
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Communications
+    Member->>Gateway: POST report with request ID, target, and reason
+    Gateway->>Servers: Trusted current user identity
+    Servers->>DB: Read-only membership and channel preflight
+    Servers->>DB: Roll back before remote I/O
+    Servers->>Communications: Exact server/channel/message metadata decision
+    Communications-->>Servers: Stable author and message time, or neutral denial
+    Servers->>DB: Lock server; recheck actor, scope, retry, and pending duplicate
+    Servers->>DB: Commit one content-free report
+    Servers-->>Member: 201 new report or 200 exact retry
+    Moderator->>Gateway: GET pending page / PATCH terminal state
+    Gateway->>Servers: Trusted current moderator identity
+    Servers->>DB: Recheck owner/admin/ban_members and read or resolve
+    Servers-->>Moderator: Non-cacheable retained report state
+```
+
 ## Member expulsion
 
 `community/kicks_router.py` exposes the bodyless
