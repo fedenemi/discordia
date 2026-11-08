@@ -199,6 +199,59 @@ deadline, or guarantee of simultaneous cleanup across processes. Socket closure
 and command denials continue through the existing conversation and voice cleanup
 paths. Invitation redemption checks the active ban at Servers.
 
+## Moderation reports (DIS-372)
+
+Server-message actions now offer **Reportar mensaje** and **Reportar usuario**
+for another member's message. Both open an explicit confirmation with a required
+reason. Shared normalizes the reason with Servers' Python whitespace contract,
+rejects blank text, null bytes, and more than 500 Unicode code points, and creates
+one UUID `request_id` for that exact selection. The message command sends only
+`channel_id` and `message_id`; its displayed content is neither copied into the
+report nor treated as proof that the message remains reportable.
+
+Creation uses
+`POST /api/v1/servers/{server_id}/moderation/reports`. A confirmed `200` or `201`
+must identify the same reporter, request ID, normalized reason, target, and a new
+pending report. `report_already_pending` has dedicated feedback and creates no
+second local row. A lost response, deadline, malformed acknowledgement, or unknown
+write result freezes the exact command in memory. It is never replayed
+automatically; the person may explicitly retry with the same request ID or close
+the confirmation. Message-validation unavailability is presented as an upstream
+availability problem, not as a statement that the message or author is invalid.
+
+The existing moderation workspace adds **Reportes** when navigation presents the
+moderation hint. That hint only controls presentation. Servers rechecks current
+owner, explicit administrator, or `ban_members` authority on every list and
+mutation. The inbox reads pending rows from
+`GET /api/v1/servers/{server_id}/moderation/reports?limit=50&cursor=...` in the
+returned newest-first order. Explicit refresh and load-more controls own paging;
+duplicate rows, reversed boundaries, or cursor cycles fail closed. A transient
+continuation failure retains confirmed rows as stale and disables further paging
+until refresh. A denial or lost session clears every protected row.
+
+Reporter, target-author, and resolver names reuse Users' bounded profile-name
+reader. Each row always retains the stable UUID fallback, including after member
+removal, message deletion, duplicate names, or a failed lookup. Message reports
+show only Servers-retained channel, message, author, and creation identifiers;
+clients never reconstruct deleted content.
+
+**Marcar revisado** and **Descartar** require a second confirmation before
+`PATCH /api/v1/servers/{server_id}/moderation/reports/{report_id}`. Only an exact
+terminal acknowledgement removes the row. A report acknowledged as resolved is
+filtered from a following stale catalog response. Unknown mutation results keep
+the exact report and selected outcome for an explicit retry. Neither action
+deletes a message, mutes, kicks, or bans anyone.
+
+Submission drafts, request IDs, report rows, cursors, and unresolved mutations
+remain in React memory. They are never written to `localStorage`,
+`sessionStorage`, `AsyncStorage`, or `SecureStore`. Logical login, server, adapter,
+or capability retirement aborts local waiting and ignores late results. Web uses
+native buttons/dialog semantics, visible focus, focus restoration, and wrapping
+layouts. Android uses native controls, at least 48 dp actions, enlarged-text
+wrapping, live regions, and TalkBack announcements. Automated accessibility
+checks do not replace a keyboard/screen-reader browser pass or an installed-APK
+TalkBack pass.
+
 ## Verification record
 
 ### DIS-215 — 2026-10-12
