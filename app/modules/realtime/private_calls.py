@@ -43,6 +43,7 @@ class CallSocket:
     revision: int = -1
     terminal: bool = False
     closing: bool = False
+    community_bound: bool = False
 
 
 class PrivateCallSockets:
@@ -69,6 +70,26 @@ class PrivateCallSockets:
         """Acquire the broker before readiness and own one bounded maintenance task."""
         await self.adapter.start()
         self.maintenance = asyncio.create_task(self._run())
+
+    def bind_community(self, socket: WebSocket) -> None:
+        """Give a mixed transport the existing community revocation lifecycle.
+
+        The router marks it before awaiting any community admission. The marker
+        stays until disconnect, so membership loss also fences in-flight work;
+        an unsubscribe must not make an older admission look private-only again.
+        """
+        if entry := self.sockets.get(socket):
+            entry.community_bound = True
+
+    def private_only(self, socket: WebSocket) -> bool:
+        """Preserve admitted personal endpoints during community-only eviction.
+
+        Every socket can use calls, so registration alone is insufficient. Only
+        endpoints that never dispatched a community command are exempt; Users
+        session revocation and actual transport loss still close them normally.
+        """
+        entry = self.sockets.get(socket)
+        return entry is not None and not entry.community_bound
 
     async def is_ready(self) -> bool:
         return (

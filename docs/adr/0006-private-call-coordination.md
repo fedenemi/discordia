@@ -20,6 +20,9 @@ AMQP connection alone cannot prove that the broker is responding.
 Disconnect or session revocation ends its call. A dead process stops
 renewing; another process expires it. Reconnect creates another endpoint and
 never transfers ownership automatically.
+Community membership loss preserves private-only sockets because calls use DM/contact
+authorization. A socket that dispatches community commands retains the existing
+community eviction policy; mark it before admission awaits, even if admission is pending.
 
 Publish control hints on `call.user.<user UUID>` using the existing realtime
 exchange. Each interested process owns its own transient queue. On hints and

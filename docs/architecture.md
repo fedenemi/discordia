@@ -243,8 +243,10 @@ Active connections are registered in `ConnectionManager` by both `user_id` and
   `users.session_revoked.v1`, `servers.permissions_changed.v1`, and
   `servers.access_changed.v1`, and `servers.server_deleted.v1` events on the topic
   exchange `discordia.events`.
-- A session revocation closes only sockets carrying that session. Membership loss is
-  user-wide and closes every local session for that user.
+- A session revocation closes only sockets carrying that session. Membership loss
+  closes that user's community transports, preserving private-only endpoints.
+  Dispatching any community command marks a mixed socket before admission awaits;
+  that sticky mark retains existing user-wide community eviction until disconnect.
 - Each Communications instance owns a uniquely named durable revocation queue. This
   retains enforcement events while its consumer is temporarily offline and ensures
   every instance gets a copy; sharing one queue would load-balance events incorrectly.
