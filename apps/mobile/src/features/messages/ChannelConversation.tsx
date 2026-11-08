@@ -25,11 +25,13 @@ import {
   refreshProfileSummaries,
   useAuthSession,
   useOptionalUserBlocks,
+  useModerationReportSubmission,
   type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
   type UnreadAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
+  type ModerationAdapter,
 } from '@discordia/shared';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
@@ -55,6 +57,7 @@ type Props = Readonly<{
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  moderationAdapter?: ModerationAdapter;
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
@@ -87,12 +90,19 @@ export function ChannelConversation({
   ownAvatarUrl,
   profileNamesReader,
   profileSummariesReader,
+  moderationAdapter,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const { user } = useAuthSession();
   const userBlocks = useOptionalUserBlocks();
   const [blockTarget, setBlockTarget] = useState<UserBlockTarget | null>(null);
   const [contactNotice, setContactNotice] = useState('');
+  const report = useModerationReportSubmission(
+    serverId,
+    moderationAdapter,
+    Crypto.randomUUID,
+    refreshNavigation,
+  );
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -295,6 +305,7 @@ export function ChannelConversation({
                     message={message}
                     conversation={conversation}
                     contactAvailable={Boolean(userBlocks)}
+                    reportAvailable={report.available}
                   />
                 </MotionView>
               );
@@ -326,9 +337,15 @@ export function ChannelConversation({
           {contactNotice}
         </Text>
       )}
+      {report.notice && (
+        <Text accessibilityLiveRegion="polite" style={styles.hint}>
+          {report.notice}
+        </Text>
+      )}
       <MessageDialogs
         conversation={conversation}
         authorProfiles={authorProfiles}
+        report={report}
         manageContact={
           userBlocks
             ? message => {
