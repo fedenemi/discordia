@@ -631,6 +631,7 @@ export function ServerDetails({
             profileSummariesReader={profileSummariesReader}
             voicePresence={voicePresence.channels[selectedChannelId]}
             unreadAdapter={unreadAdapter}
+            moderationAdapter={moderationAdapter}
             refreshSession={refreshSession!}
             hidden={Boolean(managementSection)}
           />
