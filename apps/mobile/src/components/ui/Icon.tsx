@@ -16,6 +16,7 @@ export type IconName =
   | 'headphones'
   | 'hangup'
   | 'check'
+  | 'warning'
   | 'trash';
 
 /** Small native line icons keep Android and Web controls visually related without
@@ -60,6 +61,7 @@ const symbolGlyphs = {
   channels: '#',
   settings: '\u2699',
   check: '\u2713',
+  warning: '!',
 };
 
 function IconShape({ name, color }: { name: IconName; color: string }) {
