@@ -26,6 +26,10 @@ export type VoiceRoomSnapshot = Readonly<{
   cameraError?: string;
   localCamera?: MediaStream;
   remoteCameras?: ReadonlyMap<string, MediaStream>;
+  screen?: VoiceVideoSnapshot<MediaStreamTrack>;
+  screenError?: string;
+  localScreen?: MediaStream;
+  remoteScreens?: ReadonlyMap<string, MediaStream>;
   speakingParticipants?: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
@@ -148,6 +152,11 @@ export class WebVoiceRoom {
       return;
     }
     this.microphoneState.setMuted(muted);
+  }
+
+  /** Sharing requires room admission, independently of microphone mute. */
+  setScreen(enabled: boolean): void {
+    if (this.active && this.status === 'joined') this.video.setScreen(enabled);
   }
 
   /** Camera capture is independent of speak permission and microphone mute.

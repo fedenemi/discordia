@@ -3,9 +3,10 @@
 Shared exports the rules from `packages/shared/src/voice/voiceVideo.ts`. Both
 room adapters prepare the video lanes and peer state channel. Camera controls,
 capture adapters and video rendering belong to the platform features. Web
-implements camera through its call-owned `VoiceVideo` adapter and muted views;
-see [ADR 0023](adr/0023-web-camera.md). Android implementation/acceptance remains
-separate. Reserving these resources alone never requests capture. Private-call integration waits for its
+implements camera and screen through its call-owned `VoiceVideo` adapter and
+muted views; see [camera](adr/0023-web-camera.md) and
+[screen sharing](adr/0026-web-screen-sharing.md). Android camera exists; screen
+reception/capture and cross-platform acceptance remain separate. Reserving these resources alone never requests capture. Private-call integration waits for its
 own call/admission implementation.
 
 ## Initial negotiation
@@ -107,6 +108,12 @@ live, unmuted track. Off, malformed state, channel loss or participant departure
 hides the view and discards any frozen frame. These are display/cleanup rules,
 not evidence that a remote client released its camera.
 
+Web opens the display picker only from an explicit admitted action, with audio
+excluded. It keeps screen in a separate unmirrored, uncropped tile while camera
+remains visible. Footer/sidebar stop, the browser's capture-ended event and call
+teardown release that source; changing the window uses stop/share again. Picker
+cancellation/denial leaves the other sources running. No automatic retry occurs.
+
 ## Verification and delivery boundary
 
 Shared tests cover layout/MID association, strict state validation, replacement,
@@ -122,6 +129,16 @@ signaling/admission. Both cameras rendered, a newcomer received active cameras,
 mic mute left camera running, camera-off preserved increasing received audio,
 and provider teardown ended all captured tracks. Toggling did not add offers.
 This is client/WebRTC evidence, not live-Gateway or physical-device acceptance.
+
+Web screen verification used three Chrome 152.0.7977.82 clients, actual browser-tab
+`getDisplayMedia` capture and synthetic microphone/camera tracks. Screen and camera
+rendered together, including for a newcomer. Microphone mute and navigation kept
+sharing; sidebar stop removed screen while camera and received audio bytes continued.
+An injected track-ended event exercised browser-stop cleanup, and workspace logout
+ended all acquired tracks. Toggling sent no extra offers; maximum SDP was 10,664
+characters. Admission/signaling were controlled fixtures, not the live Gateway.
+The native browser stop button, physical devices and Web↔Android screen delivery
+still need acceptance; automated tests cover picker cancellation and late results.
 
 This does not prove native camera/display capture, Android SDP compatibility,
 rendering, accessibility or audible Web/Android delivery. Platform implementation

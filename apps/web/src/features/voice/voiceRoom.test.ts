@@ -855,3 +855,52 @@ it('keeps listening when capture rejects after a role permission was withdrawn',
   expect(socket.readyState).toBe(1);
   room.leave();
 });
+
+it.each(['leave', 'close', 'disconnect'] as const)(
+  'owns screen capture until %s without changing microphone on screen stop',
+  async (exit) => {
+    class ScreenTrack extends EventTarget {
+      kind = 'video';
+      readyState = 'live';
+      stop = vi.fn(() => {
+        this.readyState = 'ended';
+      });
+    }
+    const captured: ScreenTrack[] = [];
+    const getDisplayMedia = vi.fn(async () => {
+      const screen = new ScreenTrack();
+      captured.push(screen);
+      return { getTracks: () => [screen], getVideoTracks: () => [screen] };
+    });
+    Object.assign(navigator.mediaDevices, { getDisplayMedia });
+    vi.stubGlobal(
+      'MediaStream',
+      class {
+        constructor(readonly tracks: ScreenTrack[]) {}
+        getVideoTracks() {
+          return this.tracks;
+        }
+      },
+    );
+    const states: VoiceRoomSnapshot[] = [];
+    const { room } = createRoom((state) => states.push(state));
+    room.setScreen(true);
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    await room.join();
+    await joined(sockets[0]);
+    room.setScreen(true);
+    await vi.waitFor(() => expect(states.at(-1)?.screen?.status).toBe('on'));
+    room.setScreen(false);
+    expect(captured[0].readyState).toBe('ended');
+    expect(stopTrack).not.toHaveBeenCalled();
+    expect(states.at(-1)?.status).toBe('joined');
+    room.setScreen(true);
+    await vi.waitFor(() => expect(states.at(-1)?.screen?.status).toBe('on'));
+    if (exit === 'disconnect') sockets[0].close();
+    else room[exit]();
+    expect(captured.every((track) => track.readyState === 'ended')).toBe(true);
+    expect(stopTrack).toHaveBeenCalled();
+    room.setScreen(true);
+    expect(getDisplayMedia).toHaveBeenCalledTimes(2);
+  },
+);

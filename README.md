@@ -343,8 +343,12 @@ The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
 audio and adds no backend command. Web provides explicit camera controls, silent
 local preview and remote video in participant cards while retaining existing
-audio. Camera capture belongs to the call across navigation and stops on disable
-or teardown. See the [Web camera decision](docs/adr/0023-web-camera.md).
+audio. Camera and screen capture belong to the call across navigation and stop on disable
+or teardown. Web screen sharing opens the browser picker explicitly, keeps camera
+visible alongside an uncropped screen tile, and stops from the footer, sidebars
+or browser controls without losing audio. See the
+[screen decision](docs/adr/0026-web-screen-sharing.md) and
+[Web camera decision](docs/adr/0023-web-camera.md).
 Android implements explicit camera capture, controls and native video views using
 that contract. Reserving lanes alone never requests camera permission;
 cross-platform video acceptance remains pending. See the
