@@ -128,12 +128,10 @@ class ConnectionManager:
         self.server_activity = None
         self.direct = None
         self.calls = None
-        # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
         )
         self._deleted_servers: dict[UUID, UUID] = {}
-        # Map channel_id -> background listening task
         self._listener_tasks: dict[UUID, asyncio.Task[None]] = {}
         # Map channel_id -> owning server reported by the Servers admission decision.
         self._channel_servers: dict[UUID, UUID] = {}
@@ -145,7 +143,6 @@ class ConnectionManager:
         self._server_access_lock = asyncio.Lock()
         # Serialize first-subscriber setup so one process creates one broker queue.
         self._subscription_lock = asyncio.Lock()
-        # Map authenticated identities to their process-local WebSockets.
         self._user_sockets: defaultdict[UUID, set[WebSocket]] = defaultdict(set)
         self._session_sockets: defaultdict[tuple[UUID, UUID], set[WebSocket]] = defaultdict(set)
         self._socket_identities: dict[WebSocket, tuple[UUID, UUID]] = {}
@@ -318,13 +315,16 @@ class ConnectionManager:
             raise cleanup_error
 
     async def handle_membership_revocation(self, user_id: UUID) -> None:
-        """Evict every local session after user-wide channel membership loss.
+        """Evict community transports; keep private-only authenticated endpoints.
 
-        Exceptions intentionally cross this boundary. The RabbitMQ consumer uses them
-        to reject and requeue a valid event instead of acknowledging a revocation that
-        Communications has not fully applied.
+        Membership loss is not logout or loss of DM/contact authorization. Mixed
+        transports retain user-wide eviction, including pending admissions. Cleanup
+        failures still propagate so RabbitMQ requeues incomplete enforcement.
         """
-        await self._evict_sockets(list(self._user_sockets.get(user_id, set())))
+        sockets = self._user_sockets.get(user_id, set())
+        await self._evict_sockets(
+            [ws for ws in sockets if self.calls is None or not self.calls.private_only(ws)]
+        )
 
     async def handle_session_revocation(self, user_id: UUID, session_id: UUID) -> None:
         """Evict only sockets authenticated by the session that Users revoked.

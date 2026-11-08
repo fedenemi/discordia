@@ -132,6 +132,8 @@ async def _receive_command_frame(
         return None, False
     raw = _raw_websocket_frame(incoming)
     if _notification_control_hint(raw):
+        if manager.calls is not None:
+            manager.calls.bind_community(websocket)
         feed = manager.notification_feed
         if feed is None:
             await websocket.close(code=1008)
@@ -685,6 +687,8 @@ async def _dispatch_command(
 ) -> bool:
     """Select a validated command family while preserving text and voice lifecycles."""
     command_type = data.get("type")
+    if manager.calls is not None:
+        manager.calls.bind_community(websocket)
     if await _handle_metadata(websocket, data, manager):
         return True
     if command_type == "subscribe":

@@ -5,10 +5,11 @@ Real index and pipeline guarantees are tested separately against isolated MongoD
 """
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import WebSocketDisconnect
@@ -21,6 +22,7 @@ from app.modules.calls.service import LEASE_SECONDS, CallActor, CallError, Priva
 from app.modules.messages.deps import get_message_service
 from app.modules.messages.direct_schemas import DirectConversation
 from app.modules.messages.direct_service import DirectError, DirectService
+from app.modules.realtime import router
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.private_calls import PrivateCallSockets
@@ -436,6 +438,64 @@ async def test_session_logout_ends_selected_call_but_preserves_another_login(soc
     assert t.alice not in t.a.sockets
 
 
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("family", ["metadata", "notification"])
+async def test_membership_loss_preserves_private_only_calls_during_community_admission(
+    sockets, monkeypatch, mixed, family
+):
+    """Community eviction fences pending work without treating it as private logout."""
+    t = sockets
+    call_id = await begin(t)
+    await t.b.handle(t.bob, action("accept", call_id).model_dump(mode="json"))
+    community = t.alice if mixed else (await setup_socket(t.first, t.a, t.world.alice.user))[0]
+    entered, finish = asyncio.Event(), asyncio.Event()
+
+    async def admission(*_args):
+        entered.set()
+        await finish.wait()
+        # Real coordinators fence late admission using this same manager identity.
+        assert t.first.identity_for(community) is None
+        return True
+
+    if family == "metadata":
+        monkeypatch.setattr(router, "_handle_metadata", admission)
+        work = router._dispatch_chat_command(
+            community,
+            t.world.alice.user,
+            {"type": "server.navigation.subscribe.v1"},
+            AsyncMock(),
+            AsyncMock(),
+            t.first,
+        )
+    else:
+        community.receive = AsyncMock(
+            return_value={
+                "type": "websocket.receive",
+                "text": json.dumps({"type": "notification.subscribe.v1"}),
+            }
+        )
+        t.first.notification_feed = SimpleNamespace(
+            handle_control=admission, disconnect=AsyncMock(), close=AsyncMock()
+        )
+        work = router._receive_command_frame(community, t.first)
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        await t.first.handle_membership_revocation(t.world.alice.user)
+        current = await t.world.service.current(t.world.alice.user, UUID(call_id))
+        assert current.state == ("ended" if mixed else "active")
+        assert community.closed
+        assert t.alice.closed is mixed
+        if mixed:
+            assert t.first.identity_for(t.alice) is None
+        else:
+            assert t.first.identity_for(t.alice) is not None
+        assert not t.bob.closed
+    finally:
+        finish.set()
+        await task
+
+
 async def test_lost_state_publication_recovers_without_repeating_start(sockets):
     t = sockets
     original = t.a.adapter.publish
@@ -580,6 +640,10 @@ def test_existing_websocket_route_authenticates_dispatches_and_releases_calls(se
             if reply["type"] == "call.error.v1":
                 break
         assert reply["code"] == "invalid_request"
+        # TestClient cancels its portal at context exit; let the route finish
+        # the real asynchronous disconnect before tearing down that event loop.
+        socket.close()
+        socket.portal.call(eventually, lambda: not calls.sockets and not calls.listeners)
     assert not calls.sockets and not calls.listeners
     assert next(iter(w.service.store.rows.values())).state == "ended"
 

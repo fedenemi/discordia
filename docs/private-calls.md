@@ -97,6 +97,10 @@ reads. Broker/listener loss withdraws call admission and closes affected sockets
 with 1013; fresh admission is required. Logout revocation uses the existing
 session consumer and 1008 closure. A modified client could keep established peer
 media running: honest clients must close tracks and peer connections themselves.
+Community membership loss preserves private-only sockets. Dispatching a community
+command, including notifications, marks a mixed socket before admission awaits;
+it keeps the existing community eviction policy until disconnect. Session revocation
+still closes both kinds. Clients should keep private calls on their own socket.
 
 ## Migration, rollout and verification
 

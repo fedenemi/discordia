@@ -80,6 +80,12 @@ async def test_two_instances_ring_race_answer_negotiate_and_revoke_selected_sess
         },
     )
     await eventually(lambda: any(event["type"] == "call.signal.v1" for event in selected.events))
+    # Unrelated community loss must preserve this Mongo-backed selected call
+    # and its live personal RabbitMQ bindings; actual Users logout still ends it.
+    await first.handle_membership_revocation(w.alice.user)
+    await second.handle_membership_revocation(w.bob.user)
+    assert (await w.service.current(w.alice.user)).state == "active"
+    assert not alice.closed and not bob.closed and not sibling.closed
     await first.handle_session_revocation(w.alice.user, session)
     await eventually(lambda: bool(states(bob, "ended")))
     assert alice.closed and second.identity_for(bob) is not None
