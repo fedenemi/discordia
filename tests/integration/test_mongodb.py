@@ -56,6 +56,7 @@ from app.db.migrations.versions.v0009_direct_messages import (
 from app.db.migrations.versions.v0009_direct_messages import (
     INDEXES as DIRECT_INDEXES,
 )
+from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import MessageResult
 
@@ -258,6 +259,7 @@ async def test_migration_is_repeatable_and_definitions_match(
         {"name": name, "keys": keys} for name, keys in SEARCH_INDEXES.items()
     )
     expected_index_sets["message_reactions"] = REACTION_INDEXES
+    expected_index_sets["private_calls"] = CALL_INDEXES
     for collection_name, expected_indexes in expected_index_sets.items():
         current = await database[collection_name].index_information()
         assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}

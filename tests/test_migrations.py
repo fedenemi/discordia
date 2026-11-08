@@ -122,6 +122,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0006_server_metrics",
         "0007_moderator_deletion_audit",
         "0008_message_reactions",
+        "0009_direct_messages",
         EXPECTED_SCHEMA_VERSION,
     ]
 
