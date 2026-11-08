@@ -118,7 +118,8 @@ export type ModerationAdapter = Readonly<{
     userIds: readonly string[],
     signal: AbortSignal,
   ): Promise<ReadonlyMap<string, string>>;
-}>;
+}> &
+  Partial<import('./moderationReports').ModerationReportAdapter>;
 export type ModerationErrorCode =
   | 'session_expired'
   | 'forbidden'
@@ -128,6 +129,10 @@ export type ModerationErrorCode =
   | 'invalid_cursor'
   | 'service_unavailable'
   | 'uncertain'
+  | 'report_already_pending'
+  | 'report_request_conflict'
+  | 'report_already_resolved'
+  | 'message_validation_unavailable'
   | 'cancelled';
 const messages: Record<ModerationErrorCode, string> = {
   session_expired: 'Tu sesión ya no está disponible.',
@@ -140,6 +145,14 @@ const messages: Record<ModerationErrorCode, string> = {
   service_unavailable: 'No pudimos consultar el estado. Podés reintentar.',
   uncertain:
     'No pudimos confirmar el resultado. Consultá el estado o reintentá la misma acción.',
+  report_already_pending:
+    'Ya enviaste un reporte pendiente sobre este mensaje o usuario.',
+  report_request_conflict:
+    'Este intento ya se usó para otro reporte. Cerralo e iniciá uno nuevo.',
+  report_already_resolved:
+    'Otro moderador ya resolvió este reporte con un resultado diferente.',
+  message_validation_unavailable:
+    'No pudimos verificar el mensaje en este momento. Intentá nuevamente más tarde.',
   cancelled: 'La consulta se canceló.',
 };
 export class ModerationError extends Error {
