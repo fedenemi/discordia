@@ -541,6 +541,87 @@ class ServerBan(Base):
     revoked_by_user_id: Mapped[UUID | None] = mapped_column()
 
 
+class ModerationReport(Base):
+    """Retain one member-submitted moderation report independently of its target.
+
+    Reporter, target, and reviewer identities are stable user UUIDs rather than
+    membership foreign keys so ordinary departure cannot erase review evidence.
+    Message reports retain only Communications-owned identifiers and immutable
+    metadata, never content. Two partial unique indexes make the business meaning
+    of "already pending" safe under concurrent requests; the service still takes
+    the server mutation fence so it can return deterministic retry and conflict
+    results before PostgreSQL becomes the final backstop.
+    """
+
+    __tablename__ = "moderation_reports"
+    __table_args__ = (
+        UniqueConstraint(
+            "server_id",
+            "reporter_user_id",
+            "request_id",
+            name="uq_moderation_reports_server_reporter_request",
+        ),
+        CheckConstraint("reporter_user_id <> target_user_id", name="different_users"),
+        CheckConstraint(
+            "reason = btrim(reason) AND length(reason) > 0",
+            name="reason_normalized",
+        ),
+        CheckConstraint(
+            "(target_type = 'user' AND channel_id IS NULL AND message_id IS NULL "
+            "AND message_created_at IS NULL) OR "
+            "(target_type = 'message' AND channel_id IS NOT NULL AND message_id IS NOT NULL "
+            "AND message_created_at IS NOT NULL)",
+            name="target_shape",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND resolved_at IS NULL AND resolved_by_user_id IS NULL) OR "
+            "(status IN ('reviewed', 'dismissed') AND resolved_at IS NOT NULL "
+            "AND resolved_by_user_id IS NOT NULL)",
+            name="resolution_state",
+        ),
+        CheckConstraint("resolved_at IS NULL OR resolved_at >= created_at", name="resolution_time"),
+        Index(
+            "uq_moderation_reports_pending_user",
+            "server_id",
+            "reporter_user_id",
+            "target_user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND target_type = 'user'"),
+        ),
+        Index(
+            "uq_moderation_reports_pending_message",
+            "server_id",
+            "reporter_user_id",
+            "channel_id",
+            "message_id",
+            unique=True,
+            postgresql_where=text("status = 'pending' AND target_type = 'message'"),
+        ),
+        Index(
+            "ix_moderation_reports_server_status_created_at_id",
+            "server_id",
+            "status",
+            "created_at",
+            "id",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    server_id: Mapped[UUID] = mapped_column(ForeignKey("servers.id", ondelete="RESTRICT"))
+    reporter_user_id: Mapped[UUID] = mapped_column()
+    request_id: Mapped[UUID] = mapped_column()
+    target_type: Mapped[str] = mapped_column(String(7))
+    target_user_id: Mapped[UUID] = mapped_column()
+    channel_id: Mapped[UUID | None] = mapped_column()
+    message_id: Mapped[UUID | None] = mapped_column()
+    message_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(9), server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by_user_id: Mapped[UUID | None] = mapped_column()
+
+
 class OwnershipTransfer(Base):
     """Retain an explicit ownership proposal and its historical participants.
 

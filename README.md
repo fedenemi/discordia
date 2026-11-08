@@ -87,6 +87,24 @@ revision, including after clearing rules: prefer forward repair after use.
 The independent metrics migration history on dev must be reconciled at integration
 before deployment; do not erase either history or treat this work branch as that merge.
 
+## Moderation reports
+
+Current members create user or accessible server-message reports at
+`POST /api/v1/servers/{server_id}/moderation/reports`. Current owners, explicit
+administrators, and members with `ban_members` list pending reports and mark them
+`reviewed` or `dismissed` through the same route family. Every response is
+non-cacheable. The [v1 report contract](docs/contracts/moderation-reports-v1.md)
+defines strict public shapes, retry identity, pending-target uniqueness, cursor
+ordering, safe errors, retained identifiers, and the internal Communications
+metadata decision.
+
+Set `COMMUNICATIONS_BASE_URL` to the compatible internal Communications origin to
+enable new message reports. Servers uses `COMMUNICATIONS_TIMEOUT_SECONDS` and the
+existing `INTERNAL_SERVICE_AUTH_HEADER`/`INTERNAL_SERVICE_CREDENTIAL`; it sends no
+reason, reporter identity, content, or permission claim. If the origin is absent or
+unavailable, user reports and moderator review remain operational while new message
+reports fail closed. Nonlocal origins require HTTPS.
+
 ## Migrations
 
 Apply migrations before starting the service:
@@ -173,6 +191,23 @@ To roll back, stop writers and explicitly remove every `add_reactions` grant thr
 the existing role-permission API before downgrading to `0010_server_settings` and
 starting the old image. Downgrade refuses remaining reaction grants transactionally,
 without deleting them or changing the revision. Prefer forward repair after use.
+
+Migration `0015_moderation_reports` follows the merged metrics/channel-override
+head `0014_merge_channel_overrides`. It adds empty report storage, retained retry
+identity, validated target/review invariants, newest-first lookup, and concurrent
+pending-target uniqueness. `/readyz` requires the table, all three indexes, and all
+five validated checks. Apply it before starting this image; deploy the compatible
+Communications metadata decision before enabling message-report clients.
+
+The migration does not invent historical reports or copy message content. Its
+downgrade is allowed only before the first report is retained. After use, preserve
+the evidence and schema, roll back client exposure if necessary, and use forward
+repair rather than a destructive downgrade. The new Communications settings are
+runtime-only and do not change migration identity or expose the internal credential.
+
+Integration revision `0016_merge_reports_words` preserves both independent
+`0015_moderation_reports` and `0015_forbidden_words` histories. Deploy and verify
+this single merged head; do not rewrite either applied migration to linearize them.
 
 Generate a revision after adding or changing models:
 

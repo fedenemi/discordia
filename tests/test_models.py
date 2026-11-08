@@ -1,7 +1,14 @@
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, UniqueConstraint
 
 from app.db.base import Base
-from app.modules.community.models import Category, Channel, MemberMute, Server, ServerDeletion
+from app.modules.community.models import (
+    Category,
+    Channel,
+    MemberMute,
+    ModerationReport,
+    Server,
+    ServerDeletion,
+)
 
 EXPECTED_TABLES = {
     "servers",
@@ -23,6 +30,7 @@ EXPECTED_TABLES = {
     "server_membership_days",
     "channel_role_overrides",
     "forbidden_words",
+    "moderation_reports",
 }
 
 
@@ -143,12 +151,36 @@ def test_server_deletion_has_one_terminal_event_and_unfinished_index() -> None:
     assert str(index.dialect_options["postgresql"]["where"]) == "completed_at IS NULL"
 
 
+def test_moderation_report_indexes_protect_retry_and_pending_target_identity() -> None:
+    constraints = {
+        constraint.name: constraint for constraint in ModerationReport.__table__.constraints
+    }
+    request = constraints["uq_moderation_reports_server_reporter_request"]
+    assert isinstance(request, UniqueConstraint)
+    assert [column.name for column in request.columns] == [
+        "server_id",
+        "reporter_user_id",
+        "request_id",
+    ]
+    reason = constraints["ck_moderation_reports_reason_normalized"]
+    assert isinstance(reason, CheckConstraint)
+    indexes = {index.name: index for index in ModerationReport.__table__.indexes}
+    user_pending = indexes["uq_moderation_reports_pending_user"]
+    assert str(user_pending.dialect_options["postgresql"]["where"]) == (
+        "status = 'pending' AND target_type = 'user'"
+    )
+    assert (
+        str(indexes["uq_moderation_reports_pending_message"].dialect_options["postgresql"]["where"])
+        == "status = 'pending' AND target_type = 'message'"
+    )
+
+
 def test_all_server_id_columns_have_direct_ownership_foreign_keys() -> None:
     tables_with_server_id = [
         table for table in Base.metadata.tables.values() if "server_id" in table.c
     ]
 
-    assert len(tables_with_server_id) == 16
+    assert len(tables_with_server_id) == 17
     for table in tables_with_server_id:
         assert any(
             foreign_key.parent.name == "server_id" and foreign_key.target_fullname == "servers.id"

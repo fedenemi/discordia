@@ -114,6 +114,37 @@ class InternalServiceSettings(BaseModel):
         return value
 
 
+class CommunicationsSettings(BaseModel):
+    """Configure the bounded internal message-report metadata reader.
+
+    Omission disables only message-report creation; user reports remain local to
+    Servers. URLs cannot carry credentials or routing fragments. HTTPS is required
+    outside loopback and single-label Compose hosts, while the existing internal
+    service credential authenticates the request separately.
+    """
+
+    base_url: AnyHttpUrl
+    timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+    @field_validator("base_url")
+    @classmethod
+    def base_url_must_be_internal_and_unambiguous(cls, value: AnyHttpUrl) -> AnyHttpUrl:
+        local_host = value.host in {"localhost", "127.0.0.1", "[::1]"} or (
+            "." not in value.host and re.fullmatch(r"[A-Za-z0-9-]+", value.host) is not None
+        )
+        if (
+            value.username is not None
+            or value.password is not None
+            or value.query is not None
+            or value.fragment is not None
+            or (value.scheme != "https" and not local_host)
+        ):
+            raise ValueError(
+                "Communications base URL must omit credentials/query/fragment and use HTTPS"
+            )
+        return value
+
+
 class GatewayIngressSettings(BaseSettings):
     """Protect public Render backends from requests that bypass Kong."""
 
@@ -272,6 +303,7 @@ class Settings(BaseSettings):
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     health: HealthSettings = Field(default_factory=HealthSettings)
     internal: InternalServiceSettings | None = None
+    communications: CommunicationsSettings | None = None
     invitations: InvitationSettings = Field(default_factory=InvitationSettings)
     rabbitmq: RabbitMqSettings | None = None
     cloudinary: CloudinarySettings | None = None
@@ -352,6 +384,10 @@ class Settings(BaseSettings):
         local HTTP delivery is deliberately confined to development.
         """
         self.datadog.validate_environment(self.environment)
+        if self.communications is not None and self.internal is None:
+            raise ValueError(
+                "Communications message validation requires internal service authentication"
+            )
         if (
             self.environment.casefold() in {"production", "render"}
             and not self.gateway.service_credential.get_secret_value()
