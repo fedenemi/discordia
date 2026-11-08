@@ -343,3 +343,11 @@ transient loss. Session revocation removes the same personal resources. Infra
 maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
 service credential, and grants find/insert/update on the two private collections.
 See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).
+
+Private calls reuse DM membership, the Users contact decision and the existing
+Gateway socket/broker. Communications owns shared call-control metadata in
+MongoDB; RabbitMQ relays personal state hints and transient negotiation between
+instances. Media remains WebRTC between clients. The service's
+[private-call flow and contract](../../discordia-communications/docs/private-calls.md)
+and [coordination decision](../../discordia-communications/docs/adr/0006-private-call-coordination.md)
+define the separate lifecycle, with no new service or Gateway route.

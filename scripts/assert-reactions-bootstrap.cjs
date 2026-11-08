@@ -23,11 +23,16 @@ function run(role) {
 }
 const fresh = run();
 assert(fresh.privileges.some(p => p.resource.collection === 'message_reactions' && p.actions.includes('remove')));
-const prior = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'message_reactions'), roles: []};
+const laterCollections = ['message_reactions', 'direct_conversations', 'direct_messages', 'private_calls'];
+const prior = {privileges: fresh.privileges.filter(p => !laterCollections.includes(p.resource.collection)), roles: []};
 assert.deepEqual(JSON.parse(JSON.stringify(run(prior))), JSON.parse(JSON.stringify(fresh)));
+const directPrior = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'private_calls'), roles: []};
+assert.deepEqual(JSON.parse(JSON.stringify(run(directPrior))), JSON.parse(JSON.stringify(fresh)));
 assert.equal(run(fresh), undefined);
+const calls = fresh.privileges.find(p => p.resource.collection === 'private_calls');
+assert.deepEqual(JSON.parse(JSON.stringify(calls.actions)).sort(), ['find', 'insert', 'listIndexes', 'update']);
 const retained = fresh.privileges.find(p => p.resource.collection === 'usage_metric_days');
 assert(!retained.actions.includes('remove'));
 assert.throws(() => run({privileges: [...prior.privileges, {resource: {db: env.MONGO_INITDB_DATABASE, collection: 'unexpected'}, actions: ['find']}], roles: []}), /unexpected privileges/);
 assert.throws(() => run({...prior, roles: [{db: 'admin', role: 'root'}]}), /unexpected/);
-console.log('Fresh, previous and current reaction privileges; retained metrics and unexpected roles: passed');
+console.log('Fresh, previous and current call privileges; retained metrics and unexpected roles: passed');

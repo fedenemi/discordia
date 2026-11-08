@@ -84,12 +84,21 @@ const reactionRuntimePrivileges = [
 ];
 
 // Private messages retain tombstones; the runtime never removes private history.
-const runtimePrivileges = [
+const directRuntimePrivileges = [
   ...reactionRuntimePrivileges,
   ...["direct_conversations", "direct_messages"].map((collection) => ({
     resource: { db: databaseName, collection },
     actions: ["find", "insert", "update"],
   })),
+];
+
+// Call readiness verifies the exact partial reservation index, hence scoped listIndexes.
+const runtimePrivileges = [
+  ...directRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "private_calls" },
+    actions: ["find", "insert", "update", "listIndexes"],
+  },
 ];
 
 function normalizedRoles(roles) {
@@ -156,6 +165,7 @@ function ensureRuntimeRole() {
       globalRuntimePrivileges,
       scopedMetricRuntimePrivileges,
       reactionRuntimePrivileges,
+      directRuntimePrivileges,
     ].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),

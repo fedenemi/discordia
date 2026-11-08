@@ -480,3 +480,9 @@ or Infra migration is added. Runtime receives find/insert/update, without remove
 or schema privileges, on `direct_conversations` and `direct_messages`.
 The [DM contract](../discordia-communications/docs/direct-messages.md) owns recovery,
 rollback and isolated verification. Client UI and block enforcement are separate.
+
+Private-call control adds **one further Communications migration**,
+`0010_private_calls`. Reconcile find/insert/update/listIndexes on `private_calls`
+before replacing both Communications instances. This adds no environment variables,
+services or Infra migrations. The [call contract](../discordia-communications/docs/private-calls.md)
+describes the state/negotiation split and the isolated two-instance assertion.
