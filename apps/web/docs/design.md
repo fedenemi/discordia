@@ -523,6 +523,13 @@ cancelled; its late result is discarded. Active participant cards show video
 inside the existing 16:9 shape, keeping names, microphone state and audio menus.
 Local preview is mirrored; all video elements stay silent. Camera-off restores
 the portrait immediately. Camera errors stay visible without closing audio.
+
+Screen sharing has an explicit share/stop control in the same footer and sidebar
+cards. A pending picker can be cancelled locally; its eventual result is discarded.
+Screen occupies a separate tile alongside camera, preserving the whole image with
+no mirroring. Its label identifies the presenter. Stopping removes the tile and
+its last frame. Change the shared window by stopping and sharing again. Errors stay
+beside the controls and preserve camera/audio.
 Unread badges remain passive while backend-triggered snapshots and mark-read
 commands continue. Internal retrieval status is not displayed; explicit
 mark-as-read actions retain their own pending and failure feedback.

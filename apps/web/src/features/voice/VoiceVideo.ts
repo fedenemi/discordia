@@ -5,9 +5,16 @@ import {
   isVoiceVideoStateChannel,
   parseVoiceVideoState,
   replaceVoiceVideoTrack,
+  type VoiceVideoKind,
   type VoiceVideoSlots,
   type VoiceVideoState,
 } from '@discordia/shared';
+
+type ReceivedVideo = {
+  track?: MediaStreamTrack;
+  stream?: MediaStream;
+  unbind?: () => void;
+};
 
 type VideoPeer = {
   connection: RTCPeerConnection;
@@ -15,66 +22,102 @@ type VideoPeer = {
   channel?: RTCDataChannel;
   state: VoiceVideoState;
   unusable?: boolean;
-  track?: MediaStreamTrack;
-  stream?: MediaStream;
-  unbind?: () => void;
+  received: Record<VoiceVideoKind, ReceivedVideo>;
   publications: Promise<unknown>;
 };
 
 /** Browser video belongs to the admitted call, independently of microphone and
  * playback. Shared owns capture cancellation; this adapter owns browser tracks,
- * current-peer publication and display hints. No camera action renegotiates SDP.
- * A receiver is visible only with both an on hint and a live, unmuted camera
+ * current-peer publication and display hints. Neither source renegotiates SDP.
+ * A receiver is visible only with both an on hint and a live, unmuted source
  * track. The hint never grants admission or proves remote hardware cleanup.
  */
 export class VoiceVideo {
   private active = true;
   private peers = new Map<string, VideoPeer>();
-  private localTrack?: MediaStreamTrack;
-  private localStream?: MediaStream;
+  private localStreams: Partial<Record<VoiceVideoKind, MediaStream>> = {};
   private transportError?: string;
+  private publicationErrors: Partial<Record<VoiceVideoKind, string>> = {};
   readonly camera = new VoiceVideoSource<MediaStreamTrack>(
-    (track) => this.publish(track),
+    (track) => this.publish('camera', track),
+    () => this.changed(),
+  );
+
+  readonly screen = new VoiceVideoSource<MediaStreamTrack>(
+    (track) => this.publish('screen', track),
     () => this.changed(),
   );
 
   constructor(private readonly onChange: () => void) {}
 
   get snapshot() {
-    const camera = this.camera.snapshot;
     return {
-      camera,
-      cameraError:
-        this.transportError ??
-        (camera.error === 'publish_failed'
-          ? 'No pudimos enviar tu cámara. El audio sigue conectado.'
-          : camera.error
-            ? 'No pudimos abrir tu cámara. Revisá el permiso y el dispositivo.'
-            : undefined),
-      localCamera: camera.status === 'on' ? this.localStream : undefined,
-      remoteCameras: new Map(
-        [...this.peers].flatMap(([id, peer]) =>
-          peer.state.camera &&
-          !peer.unusable &&
-          peer.channel?.readyState === 'open' &&
-          peer.track?.readyState === 'live' &&
-          !peer.track.muted &&
-          peer.stream
-            ? [[id, peer.stream] as const]
-            : [],
-        ),
-      ),
+      camera: this.camera.snapshot,
+      screen: this.screen.snapshot,
+      cameraError: this.sourceError('camera'),
+      screenError: this.sourceError('screen'),
+      localCamera:
+        this.camera.snapshot.status === 'on'
+          ? this.localStreams.camera
+          : undefined,
+      localScreen:
+        this.screen.snapshot.status === 'on'
+          ? this.localStreams.screen
+          : undefined,
+      remoteCameras: this.remoteStreams('camera'),
+      remoteScreens: this.remoteStreams('screen'),
     };
   }
 
-  /** Only the explicit camera control calls this video-only capture. A late
-   * permission result is released by Shared after stop/close, never reused.
-   */
+  private sourceError(kind: VoiceVideoKind): string | undefined {
+    if (this.transportError) return this.transportError;
+    if (this.publicationErrors[kind]) return this.publicationErrors[kind];
+    const error = this[kind].snapshot.error;
+    if (!error) return;
+    if (kind === 'screen')
+      return error === 'publish_failed'
+        ? 'No pudimos enviar tu pantalla. La cámara y el audio siguen conectados.'
+        : 'No se inició la pantalla compartida. El selector se canceló o el navegador no permitió la captura. Podés intentar de nuevo.';
+    return error === 'publish_failed'
+      ? 'No pudimos enviar tu cámara. El audio sigue conectado.'
+      : 'No pudimos abrir tu cámara. Revisá el permiso y el dispositivo.';
+  }
+
+  private remoteStreams(kind: VoiceVideoKind): Map<string, MediaStream> {
+    return new Map(
+      [...this.peers].flatMap(([id, peer]) => {
+        const { track, stream } = peer.received[kind];
+        return peer.state[kind] &&
+          !peer.unusable &&
+          peer.channel?.readyState === 'open' &&
+          track?.readyState === 'live' &&
+          !track.muted &&
+          stream
+          ? [[id, stream] as const]
+          : [];
+      }),
+    );
+  }
+
   setCamera(enabled: boolean): void {
+    this.setSource('camera', enabled);
+  }
+
+  setScreen(enabled: boolean): void {
+    this.setSource('screen', enabled);
+  }
+
+  /** Capture is requested inside the explicit click, before any asynchronous
+   * work can lose browser user activation. Screen requests no system audio.
+   * Each source has its own pending dialog and late-result cleanup; stopping or
+   * cancelling screen capture must never stop the camera or microphone.
+   */
+  private setSource(kind: VoiceVideoKind, enabled: boolean): void {
     if (!this.active) return;
     this.transportError = undefined;
+    delete this.publicationErrors[kind];
     if (!enabled) {
-      this.camera.stop();
+      this[kind].stop();
       return;
     }
     if ([...this.peers.values()].some((peer) => peer.unusable)) {
@@ -83,11 +126,11 @@ export class VoiceVideo {
       this.onChange();
       return;
     }
-    void this.camera.start(async () => {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: true,
-      });
+    void this[kind].start(async () => {
+      const constraints = { audio: false, video: true };
+      const stream = await (kind === 'screen'
+        ? navigator.mediaDevices.getDisplayMedia(constraints)
+        : navigator.mediaDevices.getUserMedia(constraints));
       return {
         getTracks: () => stream.getTracks(),
         onEnded: (listener) => {
@@ -104,6 +147,7 @@ export class VoiceVideo {
     const peer: VideoPeer = {
       connection,
       state: VOICE_VIDEO_OFF,
+      received: { camera: {}, screen: {} },
       publications: Promise.resolve(),
     };
     this.peers.set(id, peer);
@@ -127,17 +171,19 @@ export class VoiceVideo {
     const peer = this.peers.get(id);
     if (!peer || !this.active) return;
     peer.slots = slots;
-    const track = slots?.camera.receiver.track;
-    if (track && track !== peer.track) {
-      peer.unbind?.();
-      peer.track = track;
-      peer.stream = new MediaStream([track]);
+    for (const kind of ['camera', 'screen'] as const) {
+      const received = peer.received[kind];
+      const track = slots?.[kind].receiver.track;
+      if (!track || track === received.track) continue;
+      received.unbind?.();
+      received.track = track;
+      received.stream = new MediaStream([track]);
       const changed = () => {
         if (this.current(id, peer)) this.onChange();
       };
       for (const event of ['mute', 'unmute', 'ended'])
         track.addEventListener(event, changed);
-      peer.unbind = () => {
+      received.unbind = () => {
         for (const event of ['mute', 'unmute', 'ended'])
           track.removeEventListener(event, changed);
       };
@@ -194,7 +240,7 @@ export class VoiceVideo {
       channel.send(
         JSON.stringify({
           camera: this.camera.snapshot.status === 'on',
-          screen: false,
+          screen: this.screen.snapshot.status === 'on',
         }),
       );
     } catch {
@@ -211,14 +257,15 @@ export class VoiceVideo {
     this.transportError =
       'La conexión de video se perdió. El audio sigue conectado.';
     this.camera.stop();
+    this.screen.stop();
   }
 
   private changed(): void {
     if (!this.active) return;
-    const track = this.camera.snapshot.track;
-    if (track !== this.localTrack) {
-      this.localTrack = track;
-      this.localStream = track ? new MediaStream([track]) : undefined;
+    for (const kind of ['camera', 'screen'] as const) {
+      const track = this[kind].snapshot.track;
+      if (track !== this.localStreams[kind]?.getVideoTracks()[0])
+        this.localStreams[kind] = track ? new MediaStream([track]) : undefined;
     }
     for (const [id, peer] of this.peers) this.sendState(id, peer);
     this.onChange();
@@ -228,23 +275,28 @@ export class VoiceVideo {
    * hint channel are ready. Legacy audio-only peers keep their working audio.
    */
   private attachCurrent(id: string, peer: VideoPeer): void {
-    const track = this.camera.snapshot.track;
-    if (!track || !this.canSend(peer)) return;
-    void this.replace(id, peer, track).catch(() => {
-      if (!this.current(id, peer) || this.camera.snapshot.track !== track)
-        return;
-      this.transportError =
-        'No pudimos enviar tu cámara. El audio sigue conectado.';
-      this.camera.stop();
-    });
+    for (const kind of ['camera', 'screen'] as const) {
+      const track = this[kind].snapshot.track;
+      if (!track || !this.canSend(peer, kind)) continue;
+      void this.replace(id, peer, kind, track).catch(() => {
+        if (!this.current(id, peer) || this[kind].snapshot.track !== track)
+          return;
+        // Stop only this source. The other source and audio retain ownership.
+        this[kind].stop();
+        this.publicationErrors[kind] =
+          'No pudimos enviar este video al nuevo participante. El audio sigue conectado.';
+        this.onChange();
+      });
+    }
   }
 
-  private canSend(peer: VideoPeer): boolean {
+  private canSend(peer: VideoPeer, kind: VoiceVideoKind): boolean {
+    const slot = peer.slots?.[kind];
     return Boolean(
       !peer.unusable &&
-      peer.slots?.camera.mid !== null &&
-      peer.slots?.camera.currentDirection &&
-      ['sendrecv', 'sendonly'].includes(peer.slots.camera.currentDirection) &&
+      slot?.mid !== null &&
+      slot?.currentDirection &&
+      ['sendrecv', 'sendonly'].includes(slot.currentDirection) &&
       peer.channel?.readyState === 'open',
     );
   }
@@ -252,16 +304,21 @@ export class VoiceVideo {
   /** Serialize per peer as well as per source: a newcomer attachment must not
    * finish after a later detach. Recheck ownership when queued work starts.
    */
-  private replace(id: string, peer: VideoPeer, track: MediaStreamTrack | null) {
+  private replace(
+    id: string,
+    peer: VideoPeer,
+    kind: VoiceVideoKind,
+    track: MediaStreamTrack | null,
+  ) {
     const work = peer.publications.then(async () => {
       if (!this.current(id, peer) || !peer.slots) return;
       if (
         track &&
-        (this.camera.snapshot.track !== track || !this.canSend(peer))
+        (this[kind].snapshot.track !== track || !this.canSend(peer, kind))
       )
         return;
       try {
-        await replaceVoiceVideoTrack(peer.slots.camera, track);
+        await replaceVoiceVideoTrack(peer.slots[kind], track);
       } catch (error) {
         if (this.current(id, peer)) throw error;
       }
@@ -270,26 +327,32 @@ export class VoiceVideo {
     return work;
   }
 
-  private async publish(track: MediaStreamTrack | null): Promise<void> {
+  private async publish(
+    kind: VoiceVideoKind,
+    track: MediaStreamTrack | null,
+  ): Promise<void> {
     const peers = [...this.peers].filter(([, peer]) =>
-      track ? this.canSend(peer) : Boolean(peer.slots),
+      track ? this.canSend(peer, kind) : Boolean(peer.slots),
     );
     const results = await Promise.allSettled(
-      peers.map(([id, peer]) => this.replace(id, peer, track)),
+      peers.map(([id, peer]) => this.replace(id, peer, kind, track)),
     );
     if (!results.some((result) => result.status === 'rejected')) return;
     // Partial publication cannot leave another peer sending the rejected source.
     if (track)
       await Promise.allSettled(
-        peers.map(([id, peer]) => this.replace(id, peer, null)),
+        peers.map(([id, peer]) => this.replace(id, peer, kind, null)),
       );
-    throw new Error('camera_publication_failed');
+    throw new Error('video_publication_failed');
   }
 
   removePeer(id: string): void {
     const peer = this.peers.get(id);
     this.peers.delete(id);
-    peer?.unbind?.();
+    for (const received of Object.values(peer?.received ?? {})) {
+      received.unbind?.();
+      received.track?.stop();
+    }
     if (peer?.channel) {
       peer.channel.onopen =
         peer.channel.onmessage =
@@ -297,14 +360,14 @@ export class VoiceVideo {
         peer.channel.onerror =
           null;
     }
-    peer?.track?.stop();
   }
 
   close(): void {
     if (!this.active) return;
     this.active = false;
     this.camera.close();
+    this.screen.close();
     for (const id of this.peers.keys()) this.removePeer(id);
-    this.localStream = this.localTrack = undefined;
+    this.localStreams = {};
   }
 }
