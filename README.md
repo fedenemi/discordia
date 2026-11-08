@@ -1,5 +1,11 @@
 # Discordia
 
+Web and Android private calls start from existing DMs and receive incoming calls
+across navigation. Shared owns lifecycle/signaling; each platform owns microphone
+and WebRTC playback. See the [call flow](docs/private-calls.md) and
+[short client decision](docs/adr/0025-private-call-clients.md) for device selection,
+foreground-only Android, cancellation and the remaining audible-device acceptance.
+
 Shared exposes versioned forbidden-word management and correlated channel-message
 refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
 for the adapter, editor lifecycle, recovery actions and isolated Gateway checks.

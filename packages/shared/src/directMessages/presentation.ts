@@ -18,6 +18,7 @@ export type DirectMessage = {
 export type DirectConnection =
   'connecting' | 'connected' | 'disconnected' | 'recovering';
 export type DirectMessagesViewModel = {
+  conversationId?: string;
   conversations: DirectConversation[];
   selected: DirectRecipient | null;
   messages: DirectMessage[];

@@ -1,5 +1,6 @@
 import {
   VoiceMicrophone,
+  claimConversationAudio,
   reserveVoiceVideoSlots,
   negotiatedVoiceVideoSlots,
   prepareVoiceVideoAnswer,
@@ -89,6 +90,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private releaseAudio?: () => void;
   private readonly video = new VoiceVideo(() => this.emit());
   private readonly activity = new VoiceActivity(() => this.emit());
   private readonly microphoneState: VoiceMicrophone;
@@ -174,6 +176,7 @@ export class WebVoiceRoom {
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
+    this.releaseAudio = claimConversationAudio(() => this.leave());
     if (!globalThis.RTCPeerConnection) {
       this.fail('Este navegador no permite llamadas de voz.');
       return;
@@ -630,6 +633,8 @@ export class WebVoiceRoom {
   }
 
   private stop(): void {
+    this.releaseAudio?.();
+    this.releaseAudio = undefined;
     this.active = false;
     this.captureVersion += 1;
     this.video.close();

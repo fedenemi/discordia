@@ -140,6 +140,12 @@ for lifecycle, recovery and separate installed-Android acceptance.
 
 ## Direct messages
 
+Private calls use a separate login-owned Shared socket and native audio adapter,
+mounted above Expo navigation. Incoming native dialogs and the current-call footer
+survive route changes. The existing visibility module preserves permission dialogs
+but true activity background/stop ends media. There is no background service or
+push reception. See [private calls](../../../docs/private-calls.md).
+
 The application root mounts Shared's `DirectMessagesProvider` around the authenticated
 workspace. It retains personal delivery independently of server/channel navigation.
 The workspace rail opens direct conversations; member actions select account IDs.

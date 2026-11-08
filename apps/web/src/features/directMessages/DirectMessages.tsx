@@ -1,3 +1,4 @@
+import { PrivateCallButton } from '../privateCalls/PrivateCalls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -129,6 +130,10 @@ export function DirectMessages({
                 Bloquear o desbloquear
               </button>
               <span role="status">{connectionLabel[model.connection]}</span>
+              <PrivateCallButton
+                conversationId={model.conversationId}
+                name={model.selected.name}
+              />
             </header>
             <div className="dm-history" aria-label="Historial de mensajes">
               {model.loadingHistory && <p role="status">Cargando historial…</p>}
