@@ -22,6 +22,15 @@ import {
   type ModerationAuditEntry,
   type ModerationAuditPage,
 } from './moderationAudit';
+import {
+  moderationReportStatuses,
+  normalizeModerationReportReason,
+  validateModerationReportReason,
+  type CreateModerationReportCommand,
+  type ModerationReport,
+  type ModerationReportPage,
+  type ModerationReportStatus,
+} from './moderationReports';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -272,8 +281,10 @@ type Request = Readonly<{
   signal: AbortSignal;
   body?: Readonly<Record<string, unknown>>;
   cursor?: boolean;
-  method?: 'DELETE';
+  method?: 'DELETE' | 'PATCH';
   noContent?: boolean;
+  report?: boolean;
+  reportCreation?: boolean;
 }>;
 const isWrite = (input: Request) =>
   Boolean(input.body || input.method === 'DELETE');
@@ -356,6 +367,13 @@ async function readResponse(
       ![401, 403, 404, 422].includes(response.status)
     )
       throw new ModerationError('uncertain');
+    if (input.report)
+      throw await reportResponseError(
+        response,
+        isWrite(input),
+        Boolean(input.cursor),
+        Boolean(input.reportCreation),
+      );
     throw responseError(response.status, isWrite(input), Boolean(input.cursor));
   }
   if (input.noContent) return undefined;
@@ -376,6 +394,7 @@ export function createGatewayModerationAdapter({
     ...banCommandOperations(fetcher, base),
     ...memberMuteOperations(fetcher, base),
     ...auditOperations(fetcher, base),
+    ...reportOperations(fetcher, base),
     names: createGatewayProfileNamesReader(apiBaseUrl, fetcher),
   };
 }
@@ -398,6 +417,32 @@ function auditOperations(
       );
     },
   };
+}
+
+async function reportResponseError(
+  response: Response,
+  write: boolean,
+  cursor: boolean,
+  creation: boolean,
+): Promise<ModerationError> {
+  if (response.status === 409) {
+    try {
+      const body: unknown = await response.json();
+      if (record(body) && exactKeys(body, ['detail'])) {
+        if (body.detail === 'report_already_pending')
+          return new ModerationError('report_already_pending');
+        if (body.detail === 'report_request_conflict')
+          return new ModerationError('report_request_conflict');
+        if (body.detail === 'report_already_resolved')
+          return new ModerationError('report_already_resolved');
+      }
+    } catch {
+      // Unknown bodies stay neutral below.
+    }
+  }
+  if (response.status === 503 && creation)
+    return new ModerationError('message_validation_unavailable');
+  return responseError(response.status, write, cursor);
 }
 
 /** Membership reads and exact-incarnation removal share transport and identity,
@@ -589,6 +634,230 @@ function banCatalogOperations(fetcher: typeof fetch, base: string) {
       }
     },
   };
+}
+
+function parseReportTarget(value: unknown) {
+  if (!record(value) || typeof value.type !== 'string')
+    throw new ModerationError('service_unavailable');
+  if (
+    value.type === 'user' &&
+    exactKeys(value, ['type', 'user_id']) &&
+    isUuid(value.user_id)
+  )
+    return { type: 'user' as const, userId: value.user_id };
+  if (
+    value.type === 'message' &&
+    exactKeys(value, [
+      'type',
+      'channel_id',
+      'message_id',
+      'author_user_id',
+      'message_created_at',
+    ]) &&
+    isUuid(value.channel_id) &&
+    isUuid(value.message_id) &&
+    isUuid(value.author_user_id) &&
+    isDate(value.message_created_at)
+  )
+    return {
+      type: 'message' as const,
+      channelId: value.channel_id,
+      messageId: value.message_id,
+      authorUserId: value.author_user_id,
+      messageCreatedAt: value.message_created_at,
+    };
+  throw new ModerationError('service_unavailable');
+}
+
+function parseReport(value: unknown, serverId: string): ModerationReport {
+  if (
+    !record(value) ||
+    !exactKeys(value, [
+      'id',
+      'server_id',
+      'reporter_user_id',
+      'request_id',
+      'target',
+      'reason',
+      'status',
+      'created_at',
+      'resolved_at',
+      'resolved_by_user_id',
+    ]) ||
+    !isUuid(value.id) ||
+    value.server_id !== serverId ||
+    !isUuid(value.reporter_user_id) ||
+    !isUuid(value.request_id) ||
+    typeof value.reason !== 'string' ||
+    validateModerationReportReason(value.reason) ||
+    normalizeModerationReportReason(value.reason) !== value.reason ||
+    !moderationReportStatuses.includes(
+      value.status as ModerationReportStatus,
+    ) ||
+    !isDate(value.created_at) ||
+    !nullableDate(value.resolved_at) ||
+    !nullableUuid(value.resolved_by_user_id) ||
+    (value.status === 'pending') !== (value.resolved_at === null) ||
+    (value.status === 'pending') !== (value.resolved_by_user_id === null)
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    id: value.id,
+    serverId,
+    reporterUserId: value.reporter_user_id,
+    requestId: value.request_id,
+    target: parseReportTarget(value.target),
+    reason: value.reason,
+    status: value.status as ModerationReportStatus,
+    createdAt: value.created_at,
+    resolvedAt: value.resolved_at as string | null,
+    resolvedByUserId: value.resolved_by_user_id as string | null,
+  };
+}
+
+function parseReportPage(
+  value: unknown,
+  serverId: string,
+): ModerationReportPage {
+  if (
+    !record(value) ||
+    !exactKeys(value, ['server_id', 'reports', 'next_cursor']) ||
+    value.server_id !== serverId ||
+    !Array.isArray(value.reports) ||
+    value.reports.length > 50 ||
+    !(value.next_cursor === null || isUuid(value.next_cursor))
+  )
+    throw new ModerationError('service_unavailable');
+  const reports = value.reports.map((item) => parseReport(item, serverId));
+  if (
+    reports.some((report) => report.status !== 'pending') ||
+    new Set(reports.map((report) => report.id)).size !== reports.length ||
+    (value.next_cursor !== null && reports.length === 0) ||
+    reports.some((report, index) => {
+      const previous = reports[index - 1];
+      if (!previous) return false;
+      const time = Date.parse(report.createdAt);
+      const previousTime = Date.parse(previous.createdAt);
+      return (
+        time > previousTime ||
+        (time === previousTime && report.id.localeCompare(previous.id) >= 0)
+      );
+    })
+  )
+    throw new ModerationError('service_unavailable');
+  return {
+    serverId,
+    reports,
+    nextCursor: value.next_cursor as string | null,
+  };
+}
+
+function reportOperations(fetcher: typeof fetch, base: string) {
+  return {
+    async createReport(
+      serverId: string,
+      command: CreateModerationReportCommand,
+      signal: AbortSignal,
+    ) {
+      validateReportCommand(command);
+      const target =
+        command.target.type === 'user'
+          ? { type: 'user', user_id: command.target.userId }
+          : {
+              type: 'message',
+              channel_id: command.target.channelId,
+              message_id: command.target.messageId,
+            };
+      const result = parseReport(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/moderation/reports`,
+          signal,
+          report: true,
+          reportCreation: true,
+          body: {
+            request_id: command.requestId,
+            target,
+            reason: command.reason,
+          },
+        }),
+        serverId,
+      );
+      assertCreatedReport(result, command);
+      return result;
+    },
+    async listReports(
+      serverId: string,
+      cursor: string | null,
+      signal: AbortSignal,
+    ) {
+      const tail = cursor ? `&cursor=${encodeURIComponent(cursor)}` : '';
+      return parseReportPage(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/moderation/reports?limit=50${tail}`,
+          signal,
+          cursor: cursor !== null,
+          report: true,
+        }),
+        serverId,
+      );
+    },
+    async resolveReport(
+      serverId: string,
+      reportId: string,
+      status: Exclude<ModerationReportStatus, 'pending'>,
+      signal: AbortSignal,
+    ) {
+      if (!isUuid(reportId) || !['reviewed', 'dismissed'].includes(status))
+        throw new ModerationError('invalid_input');
+      const result = parseReport(
+        await request(fetcher, base, {
+          path: `/${encodeURIComponent(serverId)}/moderation/reports/${encodeURIComponent(reportId)}`,
+          signal,
+          method: 'PATCH',
+          report: true,
+          body: { status },
+        }),
+        serverId,
+      );
+      if (result.id !== reportId || result.status !== status)
+        throw new ModerationError('uncertain');
+      return result;
+    },
+  };
+}
+
+function validateReportCommand(command: CreateModerationReportCommand) {
+  if (
+    !isUuid(command.requestId) ||
+    validateModerationReportReason(command.reason) ||
+    normalizeModerationReportReason(command.reason) !== command.reason ||
+    (command.target.type === 'user'
+      ? !isUuid(command.target.userId)
+      : !isUuid(command.target.channelId) || !isUuid(command.target.messageId))
+  )
+    throw new ModerationError('invalid_input');
+}
+
+function assertCreatedReport(
+  result: ModerationReport,
+  command: CreateModerationReportCommand,
+) {
+  const targetMatches =
+    result.target.type === command.target.type &&
+    (command.target.type === 'user' && result.target.type === 'user'
+      ? result.target.userId === command.target.userId
+      : command.target.type === 'message' && result.target.type === 'message'
+        ? result.target.channelId === command.target.channelId &&
+          result.target.messageId === command.target.messageId
+        : false);
+  if (
+    result.requestId !== command.requestId ||
+    result.reporterUserId !== getActiveSession()?.identity.userId ||
+    result.reason !== command.reason ||
+    result.status !== 'pending' ||
+    !targetMatches
+  )
+    throw new ModerationError('uncertain');
 }
 
 /** A successful HTTP status alone cannot prove this actor's exact command.
