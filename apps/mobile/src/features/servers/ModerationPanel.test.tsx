@@ -256,6 +256,43 @@ describe('Inline Android moderation', () => {
   });
 });
 
+describe('Android moderation reports', () => {
+  it('renders stable identities and confirms review without another moderation action', async () => {
+    const { root, adapter } = await show();
+    expect(adapter.listReports).not.toHaveBeenCalled();
+    await press(root, 'Reportes');
+    expect(
+      texts(root).some(node => node.children.join('').includes('Repeated harassment')),
+    ).toBe(true);
+    expect(
+      texts(root).some(node => node.children.join('').includes(session.identity.userId)),
+    ).toBe(true);
+    await press(root, 'Marcar como revisado');
+    await press(root, 'Confirmar revisado');
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
+    expect(adapter.ban).not.toHaveBeenCalled();
+    expect(adapter.applyMute).not.toHaveBeenCalled();
+    expect(
+      texts(root).some(node =>
+        node.children.join('').includes('Reporte marcado como revisado'),
+      ),
+    ).toBe(true);
+  });
+
+  it('retains an uncertain dismissal for an explicit TalkBack-sized retry', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.resolveReport!).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    const { root } = await show(adapter);
+    await press(root, 'Reportes');
+    await press(root, 'Descartar reporte');
+    await press(root, 'Confirmar descartado');
+    expect(button(root, 'Reintentar la misma resolución')).toBeDefined();
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Android member expulsion', () => {
   it('requires confirmation and cancels without dispatch', async () => {
     const { root, adapter } = await show();
