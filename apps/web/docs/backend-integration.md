@@ -377,6 +377,18 @@ authorization. Voice uses the existing explicit join/retry flow for the same
 reason. The UI must describe a denial as current permissions rather than assume
 that every denial is a mute.
 
+### Moderation reports
+
+Server-message actions submit user or message reports through the Shared
+moderation adapter. The Web client sends a required normalized reason and a
+memory-only request UUID, keeps the confirmed message and composer draft visible,
+and never copies message content into the request. Unknown results are not
+replayed automatically. The moderation workspace's **Reportes** section lists
+Servers-owned pending rows, enriches names through Users, retains UUID fallbacks,
+and offers explicit refresh, pagination, review, and dismissal confirmations.
+Servers authorizes every operation; a `401` or `403` clears the protected inbox.
+See the [maintained moderation contract](../../../docs/moderation-ui.md#moderation-reports-dis-372).
+
 ## Voice
 
 Voice uses the browser handshake now. A person explicitly joins from the voice
