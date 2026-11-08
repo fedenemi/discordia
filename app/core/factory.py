@@ -35,6 +35,8 @@ from app.integrations.rabbitmq import (
 )
 from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
 from app.integrations.user_directory import HttpRecipientDirectory
+from app.modules.calls.repository import CallRepository
+from app.modules.calls.service import PrivateCalls
 from app.modules.messages.deletion import DeletionEventHandler
 from app.modules.messages.direct_repository import DirectRepository
 from app.modules.messages.direct_router import router as direct_router
@@ -61,6 +63,7 @@ from app.modules.realtime.direct import DirectMessaging
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
 from app.modules.realtime.notification_feed import NotificationFeed
+from app.modules.realtime.private_calls import PrivateCallSockets
 from app.modules.realtime.router import router as realtime_router
 from app.modules.realtime.settings import SettingsSubscriptions
 from app.modules.realtime.voice import VoiceRooms
@@ -184,6 +187,16 @@ def _configure_direct_runtime(application: FastAPI, settings: Settings, manager)
             else MemoryFanoutAdapter()
         )
         manager.direct = DirectMessaging(manager, adapter, service)
+        call_adapter = (
+            RabbitMQFanoutAdapter(settings.rabbitmq, topic_prefix="call.user")
+            if settings.rabbitmq is not None
+            else MemoryFanoutAdapter()
+        )
+        manager.calls = PrivateCallSockets(
+            manager,
+            PrivateCalls(CallRepository(application.state.mongo_database), service),
+            call_adapter,
+        )
 
 
 def _configure_runtime(application: FastAPI, settings: Settings) -> None:
@@ -201,6 +214,8 @@ async def _start_runtime(application: FastAPI) -> None:
     await application.state.connection_manager.voice.start()
     if application.state.connection_manager.direct is not None:
         await application.state.connection_manager.direct.adapter.start()
+    if application.state.connection_manager.calls is not None:
+        await application.state.connection_manager.calls.start()
     await application.state.revocation_consumer.start()
     await application.state.event_consumer.start()
     await application.state.unread_consumer.start()

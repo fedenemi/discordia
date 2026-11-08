@@ -127,6 +127,7 @@ class ConnectionManager:
         self._repository = repository
         self.server_activity = None
         self.direct = None
+        self.calls = None
         # Map channel_id -> set of active WebSockets
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
@@ -253,6 +254,8 @@ class ConnectionManager:
         an incomplete resource release for a clean disconnect.
         """
         self.forget_identity(websocket)
+        if self.calls is not None:
+            await self.calls.disconnect(websocket)
         if self.direct is not None:
             await self.direct.disconnect(websocket)
         if self.settings is not None:
@@ -285,6 +288,8 @@ class ConnectionManager:
             self._revoked_sockets.add(ws)
             cleanup_succeeded = False
             try:
+                if self.calls is not None:
+                    await self.calls.disconnect(ws)
                 if self.direct is not None:
                     await self.direct.disconnect(ws)
                 if self.settings is not None:
@@ -967,6 +972,8 @@ class ConnectionManager:
         then the factory closes the adapter connection. Awaiting cancellation prevents
         listener finalizers from racing a connection that has already been destroyed.
         """
+        if self.calls is not None:
+            await self.calls.close()
         if self.direct is not None:
             await self.direct.close()
         if self.settings is not None:

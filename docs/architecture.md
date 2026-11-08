@@ -612,3 +612,45 @@ collections have no server/channel identifiers and remain outside community purg
 fan-out adapter in the separate `dm.user` namespace; HTTP snapshot pages provide
 finite recovery after live admission. The [DM contract](direct-messages.md) is
 canonical for commands, ordering, privacy, failure behavior, rollout and verification.
+
+## Private calls
+
+`PrivateCalls` owns the two-party lifecycle using DM membership and Users' current
+directed-contact decision. `CallRepository` stores control metadata in one document;
+partial participant uniqueness and conditional revisions settle races across instances.
+`PrivateCallSockets` owns temporary endpoint IDs, personal listeners, lease renewal
+and state reconciliation through the existing connection-manager lifecycle.
+
+```mermaid
+sequenceDiagram
+    participant Ana
+    participant A as Communications A via Gateway
+    participant Users
+    participant Mongo as MongoDB
+    participant Bus as RabbitMQ
+    participant B as Communications B via Gateway
+    participant Bruno
+    Ana->>A: Start from existing DM
+    A->>Users: Current caller-to-recipient contact decision
+    A->>Mongo: Reserve both users in one ringing document
+    A->>Bus: State hint on each participant's personal route
+    Bus->>B: Recipient hint
+    B->>Mongo: Read authorized current state
+    B->>Bruno: Incoming call
+    Bruno->>B: Accept from one endpoint
+    B->>Users: Recheck original contact direction
+    B->>Mongo: Conditional ringing-to-active transition
+    B->>Bus: State hint to both participants
+    Ana->>A: Offer for selected peer
+    A->>Bus: Transient authorized signal
+    Bus->>B: Directed signal
+    B->>Bruno: Deliver only to selected endpoint
+    Ana-->>Bruno: WebRTC media outside the backend
+```
+
+The broker distributes hints; it does not arbitrate acceptance or retain call
+history. Five-second state reads repair lost hints. Independent endpoint leases
+expire a crashed process's participation; logout/disconnect use the existing
+socket cleanup. Calls do not use Servers' room permissions or community purge
+scopes. The [wire contract](private-calls.md) and [ADR](adr/0006-private-call-coordination.md)
+define device ownership, races, retention and client-media limitations.

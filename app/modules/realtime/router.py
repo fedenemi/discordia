@@ -20,7 +20,9 @@ from app.integrations.channel_access import (
     ChannelAccessVerifier,
     get_channel_access_verifier,
 )
+from app.modules.calls.service import CallError
 from app.modules.messages.deps import get_message_service
+from app.modules.messages.direct_service import DirectError
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
     MessageAccessDeniedError,
@@ -157,6 +159,12 @@ async def _dispatch_chat_command(
     manager: ConnectionManager,
 ) -> bool:
     """Keep the raw notification parser while dispatching every existing chat command."""
+    if str(data.get("type", "")).startswith("call."):
+        if manager.calls is None:
+            await manager.send_json(websocket, {"type": "call.error.v1", "code": "unavailable"})
+        else:
+            await manager.calls.handle(websocket, data)
+        return True
     if str(data.get("type", "")).startswith("dm."):
         if manager.direct is None:
             await manager.send_json(websocket, {"type": "dm.error.v1", "code": "unavailable"})
@@ -785,17 +793,13 @@ async def websocket_connection(
 ) -> None:
     """Own one authenticated socket from upgrade through final cleanup.
 
-    The route validates Gateway's UUID identity headers before accepting the socket.
-    Gateway cannot inspect later frames: command handlers authorize each operation,
-    and the manager applies revocation. The ``finally`` block releases local and
-    broker subscriptions even when the client disconnects unexpectedly.
+    Validate Gateway's UUID headers before acceptance. Gateway cannot inspect
+    later frames: handlers authorize operations and the manager applies revocation.
+    Final cleanup releases local and broker resources on unexpected disconnect.
     """
-    user_id_raw = websocket.headers.get("x-discordia-user-id", "")
-    session_id_raw = websocket.headers.get("x-discordia-session-id", "")
-
     try:
-        current_user_id = UUID(user_id_raw)
-        current_session_id = UUID(session_id_raw)
+        current_user_id = UUID(websocket.headers.get("x-discordia-user-id", ""))
+        current_session_id = UUID(websocket.headers.get("x-discordia-session-id", ""))
     except (ValueError, TypeError):
         await websocket.close(code=1008)
         return
@@ -807,6 +811,8 @@ async def websocket_connection(
     try:
         if manager.direct is not None:
             await manager.direct.connect(websocket)
+        if manager.calls is not None:
+            await manager.calls.connect(websocket)
         while True:
             data, should_continue = await _receive_command_frame(websocket, manager)
             if not should_continue:
@@ -825,7 +831,7 @@ async def websocket_connection(
 
     except WebSocketDisconnect:
         pass
-    except (FanoutSubscriptionError, TimeoutError):
+    except (FanoutSubscriptionError, TimeoutError, CallError, DirectError):
         await websocket.close(code=1013)
     finally:
         await manager.disconnect(websocket)

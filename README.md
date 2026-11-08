@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0008_message_reactions` and every owned collection.
+ordered history through `0010_private_calls` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -410,6 +410,15 @@ bash scripts/assert-moderation-audit-live.sh \
 ```
 
 ## Voice signaling
+
+Private 1-to-1 calls use a separate `call.*.v1` lifecycle on the same `/ws`, with
+DM membership, Users contact decisions, shared MongoDB call metadata and personal
+RabbitMQ routes. See the [private-call contract](docs/private-calls.md) and
+[coordination ADR](docs/adr/0006-private-call-coordination.md). Apply one new
+migration, `0010_private_calls`, after reconciling Infra's scoped runtime grants;
+no new environment variables or packages are required. Web/Android UI and actual
+audio acceptance remain separate work. Verify backend control with
+`bash tests/integration/assert-direct-flow.sh --private-calls --database-tests`.
 
 The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
 `voice_set_microphone`, and observer `voice_watch` / `voice_unwatch`

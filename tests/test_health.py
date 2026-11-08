@@ -17,6 +17,24 @@ from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
+from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
+
+
+@pytest.mark.parametrize("failure", ["missing", "not_unique", "wrong_filter", "no_ttl", "hidden"])
+async def test_call_readiness_requires_exact_reservation_and_retention_indexes(failure):
+    database = StubDatabase(set(REQUIRED_COLLECTIONS), list(EXPECTED_SCHEMA_VERSIONS))
+    reservation = database.call_indexes["uq_private_call_participant"]
+    if failure == "missing":
+        database.call_indexes.pop("uq_private_call_attempt")
+    elif failure == "not_unique":
+        reservation["unique"] = False
+    elif failure == "wrong_filter":
+        reservation["partialFilterExpression"] = {"state": "ringing"}
+    elif failure == "no_ttl":
+        database.call_indexes["ttl_private_call_cleanup"].pop("expireAfterSeconds")
+    else:
+        reservation["hidden"] = True
+    assert await health._call_index_readiness_problem(database) == "private_calls_schema"
 
 
 @pytest.mark.parametrize(
@@ -138,6 +156,16 @@ class StubDatabase:
                 for index in indexes
             }
         )
+        self.call_indexes = {
+            index["name"]: {
+                "key": index["keys"],
+                **{key: value for key, value in index.items() if key not in {"keys", "name"}},
+            }
+            for index in CALL_INDEXES
+        }
+
+    async def index_information(self):
+        return self.call_indexes
 
     async def list_collection_names(self) -> list[str]:
         self.list_calls += 1
@@ -153,6 +181,7 @@ class StubDatabase:
             "server_activity_days",
             "direct_conversations",
             "direct_messages",
+            "private_calls",
         }:
             return self
         if name == "messages":
