@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0015_forbidden_words"
+EXPECTED_DATABASE_REVISION = "0016_merge_reports_words"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -56,6 +56,7 @@ SCHEMA_READINESS_QUERY = r"""
         AND to_regclass('public.server_first_joins') IS NOT NULL
         AND to_regclass('public.server_metrics_state') IS NOT NULL
         AND to_regclass('public.server_membership_days') IS NOT NULL
+        AND to_regclass('public.moderation_reports') IS NOT NULL
         AND (SELECT count(*) = 3 FROM pg_attribute
              WHERE attrelid = to_regclass('public.server_membership_days')
                AND NOT attisdropped AND attnotnull AND (
@@ -233,7 +234,22 @@ SCHEMA_READINESS_QUERY = r"""
             WHERE indexrelid = to_regclass('public.ix_channel_role_overrides_server_role_channel')
               AND indisvalid AND indrelid = to_regclass('public.channel_role_overrides')
               AND pg_get_indexdef(indexrelid) LIKE '%(server_id, role_id, channel_id)'
-        ) AS channel_overrides_ready
+        ) AS channel_overrides_ready,
+        (SELECT count(*) = 3 FROM pg_index
+         WHERE indexrelid IN (
+             to_regclass('public.uq_moderation_reports_pending_user'),
+             to_regclass('public.uq_moderation_reports_pending_message'),
+             to_regclass('public.ix_moderation_reports_server_status_created_at_id')
+         ) AND indisvalid) AS moderation_report_indexes_ready,
+        (SELECT count(*) = 5 FROM pg_constraint
+         WHERE conrelid = to_regclass('public.moderation_reports')
+           AND conname IN (
+               'ck_moderation_reports_different_users',
+               'ck_moderation_reports_reason_normalized',
+               'ck_moderation_reports_target_shape',
+               'ck_moderation_reports_resolution_state',
+               'ck_moderation_reports_resolution_time'
+           ) AND contype = 'c' AND convalidated) AS moderation_report_checks_ready
     """
 
 

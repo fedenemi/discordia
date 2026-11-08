@@ -23,10 +23,12 @@ or missing servers. It reads a committed snapshot without caching. Communication
 owns matching and must obtain current configuration before applying it; this read
 is not a lease against a later edit.
 
-Migration `0015_forbidden_words` follows `0014_merge_channel_overrides`. Drain
-old Servers instances before applying the migration because readiness requires an
-exact revision. Existing servers start with an empty list and revision 1. Rollback
-refuses any retained word or advanced revision; prefer forward repair after use.
+Migration `0015_forbidden_words` follows `0014_merge_channel_overrides`. The
+integrated head `0016_merge_reports_words` preserves it beside the independent
+moderation-report history. Drain old Servers instances before applying the migrations
+because readiness requires that exact merged revision. Existing servers start with an
+empty list and revision 1. Rollback refuses any retained word or advanced revision;
+prefer forward repair after use.
 The server deletion transaction deletes the list. No new environment variable or
 runtime dependency is required.
 
