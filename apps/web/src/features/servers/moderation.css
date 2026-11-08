@@ -242,3 +242,46 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.moderation-reports {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+.moderation-reports h2,
+.moderation-reports h3,
+.moderation-reports p {
+  margin: 0;
+}
+.moderation-report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.moderation-report-controls button,
+.moderation-report-list button {
+  min-height: 44px;
+}
+.moderation-report-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.moderation-report-list > li {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.moderation-report-list time,
+.moderation-report-identity span {
+  color: var(--color-muted);
+}
+.moderation-report-identity,
+.moderation-report-reason {
+  overflow-wrap: anywhere;
+}
