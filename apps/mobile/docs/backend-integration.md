@@ -406,6 +406,19 @@ Servers decision after an unmute or expiry; it does not grant access locally.
 Voice keeps its existing explicit join/retry path. Native feedback must refer to
 current permissions and must not claim that every text or voice denial is a mute.
 
+### Moderation reports
+
+Native server-message actions submit user or message reports through the Shared
+moderation adapter. Android sends a required normalized reason and memory-only
+request UUID, keeps confirmed conversation state visible, and never sends or
+stores message content as report evidence. Unknown results require an explicit
+retry of the same command. The moderation workspace's **Reportes** section reads
+Servers-owned pending rows, enriches names through Users, retains UUID fallbacks,
+and offers refresh, pagination, review, and dismissal confirmations using native
+48 dp controls and TalkBack feedback. Servers authorizes every operation; a
+`401` or `403` clears the protected inbox. See the
+[maintained moderation contract](../../../docs/moderation-ui.md#moderation-reports-dis-372).
+
 ## Channel-message UI
 
 DIS-136 keeps the accessible Mobile text-channel route and composer behind the
