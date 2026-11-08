@@ -6,8 +6,12 @@ type Props = {
   message: ChannelMessage;
   conversation: ReturnType<typeof useChannelMessages>;
   manageContact?: () => void;
+  reportMessage?: () => void;
+  reportUser?: () => void;
+  reportPending?: boolean;
 };
-type MessageAction = 'contact' | 'edit' | 'delete';
+export type MessageAction =
+  'contact' | 'edit' | 'delete' | 'report-message' | 'report-user';
 
 /** Restore the specific action after editing or confirmation. If its message or
  * permission disappeared, focus the next row or composer instead of a removed UI.
@@ -48,7 +52,11 @@ function MessageActionButton({
       ? 'Editar mensaje'
       : action === 'delete'
         ? 'Eliminar mensaje'
-        : 'Administrar contacto privado';
+        : action === 'contact'
+          ? 'Administrar contacto privado'
+          : action === 'report-message'
+            ? 'Reportar mensaje'
+            : 'Reportar usuario';
   return (
     <button
       className={`message-actions-button message-action-${action}`}
@@ -76,7 +84,11 @@ function MessageActionButton({
               ? 'm16 4 4 4M4 20l4-1L20 7a2.1 2.1 0 0 0-3-3L5 16l-1 4Z'
               : action === 'delete'
                 ? 'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6'
-                : 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 8l5 5M22 8l-5 5'
+                : action === 'contact'
+                  ? 'M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 8l5 5M22 8l-5 5'
+                  : action === 'report-message'
+                    ? 'M5 21V4m0 1h11l-2 4 2 4H5'
+                    : 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M8.5 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM18 8v5m0 4v.01'
           }
         />
       </svg>
@@ -91,19 +103,30 @@ export function MessageActions({
   message,
   conversation,
   manageContact,
+  reportMessage,
+  reportUser,
+  reportPending = false,
 }: Props) {
   const toolbar = useMessageActionFocus(message);
   const canEdit = message.own && conversation.canEdit;
   const canDelete =
     (message.own || conversation.canManageMessages) && conversation.canDelete;
   const canManageContact = !message.own && Boolean(manageContact);
+  const canReport = !message.own && Boolean(reportMessage && reportUser);
   const showReaction =
     conversation.canReact ||
     conversation.reactionOperation?.messageId === message.id;
   const disabled =
     conversation.sending ||
     Boolean(conversation.editing || conversation.deleting);
-  if (!canEdit && !canDelete && !canManageContact && !showReaction) return null;
+  if (
+    !canEdit &&
+    !canDelete &&
+    !canManageContact &&
+    !canReport &&
+    !showReaction
+  )
+    return null;
   return (
     <div
       ref={toolbar}
@@ -138,6 +161,22 @@ export function MessageActions({
           disabled={disabled}
           onClick={manageContact!}
         />
+      )}
+      {canReport && (
+        <>
+          <MessageActionButton
+            action="report-message"
+            message={message}
+            disabled={disabled || reportPending}
+            onClick={reportMessage!}
+          />
+          <MessageActionButton
+            action="report-user"
+            message={message}
+            disabled={disabled || reportPending}
+            onClick={reportUser!}
+          />
+        </>
       )}
     </div>
   );
