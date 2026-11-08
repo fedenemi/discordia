@@ -281,11 +281,13 @@ def _configure_default_adapters(application: FastAPI) -> None:
 
 
 async def private_responses(request, call_next):
-    """Prevent caching of private history, identity failures and metric responses."""
+    """Prevent caching of private history, internal decisions, and metric responses."""
     response = await call_next(request)
-    if request.url.path.startswith(
-        "/api/v1/messages/direct-conversations"
-    ) or request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+    if (
+        request.url.path.startswith("/api/v1/messages/direct-conversations")
+        or request.url.path.startswith("/internal/v1/")
+        or request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions"))
+    ):
         response.headers["Cache-Control"] = "no-store"
     return response
 
