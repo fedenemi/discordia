@@ -1,0 +1,68 @@
+.private-call-panel {
+  position: fixed;
+  z-index: 1100;
+  right: 16px;
+  bottom: 16px;
+  width: min(360px, calc(100vw - 32px));
+  max-height: 65dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1px solid #7773b7;
+  border-radius: 16px;
+  color: #f4f2ff;
+  background: #242234;
+  box-shadow: 0 8px 28px #0008;
+  overflow-wrap: anywhere;
+}
+.private-call-panel h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.private-call-panel p {
+  margin: 10px 0;
+}
+.private-call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.private-call-actions button,
+.dm-call-action {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #7773b7;
+  border-radius: 10px;
+  color: #f4f2ff;
+  background: #423d6e;
+  cursor: pointer;
+  font: inherit;
+}
+.private-call-actions .private-call-end {
+  background: #9d2945;
+}
+.private-call-actions button:focus-visible,
+.dm-call-action:focus-visible {
+  outline: 3px solid #c2bfff;
+  outline-offset: 2px;
+}
+.private-call-actions button:disabled,
+.dm-call-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.private-call-dialog {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+.private-call-dialog::backdrop {
+  background: #080712a8;
+}
+.private-call-dialog .private-call-panel {
+  position: static;
+  width: 100%;
+  max-height: 80dvh;
+}

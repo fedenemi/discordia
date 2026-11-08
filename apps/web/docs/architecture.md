@@ -106,6 +106,12 @@ recovery and login ownership.
 
 ## Direct messages
 
+Private calls use a separate login-owned Shared socket and Web audio adapter,
+mounted above the application routes. Incoming dialogs enter the browser top
+layer; the current-call panel and playback survive navigation. Logout and socket
+loss close media immediately. Explicit call actions replace this client's server
+audio. See [private calls](../../../docs/private-calls.md).
+
 The application root mounts Shared's `DirectMessagesProvider` around the authenticated
 workspace. It retains personal delivery independently of server/channel navigation.
 The workspace rail opens direct conversations; member actions select account IDs.

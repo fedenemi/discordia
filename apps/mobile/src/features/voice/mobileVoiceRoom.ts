@@ -15,6 +15,7 @@ import type {
 } from 'react-native-webrtc';
 import {
   VoiceMicrophone,
+  claimConversationAudio,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -79,6 +80,7 @@ function roomError(code: string): string {
  * native promises cannot revive an old microphone or send old SDP on a new socket.
  */
 export class MobileVoiceRoom {
+  private releaseAudio?: () => void;
   private readonly activity = new MobileVoiceActivity(() => this.emit());
   private readonly video = new MobileVoiceVideo(() => this.emit());
   private rtc?: NativeRtc;
@@ -170,6 +172,7 @@ export class MobileVoiceRoom {
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
+    this.releaseAudio = claimConversationAudio(() => this.leave());
     try {
       this.rtc = await import('react-native-webrtc');
       this.video.prepare(this.rtc);
@@ -637,6 +640,8 @@ export class MobileVoiceRoom {
 
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
+    this.releaseAudio?.();
+    this.releaseAudio = undefined;
     this.active = false;
     this.visibilitySubscription?.remove();
     this.visibilitySubscription = undefined;

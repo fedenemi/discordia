@@ -114,6 +114,7 @@ export class DirectSession {
     const conversation = this.conversation();
     const history = conversation && this.histories.get(conversation.id);
     return {
+      conversationId: conversation?.id,
       conversations: this.order.flatMap((id) => {
         const row = this.summaries.get(id);
         return row

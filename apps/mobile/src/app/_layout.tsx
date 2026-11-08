@@ -1,3 +1,4 @@
+import { MobilePrivateCalls } from '../features/privateCalls/PrivateCalls';
 import { randomUUID } from 'expo-crypto';
 import { bindMobileDirectLifecycle } from '../features/directMessages/DirectSession';
 import { openNativeSocket } from '../core/mobileChannelMessagesAdapter';
@@ -83,7 +84,9 @@ export default function RootLayout() {
                   createId={randomUUID}
                   bindLifecycle={bindMobileDirectLifecycle}>
                   <RegistrationEnergyProvider>
-                    <RegistrationNavigation />
+                    <MobilePrivateCalls base={apiBaseUrl} names={directNames}>
+                      <RegistrationNavigation />
+                    </MobilePrivateCalls>
                   </RegistrationEnergyProvider>
                 </DirectMessagesProvider>
               </ServerDeletionWorkspace>

@@ -1,0 +1,56 @@
+# ADR 0025: Private calls belong to the signed-in client
+
+## Decision
+
+Keep one Shared call owner and Gateway socket for each logical login, above
+navigation. Refreshing an access token preserves it; logout or login replacement
+retires it synchronously. A socket's temporary endpoint is separate from the
+private login-session ID. Reconnect reads call state and never replays a start,
+accept, SDP or ICE message or transfers ownership to the new endpoint.
+
+Use the Communications [private-call contract](../../../discordia-communications/docs/private-calls.md).
+The caller offers after acceptance; the callee answers. Shared orders SDP/ICE,
+validates frames and applies state revisions. Web and Android own their actual
+permission, capture, playback and cleanup adapters. Server room controllers keep
+their real channel/server identity; do not disguise a private call as a room.
+
+Incoming ringing requests no microphone. Explicit start/accept leaves this
+running client's existing server call; joining server voice ends its private
+call. Another browser tab/device keeps its independent local media policy.
+The backend separately reserves one live private call per user across devices.
+If the new call is refused, rejoining the previous room remains an explicit action.
+Keep that local audio claim while acceptance is pending: a delayed ringing reply
+does not undo consent or allow a server join to leave private capture running.
+
+Create audio only after the consenting socket is selected. Show backend acceptance
+separately from actual peer connection. Allow 30 seconds for permission/audio
+connection; failure requires a fresh explicit call. Mute disables outgoing audio.
+Hang-up, remote termination, transport loss and logout close tracks and peers
+before waiting for network confirmation. Release capture that completes late.
+
+Web retains calls across browsing and hidden tabs; page departure closes them.
+Android retains calls across in-app navigation only while its activity is visible.
+Reuse native visibility to distinguish permission dialogs from true backgrounding;
+older APKs conservatively stop on AppState loss. No background service, push,
+system call integration, recording or new STUN/TURN provider is introduced.
+An unexpired incoming ring may be answered after foreground re-admission;
+an active call never transfers to the replacement endpoint.
+
+## Why and consequences
+
+A screen-owned call would disappear when visiting Profile or another DM. Reusing
+the DM socket would couple calls to its visibility/recovery lifecycle; a separate
+socket costs one extra handshake but keeps ownership inspectable. Shared negotiation
+avoids different offer/ICE rules on Web and Android without importing native WebRTC
+into the browser. The platforms already have the required WebRTC dependencies.
+
+Ringing every socket lets the person choose a device; the backend selects the
+winner. Local UI checks never replace DM/contact authorization. Uncertain commands
+are reconciled by reads, not repeated. A signaling ACK proves publication, not
+heard audio. Closing only the socket cannot stop established peer media.
+
+Foreground-only Android avoids silently claiming background-call support. Empty
+ICE-server configuration matches existing server voice: restrictive networks may
+need a later approved TURN setup. No new environment variables, native permissions,
+dependencies or App migrations are required. Rebuilt APK and audible cross-device
+acceptance remain separate from component tests and JavaScript exports.

@@ -165,3 +165,10 @@ export type {
 export * from './directMessages/gateway';
 export * from './directMessages/provider';
 export type { DirectSession } from './directMessages/session';
+export * from './privateCalls/protocol';
+export * from './privateCalls/audio';
+export * from './privateCalls/socket';
+export * from './privateCalls/session';
+export * from './privateCalls/provider';
+export { claimConversationAudio } from './voice/audioOwnership';
+export * from './privateCalls/presentation';
