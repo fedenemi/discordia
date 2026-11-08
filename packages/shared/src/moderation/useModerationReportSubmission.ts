@@ -207,6 +207,9 @@ const unavailableAdapter = {
   list: async () => {
     throw new ModerationError('service_unavailable');
   },
+  listAudit: async () => {
+    throw new ModerationError('service_unavailable');
+  },
   listBans: async () => {
     throw new ModerationError('service_unavailable');
   },
