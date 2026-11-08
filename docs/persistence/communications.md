@@ -16,6 +16,7 @@ observed by the next current access check rather than by a Communications timer.
 | --- | --- |
 | `direct_conversations` | Unique canonical pair, two immutable participants and durable last sequence |
 | `direct_messages` | Unique author/attempt and conversation/sequence; author revisions and content-free tombstones |
+| `private_calls` | One ringing/active call per participant; conditional lifecycle revisions, independent socket leases and terminal retry retention |
 | `server_streams` | `_id = server_id`; write guard, terminal deletion fence, purge completion and acknowledgement ID |
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
@@ -127,7 +128,7 @@ Send/history APIs, publishers, purge workers and realtime replay remain to imple
 Admission envelopes, multi-instance fan-out, voice coordination and connection expiry
 need explicit contracts; revocations must reach every live instance. Voice is capped
 at seven participants. DMs, attachments, reactions, individual message editing/deletion,
-search, private calls, custom status, video and screen sharing remain optional/deferred.
+search, custom status, video and screen sharing remain optional/deferred.
 
 ## Global usage retention
 
@@ -158,3 +159,14 @@ migration history, both collections and usable exact indexes. Apply this one new
 Communications migration after runtime-role reconciliation and before starting
 compatible writers. The [DM contract](../../../discordia-communications/docs/direct-messages.md)
 owns recovery, digest retention, retry behavior and rollout.
+
+## Private call control
+
+Migration `0010_private_calls` adds one collection of IDs, state and deadlines.
+A partial unique multikey index reserves both participants while ringing/active;
+ending a call releases both in the same document write. Separate endpoint leases
+and conditional revisions settle races without storing audio or SDP/ICE. Ended
+metadata has a 24-hour minimum retry-retention window followed by TTL cleanup.
+Runtime receives find/insert/update/listIndexes on this collection only. The
+[call contract](../../../discordia-communications/docs/private-calls.md) owns
+reconciliation, authorization, exact index readiness and compatible replacement.
