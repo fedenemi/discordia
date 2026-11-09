@@ -1,6 +1,6 @@
 """Stable schema identifiers shared by migrations and readiness checks."""
 
-EXPECTED_SCHEMA_VERSION = "0009_direct_messages"
+EXPECTED_SCHEMA_VERSION = "0011_message_mentions"
 EXPECTED_SCHEMA_VERSIONS = (
     "0001_message_storage",
     "0002_message_mutations",
@@ -10,6 +10,7 @@ EXPECTED_SCHEMA_VERSIONS = (
     "0006_server_metrics",
     "0007_moderator_deletion_audit",
     "0008_message_reactions",
+    "0009_direct_messages",
     EXPECTED_SCHEMA_VERSION,
 )
 SCHEMA_MIGRATIONS_COLLECTION = "_schema_migrations"
