@@ -12,6 +12,7 @@ import {
   type Move,
 } from './channelDragging';
 import {
+  hasPendingChannelMention,
   useReorderNavigation,
   useVoicePresence,
   type ServerDetail,
@@ -221,6 +222,7 @@ export function ChannelGroups({
                     }
                     selected={selectedChannelId === channel.id}
                     unread={unreadChannels.has(channel.id)}
+                    hasMention={hasPendingChannelMention(unread, channel.id)}
                     openChannel={openChannel}
                     orderingBusy={ordering.busy}
                     move={(categoryId) =>
@@ -256,6 +258,7 @@ function ChannelEntry({
   categories,
   canManageChannels,
   unread,
+  hasMention = false,
   openChannel,
   orderingBusy,
   move,
@@ -273,6 +276,7 @@ function ChannelEntry({
   categories: ServerDetail['categories'];
   canManageChannels: boolean;
   unread: boolean;
+  hasMention?: boolean;
   openChannel: (channelId: string) => void;
   orderingBusy: boolean;
   move: Move;
@@ -343,7 +347,13 @@ function ChannelEntry({
         }}
         aria-label={
           channel.kind === 'text'
-            ? `Abrir canal ${channel.name}${unread ? ', sin leer' : ''}`
+            ? `Abrir canal ${channel.name}${
+                hasMention
+                  ? ', menciones pendientes'
+                  : unread
+                    ? ', sin leer'
+                    : ''
+              }`
             : `Abrir canal de voz ${channel.name}`
         }
       >
@@ -371,7 +381,15 @@ function ChannelEntry({
           <span aria-hidden="true">→</span>
         </span>
       </button>
-      {channel.kind === 'text' && unread && (
+      {channel.kind === 'text' && hasMention && (
+        <span
+          className="channel-mention-badge"
+          aria-label="Menciones pendientes"
+        >
+          @
+        </span>
+      )}
+      {channel.kind === 'text' && !hasMention && unread && (
         <span className="channel-unread-badge">Sin leer</span>
       )}
       {channel.kind === 'voice' && voicePresenceAdapter && (

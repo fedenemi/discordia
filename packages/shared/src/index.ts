@@ -172,3 +172,12 @@ export * from './privateCalls/session';
 export * from './privateCalls/provider';
 export { claimConversationAudio } from './voice/audioOwnership';
 export * from './privateCalls/presentation';
+
+export * from './messages/mentions';
+export * from './messages/mentionComposer';
+export * from './messages/useMentionComposer';
+export * from './messages/mentionOptions';
+export * from './messages/gatewayMentionOptions';
+export * from './messages/useMentionOptions';
+export * from './notifications/notificationMentions';
+export * from './messages/useMessageMentionNames';

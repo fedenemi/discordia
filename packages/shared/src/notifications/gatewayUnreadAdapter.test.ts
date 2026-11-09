@@ -244,7 +244,7 @@ describe('Gateway unread boundary', () => {
       unreadChannelIds: [channelId],
     });
     expect(fetcher).toHaveBeenCalledExactlyOnceWith(
-      `https://gateway.test/api/v1/notifications/servers/${serverId}/unread?include_alert_state=true`,
+      `https://gateway.test/api/v1/notifications/servers/${serverId}/unread?include_alert_state=true&include_mentions=true`,
       expect.objectContaining({
         method: 'GET',
         cache: 'no-store',

@@ -2,6 +2,7 @@ import { DirectMessagesEntry } from '../directMessages/DirectSession';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  hasPendingServerMention,
   useOwnProfile,
   useServerMetadataScopes,
   type AuthenticatedUser,
@@ -213,15 +214,28 @@ function RailServers({
           onPointerMove={tiltRailCard}
           onPointerLeave={resetRailCard}
           onPointerCancel={resetRailCard}
-          aria-label={`Ir a ${server.name}${unread.snapshots[server.id]?.hasUnread ? ', mensajes sin leer' : ''}`}
+          aria-label={`Ir a ${server.name}${
+            hasPendingServerMention(unread.snapshots[server.id])
+              ? ', menciones pendientes'
+              : unread.snapshots[server.id]?.hasUnread
+                ? ', mensajes sin leer'
+                : ''
+          }`}
           aria-current={selected === server.id ? 'page' : undefined}
           data-pressing={rail.pressing === server.id || undefined}
         >
           <span className="rail-card-surface" aria-hidden="true">
             <Portrait name={server.name} uri={server.iconUrl} />
-            {unread.snapshots[server.id]?.hasUnread && (
+            {hasPendingServerMention(unread.snapshots[server.id]) ? (
+              <span
+                className="rail-mention-badge"
+                aria-label="Menciones pendientes"
+              >
+                @
+              </span>
+            ) : unread.snapshots[server.id]?.hasUnread ? (
               <span className="rail-unread" aria-hidden="true" />
-            )}
+            ) : null}
             <span className="rail-label">{server.name}</span>
           </span>
         </button>

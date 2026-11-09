@@ -32,6 +32,14 @@
   border-color: #a85060;
   color: #ffb0b5;
 }
+.action-toast--notification-mention {
+  background: #1c192e;
+  border-color: #7c5cfc;
+  color: #e0d8ff;
+}
+.action-toast--notification-mention .action-toast__icon {
+  color: #b69eff;
+}
 .action-toast__icon {
   font-size: 18px;
   font-weight: 700;

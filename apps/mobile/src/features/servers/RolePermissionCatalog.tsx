@@ -30,9 +30,14 @@ const permissionLabels: Record<RolePermission, string> = {
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Administrar mensajes',
   manage_roles: 'Administrar roles',
+  mention_everyone: 'Mencionar roles y a todos',
   send_messages: 'Enviar mensajes',
   speak: 'Hablar en canales de voz',
   view_channels: 'Ver canales',
+};
+
+const permissionDescriptions: Partial<Record<RolePermission, string>> = {
+  mention_everyone: 'Habilita menciones a roles y @everyone.',
 };
 
 export function RolePermissionCatalog({
@@ -220,11 +225,12 @@ function PermissionChoice({
   disabled: boolean;
   onToggle: () => void;
 }) {
+  const hint = permissionDescriptions[permission] ?? 'Concesión explícita de este rol.';
   return (
     <Pressable
       accessibilityRole="checkbox"
       accessibilityLabel={permissionLabels[permission]}
-      accessibilityHint="Concesión explícita de este rol."
+      accessibilityHint={hint}
       accessibilityState={{ checked, disabled }}
       disabled={disabled}
       onPress={onToggle}
@@ -236,9 +242,16 @@ function PermissionChoice({
           </Text>
         )}
       </View>
-      <Text style={styles.permissionLabel} allowFontScaling>
-        {permissionLabels[permission]}
-      </Text>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.permissionLabel} allowFontScaling>
+          {permissionLabels[permission]}
+        </Text>
+        {permissionDescriptions[permission] && (
+          <Text style={styles.hint} allowFontScaling>
+            {permissionDescriptions[permission]}
+          </Text>
+        )}
+      </View>
     </Pressable>
   );
 }

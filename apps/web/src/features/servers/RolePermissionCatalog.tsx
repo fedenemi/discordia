@@ -27,9 +27,14 @@ const permissionLabels: Record<RolePermission, string> = {
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Administrar mensajes',
   manage_roles: 'Administrar roles',
+  mention_everyone: 'Mencionar roles y a todos',
   send_messages: 'Enviar mensajes',
   speak: 'Hablar en canales de voz',
   view_channels: 'Ver canales',
+};
+
+const permissionDescriptions: Partial<Record<RolePermission, string>> = {
+  mention_everyone: 'Habilita menciones a roles y @everyone.',
 };
 
 const permissionGroups = {
@@ -44,6 +49,7 @@ const permissionGroups = {
     'send_messages',
     'add_reactions',
     'manage_messages',
+    'mention_everyone',
   ],
   'Canales de voz': ['connect_voice', 'speak'],
   Invitaciones: ['create_invites'],
@@ -259,6 +265,11 @@ function PermissionChoices({ editor }: { editor: Editor }) {
                 type="checkbox"
                 checked={editor.edit.permissions.includes(permission)}
                 disabled={editor.controlsDisabled}
+                aria-describedby={
+                  permissionDescriptions[permission]
+                    ? `role-permission-desc-${permission}`
+                    : undefined
+                }
                 onChange={(event) => {
                   const grants = editor.edit.permissions.filter(
                     (item) => item !== permission,
@@ -267,7 +278,17 @@ function PermissionChoices({ editor }: { editor: Editor }) {
                   editor.edit.setPermissions(grants);
                 }}
               />
-              {permissionLabels[permission]}
+              <span className="roles-panel__permission-label">
+                {permissionLabels[permission]}
+              </span>
+              {permissionDescriptions[permission] && (
+                <span
+                  id={`role-permission-desc-${permission}`}
+                  className="roles-panel__permission-hint"
+                >
+                  {permissionDescriptions[permission]}
+                </span>
+              )}
             </label>
           ))}
         </fieldset>

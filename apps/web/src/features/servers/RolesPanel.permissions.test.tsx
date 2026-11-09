@@ -55,7 +55,9 @@ it.each(Object.keys(permissionLabels) as RolePermission[])(
     expect(control.tagName).toBe('INPUT');
     expect(control.type).toBe('checkbox');
     expect(control.labels?.length).toBeGreaterThan(0);
-    expect(control.checked).toBe(role.permissions.includes(permission));
+    expect(control.checked).toBe(
+      role.permissions.some((candidate) => candidate === permission),
+    );
   },
 );
 
@@ -69,7 +71,9 @@ it.each([false, true])(
     });
     await open(api);
     expandRole();
-    expect(screen.getAllByRole('checkbox')).toHaveLength(11);
+    expect(screen.getAllByRole('checkbox')).toHaveLength(
+      Object.keys(permissionLabels).length,
+    );
     expect(save()).toBeDisabled();
     fireEvent.click(save());
     expect(api.replacePermissions).not.toHaveBeenCalled();
@@ -113,7 +117,8 @@ it('can explicitly replace permissions with an empty set', async () => {
   const api = roleService();
   await open(api);
   expandRole();
-  for (const permission of role.permissions) toggle(permission);
+  for (const permission of role.permissions)
+    if (permission !== 'mention_everyone') toggle(permission);
   click('Guardar permisos');
   await waitFor(() =>
     expect(api.replacePermissions.mock.calls[0][2]).toEqual({

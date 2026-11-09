@@ -75,7 +75,7 @@ export class NotificationCoordinator {
     private readonly adapter: UnreadAdapter,
     private readonly liveAdapter: UnreadLiveAdapter,
     private readonly publishView: (view: SessionView) => void,
-    private readonly onActivity?: () => void,
+    private readonly onActivity?: (kind: 'activity' | 'mention') => void,
   ) {
     this.initializeManagers();
   }

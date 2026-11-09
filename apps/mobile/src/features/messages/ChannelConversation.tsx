@@ -19,18 +19,27 @@ import {
 } from 'react-native';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
-  useChannelMessages,
-  useChannelAuthorNames,
-  useChannelAuthorSummaries,
+  detectMentionTrigger,
+  messageMentionSegments,
   refreshProfileSummaries,
   useAuthSession,
+  useChannelAuthorNames,
+  useChannelAuthorSummaries,
+  useChannelMessages,
+  useMessageMentionNames,
   useOptionalUserBlocks,
-  type ChannelMessagesAdapter,
   type ChannelConnectionStatus,
-  type UnreadAdapter,
+  type ChannelMessage,
+  type ChannelMessagesAdapter,
+  type MentionOption,
+  type MentionOptionsReader,
+  type MentionTarget,
   type ProfileNamesReader,
   type ProfileSummariesReader,
+  type UnreadAdapter,
 } from '@discordia/shared';
+import { getMobileMentionOptionsReader } from '../../core/mobileMentionOptionsReader';
+import { MentionSelector } from './MentionSelector';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
 import { useViewedReadProgress } from './useViewedReadProgress';
@@ -55,6 +64,8 @@ type Props = Readonly<{
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  mentionOptionsReader?: MentionOptionsReader;
+  roles?: readonly MentionOption[];
 }>;
 
 const statusText: Record<ChannelConnectionStatus, string> = {
@@ -87,6 +98,8 @@ export function ChannelConversation({
   ownAvatarUrl,
   profileNamesReader,
   profileSummariesReader,
+  mentionOptionsReader,
+  roles,
 }: Props) {
   const messagesScroll = useRef<ScrollView>(null);
   const { user } = useAuthSession();
@@ -127,6 +140,29 @@ export function ChannelConversation({
     conversation.messages,
     effectiveNamesReader,
   );
+  const mentionNames = useMessageMentionNames(
+    serverId,
+    channelId,
+    conversation.messages,
+    effectiveNamesReader ?? defaultNamesReader,
+    roles,
+    effectiveSummariesReader,
+  );
+  const effectiveMentionReader = mentionOptionsReader ?? getMobileMentionOptionsReader();
+
+  const [cursor, setCursor] = useState(conversation.draft.length);
+  const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
+  const trigger = detectMentionTrigger(conversation.draft, cursor);
+  const selectorOpen = trigger !== null && trigger.start !== dismissedTriggerStart;
+  const inputRef = useRef<TextInput>(null);
+
+  const handleMentionSelect = (target: MentionTarget, label: string) => {
+    if (!trigger) return;
+    conversation.mentionComposer.select(target, label, trigger.start, trigger.end);
+    setDismissedTriggerStart(null);
+    inputRef.current?.focus?.();
+  };
+
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const read = useViewedReadProgress({
     serverId,
@@ -275,7 +311,7 @@ export function ChannelConversation({
                     {editing ? (
                       <MessageEditor conversation={conversation} />
                     ) : (
-                      <Text style={styles.messageContent}>{message.content}</Text>
+                      <MessageContent message={message} mentionNames={mentionNames} />
                     )}
                     {message.editedAt && <Text style={styles.hint}>editado</Text>}
                     <ReactionChips message={message} conversation={conversation} />
@@ -347,6 +383,21 @@ export function ChannelConversation({
         />
       )}
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
+        {selectorOpen && (
+          <MentionSelector
+            serverId={serverId}
+            channelId={channelId}
+            query={trigger.query}
+            reader={effectiveMentionReader}
+            profileNamesReader={effectiveNamesReader ?? defaultNamesReader}
+            profileSummariesReader={effectiveSummariesReader}
+            roles={roles}
+            onSelect={handleMentionSelect}
+            onClose={() => {
+              if (trigger) setDismissedTriggerStart(trigger.start);
+            }}
+          />
+        )}
         {Boolean(conversation.error) && (
           <View style={styles.errorBox}>
             <Text accessibilityRole="alert" style={styles.error}>
@@ -359,6 +410,7 @@ export function ChannelConversation({
         )}
         <View style={styles.messageComposerRow}>
           <TextInput
+            ref={inputRef}
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
@@ -369,7 +421,26 @@ export function ChannelConversation({
               !conversation.deleting?.pending
             }
             value={conversation.draft}
-            onChangeText={conversation.setDraft}
+            onSelectionChange={event => {
+              const nextCursor = event.nativeEvent.selection.start;
+              setCursor(nextCursor);
+              if (dismissedTriggerStart !== null) {
+                const nextTrigger = detectMentionTrigger(conversation.draft, nextCursor);
+                if (!nextTrigger || nextTrigger.start !== dismissedTriggerStart) {
+                  setDismissedTriggerStart(null);
+                }
+              }
+            }}
+            onChangeText={text => {
+              setCursor(text.length);
+              conversation.setDraft(text);
+              if (dismissedTriggerStart !== null) {
+                const nextTrigger = detectMentionTrigger(text, text.length);
+                if (!nextTrigger || nextTrigger.start !== dismissedTriggerStart) {
+                  setDismissedTriggerStart(null);
+                }
+              }
+            }}
             placeholder={`Escribí en #${channelName}`}
             placeholderTextColor="#A6A6B8"
             style={[
@@ -429,5 +500,39 @@ export function ChannelConversation({
         )}
       </View>
     </KeyboardAvoidingView>
+  );
+}
+
+function MessageContent({
+  message,
+  mentionNames,
+}: {
+  message: ChannelMessage;
+  mentionNames: ReadonlyMap<string, string>;
+}) {
+  const segments = messageMentionSegments(message, mentionNames);
+  if (!segments.length) {
+    return <Text style={styles.messageContent}>{message.content}</Text>;
+  }
+  return (
+    <Text style={styles.messageContent}>
+      {segments.map((segment, index) =>
+        segment.kind === 'mention' ? (
+          <Text
+            key={index}
+            accessibilityRole="text"
+            accessibilityLabel={`Mención a ${segment.text}`}
+            style={[
+              styles.mentionPill,
+              segment.target.kind === 'role' && styles.mentionRole,
+              segment.target.kind === 'everyone' && styles.mentionEveryone,
+            ]}>
+            {segment.text}
+          </Text>
+        ) : (
+          <Text key={index}>{segment.text}</Text>
+        ),
+      )}
+    </Text>
   );
 }

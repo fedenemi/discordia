@@ -5,6 +5,7 @@ import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { useState } from 'react';
 import { Image, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
+  hasPendingServerMention,
   serverInitials,
   useOwnProfile,
   useServerMetadataScopes,
@@ -89,27 +90,44 @@ function RailServers({
           {rail.expanded ? 'Sin servidores' : '∅'}
         </Text>
       )}
-      {list.data.map(server => (
-        <Pressable
-          key={server.id}
-          accessibilityRole="button"
-          accessibilityLabel={`Ir a ${server.name}${unread.snapshots[server.id]?.hasUnread ? ', mensajes sin leer' : ''}`}
-          accessibilityState={{ selected: server.id === selected }}
-          style={[
-            styles.row,
-            styles.serverCard,
-            server.id === selected && styles.selected,
-          ]}
-          onPress={() => rail.select(server.id, () => open(server.id))}>
-          <Portrait
-            name={server.name}
-            uri={server.iconUrl}
-            pressing={rail.pressing === server.id}
-          />
-          {rail.expanded && <Text style={styles.label}>{server.name}</Text>}
-          {unread.snapshots[server.id]?.hasUnread && <View style={styles.unread} />}
-        </Pressable>
-      ))}
+      {list.data.map(server => {
+        const hasMention = hasPendingServerMention(unread.snapshots[server.id]);
+        return (
+          <Pressable
+            key={server.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Ir a ${server.name}${
+              hasMention
+                ? ', menciones pendientes'
+                : unread.snapshots[server.id]?.hasUnread
+                  ? ', mensajes sin leer'
+                  : ''
+            }`}
+            accessibilityState={{ selected: server.id === selected }}
+            style={[
+              styles.row,
+              styles.serverCard,
+              server.id === selected && styles.selected,
+            ]}
+            onPress={() => rail.select(server.id, () => open(server.id))}>
+            <Portrait
+              name={server.name}
+              uri={server.iconUrl}
+              pressing={rail.pressing === server.id}
+            />
+            {rail.expanded && <Text style={styles.label}>{server.name}</Text>}
+            {hasMention ? (
+              <View accessibilityLabel="Menciones pendientes" style={styles.mentionBadge}>
+                <Text accessible={false} style={styles.mentionBadgeText}>
+                  @
+                </Text>
+              </View>
+            ) : unread.snapshots[server.id]?.hasUnread ? (
+              <View style={styles.unread} />
+            ) : null}
+          </Pressable>
+        );
+      })}
       {list.nextCursor && (
         <Pressable
           accessibilityRole="button"

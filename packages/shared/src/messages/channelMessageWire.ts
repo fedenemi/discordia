@@ -1,3 +1,4 @@
+import { parseMessageMentions } from './mentions';
 import { validateChannelMessage, type ChannelMessage } from './channelMessages';
 import { parseReactionHistory } from './channelReactionWire';
 
@@ -61,8 +62,11 @@ export function parseChannelMessage(
     return undefined;
   const reactions = parseReactionHistory(item);
   if (!reactions) return undefined;
+  const mentions = parseMessageMentions(item.mentions);
+  if (!mentions || (item.deleted_at && mentions.length)) return undefined;
   return {
     ...reactions,
+    mentions,
     id: item.id as string,
     serverId: context.serverId,
     channelId: context.channelId,
