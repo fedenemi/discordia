@@ -1,12 +1,18 @@
 import { Platform } from 'react-native';
 
 /** A native visibility signal is narrower than Android's onPause-based AppState.
- * A permission dialog may pause a visible call. A stopped/destroyed host must
- * still end it immediately, including while a permission request is unresolved.
+ * A permission dialog may pause a visible call. Background preserves only an
+ * active presentation; lock and destruction always retire it. Optional service
+ * methods identify rebuilt APKs, so old binaries cannot start screen capture.
  */
 export type NativeVoiceVisibility = Readonly<{
   isVisible(): boolean;
-  addListener(event: 'background', listener: () => void): { remove(): void };
+  startScreenAudio?(lease: string, microphone: boolean): Promise<void>;
+  stopScreenAudio?(lease: string): void;
+  addListener(
+    event: 'background' | 'locked' | 'destroyed',
+    listener: () => void,
+  ): { remove(): void };
 }>;
 
 /** Old native binaries lack this module; callers retain their conservative

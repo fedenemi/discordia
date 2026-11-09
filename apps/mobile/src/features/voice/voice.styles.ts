@@ -34,6 +34,14 @@ export const voiceStyles = StyleSheet.create({
   copy: { color: theme.colors.muted, fontSize: 14, lineHeight: 21, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 10 },
   video: { width: '100%', aspectRatio: 4 / 3, backgroundColor: '#000000' },
+  screenTile: {
+    flexBasis: '100%',
+    flexGrow: 1,
+    gap: 8,
+    padding: 12,
+    backgroundColor: theme.colors.raised,
+    borderRadius: 14,
+  },
   tile: {
     flexBasis: 180,
     flexGrow: 1,

@@ -23,20 +23,30 @@ export function NativeVoiceVideo({
   url,
   own,
   label,
+  kind = 'camera',
 }: {
   url: string;
   own: boolean;
   label: string;
+  kind?: 'camera' | 'screen';
 }) {
   return (
     <Suspense fallback={null}>
       <Renderer
         key={url}
         streamURL={url}
-        mirror={own}
+        mirror={own && kind === 'camera'}
         objectFit="contain"
         style={call.video}
-        accessibilityLabel={own ? 'Tu cámara' : `Cámara de ${label}`}
+        accessibilityLabel={
+          kind === 'screen'
+            ? own
+              ? 'Tu pantalla'
+              : `Pantalla de ${label}`
+            : own
+              ? 'Tu cámara'
+              : `Cámara de ${label}`
+        }
       />
     </Suspense>
   );

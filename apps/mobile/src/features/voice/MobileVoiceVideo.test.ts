@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MediaStreamTrack, RTCPeerConnection } from 'react-native-webrtc';
 import { MobileVoiceVideo } from './MobileVoiceVideo';
 
-const native = vi.hoisted(() => ({ permission: vi.fn(), capture: vi.fn() }));
+const native = vi.hoisted(() => ({
+  permission: vi.fn(),
+  capture: vi.fn(),
+  display: vi.fn(),
+}));
 vi.mock('react-native', () => ({
   Platform: { OS: 'android' },
   PermissionsAndroid: {
@@ -76,12 +80,20 @@ class Peer {
 
 const rtc = {
   MediaStream: Stream,
-  mediaDevices: { getUserMedia: native.capture },
+  mediaDevices: { getUserMedia: native.capture, getDisplayMedia: native.display },
 } as unknown as typeof import('react-native-webrtc');
 let media: MobileVoiceVideo;
 let changed: ReturnType<typeof vi.fn<() => void>>;
 let capture: Stream;
 let camera: Track;
+const screenNative = {
+  isVisible: vi.fn(() => true),
+  addListener: vi.fn(() => ({ remove: vi.fn() })),
+  startScreenAudio: vi.fn<(lease: string, microphone: boolean) => Promise<void>>(
+    async () => {},
+  ),
+  stopScreenAudio: vi.fn(),
+};
 
 async function settle() {
   for (let i = 0; i < 40; i++) await Promise.resolve();
@@ -111,7 +123,7 @@ beforeEach(() => {
   native.capture.mockResolvedValue(capture);
   changed = vi.fn();
   media = new MobileVoiceVideo(changed);
-  media.prepare(rtc);
+  media.prepare(rtc, screenNative);
 });
 afterEach(() => media.close());
 
@@ -336,7 +348,9 @@ it('adopts early native tracks by camera MID, hides off/muted/ended video, and f
   expect(media.snapshot.remoteCameraUrls.size).toBe(0);
   await media.negotiated('peer', true);
   expect(connection.lanes[1].direction).toBe('sendrecv');
-  const view = Stream.instances.at(-1)!;
+  const view = Stream.instances.find(
+    stream => stream.tracks[0] === connection.lanes[1].receiver.track,
+  )!;
   expect(view.tracks).toEqual([connection.lanes[1].receiver.track]);
   expect(media.snapshot.remoteCameraUrls.get('peer')).toBe(view.url);
   connection.channel.receive(false, true);
@@ -358,4 +372,166 @@ it('adopts early native tracks by camera MID, hides off/muted/ended video, and f
   const notifications = changed.mock.calls.length;
   track.dispatchEvent(new Event('unmute'));
   expect(changed).toHaveBeenCalledTimes(notifications);
+});
+
+function screenStream() {
+  const stream = new Stream([new Track()]);
+  native.display.mockResolvedValue(stream);
+  return stream;
+}
+
+it('shares both sources, delivers them to newcomers, and stops only screen on system end', async () => {
+  const connection = await peer();
+  const screen = screenStream();
+  media.setCamera(true, rtc);
+  media.setScreen(true, true);
+  await settle();
+  expect(screenNative.startScreenAudio).toHaveBeenCalledWith(expect.any(String), true);
+  expect(native.display).toHaveBeenCalledWith({
+    android: { createConfigForDefaultDisplay: true },
+  });
+  expect(connection.lanes[1].sender.track).toBe(camera);
+  expect(connection.lanes[2].sender.track).toBe(screen.tracks[0]);
+  expect(connection.channel.send).toHaveBeenLastCalledWith(
+    '{"camera":true,"screen":true}',
+  );
+  const newcomer = await peer('newcomer');
+  expect(newcomer.lanes[2].sender.track).toBe(screen.tracks[0]);
+  screen.tracks[0].dispatchEvent(new Event('ended'));
+  await settle();
+  expect(screen.release).toHaveBeenCalledOnce();
+  expect(screenNative.stopScreenAudio).toHaveBeenCalled();
+  expect(media.snapshot.screen.status).toBe('off');
+  expect(media.snapshot.camera.status).toBe('on');
+  expect(connection.lanes[0].sender.replaceTrack).not.toHaveBeenCalled();
+  expect(newcomer.lanes[2].sender.track).toBeNull();
+});
+
+it('receives camera and screen independently, with off and ended removing the correct views', async () => {
+  const connection = await peer();
+  receive(connection, 1);
+  receive(connection, 2);
+  connection.channel.receive(true, true);
+  expect(media.snapshot.remoteCameraUrls.size).toBe(1);
+  expect(media.snapshot.remoteScreenUrls.size).toBe(1);
+  connection.channel.receive(true, false);
+  expect(media.snapshot.remoteCameraUrls.size).toBe(1);
+  expect(media.snapshot.remoteScreenUrls.size).toBe(0);
+  connection.channel.receive(true, true);
+  connection.lanes[2].receiver.track.readyState = 'ended';
+  connection.lanes[2].receiver.track.dispatchEvent(new Event('ended'));
+  expect(media.snapshot.remoteScreenUrls.size).toBe(0);
+  expect(media.snapshot.remoteCameraUrls.size).toBe(1);
+  media.close();
+  expect(
+    Stream.instances
+      .filter(s => s !== capture)
+      .every(s => s.release.mock.calls[0]?.[0] === false),
+  ).toBe(true);
+});
+
+it.each(['cancel', 'close'] as const)(
+  'releases a late screen after %s without publishing it',
+  async action => {
+    const connection = await peer();
+    let finish!: (stream: Stream) => void;
+    const screen = screenStream();
+    native.display.mockReturnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+    );
+    media.setScreen(true, false);
+    await settle();
+    expect(screenNative.startScreenAudio).toHaveBeenCalledWith(expect.any(String), false);
+    if (action === 'close') media.close();
+    else media.setScreen(false, false);
+    expect(screenNative.stopScreenAudio).toHaveBeenCalled();
+    finish(screen);
+    await settle();
+    expect(screen.tracks[0].stop).toHaveBeenCalledOnce();
+    expect(screen.release).toHaveBeenCalledOnce();
+    expect(connection.lanes[2].sender.replaceTrack).not.toHaveBeenCalledWith(
+      screen.tracks[0],
+    );
+    expect(media.keepsCallAlive).toBe(false);
+  },
+);
+
+it('does not open the system picker if cancellation wins foreground service startup', async () => {
+  let finish!: () => void;
+  screenNative.startScreenAudio.mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve;
+    }),
+  );
+  media.setScreen(true, true);
+  media.setScreen(false, true);
+  finish();
+  await settle();
+  expect(native.display).not.toHaveBeenCalled();
+  expect(media.snapshot.screen.status).toBe('off');
+});
+
+it('keeps camera on when screen permission or sender publication fails', async () => {
+  const connection = await peer();
+  media.setCamera(true, rtc);
+  await settle();
+  native.display.mockRejectedValueOnce(new Error('NotAllowedError'));
+  media.setScreen(true, true);
+  await settle();
+  expect(media.snapshot.screenError).toContain('consentimiento');
+  expect(media.snapshot.camera.status).toBe('on');
+  const screen = screenStream();
+  connection.lanes[2].sender.replaceTrack.mockRejectedValueOnce(
+    new Error('native failure'),
+  );
+  media.setScreen(true, true);
+  await settle();
+  expect(screen.tracks[0].stop).toHaveBeenCalledOnce();
+  expect(media.snapshot.camera.status).toBe('on');
+  expect(media.snapshot.screenError).toContain('enviar');
+});
+
+it('requires the rebuilt native module and retires both sources if display-state delivery is lost', async () => {
+  media.prepare(rtc);
+  media.setScreen(true, true);
+  await settle();
+  expect(native.display).not.toHaveBeenCalled();
+  expect(media.snapshot.screenError).toContain('APK');
+  media.prepare(rtc, screenNative);
+  const connection = await peer();
+  const screen = screenStream();
+  media.setCamera(true, rtc);
+  media.setScreen(true, true);
+  await settle();
+  connection.channel.onclose?.();
+  await settle();
+  expect(camera.stop).toHaveBeenCalledOnce();
+  expect(screen.tracks[0].stop).toHaveBeenCalledOnce();
+  expect(connection.lanes[0].sender.replaceTrack).not.toHaveBeenCalled();
+});
+
+it('fails before the picker when native foreground audio is unavailable', async () => {
+  screenNative.startScreenAudio.mockRejectedValueOnce(new Error('service denied'));
+  media.setCamera(true, rtc);
+  media.setScreen(true, true);
+  await settle();
+  expect(native.display).not.toHaveBeenCalled();
+  expect(media.snapshot.camera.status).toBe('on');
+  expect(media.snapshot.screenError).toBeDefined();
+  expect(screenNative.stopScreenAudio).toHaveBeenCalledWith(
+    screenNative.startScreenAudio.mock.calls[0][0],
+  );
+});
+
+it('upgrades the active audio lease before a listener opens a newly permitted microphone', async () => {
+  screenStream();
+  media.setScreen(true, false);
+  await settle();
+  const lease = screenNative.startScreenAudio.mock.calls[0][0];
+  await media.prepareMicrophone();
+  expect(screenNative.startScreenAudio).toHaveBeenLastCalledWith(lease, true);
+  expect(native.display).toHaveBeenCalledOnce();
+  expect(media.snapshot.screen.status).toBe('on');
 });

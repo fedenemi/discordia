@@ -3,8 +3,9 @@
 From a voice channel, Join opens the authenticated Gateway socket and waits for
 room admission. Only speaking-capable admission requests microphone permission
 and capture; listen-only participation needs neither. WebRTC connects audio
-between clients. Leaving, opening another screen, backgrounding or losing the
-connection ends the call. Returning requires explicit join.
+between clients. Leaving, opening another Discordia screen, locking or losing the
+connection ends the call. Backgrounding keeps audio/screen only while presenting
+and stops camera; other calls end. Returning requires explicit join.
 
 Speaking tiles use a local native statistics meter. See the
 [activity guide](../../../docs/android-voice-activity.md) for its timing,
@@ -39,7 +40,7 @@ necesita acceder a Gateway por LAN: su `127.0.0.1` apunta al propio teléfono.
 Fuera del desarrollo local, usar HTTPS/WSS. Como Web, empezamos sin STUN/TURN;
 probar primero en una red local accesible. Redes distintas siguen pendientes.
 
-## La prueba que falta
+## La prueba que falta (audio sin compartir pantalla)
 
 Con dos Android físicos y cuentas autorizadas:
 
@@ -72,14 +73,14 @@ microphone permission; `speak` continues to govern microphone capture only.
 stream containers, sender publication and received camera MIDs. `NativeVoiceVideo`
 loads one renderer lazily for the tiles. Preview has no audio track. Remote
 video requires advertised camera-on plus a live, unmuted matching track; an
-off signal removes the native view. Background, route departure, logout and
-call replacement retire capture; returning requires explicit join and camera.
+off signal removes the native view. Camera stops on background; route departure, logout and
+call replacement retire all capture; returning requires explicit join and camera.
 A local Expo visibility module preserves the call while Android shows a camera
 permission dialog, which can pause a still-visible activity. A native activity
 stop/destruction still closes voice, including a pending dialog. Older native
 binaries retain conservative AppState shutdown until rebuilt.
 There is no recording, new backend event, dependency, environment variable or
-migration. Existing empty ICE-server configuration still limits connectivity.
+migration. Screen sharing adds the native service declarations below. Existing empty ICE-server configuration still limits connectivity.
 
 Runtime acceptance must use the rebuilt APK with two Android devices and a
 compatible Web camera client. Verify both directions of visible video and audible
@@ -89,29 +90,49 @@ background/return, departure and logout. Capture pending at teardown must never
 restart a camera. Private-call acceptance awaits the private-call implementation.
 Automated tests and JavaScript exports do not prove these device behaviors.
 
-### Source verification
+## Screen sharing
 
-With Node 22.22.3 and npm 11.19.0, the complete check exited 0: formatting,
-lint, types, 2,263 Shared tests, 505 Web tests, 484 Mobile tests, the Web build
-and Android/iOS exports. The 82 focused voice tests include permission-dialog
-visibility, native-stop cleanup, capture races, camera publication and rendering.
+After joining, **Compartir pantalla** opens Android's whole-display consent dialog.
+**Cancelar pantalla** retires a pending request; a late grant is released.
+**Detener pantalla**, Android's system Stop and ended capture remove the screen
+tile. Camera, screen and microphone have independent senders. New participants
+receive active sources. Listener-only members can share without microphone access.
 
-```sh
-VITE_API_BASE_URL=http://127.0.0.1:18006 \
-EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 \
-VITEST_MAX_WORKERS=1 npm run validate
-node scripts/audit-npm-vulnerabilities.mjs
-docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://127.0.0.1:18006 -t discordia-web:dis-344 .
-docker image inspect --format '{{.Config.User}}' discordia-web:dis-344
-```
+An active presentation continues with audio when showing another app; camera stops
+and never restarts automatically. Locking or leaving the Discordia voice route
+ends the call. A pending dialog does not authorize background capture. Stopping
+sharing while Discordia is visible preserves audio; while hidden it ends the call.
+No app-only capture or system audio is included.
 
-The audit and image build exited 0; the image user is `101`. Existing auth-ref
-lint, chunk-size and color-environment warnings remain. Expo autolinking finds
-`discordia-voice-visibility`; a Docker-context copy check confirms its native
-source survives the generated-Android exclusion. An arm64 local-testing APK assembled successfully using the maintained builder
-with `ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a`. The debug signature,
-bundled JavaScript and Gateway-address checks passed, and its DEX contains the
-native visibility module. APK inspection confirms camera and microphone
-`uses-permission` entries. This validates compilation and packaging; installed
-Android camera/audio behavior and cross-client acceptance remain unverified.
-No new environment variables or database migrations are required.
+Rebuild and reinstall the APK. The local Expo module enables WebRTC's existing
+MediaProjection service and adds the capture notification icon. Its own audio
+service declares `mediaPlayback` and conditionally `microphone`. The manifest
+adds `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PROJECTION`,
+`FOREGROUND_SERVICE_MICROPHONE` and `FOREGROUND_SERVICE_MEDIA_PLAYBACK`.
+These declarations do not grant recording permission or bypass screen consent.
+Old native binaries can receive screens but cannot initiate capture.
+
+See [the short decision](../../../docs/adr/0027-android-screen-sharing.md).
+
+## Verification
+
+Automated checks must cover independent sources, cancelled/late consent, screen
+ended, newcomers, native background/lock/destruction and silent unmirrored views.
+Build an APK as well as exporting JavaScript; exports cannot validate services.
+
+Local validation passed with 3,748 tests, the Web build and both bundle exports:
+`VITE_API_BASE_URL=http://127.0.0.1:18006 EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 npm run validate`.
+The dependency audit and Web image build passed; its runtime user is `101`.
+An arm64 APK assembled successfully. Inspection confirmed bundled JavaScript,
+both native services, their four foreground permissions and the notification icon.
+The build image matched all changed runtime/configuration sources. This testing
+APK uses a loopback Gateway; rebuild with a phone-accessible LAN URL before use.
+
+Warnings remain for the existing auth-ref lint, Web chunk size and native
+toolchain deprecations, including the notification fallback for Android below 26.
+
+Physical acceptance requires Android↔Android and Android↔Web: visible screen with
+audible conversation, simultaneous camera, stop/cancel, app switching, lock,
+permission denial, listener-only capture, rotation, new participants, network loss,
+route exit and logout. Verify that Android's capture indicators disappear after
+teardown. A compiled APK or mocked native events do not satisfy this device gate.

@@ -12,6 +12,7 @@ import { MobileVoiceRoom, type MobileVoiceSnapshot } from './mobileVoiceRoom';
 const native = vi.hoisted(() => ({
   permission: vi.fn(),
   capture: vi.fn(),
+  display: vi.fn(),
   visibility: vi.fn(),
 }));
 vi.mock('./nativeVoiceVisibility', () => ({
@@ -38,7 +39,7 @@ vi.mock('expo-crypto', async () => ({
 }));
 vi.mock('react-native-webrtc', () => ({
   RTCPeerConnection: FakePeer,
-  mediaDevices: { getUserMedia: native.capture },
+  mediaDevices: { getUserMedia: native.capture, getDisplayMedia: native.display },
 }));
 
 const server = '123e4567-e89b-42d3-a456-426614174000';
@@ -932,4 +933,123 @@ it('measures a received track independently of another participant from the same
   room.close();
   expect(vi.getTimerCount()).toBe(0);
   vi.restoreAllMocks();
+});
+
+function screenSupport() {
+  const callbacks = new Map<string, () => void>();
+  const visibility = {
+    isVisible: vi.fn(() => true),
+    startScreenAudio: vi.fn(async () => {}),
+    stopScreenAudio: vi.fn(),
+    addListener: vi.fn((event: string, callback: () => void) => {
+      callbacks.set(event, callback);
+      return { remove: vi.fn() };
+    }),
+  };
+  native.visibility.mockResolvedValue(visibility);
+  const screenTrack = Object.assign(new EventTarget(), {
+    kind: 'video',
+    readyState: 'live',
+    stop: vi.fn(),
+  });
+  const screen = {
+    getTracks: () => [screenTrack],
+    getVideoTracks: () => [screenTrack],
+    release: vi.fn(),
+    toURL: () => 'screen-preview',
+  };
+  native.display.mockResolvedValue(screen);
+  return { visibility, callbacks, screen, screenTrack };
+}
+
+it('keeps microphone and sharing when hidden, stops camera, and ends the hidden call on system stop', async () => {
+  const support = screenSupport();
+  const { room, states } = createRoom();
+  room.setScreen(true);
+  expect(native.display).not.toHaveBeenCalled();
+  await room.join();
+  await admit();
+  const cameraTrack = Object.assign(new EventTarget(), {
+    kind: 'video',
+    readyState: 'live',
+    stop: vi.fn(),
+  });
+  native.capture.mockResolvedValueOnce({
+    getTracks: () => [cameraTrack],
+    getVideoTracks: () => [cameraTrack],
+    release: vi.fn(),
+    toURL: () => 'camera-preview',
+  });
+  room.setCamera(true);
+  room.setScreen(true);
+  await settle();
+  expect(states.at(-1)?.video.screen.status).toBe('on');
+  support.visibility.isVisible.mockReturnValue(false);
+  support.callbacks.get('background')!();
+  expect(room.keepsScreenCallAlive()).toBe(true);
+  expect(track.stop).not.toHaveBeenCalled();
+  expect(cameraTrack.stop).toHaveBeenCalledOnce();
+  expect(states.at(-1)?.status).toBe('joined');
+  support.screenTrack.dispatchEvent(new Event('ended'));
+  await settle();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(room.keepsScreenCallAlive()).toBe(false);
+  expect(support.visibility.stopScreenAudio).toHaveBeenCalled();
+});
+
+it.each(['locked', 'destroyed'])(
+  'releases screen and microphone on native %s',
+  async event => {
+    const support = screenSupport();
+    const { room } = createRoom();
+    await room.join();
+    await admit();
+    room.setScreen(true);
+    await settle();
+    support.callbacks.get(event)!();
+    expect(support.screenTrack.stop).toHaveBeenCalledOnce();
+    expect(support.screen.release).toHaveBeenCalledOnce();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(room.keepsScreenCallAlive()).toBe(false);
+  },
+);
+
+it('allows a listener to present without microphone permission and leaves audio connected on visible stop', async () => {
+  const support = screenSupport();
+  const { room, states } = createRoom();
+  await room.join();
+  await admit(alice, false);
+  room.setScreen(true);
+  await settle();
+  expect(support.visibility.startScreenAudio).toHaveBeenCalledWith(
+    expect.any(String),
+    false,
+  );
+  expect(native.permission).not.toHaveBeenCalled();
+  room.setScreen(false);
+  await settle();
+  expect(states.at(-1)?.status).toBe('joined');
+  expect(support.screen.release).toHaveBeenCalledOnce();
+});
+
+it('does not keep a call alive for a pending screen picker and releases its late result', async () => {
+  const support = screenSupport();
+  let finish!: (value: typeof support.screen) => void;
+  native.display.mockReturnValue(
+    new Promise(resolve => {
+      finish = resolve;
+    }),
+  );
+  const { room } = createRoom();
+  await room.join();
+  await admit();
+  room.setScreen(true);
+  await settle();
+  support.visibility.isVisible.mockReturnValue(false);
+  support.callbacks.get('background')!();
+  finish(support.screen);
+  await settle();
+  expect(support.screenTrack.stop).toHaveBeenCalledOnce();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(room.keepsScreenCallAlive()).toBe(false);
 });
