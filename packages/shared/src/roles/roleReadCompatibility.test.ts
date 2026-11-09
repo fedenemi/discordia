@@ -57,7 +57,7 @@ it('reads current self permissions and rejects malformed and unknown grants', ()
   ).toBeUndefined();
 });
 
-it('reads all eleven grants in the editable permission catalog', async () => {
+it('reads all twelve grants in the editable permission catalog', async () => {
   const allRoleGrants = [
     'add_reactions',
     'administrator',
@@ -67,6 +67,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
     'manage_channels',
     'manage_messages',
     'manage_roles',
+    'mention_everyone',
     'send_messages',
     'speak',
     'view_channels',
@@ -98,7 +99,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
     null,
     new AbortController().signal,
   );
-  expect(roles.roles[0].permissions).toHaveLength(11);
+  expect(roles.roles[0].permissions).toHaveLength(12);
   const member = parseMemberRolePage(
     {
       ...wireAssignments,
@@ -114,7 +115,7 @@ it('reads all eleven grants in the editable permission catalog', async () => {
     serverId,
     membershipId,
   );
-  expect(member.permissionPresentation.explicitGrants).toHaveLength(11);
+  expect(member.permissionPresentation.explicitGrants).toHaveLength(12);
   expect(member.permissionPresentation.eligibility.add_reactions).toBe(false);
   expect([...ROLE_PERMISSION_VALUES].sort()).toEqual(allRoleGrants);
 });
