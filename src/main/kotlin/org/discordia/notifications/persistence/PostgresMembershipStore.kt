@@ -174,9 +174,18 @@ class PostgresMembershipStore(
             changedAt = result.getObject("changed_at", OffsetDateTime::class.java).toInstant(),
         )
 
+    /**
+     * Remove read progress and mention high-waters together; inactive scopes fence later replay.
+     */
     private fun deleteReads(membershipIds: List<UUID>, serverId: UUID) {
         if (membershipIds.isEmpty()) return
 
+        jdbc.update(
+            "DELETE FROM channel_mentions WHERE server_id = :serverId AND membership_id IN (:membershipIds)",
+            MapSqlParameterSource()
+                .addValue("serverId", serverId)
+                .addValue("membershipIds", membershipIds),
+        )
         jdbc.update(
             DELETE_READS_SQL,
             MapSqlParameterSource()

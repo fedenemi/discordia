@@ -7,25 +7,30 @@ import org.springframework.amqp.rabbit.retry.MessageRecoverer
 import org.springframework.amqp.rabbit.retry.RejectAndDontRequeueRecoverer
 
 /**
- * Preserves valid intake when the metadata-only outbox is at capacity.
+ * Preserves valid intake when the outbox is full or mention source projections are delayed.
  *
  * Listener retries remain bounded at their existing one/two/four-second schedule. Once those
- * attempts expire, capacity is still recoverable, so immediate requeue retains the source delivery
- * for a later pass; malformed payloads and permanent identity conflicts keep the existing DLQ path.
+ * attempts expire, capacity or source projection lag is still recoverable, so immediate requeue
+ * retains the source delivery for a later pass; malformed payloads and permanent identity conflicts
+ * keep the existing DLQ path.
  */
 class UnreadCapacityRequeueRecoverer : MessageRecoverer {
     private val permanentRecoverer = RejectAndDontRequeueRecoverer()
 
     override fun recover(message: Message, cause: Throwable) {
-        if (cause.causedByUnreadCapacity()) {
+        if (cause.causedByRecoverableAdmission()) {
             throw ImmediateRequeueAmqpException(
-                "Unread publication capacity is temporarily full",
+                "Projection intake is temporarily unavailable",
                 cause,
             )
         }
         permanentRecoverer.recover(message, cause)
     }
 
-    private fun Throwable.causedByUnreadCapacity(): Boolean =
-        generateSequence(this) { it.cause }.any { it is UnreadPublicationCapacityException }
+    private fun Throwable.causedByRecoverableAdmission(): Boolean =
+        generateSequence(this) { it.cause }
+            .any {
+                it is UnreadPublicationCapacityException ||
+                    it is org.discordia.notifications.application.MentionProjectionLagException
+            }
 }

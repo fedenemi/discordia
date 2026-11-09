@@ -1,7 +1,7 @@
 # discordia-notifications
 
-Notifications contains the V1/V2/V3 PostgreSQL persistence model, strict versioned
-event contracts, the bounded Spring Boot platform foundation, channel-activity
+Notifications contains the V1–V5 PostgreSQL persistence model, strict versioned
+event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
 password-recovery email delivery, and a transactional outbox for live unread
 invalidations. Channel and server deletion requests fence new activity and reads
@@ -406,10 +406,10 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 3 succeeded, all eight
-application tables and both unread-outbox and server-deletion index pairs are present, PostgreSQL
+only when the process is live, Flyway versions 1 through 5 succeeded, all ten
+application tables, unread-outbox/server-deletion index pairs and mute/mention cleanup indexes are present, PostgreSQL
 responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, server-deletion, and membership listeners have active
+channel-activity, channel-deletion, server-deletion, membership and mention listeners have active
 consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
@@ -472,3 +472,29 @@ invalidations. No environment variables or dependencies are added; the existing
 See the [canonical contract](../discordia-infra/docs/contracts/notification-muting-v1.md) for
 PUT routes, the opt-in unread snapshot extension, authorization, errors, foreground coalescing,
 future push ownership and rollback. This release provides no OS push delivery.
+
+## Pending channel mentions
+
+Apply `V5__channel_mentions.sql` before starting this runtime. Notifications consumes the
+membership-aware `communications.message_mentions_created.v1` event and maintains a monotonic
+mention high-water per source membership and channel. The authorized unread GET adds pending
+sequences only when `include_mentions=true`; ordinary unread responses remain compatible.
+Reading through a mention clears its pending indicator, while personal muting preserves it.
+Existing recipient-specific unread invalidations trigger client refreshes.
+
+The [channel mention contract](docs/contracts/channel-mentions-v1.md) defines source identities,
+transaction/lock order, durable projection-lag retries, bounded lifecycle cleanup and rollout.
+The Communications producer must emit `recipients: [{user_id, membership_id}]`; its previous
+user-only payload is incompatible and is rejected to the mention DLQ. This producer adjustment
+and the Web/Android presentation are separate prerequisite/client work.
+
+Readiness now requires V1–V5, `channel_mentions`, its cleanup index and the active mention listener.
+No environment variable or dependency is added. Run focused verification before full checks:
+
+```bash
+./gradlew test --tests '*MessageMentions*' --tests '*UnreadPublicationWorkflowIntegrationTests' --no-daemon
+```
+
+The focused tests require real PostgreSQL 17 and RabbitMQ 4 and do not treat unavailable Docker
+as successful verification. The canonical producer fixture is under
+`src/test/resources/contracts/dis-368/message-mentions-created.json`.

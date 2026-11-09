@@ -21,7 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
-    /** Returns `UP` only when V1-V4 and every required runtime table and index are present. */
+    /** Returns `UP` only when V1-V5 and every required runtime table and index are present. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -35,7 +35,7 @@ class SchemaHealthIndicator(
 }
 
 /**
- * Checks Flyway V1-V4 history, every runtime table, and required cleanup/outbox indexes in one
+ * Checks Flyway V1-V5 history, every runtime table, and required cleanup/outbox indexes in one
  * bounded query so readiness stays down for partially migrated schemas.
  *
  * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
@@ -61,7 +61,9 @@ private fun Connection.readinessQuery(queryTimeoutSeconds: Int): Boolean {
 private val SCHEMA_READINESS_SQL =
     """
     SELECT
-        EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '4' AND success),
+        EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '4' AND success)
+            AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '5' AND success)
+            AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_channel_mentions_cleanup'),
         EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_mutes_channel'),
         EXISTS (
             SELECT 1
@@ -79,7 +81,7 @@ private val SCHEMA_READINESS_SQL =
             WHERE version = '3' AND success
         ),
         (
-            SELECT count(*) = 9
+            SELECT count(*) = 10
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name IN (
@@ -91,7 +93,8 @@ private val SCHEMA_READINESS_SQL =
                   'channel_deletion_acks',
                   'unread_publication_outbox',
                   'server_deletions',
-                  'notification_mutes'
+                  'notification_mutes',
+                  'channel_mentions'
               )
         ),
         (

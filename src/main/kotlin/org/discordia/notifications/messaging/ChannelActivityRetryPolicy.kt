@@ -29,7 +29,10 @@ class ChannelActivityRetryPolicy {
     private fun Throwable.isPermanent(): Boolean =
         generateSequence(this) { it.cause }
             .any {
-                it is PermanentChannelActivityException || it is AmqpRejectAndDontRequeueException
+                it is PermanentChannelActivityException ||
+                    it is
+                        org.discordia.notifications.application.MentionIdentityConflictException ||
+                    it is AmqpRejectAndDontRequeueException
             }
 
     private companion object {
