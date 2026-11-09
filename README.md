@@ -1,5 +1,11 @@
 # Discordia
 
+Web and Android private calls start from existing DMs and receive incoming calls
+across navigation. Shared owns lifecycle/signaling; each platform owns microphone
+and WebRTC playback. See the [call flow](docs/private-calls.md) and
+[short client decision](docs/adr/0025-private-call-clients.md) for device selection,
+foreground-only Android, cancellation and the remaining audible-device acceptance.
+
 Shared exposes versioned forbidden-word management and correlated channel-message
 refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
 for the adapter, editor lifecycle, recovery actions and isolated Gateway checks.
@@ -327,8 +333,8 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
-Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. An arm64 local-testing APK build passed;
+Expo Go cannot run voice. Leaving the route closes the call. Backgrounding also closes it unless a screen
+presentation is active; returning after closure requires explicit join. An arm64 local-testing APK build passed;
 audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
@@ -337,10 +343,16 @@ The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
 audio and adds no backend command. Web provides explicit camera controls, silent
 local preview and remote video in participant cards while retaining existing
-audio. Camera capture belongs to the call across navigation and stops on disable
-or teardown. See the [Web camera decision](docs/adr/0023-web-camera.md).
-Android implements explicit camera capture, controls and native video views using
-that contract. Reserving lanes alone never requests camera permission;
+audio. Camera and screen capture belong to the call across navigation and stop on disable
+or teardown. Web screen sharing opens the browser picker explicitly, keeps camera
+visible alongside an uncropped screen tile, and stops from the footer, sidebars
+or browser controls without losing audio. See the
+[screen decision](docs/adr/0026-web-screen-sharing.md) and
+[Web camera decision](docs/adr/0023-web-camera.md).
+Android implements camera and whole-screen capture with separate native video
+views. While sharing another app, audio and screen continue and camera stops;
+locking or leaving closes the call. Rebuild the APK for the native services and
+permissions. See [the Android screen decision](docs/adr/0027-android-screen-sharing.md). Reserving lanes alone never requests camera permission;
 cross-platform video acceptance remains pending. See the
 [Android decision](docs/adr/0012-android-voice-client.md) and
 [ADR 0022](docs/adr/0022-independent-video-sources.md).

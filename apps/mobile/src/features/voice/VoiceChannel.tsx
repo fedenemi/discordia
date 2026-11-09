@@ -7,7 +7,14 @@ import { MotionPressable as Pressable } from '../../components/ui/MotionPressabl
 import { voiceStyles as call } from './voice.styles';
 import { mobileVoicePresenceAdapter } from '../../core/mobileVoicePresenceAdapter';
 import { useVoicePresenceVisibility } from '../servers/useVoicePresenceVisibility';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useFocusEffect } from 'expo-router';
 import { AppState, ScrollView, Text, View } from 'react-native';
 import {
@@ -32,7 +39,12 @@ const initial: MobileVoiceSnapshot = {
   participants: [],
   connectedPeers: 0,
   microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
-  video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+  video: {
+    camera: { status: 'off', pending: false },
+    screen: { status: 'off', pending: false },
+    remoteCameraUrls: new Map(),
+    remoteScreenUrls: new Map(),
+  },
 };
 const labels = {
   idle: 'Voz',
@@ -82,7 +94,11 @@ function useVoiceAttempt(serverId: string, channelId: string) {
   const muted = useRef(false);
 
   const close = useCallback((message?: string, backgroundOnly = false) => {
-    if (backgroundOnly && room.current?.isNativeVisible()) return;
+    if (
+      backgroundOnly &&
+      (room.current?.isNativeVisible() || room.current?.keepsScreenCallAlive())
+    )
+      return;
     room.current?.close(message);
     room.current = undefined;
   }, []);
@@ -124,6 +140,7 @@ function useVoiceAttempt(serverId: string, channelId: string) {
     setParticipantMuted: (id: string, muted: boolean) =>
       room.current?.setParticipantMuted(id, muted),
     setCamera: (enabled: boolean) => room.current?.setCamera(enabled),
+    setScreen: (enabled: boolean) => room.current?.setScreen(enabled),
   };
 }
 
@@ -177,6 +194,11 @@ export function VoiceChannel(props: VoiceChannelProps) {
             {snapshot.video.error}
           </Text>
         )}
+        {snapshot.video.screenError && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {snapshot.video.screenError}
+          </Text>
+        )}
         {joined || preview.length ? (
           <VoiceParticipants
             snapshot={snapshot}
@@ -212,7 +234,8 @@ export function VoiceChannel(props: VoiceChannelProps) {
       <View style={call.footer}>
         {(busy || joined) && <CallControls controls={controls} busy={busy} />}
         <Text style={call.hint}>
-          La llamada termina al salir de esta pantalla o dejar la app en segundo plano.
+          Al compartir, podés mostrar otras apps con audio; la cámara se apaga. Salir de
+          esta pantalla o bloquear el teléfono termina la llamada.
         </Text>
       </View>
     </View>
@@ -249,7 +272,8 @@ function CallControls({
   controls: ReturnType<typeof useVoiceAttempt>;
   busy: boolean;
 }) {
-  const { snapshot, setMuted, leave, setCamera } = controls;
+  const { snapshot, setMuted, leave, setCamera, setScreen } = controls;
+  const screenActive = ['on', 'starting'].includes(snapshot.video.screen.status);
   const cameraActive =
     snapshot.video.camera.status === 'on' || snapshot.video.camera.status === 'starting';
   return (
@@ -278,6 +302,20 @@ function CallControls({
           selected={cameraActive}
           disabled={snapshot.video.camera.pending && !cameraActive}
           onPress={() => setCamera(!cameraActive)}
+        />
+      )}
+      {!busy && (
+        <ServerButton
+          title={
+            snapshot.video.screen.status === 'starting'
+              ? 'Cancelar pantalla'
+              : screenActive
+                ? 'Detener pantalla'
+                : 'Compartir pantalla'
+          }
+          selected={screenActive}
+          disabled={snapshot.video.screen.pending && !screenActive}
+          onPress={() => setScreen(!screenActive)}
         />
       )}
       <View style={call.hangup}>
@@ -320,6 +358,9 @@ function VoiceParticipants({
           const videoUrl = own
             ? snapshot.video.localCameraUrl
             : snapshot.video.remoteCameraUrls.get(participant.participant_id);
+          const screenUrl = own
+            ? snapshot.video.localScreenUrl
+            : snapshot.video.remoteScreenUrls.get(participant.participant_id);
           const speaking =
             joined &&
             !muted &&
@@ -327,49 +368,63 @@ function VoiceParticipants({
             participant.can_speak !== false &&
             snapshot.speakingParticipants.has(participant.participant_id);
           return (
-            <MotionView
-              key={participant.participant_id}
-              accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
-              style={[call.tile, speaking && call.speaking]}>
-              {videoUrl ? (
-                <NativeVoiceVideo url={videoUrl} own={own} label={label} />
-              ) : (
-                <Avatar size={56} />
-              )}
-              {/* Reserve the status line so tiles do not jump between words. */}
-              <Text
-                style={call.activity}
-                importantForAccessibility={speaking ? 'auto' : 'no'}>
-                {speaking ? 'Hablando' : ' '}
-              </Text>
-              <View style={call.tileFooter}>
-                <Text
-                  numberOfLines={1}
-                  accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
-                  style={call.name}>
-                  {label}
-                </Text>
-                {(muted || participant.muted) && (
-                  <View
-                    accessibilityLabel={
-                      muted
-                        ? 'Silenciado para vos'
-                        : voiceParticipantMicrophoneLabel(participant)
-                    }>
-                    <Icon name={muted ? 'headphones' : 'microphone'} muted size={16} />
-                  </View>
+            <Fragment key={participant.participant_id}>
+              <MotionView
+                accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
+                style={[call.tile, speaking && call.speaking]}>
+                {videoUrl ? (
+                  <NativeVoiceVideo url={videoUrl} own={own} label={label} />
+                ) : (
+                  <Avatar size={56} />
                 )}
-              </View>
-              {joined && !own && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Audio de ${label}`}
-                  style={call.overflow}
-                  onPress={() => select(participant.participant_id)}>
-                  <Icon name="more" />
-                </Pressable>
+                {/* Reserve the status line so tiles do not jump between words. */}
+                <Text
+                  style={call.activity}
+                  importantForAccessibility={speaking ? 'auto' : 'no'}>
+                  {speaking ? 'Hablando' : ' '}
+                </Text>
+                <View style={call.tileFooter}>
+                  <Text
+                    numberOfLines={1}
+                    accessibilityLabel={`${label}${speaking ? ', Hablando' : ''}`}
+                    style={call.name}>
+                    {label}
+                  </Text>
+                  {(muted || participant.muted) && (
+                    <View
+                      accessibilityLabel={
+                        muted
+                          ? 'Silenciado para vos'
+                          : voiceParticipantMicrophoneLabel(participant)
+                      }>
+                      <Icon name={muted ? 'headphones' : 'microphone'} muted size={16} />
+                    </View>
+                  )}
+                </View>
+                {joined && !own && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Audio de ${label}`}
+                    style={call.overflow}
+                    onPress={() => select(participant.participant_id)}>
+                    <Icon name="more" />
+                  </Pressable>
+                )}
+              </MotionView>
+              {screenUrl && (
+                <View style={call.screenTile}>
+                  <NativeVoiceVideo
+                    url={screenUrl}
+                    own={own}
+                    label={label}
+                    kind="screen"
+                  />
+                  <Text style={call.name}>
+                    {own ? 'Tu pantalla' : `Pantalla de ${label}`}
+                  </Text>
+                </View>
               )}
-            </MotionView>
+            </Fragment>
           );
         })}
       </View>

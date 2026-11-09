@@ -398,6 +398,12 @@ New peers receive the current source after negotiation and state-channel readine
 Logout/workspace teardown stops capture, and late permission results are released.
 See [ADR 0023](../../../docs/adr/0023-web-camera.md).
 
+Web screen sharing reuses the reserved screen lane and the same peer state channel.
+Explicit browser consent acquires video only. Stop, browser capture ending and
+call teardown release the source; remote display requires both on-state and a
+live screen receiver. Camera and microphone remain independent. No backend field,
+route or permission is added. See [ADR 0026](../../../docs/adr/0026-web-screen-sharing.md).
+
 ## Invitation management
 
 Web creates, lists, and revokes invitations through the DIS-124 Gateway contract:

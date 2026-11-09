@@ -19,6 +19,7 @@ const runtime = vi.hoisted(() => ({
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
     setCamera: ReturnType<typeof vi.fn>;
+    setScreen: ReturnType<typeof vi.fn>;
     setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
@@ -38,6 +39,7 @@ vi.mock('./voiceRoom', () => ({
     }
     setMuted = vi.fn();
     setCamera = vi.fn();
+    setScreen = vi.fn();
     setParticipantMuted = vi.fn();
     join = vi.fn(async () => this.emit('connecting'));
     close = vi.fn(() => this.emit('idle'));
@@ -589,4 +591,59 @@ it('routes camera controls through the existing call owner without changing micr
   expect(room.setMuted).not.toHaveBeenCalled();
   view.unmount();
   expect(room.leave).toHaveBeenCalled();
+});
+
+it('shows screen and camera together, removes stopped screen frames, and routes screen controls independently', () => {
+  const view = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const room = runtime.attempts[0];
+  const camera = {} as MediaStream;
+  const sharedScreen = {} as MediaStream;
+  const snapshot: VoiceRoomSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    participants: [{ participant_id: 'self', user_id: 'user' }],
+    remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
+    connectedPeers: 0,
+    microphone: {
+      muted: true,
+      canSpeak: false,
+      trackAvailable: false,
+      announcement: 'confirmed',
+    },
+    camera: { status: 'on', pending: false },
+    localCamera: camera,
+    screen: { status: 'on', pending: false },
+    localScreen: sharedScreen,
+  };
+  act(() => room.options.onChange(snapshot));
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  expect(screen.getByLabelText<HTMLVideoElement>('Tu pantalla').srcObject).toBe(
+    sharedScreen,
+  );
+  expect(screen.getByLabelText<HTMLVideoElement>('Tu cámara').srcObject).toBe(
+    camera,
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Dejar de compartir pantalla' }),
+  );
+  expect(room.setScreen).toHaveBeenCalledWith(false);
+  expect(room.setCamera).not.toHaveBeenCalled();
+  expect(room.setMuted).not.toHaveBeenCalled();
+  const stoppedView = screen.getByLabelText<HTMLVideoElement>('Tu pantalla');
+  act(() =>
+    room.options.onChange({
+      ...snapshot,
+      screen: { status: 'off', pending: false },
+      localScreen: undefined,
+    }),
+  );
+  expect(screen.queryByLabelText('Tu pantalla')).not.toBeInTheDocument();
+  expect(stoppedView.srcObject).toBeNull();
+  expect(screen.getByLabelText('Tu cámara')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Compartir pantalla' }));
+  expect(room.setScreen).toHaveBeenLastCalledWith(true);
+  view.unmount();
+  expect(room.leave).toHaveBeenCalledOnce();
 });
