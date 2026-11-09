@@ -109,6 +109,9 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
                 .singleOrNull() == true
         if (!cleaning) return
 
+        jdbc.update(DELETE_MENTIONS_SQL, parameters)
+        if (rowsRemain("channel_mentions", parameters)) return
+
         jdbc.update(DELETE_READS_SQL, parameters)
         if (rowsRemain("channel_reads", parameters)) return
 
@@ -249,6 +252,8 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
             """
                 .trimIndent()
 
+        private val DELETE_MENTIONS_SQL =
+            boundedDelete("channel_mentions", "candidate.membership_id, candidate.channel_id")
         private val DELETE_READS_SQL =
             boundedDelete("channel_reads", "candidate.membership_id, candidate.channel_id")
         private val DELETE_CHANNEL_ACKS_SQL =
