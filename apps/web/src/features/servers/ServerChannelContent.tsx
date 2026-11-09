@@ -8,6 +8,7 @@ import type {
   VoiceChannelPresence,
   ProfileNamesReader,
   ProfileSummariesReader,
+  ModerationAdapter,
   RolesAdapter,
   MentionOption,
 } from '@discordia/shared';
@@ -39,6 +40,7 @@ type Props = {
   profileSummariesReader?: ProfileSummariesReader;
   voicePresence?: VoiceChannelPresence;
   unreadAdapter?: UnreadAdapter;
+  moderationAdapter?: ModerationAdapter;
   refreshSession: RefreshSessionHandler;
   rolesAdapter?: RolesAdapter;
   roles?: readonly MentionOption[];
@@ -61,6 +63,7 @@ export function ServerChannelContent(props: Props) {
     profileSummariesReader,
     voicePresence,
     unreadAdapter,
+    moderationAdapter,
     refreshSession,
     hidden,
     headerAction,
@@ -131,6 +134,7 @@ export function ServerChannelContent(props: Props) {
         canManageMessages={server.canManageMessages === true}
         refreshNavigation={state.retry}
         unreadAdapter={unreadAdapter}
+        moderationAdapter={moderationAdapter}
       />
     </div>
   );

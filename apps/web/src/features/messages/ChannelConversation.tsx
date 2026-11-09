@@ -5,6 +5,7 @@ import { MessageReactions } from './MessageReactions';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
 import { MessageActions, restoreMessageFocus } from './MessageActions';
+import { MessageReportDialog } from './MessageReportDialog';
 import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
@@ -16,6 +17,7 @@ import {
   useChannelMessages,
   useMessageMentionNames,
   useOptionalUserBlocks,
+  useModerationReportSubmission,
   type ChannelMessage,
   type ChannelMessagesWithHistoryAdapter,
   type MentionOption,
@@ -24,6 +26,7 @@ import {
   type ProfileNamesReader,
   type ProfileSummariesReader,
   type UnreadAdapter,
+  type ModerationAdapter,
 } from '@discordia/shared';
 import { getWebMentionOptionsReader } from '../../core/webMentionOptionsReader';
 import { MentionSelector, type MentionSelectorHandle } from './MentionSelector';
@@ -48,6 +51,7 @@ type Props = Readonly<{
   mentionOptionsReader?: MentionOptionsReader;
   roles?: readonly MentionOption[];
   unreadAdapter?: UnreadAdapter;
+  moderationAdapter?: ModerationAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
   back?: () => void;
@@ -74,6 +78,7 @@ export function ChannelConversation({
   mentionOptionsReader,
   roles,
   unreadAdapter,
+  moderationAdapter,
   canManageMessages = false,
   refreshNavigation,
   back,
@@ -136,6 +141,17 @@ export function ChannelConversation({
     (UserBlockTarget & { messageId: string; sequence: number }) | null
   >(null);
   const [contactNotice, setContactNotice] = useState('');
+  const report = useModerationReportSubmission(
+    serverId,
+    moderationAdapter,
+    createReportRequestId,
+    refreshNavigation,
+  );
+  const reportFocus = useRef<{
+    messageId: string;
+    sequence: number;
+    action: 'report-message' | 'report-user';
+  } | null>(null);
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const composer = useRef<HTMLInputElement>(null);
 
@@ -355,6 +371,41 @@ export function ChannelConversation({
                             }
                           : undefined
                       }
+                      reportPending={Boolean(report.selected)}
+                      reportMessage={
+                        report.available && !message.own
+                          ? () => {
+                              reportFocus.current = {
+                                messageId: message.id,
+                                sequence: message.sequence,
+                                action: 'report-message',
+                              };
+                              report.select(
+                                {
+                                  type: 'message',
+                                  channelId,
+                                  messageId: message.id,
+                                },
+                                `el mensaje de ${authorName}`,
+                              );
+                            }
+                          : undefined
+                      }
+                      reportUser={
+                        report.available && !message.own
+                          ? () => {
+                              reportFocus.current = {
+                                messageId: message.id,
+                                sequence: message.sequence,
+                                action: 'report-user',
+                              };
+                              report.select(
+                                { type: 'user', userId: message.authorId },
+                                `al usuario ${authorName}`,
+                              );
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </article>
@@ -375,6 +426,7 @@ export function ChannelConversation({
         </p>
       )}
       {contactNotice && <p role="status">{contactNotice}</p>}
+      {report.notice && <p role="status">{report.notice}</p>}
       {conversation.deleting && (
         <DeleteMessageConfirmation conversation={conversation} />
       )}
@@ -395,6 +447,21 @@ export function ChannelConversation({
                 ? `Bloqueaste a ${blockTarget.name}. No podrá iniciar contacto privado; los canales del servidor no cambian.`
                 : `Desbloqueaste a ${blockTarget.name}. Puede volver a iniciar contacto privado.`,
             );
+          }}
+        />
+      )}
+      {report.selected && (
+        <MessageReportDialog
+          state={report}
+          restoreFocus={() => {
+            const target = reportFocus.current;
+            if (target)
+              restoreMessageFocus(
+                target.messageId,
+                target.sequence,
+                target.action,
+              );
+            reportFocus.current = null;
           }}
         />
       )}
@@ -559,6 +626,8 @@ export function ChannelConversation({
     </section>
   );
 }
+
+const createReportRequestId = () => globalThis.crypto.randomUUID();
 
 function MessageContent({
   message,

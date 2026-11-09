@@ -28,6 +28,7 @@ import {
   useChannelMessages,
   useMessageMentionNames,
   useOptionalUserBlocks,
+  useModerationReportSubmission,
   type ChannelConnectionStatus,
   type ChannelMessage,
   type ChannelMessagesAdapter,
@@ -36,6 +37,7 @@ import {
   type MentionTarget,
   type ProfileNamesReader,
   type ProfileSummariesReader,
+  type ModerationAdapter,
   type UnreadAdapter,
 } from '@discordia/shared';
 import { getMobileMentionOptionsReader } from '../../core/mobileMentionOptionsReader';
@@ -64,6 +66,7 @@ type Props = Readonly<{
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  moderationAdapter?: ModerationAdapter;
   mentionOptionsReader?: MentionOptionsReader;
   roles?: readonly MentionOption[];
 }>;
@@ -98,6 +101,7 @@ export function ChannelConversation({
   ownAvatarUrl,
   profileNamesReader,
   profileSummariesReader,
+  moderationAdapter,
   mentionOptionsReader,
   roles,
 }: Props) {
@@ -106,6 +110,12 @@ export function ChannelConversation({
   const userBlocks = useOptionalUserBlocks();
   const [blockTarget, setBlockTarget] = useState<UserBlockTarget | null>(null);
   const [contactNotice, setContactNotice] = useState('');
+  const report = useModerationReportSubmission(
+    serverId,
+    moderationAdapter,
+    Crypto.randomUUID,
+    refreshNavigation,
+  );
   const conversation = useChannelMessages(
     serverId,
     channelId,
@@ -320,6 +330,7 @@ export function ChannelConversation({
                     message={message}
                     conversation={conversation}
                     contactAvailable={Boolean(userBlocks)}
+                    reportAvailable={report.available}
                   />
                 </MotionView>
               );
@@ -351,9 +362,15 @@ export function ChannelConversation({
           {contactNotice}
         </Text>
       )}
+      {report.notice && (
+        <Text accessibilityLiveRegion="polite" style={styles.hint}>
+          {report.notice}
+        </Text>
+      )}
       <MessageDialogs
         conversation={conversation}
         authorProfiles={authorProfiles}
+        report={report}
         manageContact={
           userBlocks
             ? message => {

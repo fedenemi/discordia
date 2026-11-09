@@ -7,6 +7,7 @@ import {
   getActiveSession,
   useModerationAudit,
   useServerModeration,
+  useModerationReports,
   type ModerationAdapter,
 } from '@discordia/shared';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
@@ -15,6 +16,7 @@ import { ServerButton } from './ServerControls';
 import { admin, MemberAvatar } from './AdministrationUI';
 import { BanCatalog, useBanCatalogFocus } from './BanCatalog';
 import { ModerationAudit } from './ModerationAudit';
+import { ModerationReports } from './ModerationReports';
 
 type Props = {
   serverId: string;
@@ -24,7 +26,7 @@ type Props = {
 };
 type State = ReturnType<typeof useServerModeration>;
 type AuditState = ReturnType<typeof useModerationAudit>;
-type ModerationSection = 'members' | 'bans' | 'audit';
+type ModerationSection = 'members' | 'bans' | 'audit' | 'reports';
 
 export function ModerationPanel(props: Props) {
   return <ModerationWorkspace {...props} />;
@@ -56,8 +58,21 @@ function ModerationWorkspace({
     section === 'bans' && state.available && !state.revoke.selected,
     state.bans.refresh,
   );
+  const reports = useModerationReports(
+    props.serverId,
+    adapter,
+    props.enabled,
+    section === 'reports',
+    props.refreshNavigation,
+  );
   return (
-    <RosterPanel state={state} audit={audit} section={section} setSection={setSection} />
+    <RosterPanel
+      state={state}
+      audit={audit}
+      section={section}
+      setSection={setSection}
+      reports={reports}
+    />
   );
 }
 
@@ -66,11 +81,13 @@ function RosterPanel({
   audit,
   section,
   setSection,
+  reports,
 }: {
   state: State;
   audit: AuditState;
   section: ModerationSection;
   setSection: (section: ModerationSection) => void;
+  reports: ReturnType<typeof useModerationReports>;
 }) {
   return (
     <View style={admin.workspace}>
@@ -84,6 +101,7 @@ function RosterPanel({
           audit={audit}
           section={section}
           setSection={setSection}
+          reports={reports}
         />
       )}
       {state.available && state.kick.selected && (
@@ -107,17 +125,20 @@ function ModerationSections({
   audit,
   section,
   setSection,
+  reports,
 }: {
   state: State;
   audit: AuditState;
   section: ModerationSection;
   setSection: (section: ModerationSection) => void;
+  reports: ReturnType<typeof useModerationReports>;
 }) {
   const selected = Boolean(
     state.ban.selected ||
     state.revoke.selected ||
     state.mute.selected ||
-    state.kick.selected,
+    state.kick.selected ||
+    reports.resolution.selected,
   );
   return (
     <View style={admin.workspace}>
@@ -140,13 +161,23 @@ function ModerationSections({
           disabled={selected}
           onPress={() => setSection('audit')}
         />
+        {reports.available && (
+          <ServerButton
+            title="Reportes"
+            selected={section === 'reports'}
+            disabled={selected}
+            onPress={() => setSection('reports')}
+          />
+        )}
       </View>
       {section === 'members' ? (
         <ModerationMembers state={state} />
       ) : section === 'bans' ? (
         <BanCatalog state={state} />
-      ) : (
+      ) : section === 'audit' ? (
         <ModerationAudit state={audit} />
+      ) : (
+        <ModerationReports state={reports} />
       )}
     </View>
   );

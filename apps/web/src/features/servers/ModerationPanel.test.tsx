@@ -305,6 +305,64 @@ describe('Web active bans', () => {
   });
 });
 
+describe('Web moderation reports', () => {
+  async function inbox(adapter = adapterFixture()) {
+    render(
+      <ModerationPanel
+        serverId={serverId}
+        adapter={adapter}
+        enabled
+        refreshNavigation={refresh}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
+    expect(adapter.listReports).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reportes' }));
+    await screen.findByRole('heading', { name: 'Usuario reportado' });
+    return adapter;
+  }
+
+  it('renders stable IDs and confirms review without another moderation action', async () => {
+    const adapter = await inbox();
+    expect(screen.getByText(/Repeated harassment/)).toBeInTheDocument();
+    expect(screen.getByText(session.identity.userId)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Marcar como revisado' }),
+    );
+    expect(
+      screen.getByRole('region', { name: /Marcar este reporte como revisado/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar revisado' }));
+    await screen.findByText('Reporte marcado como revisado.');
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
+    expect(adapter.ban).not.toHaveBeenCalled();
+    expect(adapter.applyMute).not.toHaveBeenCalled();
+  });
+
+  it('keeps an uncertain dismissal explicit and supports duplicate profile names', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.names).mockResolvedValue(
+      new Map([
+        [session.identity.userId, 'Alex'],
+        [page.members[0].userId, 'Alex'],
+      ]),
+    );
+    vi.mocked(adapter.resolveReport!).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    await inbox(adapter);
+    expect(screen.getAllByText('Alex')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Descartar reporte' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Confirmar descartado' }),
+    );
+    await screen.findByRole('button', {
+      name: 'Reintentar la misma resolución',
+    });
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Web member expulsion', () => {
   it('confirms the named incarnation, permits cancellation and restores focus', async () => {
     const { adapter } = await open();

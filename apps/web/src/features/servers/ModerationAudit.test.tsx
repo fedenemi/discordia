@@ -60,9 +60,12 @@ describe('Web moderation audit', () => {
   it('renders authoritative facts with keyboard-native controls and ID fallbacks', async () => {
     openAudit();
     expect(await screen.findByText('Usuario baneado')).toBeTruthy();
-    expect(
-      screen.getByText(formatModerationAuditTime(auditEntry.occurredAt)),
-    ).toBeTruthy();
+    const timestamp = document.querySelector(
+      `time[datetime="${auditEntry.occurredAt}"]`,
+    );
+    expect(timestamp?.textContent).toBe(
+      formatModerationAuditTime(auditEntry.occurredAt),
+    );
     expect(screen.getByText(auditEntry.actorUserId)).toBeTruthy();
     expect(screen.getByText('Alex')).toBeTruthy();
     expect(screen.getByText(auditEntry.targetUserId)).toBeTruthy();

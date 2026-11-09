@@ -29,10 +29,13 @@ Shared's minimal search parser and cancellable pagination owner. See the
 [search guide](docs/message-search.md) for author selection, roster permission
 limits, session cleanup and isolated integration acceptance.
 
-Member expulsion, banning and retained-ban revocation share their Gateway adapter and
-recovery state across Web and Android. The moderation workspace lists active bans,
-enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
-uncertain-request recovery, access-loss limits, and runtime evidence.
+Member expulsion, banning, retained-ban revocation, and moderation reports share
+their Gateway adapter and recovery boundaries across Web and Android. Members can
+report a server message or its author without persisting drafts, while moderators
+can review the Servers-owned pending inbox. Names are enriched through Users and
+stable UUID identity remains visible when a profile is unavailable. See the
+[moderation guide](docs/moderation-ui.md) for contracts, uncertain-request
+recovery, access-loss limits, and runtime evidence.
 The same workspace exposes the Servers-owned moderation audit log with explicit
 refresh and pagination. Audit entries remain memory-only, keep stable UUID
 fallbacks when profiles are unavailable, and are cleared on authorization or

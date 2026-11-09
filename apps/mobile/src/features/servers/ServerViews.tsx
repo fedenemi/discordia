@@ -82,6 +82,7 @@ import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
+import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 function CommunityWelcome({ create }: { create: () => void }) {
@@ -761,6 +762,7 @@ export function ChannelRoute({
           unreadAdapter={unreadAdapter}
           profileNamesReader={profileNamesReader}
           profileSummariesReader={profileSummariesReader}
+          moderationAdapter={getMobileModerationAdapter()}
           roles={resolvedRoles}
           ownAvatarUrl={ownAvatarUrl}
           back={back}
