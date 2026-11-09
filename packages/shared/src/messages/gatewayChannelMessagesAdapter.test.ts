@@ -782,7 +782,11 @@ describe('Gateway message deletion', () => {
   });
 });
 
-it.each(['forbidden_word', 'message_filter_unavailable'] as const)(
+it.each([
+  'forbidden_word',
+  'message_filter_unavailable',
+  'mentions_unavailable',
+] as const)(
   'correlates %s sends, ignores unrelated envelopes and keeps the admitted socket',
   async (code) => {
     const live = await connect();

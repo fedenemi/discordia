@@ -165,3 +165,12 @@ export type {
 export * from './directMessages/gateway';
 export * from './directMessages/provider';
 export type { DirectSession } from './directMessages/session';
+
+export * from './messages/mentions';
+export * from './messages/mentionComposer';
+export * from './messages/useMentionComposer';
+export * from './messages/mentionOptions';
+export * from './messages/gatewayMentionOptions';
+export * from './messages/useMentionOptions';
+export * from './notifications/notificationMentions';
+export * from './messages/useMessageMentionNames';
