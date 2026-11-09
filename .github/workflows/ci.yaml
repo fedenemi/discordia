@@ -256,7 +256,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-servers
-          ref: ${{ contains(github.head_ref, 'DIS-373') && '5059dfcf099789c46aa453a08ea23a3cd7002824' || github.ref_name }}
+          # Keep PR and post-merge verification on the same recorded contract.
+          ref: "5059dfcf099789c46aa453a08ea23a3cd7002824"
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-servers
           persist-credentials: false
@@ -265,7 +266,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: discordia-is2/discordia-communications
-          ref: ${{ contains(github.head_ref, 'DIS-373') && '7723e516211a92460d71ef2d57c21304cc36d7ea' || github.ref_name }}
+          # DIS-371 is not in dev yet; do not replace it with an incompatible branch on push.
+          ref: "7723e516211a92460d71ef2d57c21304cc36d7ea"
           token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
           path: discordia/discordia-communications
           persist-credentials: false
