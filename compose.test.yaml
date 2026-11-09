@@ -89,6 +89,8 @@ x-servers-test-environment: &servers-test-environment
   CDN_UPLOAD_URL: http://cdn:8000/upload
   CDN_PUBLIC_URL: http://cdn:8000/server-icons
   CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
+  COMMUNICATIONS_BASE_URL: ${SERVERS_COMMUNICATIONS_BASE_URL:-http://communications:8000}
+  COMMUNICATIONS_TIMEOUT_SECONDS: ${SERVERS_COMMUNICATIONS_TIMEOUT_SECONDS:-2}
   INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
   INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env.test}
   RABBITMQ_HOST: rabbitmq-test

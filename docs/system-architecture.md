@@ -80,6 +80,7 @@ flowchart TB
   end
   notifications -->|Local recovery email delivery| smtp
   communications -->|Channel and server-metrics access decisions| servers
+  servers -->|Exact message report target metadata| communications
   communications -->|Internal recipient existence boolean| users
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
@@ -182,6 +183,14 @@ Notifications or adding a broker or Gateway route.
   Communications inbound sequence endpoint uses that same credential and header.
   Notifications checks the user's Servers access before asking Communications
   whether the exact message is committed.
+- Servers calls Communications'
+  `POST /internal/v1/message-report-target-decisions` only after checking the
+  reporter's current membership and channel visibility. Communications returns
+  stable server, channel, message, author and creation identifiers without content;
+  Servers remains the report owner and persists the reason, duplicate boundary and
+  moderator decision. The call uses the existing runtime-only internal credential,
+  and provider failure blocks only new message reports. See the
+  [moderation-report deployment guide](moderation-reports-deployment.md).
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Users writes a `users.session_revoked.v1` outbox row in the same transaction that
