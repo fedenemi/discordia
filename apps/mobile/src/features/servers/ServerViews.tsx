@@ -2,12 +2,14 @@ import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
+  useRoleCatalog,
   useServerActivity,
   useCreateServer,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
   useVoicePresence,
+  type MentionOption,
   type VoicePresenceAdapter,
   type RefreshSessionHandler,
   type RolesAdapter,
@@ -17,6 +19,7 @@ import {
   type ProfileSummariesReader,
   serverInitials,
   type ChannelMessagesAdapter,
+  hasPendingChannelMention,
   type ServerDetail,
   type ServerSummary,
   type ServerUnreadSnapshot,
@@ -33,7 +36,14 @@ import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerDeletionAction } from './ServerDeletion';
 import { ServerSettingsPanel } from './ServerSettingsPanel';
 import { ServerBanner } from './ServerBanner';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -622,6 +632,9 @@ function ServerChannelNavigation({
                   channel.kind === 'text' &&
                   unread?.unreadChannelIds.includes(channel.id),
                 )}
+                hasMention={Boolean(
+                  channel.kind === 'text' && hasPendingChannelMention(unread, channel.id),
+                )}
                 canManageChannels={false}
                 managementDisabled={stale}
                 openChannel={open}
@@ -647,9 +660,11 @@ export function ChannelRoute({
   unreadAdapter,
   back,
   messageSearchReader,
+  rolesAdapter,
   memberRolesAdapter,
   profileNamesReader,
   profileSummariesReader,
+  roles,
   ownAvatarUrl,
   refreshSession,
 }: {
@@ -661,14 +676,27 @@ export function ChannelRoute({
   unreadAdapter?: UnreadAdapter;
   back: () => void;
   messageSearchReader?: MessageSearchReader;
+  rolesAdapter?: RolesAdapter;
   memberRolesAdapter?: MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  roles?: readonly MentionOption[];
   ownAvatarUrl?: string | null;
   refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
   const state = useServerDetail(serverId, mobileServersAdapter, { active });
+  const roleCatalog = useRoleCatalog(serverId, rolesAdapter ?? mobileRolesAdapter);
+  const resolvedRoles: readonly MentionOption[] = useMemo(
+    () =>
+      roles ??
+      roleCatalog.roles.map(role => ({
+        kind: 'role' as const,
+        targetId: role.id,
+        name: role.name,
+      })),
+    [roles, roleCatalog.roles],
+  );
   // Use the latest callback without treating parent refreshes as a new denial.
   const withdraw = useEffectEvent((reason?: string) => unavailable?.(serverId, reason));
   useEffect(() => {
@@ -733,6 +761,7 @@ export function ChannelRoute({
           unreadAdapter={unreadAdapter}
           profileNamesReader={profileNamesReader}
           profileSummariesReader={profileSummariesReader}
+          roles={resolvedRoles}
           ownAvatarUrl={ownAvatarUrl}
           back={back}
         />
