@@ -637,6 +637,7 @@ export function ServerDetails({
             channelId={selectedChannelId}
             state={state}
             messagesAdapter={messagesAdapter}
+            rolesAdapter={rolesAdapter}
             ownAvatarUrl={ownAvatarUrl}
             profileNamesReader={profileNamesReader}
             profileSummariesReader={profileSummariesReader}

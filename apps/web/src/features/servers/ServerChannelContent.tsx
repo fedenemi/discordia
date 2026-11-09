@@ -1,5 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { refreshProfileSummaries } from '@discordia/shared';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { refreshProfileSummaries, useRoleCatalog } from '@discordia/shared';
 import type {
   useServerDetail,
   ChannelMessagesWithHistoryAdapter,
@@ -8,9 +8,25 @@ import type {
   VoiceChannelPresence,
   ProfileNamesReader,
   ProfileSummariesReader,
+  RolesAdapter,
+  MentionOption,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
+
+const fallbackRolesAdapter: RolesAdapter = {
+  list: async () => ({ roles: [], nextCursor: null }),
+  create: async () => {
+    throw new Error('not implemented');
+  },
+  selectDefault: async () => {
+    throw new Error('not implemented');
+  },
+  delete: async () => {},
+  replacePermissions: async () => {
+    throw new Error('not implemented');
+  },
+};
 
 type Props = {
   headerAction?: ReactNode;
@@ -24,6 +40,8 @@ type Props = {
   voicePresence?: VoiceChannelPresence;
   unreadAdapter?: UnreadAdapter;
   refreshSession: RefreshSessionHandler;
+  rolesAdapter?: RolesAdapter;
+  roles?: readonly MentionOption[];
   hidden?: boolean;
 };
 
@@ -46,12 +64,28 @@ export function ServerChannelContent(props: Props) {
     refreshSession,
     hidden,
     headerAction,
+    rolesAdapter,
+    roles,
   } = props;
   const previouslyHidden = useRef(hidden);
   useEffect(() => {
     if (previouslyHidden.current && !hidden) refreshProfileSummaries();
     previouslyHidden.current = hidden;
   }, [hidden]);
+  const roleCatalog = useRoleCatalog(
+    serverId,
+    rolesAdapter ?? fallbackRolesAdapter,
+  );
+  const resolvedRoles: readonly MentionOption[] = useMemo(
+    () =>
+      roles ??
+      roleCatalog.roles.map((role) => ({
+        kind: 'role' as const,
+        targetId: role.id,
+        name: role.name,
+      })),
+    [roles, roleCatalog.roles],
+  );
   const server = state.data;
   if (!server) return null;
   const channel = server.channels.find((item) => item.id === channelId);
@@ -93,6 +127,7 @@ export function ServerChannelContent(props: Props) {
         ownAvatarUrl={ownAvatarUrl}
         profileNamesReader={profileNamesReader}
         profileSummariesReader={profileSummariesReader}
+        roles={resolvedRoles}
         canManageMessages={server.canManageMessages === true}
         refreshNavigation={state.retry}
         unreadAdapter={unreadAdapter}
