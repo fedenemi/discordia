@@ -656,3 +656,54 @@ expire a crashed process's participation; logout/disconnect use the existing
 socket cleanup. Calls do not use Servers' room permissions or community purge
 scopes. The [wire contract](private-calls.md) and [ADR](adr/0006-private-call-coordination.md)
 define device ownership, races, retention and client-media limitations.
+
+## Channel mentions
+
+Channel messaging supports user (`<@UUID>`), role (`<@&UUID>`), and `@everyone` mentions (DIS-367).
+
+### Mention lifecycle
+
+1. **Token extraction & deduplication:**
+   During message handling (`_save_filtered_message`), `extract_mention_targets` parses the message
+   text using regular expressions for `<@UUID>`, `<@&UUID>`, and lowercase `@everyone` bounded as an
+   independent word (excluding email addresses such as `user@everyone.com` and double `@@everyone`).
+   Targets are deduplicated by `(kind, target_id)` in order of appearance. If a message contains
+   more than 20 distinct targets, the command fails validation immediately with `validation_error`.
+   Tokens that do not match canonical UUID syntax remain plain text.
+
+2. **Servers mention authority:**
+   When distinct targets exist, Communications calls Servers' `POST /internal/v1/channel-mention-decisions`
+   via `HttpChannelMentionDecisionsProvider` using the caller's session identity, server ID, and channel ID.
+   The provider checks:
+   - Status 200: all requested targets must receive a decision (`allowed` or `plain_text`), and the
+     resolved audience must contain at most 1,000 distinct UUIDs.
+   - Status 404 with `{"allowed": false}`: author lacks permission; rejected with `forbidden`.
+   - Timeout or transient error: raises `MentionsUnavailableError`, which emits a WebSocket
+     `mentions_unavailable` event carrying `channel_id` and `client_message_id`. The socket remains open
+     and the client may retry with the same ID.
+   - Idempotent retries (`find_send_retry`): confirmed retries bypass mention resolution.
+
+3. **Atomic persistence & outbox publication:**
+   Inside `_execute_send_transaction`:
+   - Message document stores `mentions: [{kind, target_id}]` for all `allowed` targets (`target_id` is
+     `null` for `everyone`).
+   - Standard `communications.message_created.v1` outbox row is staged for general activity.
+   - When `recipients: [{user_id, membership_id}]` is non-empty, an additional outbox row with event type
+     `communications.message_mentions_created.v1` is staged for the `discordia.events` topic exchange.
+     Its payload contains only metadata: `server_id`, `channel_id`, `message_id`, `sequence` as a
+     decimal string, and `recipients: [{user_id, membership_id}]`. An approved mention with an empty audience creates no
+     mention outbox row.
+   - If the outbox write fails, the entire transaction rolls back cleanly.
+   - The outbox worker publishes mention events with mandatory routing, requiring the durable queue
+     binding of Notifications (DIS-368) on `discordia.events`. If emitted before the binding exists,
+     the unroutable return keeps the event in `pending`.
+   - Mentions events are registered in `DURABLE_RETRY_EVENT_TYPES`; broker outages or unroutable
+     conditions back off without transitioning to `failed`, resuming automatically once the broker
+     and queue binding are available.
+
+4. **Mutations and tombstone redaction:**
+   - **Edits:** Message edits never query Servers. `intersect_mentions` computes the intersection between
+     the message's previously approved mentions and the tokens present in the updated text. Any newly added
+     or reintroduced tokens remain plain text.
+   - **Deletions:** Message deletion tombstones redact mentions to `[]`.
+   - **Historical documents:** Documents without a `mentions` field return `[]`.

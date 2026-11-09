@@ -1,0 +1,28 @@
+# Membership-aware mentions are projected by the real Notifications runtime.
+services:
+  notifications-db-test:
+    ports: !reset []
+  mailpit-test:
+    ports: !reset []
+  notifications:
+    ports: !reset []
+    environment:
+      CHANNEL_READ_ENABLED: "true"
+      CHANNEL_UNREAD_ENABLED: "true"
+      UNREAD_LIVE_ENABLED: "true"
+      CHANNEL_READ_SERVICE_CREDENTIAL: suspension-test-internal-credential
+      SERVERS_BASE_URL: http://servers:8000
+      COMMUNICATIONS_BASE_URL: http://communications:8000
+    depends_on: !override
+      notifications-migrations:
+        condition: service_completed_successfully
+      rabbitmq-test:
+        condition: service_healthy
+      servers:
+        condition: service_healthy
+  communications:
+    environment:
+      INTERNAL_SERVICE_CREDENTIAL: suspension-test-internal-credential
+  communications-replica:
+    environment:
+      INTERNAL_SERVICE_CREDENTIAL: suspension-test-internal-credential

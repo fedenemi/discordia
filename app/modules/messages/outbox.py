@@ -24,6 +24,7 @@ from app.modules.messages.schemas import (
     ChannelHistoryDeletedNotificationPayload,
     EventEnvelope,
     MessageCreatedNotificationPayload,
+    MessageMentionsCreatedNotificationPayload,
     ModeratorMessageDeletedNotificationPayload,
     ServerHistoryDeletedNotificationPayload,
 )
@@ -34,6 +35,12 @@ DURABLE_RETRY_EVENT_TYPES = frozenset(
         "communications.channel_history_deleted.v1",
         "communications.server_history_deleted.v1",
         "communications.message_deleted_by_moderator.v1",
+        "communications.message_mentions_created.v1",
+    }
+)
+MANDATORY_EVENT_TYPES = frozenset(
+    {
+        "communications.message_mentions_created.v1",
     }
 )
 
@@ -42,6 +49,7 @@ def _notification_payload(
     event_type: str, payload: dict[str, Any]
 ) -> (
     MessageCreatedNotificationPayload
+    | MessageMentionsCreatedNotificationPayload
     | ModeratorMessageDeletedNotificationPayload
     | ChannelHistoryDeletedNotificationPayload
     | ServerHistoryDeletedNotificationPayload
@@ -55,6 +63,22 @@ def _notification_payload(
             author_id=require_standard_uuid(payload["author_id"], field="author_id"),
             sequence=str(payload["sequence"]),
             created_at=payload["created_at"],
+        )
+    if event_type == "communications.message_mentions_created.v1":
+        return MessageMentionsCreatedNotificationPayload(
+            server_id=require_standard_uuid(payload["server_id"], field="server_id"),
+            channel_id=require_standard_uuid(payload["channel_id"], field="channel_id"),
+            message_id=require_standard_uuid(payload["message_id"], field="message_id"),
+            sequence=str(payload["sequence"]),
+            recipients=[
+                {
+                    "user_id": require_standard_uuid(recipient["user_id"], field="user_id"),
+                    "membership_id": require_standard_uuid(
+                        recipient["membership_id"], field="membership_id"
+                    ),
+                }
+                for recipient in payload["recipients"]
+            ],
         )
     if event_type == "communications.channel_history_deleted.v1":
         return ChannelHistoryDeletedNotificationPayload(
@@ -159,8 +183,11 @@ class OutboxProcessor:
         try:
             body = serialize_outbox_event(doc)
             routing_key = doc["event_type"]
+            mandatory = routing_key in MANDATORY_EVENT_TYPES
             await asyncio.wait_for(
-                self._publisher.publish(self._events_exchange, routing_key, body),
+                self._publisher.publish(
+                    self._events_exchange, routing_key, body, mandatory=mandatory
+                ),
                 timeout=self._lease_duration_seconds,
             )
 

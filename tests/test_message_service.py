@@ -17,6 +17,8 @@ from app.modules.messages import (
     SendMessageCommand,
     SequenceAllocationError,
 )
+from app.modules.messages.schemas import EditMessageCommand, MessageMentionResult
+from tests.mention_fixtures import recipient
 
 
 def _sample_command() -> SendMessageCommand:
@@ -558,3 +560,240 @@ async def test_get_channel_messages_after_empty_stream() -> None:
     service = MessageService(database=database)
     results = await service.get_channel_messages_after(uuid4(), after=1)
     assert results == []
+
+
+@pytest.mark.asyncio
+async def test_persist_message_with_mentions_and_recipients_creates_both_outbox_events() -> None:
+    client, session = _mock_session_context()
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+    database.channel_streams.find_one = AsyncMock(return_value=None)
+    database.channel_streams.insert_one = AsyncMock()
+    database.messages.insert_one = AsyncMock()
+    database.message_outbox.insert_one = AsyncMock()
+
+    service = MessageService(database=database, client=client)
+    target_user_id = uuid4()
+    recipient_id = uuid4()
+    command = SendMessageCommand(
+        server_id=uuid4(),
+        channel_id=uuid4(),
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        content=f"Hello <@{target_user_id}>",
+        mentions=[MessageMentionResult(kind="user", target_id=target_user_id)],
+        recipients=[recipient(recipient_id)],
+    )
+
+    result = await service.persist_channel_message(command)
+
+    assert result.mentions == [MessageMentionResult(kind="user", target_id=target_user_id)]
+    assert database.message_outbox.insert_one.await_count == 2
+    calls = database.message_outbox.insert_one.call_args_list
+    first_outbox = calls[0][0][0]
+    second_outbox = calls[1][0][0]
+    assert first_outbox["event_type"] == "communications.message_created.v1"
+    assert second_outbox["event_type"] == "communications.message_mentions_created.v1"
+    assert second_outbox["payload"]["recipients"] == [r.model_dump() for r in command.recipients]
+    assert second_outbox["payload"]["sequence"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_persist_message_with_mentions_empty_audience_creates_one_outbox() -> None:
+    client, session = _mock_session_context()
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+    database.channel_streams.find_one = AsyncMock(return_value=None)
+    database.channel_streams.insert_one = AsyncMock()
+    database.messages.insert_one = AsyncMock()
+    database.message_outbox.insert_one = AsyncMock()
+
+    service = MessageService(database=database, client=client)
+    command = SendMessageCommand(
+        server_id=uuid4(),
+        channel_id=uuid4(),
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        content="Hello @everyone",
+        mentions=[MessageMentionResult(kind="everyone", target_id=None)],
+        recipients=[],
+    )
+
+    result = await service.persist_channel_message(command)
+
+    assert result.mentions == [MessageMentionResult(kind="everyone", target_id=None)]
+    database.message_outbox.insert_one.assert_awaited_once()
+    outbox_arg = database.message_outbox.insert_one.call_args[0][0]
+    assert outbox_arg["event_type"] == "communications.message_created.v1"
+
+
+@pytest.mark.asyncio
+async def test_persist_message_rolls_back_if_mentions_outbox_fails() -> None:
+    client, session = _mock_session_context()
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+    database.channel_streams.find_one = AsyncMock(return_value=None)
+    database.channel_streams.insert_one = AsyncMock()
+    database.messages.insert_one = AsyncMock()
+    # First outbox insert succeeds, second (mentions) fails
+    database.message_outbox.insert_one = AsyncMock(
+        side_effect=[None, RuntimeError("outbox insert failed")]
+    )
+
+    service = MessageService(database=database, client=client)
+    target_user_id = uuid4()
+    command = SendMessageCommand(
+        server_id=uuid4(),
+        channel_id=uuid4(),
+        author_id=uuid4(),
+        client_message_id=uuid4(),
+        content=f"Hello <@{target_user_id}>",
+        mentions=[MessageMentionResult(kind="user", target_id=target_user_id)],
+        recipients=[recipient()],
+    )
+
+    with pytest.raises(RuntimeError, match="outbox insert failed"):
+        await service.persist_channel_message(command)
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_legacy_messages_default_to_empty_mentions() -> None:
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+    channel_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "server_id": uuid4()}
+    )
+    legacy_doc = {
+        "_id": uuid4(),
+        "channel_id": channel_id,
+        "server_id": uuid4(),
+        "author_id": uuid4(),
+        "client_message_id": uuid4(),
+        "sequence": Int64(1),
+        "content": "Legacy message without mentions field",
+        "created_at": datetime.now(UTC),
+        "revision": 0,
+    }
+    _mock_messages_find(database, [legacy_doc])
+    _mock_active_server(database)
+
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
+    result = await service.get_channel_history(channel_id, limit=50)
+
+    assert len(result.items) == 1
+    assert result.items[0].mentions == []
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_with_mentions() -> None:
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+    channel_id = uuid4()
+    database.channel_streams.find_one = AsyncMock(
+        return_value={"_id": channel_id, "server_id": uuid4()}
+    )
+    target_id = uuid4()
+    doc_with_mentions = {
+        "_id": uuid4(),
+        "channel_id": channel_id,
+        "server_id": uuid4(),
+        "author_id": uuid4(),
+        "client_message_id": uuid4(),
+        "sequence": Int64(2),
+        "content": f"Message with <@{target_id}> and @everyone",
+        "created_at": datetime.now(UTC),
+        "revision": 0,
+        "mentions": [
+            {"kind": "user", "target_id": target_id},
+            {"kind": "everyone", "target_id": None},
+        ],
+    }
+    _mock_messages_find(database, [doc_with_mentions])
+    _mock_active_server(database)
+
+    client, _ = _mock_session_context()
+    service = MessageService(database=database, client=client)
+    result = await service.get_channel_history(channel_id, limit=50)
+
+    assert len(result.items) == 1
+    assert result.items[0].mentions == [
+        MessageMentionResult(kind="user", target_id=target_id),
+        MessageMentionResult(kind="everyone", target_id=None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_edit_message_without_prior_revision_succeeds() -> None:
+    client, session = _mock_session_context()
+    database = AsyncMock()
+    database.__getitem__.return_value = AsyncMock()
+
+    server_id = uuid4()
+    channel_id = uuid4()
+    message_id = uuid4()
+    author_id = uuid4()
+
+    stream_doc = {
+        "_id": channel_id,
+        "server_id": server_id,
+        "last_message_at": None,
+        "deleted_at": None,
+    }
+    database.channel_streams.find_one = AsyncMock(return_value=stream_doc)
+    guard_result = MagicMock(modified_count=1)
+    database.channel_streams.update_one = AsyncMock(return_value=guard_result)
+
+    server_stream_doc = {
+        "_id": server_id,
+        "last_activity_at": datetime.now(UTC),
+        "deleted_at": None,
+    }
+    database.server_streams.find_one_and_update = AsyncMock(return_value=server_stream_doc)
+    database.server_member_activity.update_one = AsyncMock()
+
+    # Document prior to revision 0 schema: no revision field, no mentions field
+    historical_doc = {
+        "_id": message_id,
+        "channel_id": channel_id,
+        "server_id": server_id,
+        "author_id": author_id,
+        "client_message_id": uuid4(),
+        "sequence": Int64(1),
+        "content": "Original historical message",
+        "created_at": datetime.now(UTC),
+        "deleted_at": None,
+    }
+    database.messages.find_one = AsyncMock(return_value=historical_doc)
+
+    updated_doc = {
+        **historical_doc,
+        "content": "Updated content",
+        "revision": 1,
+        "edited_at": datetime.now(UTC),
+        "mentions": [],
+    }
+    database.messages.find_one_and_update = AsyncMock(return_value=updated_doc)
+
+    service = MessageService(database=database, client=client)
+    command = EditMessageCommand(
+        channel_id=channel_id,
+        message_id=message_id,
+        author_id=author_id,
+        content="Updated content",
+    )
+
+    result = await service.edit_message(command)
+
+    assert result.id == message_id
+    assert result.content == "Updated content"
+    assert result.revision == 1
+    assert result.mentions == []
+
+    # Verify that find_one_and_update did NOT filter by revision
+    update_filter = database.messages.find_one_and_update.call_args[0][0]
+    assert "revision" not in update_filter
+    assert update_filter["_id"] == message_id
+    assert update_filter["channel_id"] == channel_id
+    assert update_filter["author_id"] == author_id

@@ -34,6 +34,11 @@ from app.modules.messages.exceptions import (
     ServerStreamFencedError,
 )
 from app.modules.messages.forbidden_words import ForbiddenWordError, MessageFilterUnavailable
+from app.modules.messages.mentions import (
+    MentionLimitExceededError,
+    MentionsDeniedError,
+    MentionsUnavailableError,
+)
 from app.modules.messages.schemas import DeleteMessageCommand as InternalDeleteMessageCommand
 from app.modules.messages.schemas import (
     EditMessageCommand as InternalEditMessageCommand,
@@ -60,6 +65,7 @@ from app.modules.realtime.schemas import (
     DeleteMessageCommand,
     EditMessageCommand,
     ErrorEvent,
+    MentionsUnavailableErrorEvent,
     MessageAckEvent,
     MessageDeleteAckEvent,
     MessageDeletedEvent,
@@ -446,6 +452,11 @@ async def _save_filtered_message(
         retry = await service.find_send_retry(cmd)
         if retry is None:
             await service.check_message_filter(cmd.server_id, cmd.content)
+            mentions, recipients = await service.resolve_mentions(
+                cmd.author_id, cmd.server_id, cmd.channel_id, cmd.content
+            )
+            if mentions:
+                cmd = cmd.model_copy(update={"mentions": mentions, "recipients": recipients})
         if not await _message_scope_active(websocket, manager, cmd.channel_id, cmd.server_id):
             return None
         return await service.persist_channel_message(cmd)
@@ -458,7 +469,20 @@ async def _save_filtered_message(
             edit=False,
             forbidden=isinstance(exc, ForbiddenWordError),
         )
-    except (MessageValidationError, SequenceAllocationError) as exc:
+    except MentionsDeniedError:
+        event = (
+            ServerSuspendedErrorEvent(channel_id=cmd.channel_id, server_id=cmd.server_id)
+            if manager.server_is_suspended(cmd.server_id)
+            else ErrorEvent(code="forbidden", message="Access denied to channel")
+        )
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except MentionsUnavailableError:
+        event = MentionsUnavailableErrorEvent(
+            channel_id=cmd.channel_id,
+            client_message_id=cmd.client_message_id,
+        )
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except (MessageValidationError, SequenceAllocationError, MentionLimitExceededError) as exc:
         event = ErrorEvent(code="validation_error", message=str(exc))
         await manager.send_json(websocket, event.model_dump(mode="json"))
     except ServerStreamFencedError:
@@ -562,6 +586,9 @@ async def _save_filtered_edit(
         )
     except (MessageNotFoundError, ChannelStreamFencedError):
         event = ErrorEvent(code="not_found", message="Message not found")
+        await manager.send_json(websocket, event.model_dump(mode="json"))
+    except (MessageValidationError, MentionLimitExceededError) as exc:
+        event = ErrorEvent(code="validation_error", message=str(exc))
         await manager.send_json(websocket, event.model_dump(mode="json"))
     except MessageEditUnavailableError:
         event = ErrorEvent(code="edit_unavailable", message="Message edit temporarily unavailable")

@@ -99,6 +99,7 @@ async def test_suspension_during_filter_prevents_send():
     service = SimpleNamespace(
         find_send_retry=AsyncMock(return_value=None),
         check_message_filter=AsyncMock(),
+        resolve_mentions=AsyncMock(return_value=([], [])),
         persist_channel_message=AsyncMock(),
     )
     await _handle_send_message(
@@ -148,6 +149,7 @@ async def test_confirmed_retry_bypasses_filter_and_republishes():
     service = SimpleNamespace(
         find_send_retry=AsyncMock(return_value=saved),
         check_message_filter=AsyncMock(),
+        resolve_mentions=AsyncMock(return_value=([], [])),
         persist_channel_message=AsyncMock(return_value=saved),
     )
     await _handle_send_message(
@@ -191,6 +193,7 @@ async def test_suspension_during_deletion_fence_lookup_prevents_edit():
     service = SimpleNamespace(
         edit_target_server=AsyncMock(return_value=server_id),
         check_message_filter=AsyncMock(),
+        resolve_mentions=AsyncMock(return_value=([], [])),
         edit_message=AsyncMock(),
     )
     await _handle_edit_message(
