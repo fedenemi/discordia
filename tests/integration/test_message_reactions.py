@@ -176,6 +176,8 @@ async def test_migration_replay_preserves_documents_and_readiness_requires_uniqu
         "deleted_by_user_id": uuid4(),
         "moderation_event_id": uuid4(),
     }
+    options = await db.command({"listCollections": 1, "filter": {"name": "messages"}})
+    original_validator = options["cursor"]["firstBatch"][0]["options"]["validator"]
     await db.messages.insert_one(legacy)
     await db.messages.insert_one(audit_tombstone)
     try:
@@ -199,6 +201,8 @@ async def test_migration_replay_preserves_documents_and_readiness_requires_uniqu
     finally:
         await db.messages.delete_many({"_id": {"$in": [legacy["_id"], audit_tombstone["_id"]]}})
         await upgrade(db)
+        # Restore the initial validator so later tests retain the current schema.
+        await db.command({"collMod": "messages", "validator": original_validator})
 
 
 async def test_history_snapshot_cannot_mix_old_revision_with_new_reactions(

@@ -18,6 +18,7 @@ from app.modules.messages.documents import (
     ChannelStreamDocument,
     MessageCreatedPayload,
     MessageDocument,
+    MessageMentionsCreatedPayload,
     MessageOutboxDocument,
     ModeratorMessageDeletedPayload,
     ServerStreamDocument,
@@ -32,6 +33,7 @@ from app.modules.messages.exceptions import (
     SequenceAllocationError,
 )
 from app.modules.messages.history_repository import HistoryRepository
+from app.modules.messages.mentions import MentionRecipient, intersect_mentions
 from app.modules.messages.metrics import ConcurrentMetricDay
 from app.modules.messages.schemas import (
     ChannelHistoryResponse,
@@ -208,6 +210,7 @@ class MessageRepository:
             deletion_fields: dict[str, object] = {
                 "content": None,
                 "deleted_at": now,
+                "mentions": [],
             }
             if moderation_event_id is not None:
                 deletion_fields.update(
@@ -314,6 +317,21 @@ class MessageRepository:
             )
             now = datetime.now(UTC)
             await self._touch_server_stream(session, server_id, now)
+
+            current = await self._database.messages.find_one(
+                {
+                    "_id": command.message_id,
+                    "channel_id": command.channel_id,
+                    "author_id": command.author_id,
+                    "deleted_at": None,
+                },
+                session=session,
+            )
+            if current is None:
+                raise MessageNotFoundError("Message not found")
+
+            new_mentions = intersect_mentions(current.get("mentions") or [], command.content)
+
             updated = await self._database.messages.find_one_and_update(
                 {
                     "_id": command.message_id,
@@ -322,7 +340,10 @@ class MessageRepository:
                     "deleted_at": None,
                 },
                 {
-                    "$set": {"content": command.content},
+                    "$set": {
+                        "content": command.content,
+                        "mentions": new_mentions,
+                    },
                     "$currentDate": {"edited_at": True},
                     "$inc": {"revision": 1},
                 },
@@ -452,6 +473,13 @@ class MessageRepository:
 
             outbox_doc = self._build_outbox_document(message_id, command, sequence, message_time)
             await self._database.message_outbox.insert_one(outbox_doc, session=session)
+
+            if command.recipients:
+                mentions_outbox_doc = self._build_mentions_outbox_document(
+                    message_id, command, sequence, command.recipients, message_time
+                )
+                await self._database.message_outbox.insert_one(mentions_outbox_doc, session=session)
+
             await stage_message_metrics(self._database, session, command, message_time, now)
 
         return MessageResult.model_validate(message_doc)
@@ -560,6 +588,39 @@ class MessageRepository:
             "revision": 0,
             "edited_at": None,
             "deleted_at": None,
+            "mentions": [{"kind": m.kind, "target_id": m.target_id} for m in command.mentions],
+        }
+
+    @staticmethod
+    def _build_mentions_outbox_document(
+        message_id: UUID,
+        command: SendMessageCommand,
+        sequence: Int64,
+        recipients: list[MentionRecipient],
+        now: datetime,
+    ) -> MessageOutboxDocument:
+        payload: MessageMentionsCreatedPayload = {
+            "server_id": command.server_id,
+            "channel_id": command.channel_id,
+            "message_id": message_id,
+            "sequence": str(sequence),
+            "recipients": [r.model_dump() for r in recipients],
+        }
+        return {
+            "_id": uuid4(),
+            "server_id": command.server_id,
+            "channel_id": command.channel_id,
+            "event_type": "communications.message_mentions_created.v1",
+            "payload": payload,
+            "created_at": now,
+            "status": "pending",
+            "available_at": now,
+            "lease_id": None,
+            "attempt_count": 0,
+            "published_at": None,
+            "failed_at": None,
+            "last_error_code": None,
+            "purge_after": None,
         }
 
     @staticmethod
@@ -766,7 +827,7 @@ class MessageRepository:
         server_id: UUID,
         batch_size: int = 500,
     ) -> int:
-        """Purge up to batch_size message_created outbox events for the channel and server.
+        """Purge up to batch_size message and mention outbox events for the channel.
 
         Returns the number of deleted documents (0 when empty).
         """
@@ -774,7 +835,12 @@ class MessageRepository:
             {
                 "channel_id": channel_id,
                 "server_id": server_id,
-                "event_type": "communications.message_created.v1",
+                "event_type": {
+                    "$in": [
+                        "communications.message_created.v1",
+                        "communications.message_mentions_created.v1",
+                    ]
+                },
             },
             projection={"_id": 1},
         ).limit(batch_size)
@@ -787,7 +853,12 @@ class MessageRepository:
                 "_id": {"$in": ids},
                 "channel_id": channel_id,
                 "server_id": server_id,
-                "event_type": "communications.message_created.v1",
+                "event_type": {
+                    "$in": [
+                        "communications.message_created.v1",
+                        "communications.message_mentions_created.v1",
+                    ]
+                },
             }
         )
         return res.deleted_count
@@ -856,7 +927,15 @@ class MessageRepository:
             (self._database.messages, scope, "messages"),
             (
                 self._database.message_outbox,
-                {**scope, "event_type": "communications.message_created.v1"},
+                {
+                    **scope,
+                    "event_type": {
+                        "$in": [
+                            "communications.message_created.v1",
+                            "communications.message_mentions_created.v1",
+                        ]
+                    },
+                },
                 "outbox events",
             ),
         )

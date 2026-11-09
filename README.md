@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0010_private_calls` and every owned collection.
+ordered history through `0011_message_mentions` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -80,6 +80,12 @@ content-free audit payload in `message_outbox`. It does not rewrite old tombston
 historical deletions without a retained actor cannot be reconstructed safely. Apply
 the migration before deploying writers that can commit audited deletions. Do not
 roll back the validator after such a tombstone or outbox row exists.
+
+Version `0011_message_mentions` widens strict collection validators for `messages` and
+`message_outbox` (DIS-367). It adds an optional `mentions` array to messages without rewriting
+historical documents, and admits `communications.message_mentions_created.v1` in
+`message_outbox` with strict string sequence and recipient limits. Deploy this migration
+before starting writers that can commit channel mentions.
 
 Upgrading from a pre-server-deletion API requires a coordinated service replacement.
 Such an older API does not recognize `0003_server_deletion` and becomes unready
@@ -576,3 +582,55 @@ Servers, Gateway, MongoDB and RabbitMQ flow, including outage and recovery.
 
 Deploy Servers with the compatible internal forbidden-word endpoint before this
 Communications version. This feature adds no environment variables or migrations.
+
+### Channel mentions
+
+Channel messages support user, role, and `@everyone` mentions (DIS-367). Communications
+extracts canonical `<@UUID>`, `<@&UUID>`, and independent lowercase word `@everyone`
+tokens in order of appearance, deduplicating targets by kind and ID. Excluded forms such as
+`correo@everyone.com` and `@@everyone` remain plain text. Messages with more than 20 distinct
+mention targets fail input validation immediately with `validation_error` before writing.
+
+New sends with mention targets query Servers at `POST /internal/v1/channel-mention-decisions`
+under the caller's session identity, server ID, and channel ID, reusing the Servers client,
+credential, and timeout settings. Allowed decisions persist in MongoDB under
+`mentions: [{kind: "user" | "role" | "everyone", target_id: "<uuid>" | null}]`. Decisions marked
+`plain_text` leave the token as plain text in the message without recording a mention item.
+A `404 {"allowed": false}` response rejects the send with `forbidden`. If Servers times out,
+returns an unexpected HTTP status, or provides an invalid payload, Communications responds with
+`mentions_unavailable` (including `channel_id` and `client_message_id`), leaves the WebSocket
+open, and allows the client to retry with the same ID. Confirmed idempotent retries bypass
+mention resolution.
+
+When Servers returns recipient user/membership pairs (up to 1,000 distinct UUIDs), the same MongoDB
+transaction atomically commits the message, the standard `communications.message_created.v1`
+outbox row, and an additional `communications.message_mentions_created.v1` outbox row to
+`discordia.events`. The mentions event carries metadata only: `server_id`, `channel_id`,
+`message_id`, `sequence` as a decimal string, and `recipients: [{user_id, membership_id}]`. If approved mentions
+resolve to an empty audience, the mentions are saved but no mention outbox event is created.
+
+The outbox processor publishes `communications.message_mentions_created.v1` with mandatory
+routing. Communications requires confirming the durable binding of Notifications (DIS-368) on
+`discordia.events` before enabling channel mention traffic. If Communications emits before the
+Notifications queue binding exists, RabbitMQ returns the unroutable event and the outbox processor
+keeps it in `pending` with exponential backoff. Because mentions are configured for durable retry,
+exhausting max attempts during broker downtime or unroutable periods never marks the event as
+`failed`; the outbox worker resumes publication automatically once the broker and binding are
+restored.
+
+Message edits preserve only the intersection between previously approved mentions and the
+mention tokens present in the replacement text; newly added or reintroduced tokens remain plain
+text without consulting Servers. Message deletion redacts mentions to `[]`. Historical messages
+without the `mentions` field return `[]`. Channel purge deletes both message and mention outbox
+events.
+
+Run `bash tests/integration/assert-mentions-flow.sh` for an isolated real Servers (DIS-366),
+Gateway, WebSocket, MongoDB, and RabbitMQ acceptance probe.
+
+The mention audience is membership-aware throughout the send command, BSON outbox and JSON event.
+Canonical lowercase user/membership UUIDs and uniqueness of both identities are validated before
+persistence. The unresolved legacy user-only response fails closed. Migration `0011_message_mentions`
+defines the membership-aware validator; it remains the pending development migration, not an extra
+schema version. Source memberships are never recomputed on publication or send retry.
+See Notifications' [consumer contract](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
+and canonical fixture for the version-one event and opt-in snapshot used by the integrated probe.

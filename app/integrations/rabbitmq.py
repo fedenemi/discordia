@@ -62,7 +62,9 @@ class EventPublisher(Protocol):
     make at-least-once retry safe.
     """
 
-    async def publish(self, exchange_name: str, routing_key: str, body: bytes) -> None:
+    async def publish(
+        self, exchange_name: str, routing_key: str, body: bytes, *, mandatory: bool = False
+    ) -> None:
         """Publish raw event payload bytes to the target exchange with a routing key."""
         ...
 
@@ -105,10 +107,13 @@ class RabbitMQEventPublisher:
             self._channel = await self._connection.channel()
             self._exchanges.clear()
 
-    async def publish(self, exchange_name: str, routing_key: str, body: bytes) -> None:
+    async def publish(
+        self, exchange_name: str, routing_key: str, body: bytes, *, mandatory: bool = False
+    ) -> None:
         """Publish raw event payload bytes to the target exchange with a routing key.
 
         Declares the topic exchange idempotently as durable before publishing.
+        When mandatory is True, ensures the broker routes the event to at least one queue.
         """
         await self.connect()
         if self._channel is None or self._channel.is_closed:
@@ -128,7 +133,7 @@ class RabbitMQEventPublisher:
             content_type="application/json",
             delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
         )
-        await exchange.publish(message, routing_key=routing_key)
+        await exchange.publish(message, routing_key=routing_key, mandatory=mandatory)
 
     async def close(self) -> None:
         """Release publication resources after the outbox worker has stopped.
@@ -155,7 +160,9 @@ class MemoryEventPublisher:
     def __init__(self) -> None:
         self.published_events: list[tuple[str, str, bytes]] = []
 
-    async def publish(self, exchange_name: str, routing_key: str, body: bytes) -> None:
+    async def publish(
+        self, exchange_name: str, routing_key: str, body: bytes, *, mandatory: bool = False
+    ) -> None:
         """Record published event envelope in memory."""
         self.published_events.append((exchange_name, routing_key, body))
 

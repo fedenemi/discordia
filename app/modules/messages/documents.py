@@ -7,11 +7,13 @@ from uuid import UUID
 from bson.int64 import Int64
 
 MessageEventType = Literal["communications.message_created.v1"]
+MessageMentionsCreatedEventType = Literal["communications.message_mentions_created.v1"]
 ModeratorMessageDeletedEventType = Literal["communications.message_deleted_by_moderator.v1"]
 HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
 ServerHistoryDeletedEventType = Literal["communications.server_history_deleted.v1"]
 OutboxEventType = (
     MessageEventType
+    | MessageMentionsCreatedEventType
     | ModeratorMessageDeletedEventType
     | HistoryDeletedEventType
     | ServerHistoryDeletedEventType
@@ -47,6 +49,13 @@ class ServerStreamDocument(TypedDict):
     purge_event_id: UUID | None
 
 
+class MessageMentionDocument(TypedDict):
+    """Represent one approved mention stored on a message document."""
+
+    kind: Literal["user", "role", "everyone"]
+    target_id: UUID | None
+
+
 class MessageDocument(TypedDict):
     """Keep a message's identity and sequence through edits and redaction.
 
@@ -68,6 +77,7 @@ class MessageDocument(TypedDict):
     deleted_at: NotRequired[datetime | None]
     deleted_by_user_id: NotRequired[UUID]
     moderation_event_id: NotRequired[UUID]
+    mentions: NotRequired[list[MessageMentionDocument]]
 
 
 class MessageCreatedPayload(TypedDict):
@@ -79,6 +89,23 @@ class MessageCreatedPayload(TypedDict):
     author_id: UUID
     sequence: Int64
     created_at: datetime
+
+
+class MentionRecipientDocument(TypedDict):
+    """BSON identity pair preserved from the Servers authorization snapshot."""
+
+    user_id: UUID
+    membership_id: UUID
+
+
+class MessageMentionsCreatedPayload(TypedDict):
+    """Describe the metadata-only message-mentions-created event payload."""
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    sequence: str
+    recipients: list[MentionRecipientDocument]
 
 
 class ChannelHistoryDeletedPayload(TypedDict):
@@ -118,6 +145,7 @@ class MessageOutboxDocument(TypedDict):
     event_type: OutboxEventType
     payload: (
         MessageCreatedPayload
+        | MessageMentionsCreatedPayload
         | ModeratorMessageDeletedPayload
         | ChannelHistoryDeletedPayload
         | ServerHistoryDeletedPayload

@@ -191,3 +191,16 @@ class ServerDeletedErrorEvent(ErrorEvent):
     code: Literal["server_deleted"] = "server_deleted"
     message: str = "Server deleted"
     server_id: UUID
+
+
+class MentionsUnavailableErrorEvent(ErrorEvent):
+    """Server event notifying sender that mention resolution is temporarily unavailable.
+
+    Correlates the error with the channel and client message ID while keeping
+    the socket connection open for subsequent retries with the same ID.
+    """
+
+    code: Literal["mentions_unavailable"] = "mentions_unavailable"
+    message: str = "Channel mentions temporarily unavailable"
+    channel_id: UUID
+    client_message_id: UUID

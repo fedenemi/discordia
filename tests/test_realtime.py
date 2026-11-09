@@ -147,6 +147,7 @@ def create_mock_message_service(fake_msg_id: UUID | None = None) -> AsyncMock:
     mock_service.find_send_retry.return_value = None
     mock_service.edit_target_server.return_value = uuid4()
     mock_service.persist_channel_message.side_effect = mock_persist
+    mock_service.resolve_mentions.return_value = ([], [])
     mock_service.get_channel_messages_after.return_value = []
     mock_service.get_channel_recovery_high_water.return_value = 0
     return mock_service
@@ -888,6 +889,7 @@ async def test_disconnected_sender_does_not_block_live_publication(
         find_send_retry=AsyncMock(return_value=None),
         edit_target_server=AsyncMock(return_value=server_id),
         check_message_filter=AsyncMock(),
+        resolve_mentions=AsyncMock(return_value=([], [])),
         persist_channel_message=AsyncMock(return_value=message),
         edit_message=AsyncMock(return_value=message),
     )
