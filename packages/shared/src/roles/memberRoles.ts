@@ -30,9 +30,12 @@ export type MemberPermissionPresentation = Readonly<{
   isAdministrator: boolean;
   eligibility: Readonly<
     Record<
-      Exclude<RolePermission, 'administrator' | 'add_reactions'>,
+      Exclude<
+        RolePermission,
+        'administrator' | 'add_reactions' | 'mention_everyone'
+      >,
       boolean
-    > & { add_reactions?: boolean }
+    > & { add_reactions?: boolean; mention_everyone?: boolean }
   >;
   restrictedPermissions: readonly ('send_messages' | 'speak')[];
   muteExpiresAt: string | null;
