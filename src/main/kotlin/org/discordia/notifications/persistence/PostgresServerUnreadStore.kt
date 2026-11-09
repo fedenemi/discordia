@@ -1,6 +1,7 @@
 package org.discordia.notifications.persistence
 
 import java.util.UUID
+import org.discordia.notifications.application.LocalUnreadSnapshot
 import org.discordia.notifications.application.ProjectionSynchronizationException
 import org.discordia.notifications.application.ServerUnreadStore
 import org.springframework.context.annotation.Profile
@@ -26,7 +27,8 @@ open class PostgresServerUnreadStore(private val jdbc: NamedParameterJdbcTemplat
         serverId: UUID,
         membershipId: UUID,
         visibleTextChannelIds: List<UUID>,
-    ): List<UUID> {
+        includeMentions: Boolean,
+    ): LocalUnreadSnapshot {
         val parameters =
             MapSqlParameterSource()
                 .addValue("userId", userId)
@@ -36,31 +38,41 @@ open class PostgresServerUnreadStore(private val jdbc: NamedParameterJdbcTemplat
         if (jdbc.lockServerAndCheckDeleted(serverId)) {
             throw ProjectionSynchronizationException()
         }
-        val activeMembership =
-            jdbc
-                .query(ACTIVE_SCOPE_SQL, parameters) { result, _ ->
-                    result.getObject("membership_id", UUID::class.java)
-                }
-                .singleOrNull()
-        if (activeMembership != membershipId) {
-            throw ProjectionSynchronizationException()
-        }
-
-        return visibleTextChannelIds.chunked(MAX_CHANNEL_PAGE_SIZE).flatMap { channelIds ->
-            if (channelIds.isEmpty()) {
-                emptyList()
-            } else {
+        verifyMembership(parameters, membershipId)
+        val channels =
+            visibleTextChannelIds.chunked(MAX_CHANNEL_PAGE_SIZE).flatMap { channelIds ->
                 jdbc.query(
                     UNREAD_CHANNELS_SQL,
                     MapSqlParameterSource()
                         .addValue("serverId", serverId)
                         .addValue("membershipId", membershipId)
-                        .addValue("channelIds", channelIds),
-                ) { result, _ ->
-                    result.getObject("channel_id", UUID::class.java)
+                        .addValue("channelIds", channelIds)
+                        .addValue("includeMentions", includeMentions),
+                ) { row, _ ->
+                    row.getObject("channel_id", UUID::class.java) to
+                        row.getString("mention_sequence")
                 }
             }
-        }
+        return LocalUnreadSnapshot(
+            channels.map { it.first },
+            channels
+                .mapNotNull { (channel, sequence) -> sequence?.let { channel.toString() to it } }
+                .toMap()
+                .toSortedMap(),
+        )
+    }
+
+    /**
+     * Current Servers authority must match one active local incarnation, even for an empty page.
+     */
+    private fun verifyMembership(parameters: MapSqlParameterSource, membershipId: UUID) {
+        val active =
+            jdbc
+                .query(ACTIVE_SCOPE_SQL, parameters) { row, _ ->
+                    row.getObject("membership_id", UUID::class.java)
+                }
+                .singleOrNull()
+        if (active != membershipId) throw ProjectionSynchronizationException()
     }
 
     private companion object {
@@ -79,12 +91,16 @@ open class PostgresServerUnreadStore(private val jdbc: NamedParameterJdbcTemplat
 
         private val UNREAD_CHANNELS_SQL =
             """
-            SELECT activity.channel_id
+            SELECT activity.channel_id, mention.mention_sequence
             FROM channel_activity AS activity
             LEFT JOIN channel_reads AS reads
               ON reads.membership_id = :membershipId
              AND reads.channel_id = activity.channel_id
              AND reads.server_id = activity.server_id
+            LEFT JOIN channel_mentions AS mention
+              ON :includeMentions AND mention.membership_id = :membershipId
+             AND mention.channel_id = activity.channel_id AND mention.server_id = activity.server_id
+             AND mention.mention_sequence > COALESCE(reads.read_sequence, 0)
             WHERE activity.channel_id IN (:channelIds)
               AND activity.server_id = :serverId
               AND NOT activity.is_deleted

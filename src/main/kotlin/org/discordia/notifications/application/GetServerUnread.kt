@@ -7,6 +7,7 @@ data class GetServerUnreadRequest(
     val userId: UUID,
     val serverId: UUID,
     val includeAlertState: Boolean = false,
+    val includeMentions: Boolean = false,
 )
 
 /** Sorted unread channel IDs owned by one server snapshot. */
@@ -14,10 +15,23 @@ data class ServerUnreadSnapshot(
     val serverId: UUID,
     val unreadChannelIds: List<UUID>,
     val alertState: NotificationAlertState? = null,
+    val mentionState: MentionState? = null,
 ) {
     val hasUnread: Boolean
         get() = unreadChannelIds.isNotEmpty()
 }
+
+/** Pending authorized mention high-waters; mute policy never removes these badges. */
+@tools.jackson.databind.annotation.JsonNaming(
+    tools.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy::class
+)
+data class MentionState(val membershipId: UUID, val channelSequences: Map<String, String>)
+
+/** Activity and mention state captured from one local repeatable-read snapshot. */
+data class LocalUnreadSnapshot(
+    val unreadChannelIds: List<UUID>,
+    val mentionSequences: Map<String, String> = emptyMap(),
+)
 
 /** Request sent to Servers for the caller's current visible text-channel pages. */
 data class ServerUnreadVisibilityRequest(val userId: UUID, val serverId: UUID)
@@ -46,13 +60,14 @@ fun interface ServerUnreadVisibilityPort {
 }
 
 /** Reads unread state for one current membership incarnation from Notifications-owned tables. */
-fun interface ServerUnreadStore {
+interface ServerUnreadStore {
     fun findUnread(
         userId: UUID,
         serverId: UUID,
         membershipId: UUID,
         visibleTextChannelIds: List<UUID>,
-    ): List<UUID>
+        includeMentions: Boolean = false,
+    ): LocalUnreadSnapshot
 }
 
 /** Application boundary used by the server unread transport. */
@@ -70,6 +85,36 @@ class GetServerUnread(
     private val mutes: NotificationMuteStore? = null,
 ) : ServerUnreadHandler {
     override fun getUnread(request: GetServerUnreadRequest): ServerUnreadSnapshot {
+        val allowed = authorize(request)
+
+        val local = callProjection {
+            store.findUnread(
+                userId = request.userId,
+                serverId = request.serverId,
+                membershipId = allowed.membershipId,
+                visibleTextChannelIds = allowed.textChannelIds,
+                includeMentions = request.includeMentions,
+            )
+        }
+
+        return ServerUnreadSnapshot(
+            serverId = request.serverId,
+            unreadChannelIds = local.unreadChannelIds.sortedBy(UUID::toString),
+            mentionState =
+                if (request.includeMentions)
+                    MentionState(allowed.membershipId, local.mentionSequences)
+                else null,
+            alertState =
+                if (request.includeAlertState)
+                    callProjection { mutes?.read(request.userId, allowed) }
+                else null,
+        )
+    }
+
+    /**
+     * Fail closed unless the complete current Servers decision belongs to this requested server.
+     */
+    private fun authorize(request: GetServerUnreadRequest): ServerUnreadVisibilityDecision.Allowed {
         val decision = callDependency {
             visibility.visibleTextChannels(
                 ServerUnreadVisibilityRequest(userId = request.userId, serverId = request.serverId)
@@ -87,23 +132,7 @@ class GetServerUnread(
             )
         }
 
-        val unreadChannelIds = callProjection {
-            store.findUnread(
-                userId = request.userId,
-                serverId = request.serverId,
-                membershipId = allowed.membershipId,
-                visibleTextChannelIds = allowed.textChannelIds,
-            )
-        }
-
-        return ServerUnreadSnapshot(
-            serverId = request.serverId,
-            unreadChannelIds = unreadChannelIds.sortedBy(UUID::toString),
-            alertState =
-                if (request.includeAlertState)
-                    callProjection { mutes?.read(request.userId, allowed) }
-                else null,
-        )
+        return allowed
     }
 
     /** Converts unexpected Servers failures into the one safe dependency classification. */
