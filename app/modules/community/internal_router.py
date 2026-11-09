@@ -12,6 +12,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
+from app.modules.community.channel_mention_schemas import (
+    ChannelMentionDecisionRequest,
+    ChannelMentionDecisionResponse,
+)
 from app.modules.community.deps import require_internal_service_credential
 from app.modules.community.schemas import (
     ChannelAccessDecisionRequest,
@@ -22,6 +26,7 @@ from app.modules.community.schemas import (
 )
 from app.modules.community.service import (
     get_channel_access_decision,
+    get_channel_mention_decisions,
     get_channel_visibility,
     get_server_navigation_access_decision,
 )
@@ -76,6 +81,42 @@ async def channel_access_decision_endpoint(
     else:
         response = await get_channel_visibility(session, body)
 
+    if response is None:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"allowed": False},
+            headers=_NO_STORE_HEADERS,
+        )
+
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=response.model_dump(mode="json"),
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+@router.post(
+    "/internal/v1/channel-mention-decisions",
+    response_model=ChannelMentionDecisionResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Authorize mentions and resolve recipient users",
+    responses={
+        401: {"description": "Missing, invalid, or duplicate service credential"},
+        404: {"description": "Channel is missing, foreign, or author cannot send"},
+        422: {"description": "Invalid or ambiguous request body"},
+    },
+)
+async def channel_mention_decisions_endpoint(
+    body: ChannelMentionDecisionRequest,
+    session: DbSession,
+) -> JSONResponse:
+    """Return evaluated mention decisions and distinct visible channel recipients.
+
+    This read-only decision tells Communications which mentions the author may
+    use and which channel members may receive them. An author who cannot send in
+    the channel receives the standard 404 {"allowed": false}.
+    """
+    response = await get_channel_mention_decisions(session, body)
     if response is None:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,

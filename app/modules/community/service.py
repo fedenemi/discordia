@@ -14,6 +14,21 @@ from app.integrations.object_storage.ports import (
     ValidatedServerIcon,
 )
 from app.modules.community import repository
+from app.modules.community.access_repository import (
+    find_channel_mention_author_access,
+    find_everyone_mention_candidate_user_ids,
+    find_mention_recipient_memberships,
+    find_role_mention_candidate_user_ids,
+    find_server_role_ids,
+    find_visible_member_user_ids,
+)
+from app.modules.community.channel_mention_schemas import (
+    ChannelMentionDecisionRequest,
+    ChannelMentionDecisionResponse,
+    ChannelMentionTarget,
+    ChannelMentionTargetDecision,
+    MentionDecision,
+)
 from app.modules.community.models import Category, Channel, Server
 from app.modules.community.ordering import require_channel_manager
 from app.modules.community.schemas import (
@@ -725,3 +740,171 @@ async def delete_channel(
         server_id=tombstone.server_id,
         requested_at=tombstone.requested_at,
     )
+
+
+async def _evaluate_user_mentions(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    user_targets: list[ChannelMentionTarget],
+) -> tuple[dict[tuple[str, UUID | None], MentionDecision], set[UUID]]:
+    """Resolve individual user mentions against current channel visibility in bulk.
+
+    An individual mention requires that the target user is a current server member
+    with effective visibility in the text channel. Visible members are added to the
+    initial recipient set. Inaccessible or nonmember targets become plain_text.
+    """
+    target_user_ids = [t.target_id for t in user_targets if t.target_id is not None]
+    visible_user_ids = await find_visible_member_user_ids(
+        session, server_id=server_id, channel_id=channel_id, user_ids=target_user_ids
+    )
+    decisions: dict[tuple[str, UUID | None], MentionDecision] = {}
+    recipients: set[UUID] = set()
+    for target in user_targets:
+        if target.target_id in visible_user_ids:
+            decisions[(target.kind, target.target_id)] = "allowed"
+            recipients.add(target.target_id)
+        else:
+            decisions[(target.kind, target.target_id)] = "plain_text"
+    return decisions, recipients
+
+
+async def _load_mass_mention_candidates(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    targets: list[ChannelMentionTarget],
+) -> tuple[set[UUID], dict[UUID, list[UUID]], list[UUID]]:
+    """Query audience candidates for valid role targets and everyone.
+
+    Candidate selection is limited to 1,001 rows per mass target in PostgreSQL
+    so that audience excess is detected without loading unbounded memberships.
+    """
+    role_ids = [t.target_id for t in targets if t.kind == "role" and t.target_id is not None]
+    valid_role_ids = await find_server_role_ids(session, server_id=server_id, role_ids=role_ids)
+    role_candidates = await find_role_mention_candidate_user_ids(
+        session, server_id=server_id, channel_id=channel_id, role_ids=list(valid_role_ids)
+    )
+    everyone_candidates: list[UUID] = []
+    if any(t.kind == "everyone" for t in targets):
+        everyone_candidates = await find_everyone_mention_candidate_user_ids(
+            session, server_id=server_id, channel_id=channel_id
+        )
+    return valid_role_ids, role_candidates, everyone_candidates
+
+
+def _evaluate_mass_mentions(
+    targets: list[ChannelMentionTarget],
+    *,
+    valid_role_ids: set[UUID],
+    role_candidates: dict[UUID, list[UUID]],
+    everyone_candidates: list[UUID],
+    decisions: dict[tuple[str, UUID | None], MentionDecision],
+    recipient_set: set[UUID],
+) -> set[UUID]:
+    """Evaluate role and everyone mentions in their order of appearance.
+
+    If a mass target alone expanded to >= 1,001 candidates or would push the union
+    of distinct recipients beyond the 1,000 user contract limit, it degrades to
+    plain_text in its entirety, and evaluation continues with subsequent targets.
+    """
+    current_recipients = set(recipient_set)
+    for target in targets:
+        if target.kind == "user":
+            continue
+        if target.kind == "role":
+            if target.target_id not in valid_role_ids:
+                decisions[(target.kind, target.target_id)] = "plain_text"
+                continue
+            candidates = role_candidates.get(target.target_id, [])
+        else:
+            candidates = everyone_candidates
+
+        if len(candidates) >= 1001 or len(current_recipients | set(candidates)) > 1000:
+            decisions[(target.kind, target.target_id)] = "plain_text"
+            continue
+
+        decisions[(target.kind, target.target_id)] = "allowed"
+        current_recipients.update(candidates)
+    return current_recipients
+
+
+async def _evaluate_channel_mentions(
+    session: AsyncSession, request: ChannelMentionDecisionRequest, *, can_mass: bool
+) -> tuple[dict[tuple[str, UUID | None], MentionDecision], set[UUID]]:
+    """Apply individual-first audience policy before formatting the internal response.
+
+    All queries remain inside the caller's read-only snapshot. The mass audience
+    limit is applied to the union, while unauthorized mass targets remain plain text.
+    """
+    decisions, recipients = await _evaluate_user_mentions(
+        session,
+        server_id=request.server_id,
+        channel_id=request.channel_id,
+        user_targets=[t for t in request.targets if t.kind == "user"],
+    )
+    if not can_mass:
+        decisions.update(
+            {
+                (t.kind, t.target_id): "plain_text"
+                for t in request.targets
+                if t.kind in ("role", "everyone")
+            }
+        )
+        return decisions, recipients
+    roles, candidates, everyone = await _load_mass_mention_candidates(
+        session, server_id=request.server_id, channel_id=request.channel_id, targets=request.targets
+    )
+    return decisions, _evaluate_mass_mentions(
+        request.targets,
+        valid_role_ids=roles,
+        role_candidates=candidates,
+        everyone_candidates=everyone,
+        decisions=decisions,
+        recipient_set=recipients,
+    )
+
+
+async def get_channel_mention_decisions(
+    session: AsyncSession,
+    request: ChannelMentionDecisionRequest,
+) -> ChannelMentionDecisionResponse | None:
+    """Evaluate mention authorization and resolve visible recipients in one snapshot.
+
+    An author who cannot send in this channel receives None, which translates
+    to the standard 404 {"allowed": false} response. Individual mentions take
+    priority against the 1,000 recipient limit, followed by mass mentions in
+    order of appearance. Mass mentions require server-level mention_everyone
+    authority (or owner/admin) and degrade to plain_text if they exceed limits.
+    All evaluations run within a single read-only repeatable-read transaction.
+    """
+    async with read_only_repeatable_read(session):
+        author = await find_channel_mention_author_access(
+            session,
+            user_id=request.user_id,
+            server_id=request.server_id,
+            channel_id=request.channel_id,
+        )
+        if author is None:
+            return None
+
+        decisions, recipients = await _evaluate_channel_mentions(
+            session, request, can_mass=author.can_mention_everyone
+        )
+
+        target_decisions = [
+            ChannelMentionTargetDecision(
+                kind=t.kind,
+                target_id=t.target_id,
+                decision=decisions[(t.kind, t.target_id)],
+            )
+            for t in request.targets
+        ]
+        return ChannelMentionDecisionResponse(
+            targets=target_decisions,
+            recipients=await find_mention_recipient_memberships(
+                session, server_id=request.server_id, user_ids=sorted(recipients)
+            ),
+        )

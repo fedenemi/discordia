@@ -27,6 +27,7 @@ RolePermissionName = Literal[
     "manage_channels",
     "manage_messages",
     "manage_roles",
+    "mention_everyone",
     "send_messages",
     "speak",
     "view_channels",
@@ -221,7 +222,7 @@ class MemberPermissionPresentation(_MemberReadResponse):
 
     scope: Literal["server"]
     explicit_grants: list[RolePermissionName] = Field(
-        max_length=11, description="Complete sorted unique union from all explicit assignments"
+        max_length=12, description="Complete sorted unique union from all explicit assignments"
     )
     is_owner: StrictBool
     is_administrator: StrictBool
