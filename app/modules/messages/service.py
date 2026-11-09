@@ -18,12 +18,19 @@ from app.modules.messages.forbidden_words import (
     MessageFilterUnavailable,
     contains_forbidden_word,
 )
+from app.modules.messages.mentions import (
+    ChannelMentionDecisionsProvider,
+    MentionRecipient,
+    MentionsUnavailableError,
+    extract_mention_targets,
+)
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.schemas import (
     MAX_SIGNED_INT64,
     ChannelHistoryResponse,
     DeleteMessageCommand,
     EditMessageCommand,
+    MessageMentionResult,
     MessageResult,
     SendMessageCommand,
 )
@@ -43,6 +50,7 @@ class MessageService:
         database: AsyncDatabase[dict[str, Any]] | None = None,
         client: AsyncMongoClient[dict[str, Any]] | None = None,
         forbidden_words: ForbiddenWordsProvider | None = None,
+        mentions_provider: ChannelMentionDecisionsProvider | None = None,
     ) -> None:
         if repository is not None:
             self._repository = repository
@@ -52,10 +60,45 @@ class MessageService:
             raise ValueError("Either repository or database must be provided to MessageService")
 
         self._forbidden_words = forbidden_words
+        self._mentions_provider = mentions_provider
 
         # Retain backward-compatible references for application state assertions
         self._database = getattr(self._repository, "_database", database)
         self._client = getattr(self._repository, "_client", client)
+
+    async def resolve_mentions(
+        self,
+        user_id: UUID,
+        server_id: UUID,
+        channel_id: UUID,
+        content: str,
+    ) -> tuple[list[MessageMentionResult], list[MentionRecipient]]:
+        """Extract mention tokens, call Servers authority, and return allowed mentions.
+
+        If the content has no mention tokens, returns ([], []).
+        If targets exist:
+        - Raises MentionLimitExceededError if distinct targets exceed 20.
+        - Raises MentionsDeniedError if Servers returns 404 {"allowed": false}.
+        - Raises MentionsUnavailableError if Servers is unreachable or returns invalid response.
+        - Returns only allowed decisions and the distinct source recipient memberships.
+        """
+        targets = extract_mention_targets(content)
+        if not targets:
+            return [], []
+
+        if self._mentions_provider is None:
+            raise MentionsUnavailableError("Channel mentions temporarily unavailable")
+
+        result = await self._mentions_provider.get_mention_decisions(
+            user_id, server_id, channel_id, targets
+        )
+
+        allowed_mentions = [
+            MessageMentionResult(kind=t.kind, target_id=t.target_id)
+            for t in result.targets
+            if t.decision == "allowed"
+        ]
+        return allowed_mentions, result.recipients
 
     async def find_send_retry(self, command: SendMessageCommand) -> MessageResult | None:
         """Recognize committed retries before consulting a potentially newer list."""
