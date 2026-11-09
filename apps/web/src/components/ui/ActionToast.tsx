@@ -102,10 +102,15 @@ function ToastCard({ item, dismiss }: { item: Notice; dismiss: () => void }) {
     (text) => navigator.clipboard.writeText(text),
     'No se pudo copiar. Seleccioná el mensaje y copialo manualmente.',
   );
+  const isMention = item.source === 'notification-mention';
   return (
-    <div className={`action-toast action-toast--${item.tone}`}>
+    <div
+      className={`action-toast action-toast--${item.tone}${
+        item.source ? ` action-toast--${item.source}` : ''
+      }`}
+    >
       <span className="action-toast__icon" aria-hidden="true">
-        {item.tone === 'success' ? '✓' : '!'}
+        {isMention ? '@' : item.tone === 'success' ? '✓' : '!'}
       </span>
       <div className="action-toast__content">
         <span role={item.tone === 'error' ? 'alert' : 'status'}>
