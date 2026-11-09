@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0016_merge_reports_words"
+EXPECTED_DATABASE_REVISION = "0017_mention_everyone"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -173,7 +173,8 @@ SCHEMA_READINESS_QUERY = r"""
                       'ban_members'::character varying,
                       'manage_messages'::character varying,
                       'administrator'::character varying,
-                      'add_reactions'::character varying
+                      'add_reactions'::character varying,
+                      'mention_everyone'::character varying
                   ])::text[]))$$, '\s', '', 'g')
         ) AS role_permissions_ready,
         true

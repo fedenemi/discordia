@@ -51,6 +51,7 @@ def _is_administrative_path(request: Request) -> bool:
     segments = path.split("/")
     return (
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
+        or _is_mention_options_path(request)
         or (len(segments) == 6 and segments[5] == "deletion")
         or (len(segments) == 6 and segments[5] == "bans")
         or (len(segments) == 6 and segments[5] in {"settings", "metrics"})
@@ -118,6 +119,12 @@ async def _validation_error(request: Request, error: RequestValidationError):
     routes retain their established validation representation.
     """
     segments = request.url.path.split("/")
+    if _is_mention_options_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid mention options query"},
+            headers={"Cache-Control": "no-store"},
+        )
     if (
         segments[1:4] == ["api", "v1", "servers"]
         and len(segments) == 6
@@ -165,6 +172,17 @@ async def _validation_error(request: Request, error: RequestValidationError):
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _is_mention_options_path(request: Request) -> bool:
+    """Recognize the selector even when its UUIDs fail transport validation."""
+    parts = request.url.path.split("/")
+    return (
+        len(parts) == 8
+        and parts[1:4] == ["api", "v1", "servers"]
+        and parts[5] == "channels"
+        and parts[7] == "mention-options"
+    )
 
 
 def _is_settings_path(request: Request) -> bool:

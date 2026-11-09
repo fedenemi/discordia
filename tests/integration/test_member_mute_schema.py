@@ -51,13 +51,13 @@ async def test_member_mutes_migration_round_trip(
         )
         assert completed.returncode == 0, completed.stderr
 
-    assert await migration_state() == ("0016_merge_reports_words", True, True)
+    assert await migration_state() == ("0017_mention_everyone", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", False, False)
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0016_merge_reports_words", True, True)
+    assert await migration_state() == ("0017_mention_everyone", True, True)
 
 
 async def test_member_mute_constraints_reject_impossible_lifecycle_rows(
