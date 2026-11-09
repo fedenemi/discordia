@@ -2,7 +2,7 @@
 
 import re
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.messages.mentions import MentionRecipients
 from app.modules.messages.reaction_schemas import ReactionSummary
 
 MAX_SIGNED_INT64 = 9_223_372_036_854_775_807
@@ -90,6 +91,24 @@ class CommittedChannelSequenceValidationResponse(BaseModel):
     sequence: str
 
 
+class MessageMentionResult(BaseModel):
+    """Represent one approved mention in message payloads."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["user", "role", "everyone"]
+    target_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_target_id(self) -> Self:
+        """Enforce identifier constraints based on target kind."""
+        if self.kind in ("user", "role") and self.target_id is None:
+            raise ValueError(f"target_id is required for {self.kind} mentions")
+        if self.kind == "everyone" and self.target_id is not None:
+            raise ValueError("target_id must be null for everyone mentions")
+        return self
+
+
 class SendMessageCommand(BaseModel):
     """Command payload to validate and persist a channel text message."""
 
@@ -100,6 +119,8 @@ class SendMessageCommand(BaseModel):
     author_id: UUID
     client_message_id: UUID
     content: str = Field(min_length=1, max_length=2000)
+    mentions: list[MessageMentionResult] = Field(default_factory=list)
+    recipients: MentionRecipients = Field(default_factory=list)
 
     @field_validator("content")
     @classmethod
@@ -157,6 +178,7 @@ class MessageResult(BaseModel):
     revision: int = Field(default=0, ge=0)
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
+    mentions: list[MessageMentionResult] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_deletion_state(self) -> "MessageResult":
@@ -167,6 +189,8 @@ class MessageResult(BaseModel):
             raise ValueError("Mutated messages require a positive revision")
         if self.deleted_at is None and self.edited_at is None and self.revision != 0:
             raise ValueError("Unedited messages require revision zero")
+        if self.deleted_at is not None and self.mentions != []:
+            raise ValueError("Deleted messages must have empty mentions")
         return self
 
 
@@ -197,6 +221,18 @@ class MessageCreatedNotificationPayload(BaseModel):
     author_id: UUID
     sequence: str
     created_at: datetime
+
+
+class MessageMentionsCreatedNotificationPayload(BaseModel):
+    """Describe the metadata-only message-mentions-created payload for external notifications."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    sequence: str
+    recipients: MentionRecipients = Field(min_length=1)
 
 
 class ModeratorMessageDeletedNotificationPayload(BaseModel):
