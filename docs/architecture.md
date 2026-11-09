@@ -1027,6 +1027,19 @@ text page gates on ordinary server visibility or a genuinely visible channel,
 independently of the cursor, while filtering each row before the limit.
 Current members still use membership-only navigation watches to learn restoration.
 
+## Channel mention discovery
+
+`community/mention_options_router.py` exposes the bodyless selector below the
+existing protected Gateway prefix. `mention_options.py` owns scoped cursor and
+paging policy; `access_repository.py` reuses DIS-366's current author authorization
+and recipient visibility predicates. Authorization and the bounded page share one
+read-only repeatable-read transaction, with rollback on every exit. User references
+are enriched by App through Users; Servers returns no profile or privileged roster
+data. Role discovery and the everyone hint require the server-level mass grant or
+owner/administrator bypass. The existing administrative directory remains privileged.
+The [selector contract](contracts/channel-mention-options-v1.md) owns schemas,
+pagination limits, lifecycle and the real Gateway/provider verification path.
+
 ## Internal channel-access provider
 
 `POST /internal/v1/channel-access-decisions` is mounted separately from the
@@ -1072,6 +1085,24 @@ grants or bootstrap defaults. Its downgrade refuses remaining reaction grants
 without deleting data. Readiness verifies its exact revision and validated permission
 vocabulary. See the [migration guide](../README.md#migrations) for image sequencing
 and the DIS-322 App compatibility prerequisite before assigning new grants.
+
+Migration `0017_mention_everyone` widens the permission CHECK to include `mention_everyone`.
+This single server-level permission authorizes both `@role` and `@everyone` mentions.
+Its downgrade refuses remaining grants transactorially. Readiness verifies the
+exact revision and validated permission check.
+
+`POST /internal/v1/channel-mention-decisions` tells Communications which mentions
+the author may use and which channel members may receive them (DIS-366).
+Author sending authority is checked against active membership, text channel kind,
+channel role overrides, and mutes; failure yields `404 {"allowed": false}`.
+Recipient visibility is evaluated in the same read-only snapshot, where recipient
+mutes do not restrict visibility. Mentions are subject to a 1,000 distinct user
+quota per message: individual mentions are prioritized, mass mentions are evaluated
+in order of appearance, and any mass mention exceeding the quota degrades entirely
+to `plain_text`. Candidate expansion is capped at 1,001 in PostgreSQL using a lateral
+join to detect excess without unbounded row loading. Transient operational errors
+from Servers must be distinguished by Communications from `plain_text` decisions.
+See the [v1 mention decisions contract](contracts/channel-mention-decisions-v1.md).
 
 Communications uses the `manage_messages` decision only for deleting another
 author's message; it owns author checks, message state, and deletion. Servers

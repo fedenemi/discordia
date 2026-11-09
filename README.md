@@ -70,6 +70,40 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Channel mention decisions
+
+`POST /internal/v1/channel-mention-decisions` provides authoritative mention
+authorization and recipient audience resolution for Communications (DIS-366).
+See the [v1 API and policy](docs/contracts/channel-mention-decisions-v1.md).
+It receives the author's `user_id`, `server_id`, `channel_id`, and between 1 and 20
+mention targets (`user`, `role`, or `everyone`). Targets are deduplicated
+preserving their first appearance.
+
+The author must be a current member capable of sending in the text channel
+(accounting for channel overrides and mutes). The server-level `mention_everyone`
+permission authorizes both `@role` and `@everyone` mentions; owners and administrators
+bypass this check. Recipient users and their source membership IDs are resolved in the same read-only snapshot based
+on channel visibility (`view_channels`), where a recipient mute does not remove visibility.
+Mentions are subject to a 1,000 distinct recipient ceiling: individual mentions take priority,
+mass mentions are evaluated in order of appearance, and any mass mention that would
+cause the union to exceed 1,000 distinct users degrades to `plain_text` in its entirety.
+PostgreSQL expansion is capped at 1,001 candidates per mass target to detect excess
+without unbounded row loading.
+
+Migration `0017_mention_everyone` widens the `role_permissions` check constraint
+and updates the catalog and `/readyz`. Downgrade transactorially refuses to proceed
+if any `mention_everyone` grant remains.
+
+## Channel mention selector
+
+`GET /api/v1/servers/{server_id}/channels/{channel_id}/mention-options` gives
+current channel writers minimal visible user references or permitted role IDs
+and names. Each bounded page reuses the mention sending/visibility policy; this
+read does not open the administrative directory or authorize a later message.
+See the [selector contract](docs/contracts/channel-mention-options-v1.md) for
+schemas, lifecycle, client fixtures and the isolated real Gateway runner.
+No new migrations, environment variables or dependencies are required.
+
 ## Channel role overrides
 
 Per-role exceptions can allow or deny access in one channel without changing the
