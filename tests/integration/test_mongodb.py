@@ -43,12 +43,6 @@ from app.db.migrations.versions.v0006_server_metrics import (
 from app.db.migrations.versions.v0006_server_metrics import (
     INDEXES as SERVER_METRIC_INDEXES,
 )
-from app.db.migrations.versions.v0007_moderator_deletion_audit import (
-    MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
-)
-from app.db.migrations.versions.v0008_message_reactions import (
-    MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
-)
 from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES, REACTIONS_VALIDATOR
 from app.db.migrations.versions.v0009_direct_messages import (
     COLLECTION_VALIDATORS as DIRECT_VALIDATORS,
@@ -56,8 +50,20 @@ from app.db.migrations.versions.v0009_direct_messages import (
 from app.db.migrations.versions.v0009_direct_messages import (
     INDEXES as DIRECT_INDEXES,
 )
+from app.db.migrations.versions.v0011_message_mentions import (
+    MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0011_message_mentions import (
+    MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
+)
+from app.modules.messages import MessageRepository, SendMessageCommand
 from app.modules.messages.documents import published_purge_after
-from app.modules.messages.schemas import MessageResult
+from app.modules.messages.schemas import (
+    EditMessageCommand,
+    MessageMentionResult,
+    MessageResult,
+)
+from tests.mention_fixtures import recipient
 
 pytestmark = [
     pytest.mark.integration,
@@ -406,6 +412,11 @@ async def test_legacy_edited_and_deleted_messages_round_trip(
         "outbox_failed_without_date",
         "outbox_int64_attempts",
         "outbox_error_too_long",
+        "message_mention_invalid_kind",
+        "message_mention_user_without_target",
+        "message_mention_everyone_with_target",
+        "outbox_mentions_sequence_int",
+        "outbox_mentions_recipients_empty",
     ],
 )
 async def test_strict_validators_reject_invalid_documents(
@@ -506,6 +517,38 @@ async def test_strict_validators_reject_invalid_documents(
         collection, document = database.message_outbox, outbox
     elif case == "outbox_int64_attempts":
         outbox["attempt_count"] = Int64(0)
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_error_too_long":
+        outbox["last_error_code"] = "e" * 65
+        collection, document = database.message_outbox, outbox
+    elif case == "message_mention_invalid_kind":
+        message["mentions"] = [{"kind": "channel", "target_id": uuid4()}]
+        collection, document = database.messages, message
+    elif case == "message_mention_user_without_target":
+        message["mentions"] = [{"kind": "user", "target_id": None}]
+        collection, document = database.messages, message
+    elif case == "message_mention_everyone_with_target":
+        message["mentions"] = [{"kind": "everyone", "target_id": uuid4()}]
+        collection, document = database.messages, message
+    elif case == "outbox_mentions_sequence_int":
+        outbox["event_type"] = "communications.message_mentions_created.v1"
+        outbox["payload"] = {
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "message_id": message["_id"],
+            "sequence": 1,
+            "recipients": [recipient()],
+        }
+        collection, document = database.message_outbox, outbox
+    elif case == "outbox_mentions_recipients_empty":
+        outbox["event_type"] = "communications.message_mentions_created.v1"
+        outbox["payload"] = {
+            "server_id": message["server_id"],
+            "channel_id": message["channel_id"],
+            "message_id": message["_id"],
+            "sequence": "1",
+            "recipients": [],
+        }
         collection, document = database.message_outbox, outbox
     else:
         outbox["last_error_code"] = "e" * 65
@@ -725,6 +768,152 @@ async def test_local_send_transaction_rolls_back_without_sequence_gap(
     assert stored_stream is not None and stored_stream["last_sequence"] == 0
     assert stored_message is None
     assert stored_outbox is None
+
+
+async def test_repository_send_with_mentions_commits_all_documents(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    repository = MessageRepository(database=database, client=client)
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+    target_id = uuid4()
+
+    command = SendMessageCommand(
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=uuid4(),
+        content=f"Hello <@{target_id}>",
+        mentions=[MessageMentionResult(kind="user", target_id=target_id)],
+        recipients=[recipient(target_id)],
+    )
+
+    try:
+        result = await repository.save_message(command)
+
+        stored_stream = await database.channel_streams.find_one({"_id": channel_id})
+        stored_message = await database.messages.find_one({"_id": result.id})
+        outbox_docs = await database.message_outbox.find({"channel_id": channel_id}).to_list()
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await database.server_streams.delete_one({"_id": server_id})
+
+    assert stored_stream is not None and stored_stream["last_sequence"] == 1
+    assert stored_message is not None and len(stored_message["mentions"]) == 1
+    assert len(outbox_docs) == 2
+    event_types = {d["event_type"] for d in outbox_docs}
+    assert event_types == {
+        "communications.message_created.v1",
+        "communications.message_mentions_created.v1",
+    }
+
+
+async def test_repository_send_transaction_rolls_back_when_mentions_outbox_fails(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    repository = MessageRepository(database=database, client=client)
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+    target_id = uuid4()
+
+    # Monkeypatch repository._build_mentions_outbox_document to return an invalid
+    # document (e.g. integer sequence) which triggers schema validator 121
+    # on database.message_outbox.insert_one
+    original_builder = repository._build_mentions_outbox_document
+
+    def invalid_builder(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        doc = original_builder(*args, **kwargs)
+        doc["payload"]["sequence"] = 1  # Integer triggers BSON validator failure (code 121)
+        return doc
+
+    repository._build_mentions_outbox_document = invalid_builder  # type: ignore[assignment]
+
+    command = SendMessageCommand(
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        client_message_id=uuid4(),
+        content=f"Hello <@{target_id}>",
+        mentions=[MessageMentionResult(kind="user", target_id=target_id)],
+        recipients=[recipient(target_id)],
+    )
+
+    try:
+        with pytest.raises(OperationFailure) as captured:
+            await repository.save_message(command)
+
+        assert captured.value.code == 121
+
+        stored_stream = await database.channel_streams.find_one({"_id": channel_id})
+        stored_message = await database.messages.find_one({"channel_id": channel_id})
+        outbox_docs = await database.message_outbox.find({"channel_id": channel_id}).to_list()
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await database.server_streams.delete_one({"_id": server_id})
+
+    # Assert complete transaction rollback through the real repository:
+    # No channel stream was committed, no message was saved, no outbox event was recorded!
+    assert stored_stream is None
+    assert stored_message is None
+    assert len(outbox_docs) == 0
+
+
+async def test_repository_edit_legacy_message_without_revision_succeeds(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    repository = MessageRepository(database=database, client=client)
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+
+    stream = _stream_document(channel_id=channel_id, server_id=server_id)
+    stream["last_sequence"] = Int64(1)
+    message = _message_document(
+        server_id=server_id,
+        channel_id=channel_id,
+        author_id=author_id,
+        sequence=Int64(1),
+        content="Historical message content",
+    )
+    # Ensure message has neither revision nor mentions
+    assert "revision" not in message
+    assert "mentions" not in message
+
+    await database.channel_streams.insert_one(stream)
+    await database.messages.insert_one(message)
+
+    command = EditMessageCommand(
+        channel_id=channel_id,
+        message_id=message["_id"],
+        author_id=author_id,
+        content="Edited historical content",
+    )
+
+    try:
+        result = await repository.edit_message(command)
+
+        stored_message = await database.messages.find_one({"_id": message["_id"]})
+    finally:
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await database.server_streams.delete_one({"_id": server_id})
+
+    assert result.revision == 1
+    assert result.content == "Edited historical content"
+    assert result.mentions == []
+    assert stored_message is not None
+    assert stored_message["revision"] == 1
+    assert stored_message["content"] == "Edited historical content"
+    assert stored_message["edited_at"] is not None
 
 
 async def test_concurrent_sequence_allocations_conflict_without_partial_writes(
