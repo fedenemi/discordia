@@ -5,8 +5,9 @@ room adapters prepare the video lanes and peer state channel. Camera controls,
 capture adapters and video rendering belong to the platform features. Web
 implements camera and screen through its call-owned `VoiceVideo` adapter and
 muted views; see [camera](adr/0023-web-camera.md) and
-[screen sharing](adr/0026-web-screen-sharing.md). Android camera exists; screen
-reception/capture and cross-platform acceptance remain separate. Reserving these resources alone never requests capture. Private-call integration waits for its
+[screen sharing](adr/0026-web-screen-sharing.md). Android implements both sources and native screen reception; see
+[the Android screen decision](adr/0027-android-screen-sharing.md). Cross-platform
+physical-device acceptance remains separate. Reserving these resources alone never requests capture. Private-call integration waits for its
 own call/admission implementation.
 
 ## Initial negotiation
@@ -54,16 +55,17 @@ track through `getTracks`; Shared accepts exactly one live video track. Its
 callback. Native's published track type omits EventTarget methods, so the narrow
 event binding remains in Mobile rather than in Shared's track requirement.
 
-| Action/result                              | Required behavior                                                         |
-| ------------------------------------------ | ------------------------------------------------------------------------- |
-| Explicit enable                            | `start(capture)`; request only that source, with audio disabled           |
-| Denied/cancelled permission                | Source error; no automatic retry or audio teardown                        |
-| Successful capture/publication             | Source on; microphone and other source unchanged                          |
-| Explicit disable                           | `stop()` stops capture immediately, then detaches video                   |
-| Browser/OS ends capture                    | Same source stop, including removing its ended listener                   |
-| New participant                            | After negotiation, attach current `snapshot.track` to its matching sender |
-| Room replacement/logout/Android background | `close()` both sources, then existing peer teardown                       |
-| Late capture/replace completion            | Retired source cannot become on or revive another call                    |
+| Action/result                   | Required behavior                                                         |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| Explicit enable                 | `start(capture)`; request only that source, with audio disabled           |
+| Denied/cancelled permission     | Source error; no automatic retry or audio teardown                        |
+| Successful capture/publication  | Source on; microphone and other source unchanged                          |
+| Explicit disable                | `stop()` stops capture immediately, then detaches video                   |
+| Browser/OS ends capture         | Same source stop, including removing its ended listener                   |
+| New participant                 | After negotiation, attach current `snapshot.track` to its matching sender |
+| Room replacement/logout/lock    | `close()` both sources, then existing peer teardown                       |
+| Android background              | Active screen keeps audio/screen and stops camera; other calls close      |
+| Late capture/replace completion | Retired source cannot become on or revive another call                    |
 
 Only one capture request/publication may be pending per source. A cancelled OS
 dialog cannot be dismissed by Shared; release its eventual result and require a
@@ -113,6 +115,12 @@ excluded. It keeps screen in a separate unmirrored, uncropped tile while camera
 remains visible. Footer/sidebar stop, the browser's capture-ended event and call
 teardown release that source; changing the window uses stop/share again. Picker
 cancellation/denial leaves the other sources running. No automatic retry occurs.
+
+Android shares the whole display with system consent and no system audio. Native
+foreground services keep audio and screen alive while showing another app; camera
+stops. Ending the presentation while hidden ends the call. Route departure, lock,
+logout and destruction always close the attempt. Receivers use separate silent,
+unmirrored screen views and release view containers without destroying peer tracks.
 
 ## Verification and delivery boundary
 

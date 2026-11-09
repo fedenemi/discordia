@@ -13,3 +13,6 @@ android {
     versionName '0.1.0'
   }
 }
+
+// The installed WebRTC module owns Android MediaProjection capture.
+dependencies { implementation project(":react-native-webrtc") }

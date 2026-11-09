@@ -333,8 +333,8 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
-Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. An arm64 local-testing APK build passed;
+Expo Go cannot run voice. Leaving the route closes the call. Backgrounding also closes it unless a screen
+presentation is active; returning after closure requires explicit join. An arm64 local-testing APK build passed;
 audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
@@ -349,8 +349,10 @@ visible alongside an uncropped screen tile, and stops from the footer, sidebars
 or browser controls without losing audio. See the
 [screen decision](docs/adr/0026-web-screen-sharing.md) and
 [Web camera decision](docs/adr/0023-web-camera.md).
-Android implements explicit camera capture, controls and native video views using
-that contract. Reserving lanes alone never requests camera permission;
+Android implements camera and whole-screen capture with separate native video
+views. While sharing another app, audio and screen continue and camera stops;
+locking or leaving closes the call. Rebuild the APK for the native services and
+permissions. See [the Android screen decision](docs/adr/0027-android-screen-sharing.md). Reserving lanes alone never requests camera permission;
 cross-platform video acceptance remains pending. See the
 [Android decision](docs/adr/0012-android-voice-client.md) and
 [ADR 0022](docs/adr/0022-independent-video-sources.md).

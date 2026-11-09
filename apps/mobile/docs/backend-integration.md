@@ -590,8 +590,9 @@ Before implementing a mobile WebSocket client, additionally agree on:
 Voice uses Shared's validated room protocol and the existing Mobile session
 boundary. `connected` confirms socket readiness; `voice_joined` confirms admission
 after Servers' `connect_voice` decision. Native permission, capture and WebRTC
-stay in Mobile. Route blur, background, denied admission or lost connection stop
-capture and peers. See [voice setup and acceptance](voice.md).
+stay in Mobile. Route blur, lock, denied admission or lost connection stop
+capture and peers. Backgrounding keeps audio/screen only during an active
+presentation and stops camera; ending a hidden presentation closes the call. See [voice setup and acceptance](voice.md).
 
 `EXPO_PUBLIC_API_BASE_URL` is the public gateway address embedded in the client
 build. A physical device cannot reach the development machine through its own

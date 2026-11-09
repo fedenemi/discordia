@@ -1,5 +1,8 @@
 # ADR 0012: Android voice uses a foreground native WebRTC attempt
 
+The screen-sharing exception in [ADR 0027](0027-android-screen-sharing.md)
+supersedes the foreground-only policy below while a presentation is active.
+
 ## Decision
 
 Use `react-native-webrtc` with its Expo config plugin and a development build.
