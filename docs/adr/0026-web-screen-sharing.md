@@ -1,0 +1,44 @@
+# ADR 0026: Web screen sharing is an independent call source
+
+## Decision
+
+Reuse the screen lane and source lifecycle from [ADR 0022](0022-independent-video-sources.md).
+An admitted participant explicitly opens the browser picker with
+`getDisplayMedia({ video: true, audio: false })`. Microphone mute and camera
+state do not control sharing. Change the source by stopping and sharing again;
+there is no automatic capture, system audio, recording or persistence.
+
+`VoiceVideo` owns camera and screen independently for the workspace call.
+Each source replaces only its negotiated sender and publishes its own on/off
+state. New peers receive both active sources after negotiation and state-channel
+readiness. A source failure stops only that source; losing their shared state
+channel stops both video sources because receivers can no longer track on/off.
+Audio remains connected. No new offer or backend command is introduced.
+
+The call footer and both sidebars expose share/stop. Navigation retains capture;
+leaving, switching calls, logout or connection failure releases it. Browser
+“Stop sharing” uses the same source cleanup. A cancelled or denied picker leaves
+audio/camera running; a result arriving after cancellation or teardown is released.
+The app cannot dismiss an already-open browser picker on the user's behalf.
+
+Screen has a separate, silent tile alongside camera. Show the whole image without
+cropping or mirroring; those camera presentation choices would cut off or reverse
+shared text. Removing the tile clears its displayed frame without owning capture.
+
+## Why and consequences
+
+Replacing the camera with screen was rejected: participants may use both.
+Adding renegotiation was rejected: the existing reserved lane already supports
+start/stop without offer collisions. An in-place source-switch workflow adds
+capture replacement states without a requirement; explicit stop/share keeps the
+privacy boundary visible.
+
+This creates no login session. Users still owns login, Servers authorizes room
+participation, and the temporary participant ID identifies the media peer.
+RabbitMQ relays existing connection instructions across Communications instances;
+screen pixels and display hints travel over WebRTC.
+
+No dependency, environment variable or migration is added. Existing STUN/TURN
+limitations remain. Android screen reception belongs to its platform implementation;
+reserving a lane alone does not display it. Rolling back removes Web controls and
+screen views; compatible clients need a fresh call to negotiate the shared layout.

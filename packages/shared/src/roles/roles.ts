@@ -11,6 +11,7 @@ export const ROLE_PERMISSION_VALUES = [
   'manage_channels',
   'manage_messages',
   'manage_roles',
+  'mention_everyone',
   'send_messages',
   'speak',
   'view_channels',

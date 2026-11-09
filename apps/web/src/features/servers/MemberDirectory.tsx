@@ -385,6 +385,7 @@ const permissionLabels: Record<RolePermission, string> = {
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Administrar mensajes',
   manage_roles: 'Administrar roles',
+  mention_everyone: 'Mencionar roles y a todos',
   send_messages: 'Enviar mensajes',
   speak: 'Hablar en voz',
   view_channels: 'Ver canales',

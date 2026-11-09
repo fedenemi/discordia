@@ -12,6 +12,8 @@ const runtime = vi.hoisted(() => ({
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
     setCamera: ReturnType<typeof vi.fn>;
+    setScreen: ReturnType<typeof vi.fn>;
+    keepsScreenCallAlive: ReturnType<typeof vi.fn>;
     isNativeVisible: ReturnType<typeof vi.fn>;
     setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
@@ -41,12 +43,19 @@ vi.mock('./mobileVoiceRoom', () => ({
         speakingParticipants: new Set(),
         participants: [],
         connectedPeers: 0,
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: false, announcement: 'idle' },
       });
     });
     setMuted = vi.fn();
     setCamera = vi.fn();
+    setScreen = vi.fn();
+    keepsScreenCallAlive = vi.fn(() => false);
     isNativeVisible = vi.fn(() => false);
     setParticipantMuted = vi.fn();
     join = vi.fn(async () => {
@@ -55,7 +64,12 @@ vi.mock('./mobileVoiceRoom', () => ({
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
@@ -66,7 +80,12 @@ vi.mock('./mobileVoiceRoom', () => ({
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error,
@@ -199,7 +218,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
       });
@@ -214,7 +238,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 1,
       });
@@ -252,7 +281,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [{ participant_id: 'peer-1', user_id: 'user-1' }],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
       });
@@ -278,7 +312,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: {
           muted: false,
           trackAvailable: false,
@@ -307,7 +346,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: {
           muted: false,
           trackAvailable: true,
@@ -320,7 +364,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: {
           muted: false,
           trackAvailable: false,
@@ -405,7 +454,12 @@ describe('Android voice screen', () => {
         locallyMutedParticipants: new Set(),
         speakingParticipants: new Set(),
         participants: [],
-        video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+        video: {
+          screen: { status: 'off', pending: false },
+          remoteScreenUrls: new Map(),
+          camera: { status: 'off', pending: false },
+          remoteCameraUrls: new Map(),
+        },
         microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
         connectedPeers: 0,
         error: 'Old error',
@@ -425,7 +479,12 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(),
     participants: [{ participant_id: 'peer', user_id: 'other', muted: true }],
-    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+    video: {
+      screen: { status: 'off', pending: false },
+      remoteScreenUrls: new Map(),
+      camera: { status: 'off', pending: false },
+      remoteCameraUrls: new Map(),
+    },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -435,7 +494,12 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
   await act(async () =>
     attempt.options.onChange({
       ...snapshot,
-      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+      video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
+        camera: { status: 'off', pending: false },
+        remoteCameraUrls: new Map(),
+      },
       microphone: { muted: true, trackAvailable: true, announcement: 'pending' },
     }),
   );
@@ -447,7 +511,12 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
   await act(async () =>
     attempt.options.onChange({
       ...snapshot,
-      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+      video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
+        camera: { status: 'off', pending: false },
+        remoteCameraUrls: new Map(),
+      },
       microphone: {
         muted: true,
         trackAvailable: true,
@@ -464,7 +533,12 @@ it('offers native mute, pending feedback, safe retry, and rejoin with the retain
     attempt.options.onChange({
       ...snapshot,
       status: 'error',
-      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+      video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
+        camera: { status: 'off', pending: false },
+        remoteCameraUrls: new Map(),
+      },
       microphone: { muted: true, trackAvailable: false, announcement: 'idle' },
     }),
   );
@@ -483,7 +557,12 @@ it('keeps the Android mute control enabled during pending unmute', async () => {
       locallyMutedParticipants: new Set(),
       speakingParticipants: new Set(),
       participants: [],
-      video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+      video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
+        camera: { status: 'off', pending: false },
+        remoteCameraUrls: new Map(),
+      },
       microphone: { muted: false, trackAvailable: true, announcement: 'pending' },
     }),
   );
@@ -509,7 +588,12 @@ it('offers local mute only for remote native participants and permits unmute', a
     ],
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(),
-    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+    video: {
+      screen: { status: 'off', pending: false },
+      remoteScreenUrls: new Map(),
+      camera: { status: 'off', pending: false },
+      remoteCameraUrls: new Map(),
+    },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -542,7 +626,12 @@ it('shows measured speaking activity with visible and accessible feedback, and s
     ],
     locallyMutedParticipants: new Set(),
     speakingParticipants: new Set(['peer']),
-    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+    video: {
+      screen: { status: 'off', pending: false },
+      remoteScreenUrls: new Map(),
+      camera: { status: 'off', pending: false },
+      remoteCameraUrls: new Map(),
+    },
     microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
   };
   await act(async () => attempt.options.onChange(snapshot));
@@ -591,7 +680,12 @@ it('offers explicit camera controls and silent local/remote video while preservi
     locallyMutedParticipants: new Set(['peer']),
     speakingParticipants: new Set(),
     microphone: { muted: true, trackAvailable: true, announcement: 'confirmed' },
-    video: { camera: { status: 'off', pending: false }, remoteCameraUrls: new Map() },
+    video: {
+      screen: { status: 'off', pending: false },
+      remoteScreenUrls: new Map(),
+      camera: { status: 'off', pending: false },
+      remoteCameraUrls: new Map(),
+    },
   };
   await act(async () => attempt.options.onChange(snapshot));
   await press('Activar cámara');
@@ -601,6 +695,8 @@ it('offers explicit camera controls and silent local/remote video while preservi
     attempt.options.onChange({
       ...snapshot,
       video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
         camera: { status: 'on', pending: false },
         localCameraUrl: 'local-video-only',
         remoteCameraUrls: new Map([['peer', 'remote-video-only']]),
@@ -643,6 +739,8 @@ it('allows camera cancellation during permission capture and does not restart af
       speakingParticipants: new Set(),
       microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
       video: {
+        screen: { status: 'off', pending: false },
+        remoteScreenUrls: new Map(),
         camera: { status: 'starting', pending: true },
         remoteCameraUrls: new Map(),
       },
@@ -667,4 +765,56 @@ it('keeps a visible Android permission dialog in the call and still closes on ro
   await act(async () => runtime.background?.('active'));
   await act(async () => runtime.blur?.());
   expect(attempt.close).toHaveBeenCalledOnce();
+});
+
+it('shows separate unmirrored screen tiles and explicit controls, retaining only an active presentation on background', async () => {
+  await mount();
+  await press('Unirme a voz');
+  const attempt = runtime.attempts[0];
+  const snapshot: MobileVoiceSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    connectedPeers: 1,
+    participants: [
+      { participant_id: 'self', user_id: 'me' },
+      { participant_id: 'peer', user_id: 'other' },
+    ],
+    locallyMutedParticipants: new Set(),
+    speakingParticipants: new Set(),
+    microphone: { muted: false, trackAvailable: true, announcement: 'confirmed' },
+    video: {
+      camera: { status: 'on', pending: false },
+      localCameraUrl: 'camera',
+      remoteCameraUrls: new Map(),
+      screen: { status: 'off', pending: false },
+      remoteScreenUrls: new Map([['peer', 'remote-screen']]),
+    },
+  };
+  await act(async () => attempt.options.onChange(snapshot));
+  await press('Compartir pantalla');
+  expect(attempt.setScreen).toHaveBeenCalledWith(true);
+  await act(async () =>
+    attempt.options.onChange({
+      ...snapshot,
+      video: {
+        ...snapshot.video,
+        screen: { status: 'on', pending: false },
+        localScreenUrl: 'local-screen',
+      },
+    }),
+  );
+  const videos = root.container.queryAll(node => node.type === 'RTCView');
+  expect(videos.map(view => [view.props.streamURL, view.props.mirror])).toEqual([
+    ['camera', true],
+    ['local-screen', false],
+    ['remote-screen', false],
+  ]);
+  await press('Detener pantalla');
+  expect(attempt.setScreen).toHaveBeenLastCalledWith(false);
+  expect(attempt.setCamera).not.toHaveBeenCalled();
+  attempt.keepsScreenCallAlive.mockReturnValue(true);
+  await act(async () => runtime.background?.('background'));
+  expect(attempt.close).not.toHaveBeenCalled();
+  await act(async () => runtime.blur?.());
+  expect(attempt.close).toHaveBeenCalled();
 });

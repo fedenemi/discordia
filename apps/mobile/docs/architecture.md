@@ -35,7 +35,8 @@ The voice implementation uses the shared room protocol and native WebRTC in
 `src/features/voice`. Its lifetime follows route focus and native activity visibility.
 The local `modules/voice-visibility` Expo module distinguishes an Android
 permission dialog (paused but visible) from an activity stop/destruction; the
-latter closes capture and peers. Older binaries fall back to conservative
+latter closes capture and peers unless an active screen presentation keeps the
+call alive. Lock and activity destruction always close it. Older binaries fall back to conservative
 AppState shutdown until rebuilt. See [native setup](voice.md) and
 [ADR 0012](../../../docs/adr/0012-android-voice-client.md).
 The same initial negotiation prepares camera/screen lanes and a reliable peer
@@ -45,7 +46,11 @@ Only an explicit admitted camera action requests permission. The media owner
 reuses Shared capture cleanup, associates received camera by negotiated MID,
 and hides off/muted/ended video without changing microphone playback. Camera
 permission changes require a rebuilt APK; real native acceptance remains separate.
-Screen controls remain platform work.
+Screen capture and reception reuse the independent screen lane. The local module
+enables WebRTC MediaProjection and owns a leased foreground audio service while
+presenting another app; camera stops when hidden. Whole-display consent is explicit,
+and ending a hidden presentation also ends the call. See
+[ADR 0027](../../../docs/adr/0027-android-screen-sharing.md).
 
 The call also owns a native RTP-statistics meter for speaking feedback. It reads
 existing audio endpoints and retires with their sources; Shared owns activity
@@ -139,6 +144,12 @@ picker repairs. See [the server guide](../../../docs/servers-ui.md#general-setti
 for lifecycle, recovery and separate installed-Android acceptance.
 
 ## Direct messages
+
+Private calls use a separate login-owned Shared socket and native audio adapter,
+mounted above Expo navigation. Incoming native dialogs and the current-call footer
+survive route changes. The existing visibility module preserves permission dialogs
+but true activity background/stop ends media. There is no background service or
+push reception. See [private calls](../../../docs/private-calls.md).
 
 The application root mounts Shared's `DirectMessagesProvider` around the authenticated
 workspace. It retains personal delivery independently of server/channel navigation.

@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'jsdom',
     exclude: [
       'src/directMessages/direct.gateway.test.ts',
+      'src/privateCalls/privateCalls.gateway.test.ts',
       'src/messages/messageSearch.gateway.test.ts',
       ...configDefaults.exclude,
       'src/servers/settings.gateway.test.tsx',
@@ -20,6 +21,7 @@ export default defineConfig({
       include: ['src/**/*.{ts,tsx}'],
       exclude: [
         'src/directMessages/direct.gateway.test.ts',
+        'src/privateCalls/privateCalls.gateway.test.ts',
         'src/index.ts',
         'src/roles/testFixtures.ts',
         'src/roles/namedRoleMembers.testFixtures.ts',

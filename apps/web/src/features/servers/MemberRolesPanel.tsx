@@ -781,7 +781,7 @@ function AssignmentFeedback({
   );
 }
 
-const permissions = {
+const permissions: Record<RolePermission, string> = {
   administrator: 'Administrador',
   ban_members: 'Banear miembros',
   connect_voice: 'Conectarse a voz',
@@ -790,10 +790,11 @@ const permissions = {
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Gestionar mensajes',
   manage_roles: 'Gestionar roles',
+  mention_everyone: 'Mencionar roles y a todos',
   send_messages: 'Enviar mensajes',
   speak: 'Hablar',
   view_channels: 'Ver canales',
-} satisfies Record<RolePermission, string>;
+};
 const eligibilityKeys = [
   'ban_members',
   'connect_voice',

@@ -234,6 +234,7 @@ export function ServersScreen({
                 refreshSession={mobileGatewaySession.refresh}
                 messagesAdapter={messagesAdapter}
                 messageSearchReader={messageSearchReader}
+                rolesAdapter={rolesAdapter}
                 memberRolesAdapter={memberRolesAdapter}
                 profileNamesReader={profileNamesReader}
                 profileSummariesReader={profileSummariesReader}

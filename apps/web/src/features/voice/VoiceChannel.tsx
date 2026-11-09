@@ -1,7 +1,9 @@
 import {
   type RefreshSessionHandler,
   type VoiceChannelPresence,
+  type VoiceParticipant,
 } from '@discordia/shared';
+import { VoiceCamera } from './VoiceCamera';
 import { VoiceParticipantCard } from './VoiceParticipantCard';
 import { useParticipantGrid } from './useParticipantGrid';
 import type { VoiceRoomSnapshot } from './voiceRoom';
@@ -48,15 +50,32 @@ type ParticipantProps = {
   ownAvatarUrl?: string | null;
 };
 
+function participantTiles(state: VoiceRoomSnapshot) {
+  return state.participants.flatMap((person) => {
+    const screen =
+      person.participant_id === state.participantId
+        ? state.localScreen
+        : state.remoteScreens?.get(person.participant_id);
+    return screen
+      ? [
+          { person, screen: undefined },
+          { person, screen },
+        ]
+      : [{ person, screen: undefined }];
+  });
+}
+
 function VoiceParticipants({
   state,
   presence,
   ownAvatarUrl,
 }: ParticipantProps) {
-  const grid = useParticipantGrid(state.participants.length);
+  const tiles = participantTiles(state);
+  const grid = useParticipantGrid(tiles.length);
   const names = new Map(
     presence?.participants.map((person) => [person.user_id, person]),
   );
+  const remainder = tiles.length % grid.columns;
   return (
     <div className="voice-participants" ref={grid.container}>
       <ul
@@ -64,27 +83,72 @@ function VoiceParticipants({
         className="voice-participant-grid"
         style={grid.style}
       >
-        {state.participants.map((person, index) => {
-          const remainder = state.participants.length % grid.columns;
-          const start =
-            remainder && index === state.participants.length - remainder
-              ? grid.columns - remainder + 1
-              : undefined;
-          return (
-            <VoiceParticipantCard
-              key={person.participant_id}
-              person={person}
-              index={index}
-              displayName={names.get(person.user_id)?.displayName}
-              avatarUrl={names.get(person.user_id)?.avatarUrl}
-              state={state}
-              ownAvatarUrl={ownAvatarUrl}
-              style={start ? { gridColumn: `${start} / span 2` } : undefined}
-            />
-          );
-        })}
+        {tiles.map((tile, index) => (
+          <VoiceMediaTile
+            key={`${tile.person.participant_id}:${tile.screen ? 'screen' : 'person'}`}
+            tile={tile}
+            state={state}
+            index={index}
+            profile={names.get(tile.person.user_id)}
+            ownAvatarUrl={ownAvatarUrl}
+            style={
+              remainder && index === tiles.length - remainder
+                ? { gridColumn: `${grid.columns - remainder + 1} / span 2` }
+                : undefined
+            }
+          />
+        ))}
       </ul>
     </div>
+  );
+}
+
+type VoiceMediaTileProps = {
+  tile: { person: VoiceParticipant; screen?: MediaStream };
+  state: VoiceRoomSnapshot;
+  profile?: VoiceChannelPresence['participants'][number];
+  index: number;
+  ownAvatarUrl?: string | null;
+  style?: { gridColumn: string };
+};
+
+/** Screen gets its own tile: sharing never replaces the participant's camera.
+ * Views own no tracks; navigation can detach them while the call keeps sharing.
+ */
+function VoiceMediaTile({
+  tile,
+  state,
+  profile,
+  index,
+  ownAvatarUrl,
+  style,
+}: VoiceMediaTileProps) {
+  if (!tile.screen)
+    return (
+      <VoiceParticipantCard
+        person={tile.person}
+        state={state}
+        index={index}
+        displayName={profile?.displayName}
+        avatarUrl={profile?.avatarUrl}
+        ownAvatarUrl={ownAvatarUrl}
+        style={style}
+      />
+    );
+  const self = tile.person.participant_id === state.participantId;
+  const label = self
+    ? 'Tu pantalla'
+    : `Pantalla de ${profile?.displayName ?? 'Participante sin nombre'}`;
+  return (
+    <li className="voice-participant voice-screen" style={style}>
+      <VoiceCamera
+        stream={tile.screen}
+        self={self}
+        label={label}
+        kind="screen"
+      />
+      <strong className="voice-participant-name">{label}</strong>
+    </li>
   );
 }
 
@@ -252,6 +316,7 @@ function VoiceChannelView({
         state={state}
         setMuted={call.setMuted}
         setCamera={call.setCamera}
+        setScreen={call.setScreen}
         everyoneSilenced={call.everyoneSilenced}
         toggleEveryoneSilenced={call.toggleEveryoneSilenced}
         join={() => call.join(props)}

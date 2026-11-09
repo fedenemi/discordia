@@ -1,3 +1,4 @@
+import { WebPrivateCalls } from './features/privateCalls/PrivateCalls';
 import { bindWebDirectLifecycle } from './features/directMessages/DirectSession';
 import { openBrowserSocket } from './core/webChannelMessagesAdapter';
 import { StrictMode } from 'react';
@@ -165,34 +166,40 @@ async function start(rootElement: HTMLElement) {
               bindLifecycle={bindWebDirectLifecycle}
             >
               <RegistrationEnergyProvider>
-                <App
-                  login={login}
-                  googleLogin={googleLogin}
-                  userBlocksAdapter={gatewayUserBlocksAdapter}
-                  register={register}
-                  logout={logout}
-                  refreshSession={refreshSession}
-                  recoveryAdapter={gatewayPasswordRecovery}
-                  profileReader={gatewayProfileReader}
-                  profileUpdater={gatewayProfileUpdater}
-                  serversAdapter={gatewayServersAdapter}
-                  rolesAdapter={gatewayRolesAdapter}
-                  channelRoleOverridesAdapter={channelRoleOverridesAdapter}
-                  roleMemberNamesReader={gatewayProfileNamesReader}
-                  memberRolesAdapter={gatewayRolesAdapter}
-                  profileNamesReader={gatewayProfileNamesReader}
-                  profileSummariesReader={gatewayProfileSummariesReader}
-                  moderationAdapter={gatewayModerationAdapter}
-                  messagesAdapter={webChannelMessagesAdapter}
-                  messageSearchReader={messageSearchReader}
-                  voicePresenceAdapter={webVoicePresenceAdapter}
-                  invitationsAdapter={gatewayInvitationsAdapter}
-                  unreadAdapter={gatewayUnreadAdapter}
-                  ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
-                  redeemInvitation={redeemInvitation}
-                  initialInviteToken={initialInviteToken}
-                  twoFactorAdapter={gatewayTwoFactorAdapter}
-                />
+                <WebPrivateCalls
+                  base={apiBaseUrl}
+                  refresh={refreshSession}
+                  names={gatewayProfileSummariesReader}
+                >
+                  <App
+                    login={login}
+                    googleLogin={googleLogin}
+                    userBlocksAdapter={gatewayUserBlocksAdapter}
+                    register={register}
+                    logout={logout}
+                    refreshSession={refreshSession}
+                    recoveryAdapter={gatewayPasswordRecovery}
+                    profileReader={gatewayProfileReader}
+                    profileUpdater={gatewayProfileUpdater}
+                    serversAdapter={gatewayServersAdapter}
+                    rolesAdapter={gatewayRolesAdapter}
+                    channelRoleOverridesAdapter={channelRoleOverridesAdapter}
+                    roleMemberNamesReader={gatewayProfileNamesReader}
+                    memberRolesAdapter={gatewayRolesAdapter}
+                    profileNamesReader={gatewayProfileNamesReader}
+                    profileSummariesReader={gatewayProfileSummariesReader}
+                    moderationAdapter={gatewayModerationAdapter}
+                    messagesAdapter={webChannelMessagesAdapter}
+                    messageSearchReader={messageSearchReader}
+                    voicePresenceAdapter={webVoicePresenceAdapter}
+                    invitationsAdapter={gatewayInvitationsAdapter}
+                    unreadAdapter={gatewayUnreadAdapter}
+                    ownershipTransfersAdapter={gatewayOwnershipTransfersAdapter}
+                    redeemInvitation={redeemInvitation}
+                    initialInviteToken={initialInviteToken}
+                    twoFactorAdapter={gatewayTwoFactorAdapter}
+                  />
+                </WebPrivateCalls>
               </RegistrationEnergyProvider>
             </DirectMessagesProvider>
           </NotificationSessionProvider>

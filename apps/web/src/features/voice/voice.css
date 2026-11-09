@@ -610,7 +610,7 @@
   height: 100%;
   object-fit: cover;
 }
-.voice-camera[data-self='true'] video {
+.voice-camera[data-self='true'][data-kind='camera'] video {
   transform: scaleX(-1);
 }
 .voice-camera button {
@@ -633,4 +633,12 @@
 .voice-participant[data-video='true'][data-speaking='true'] {
   border-color: var(--color-success);
   box-shadow: inset 0 0 0 2px var(--color-success);
+}
+
+/* Preserve the whole shared window, including readable text and its edges. */
+.voice-camera[data-kind='screen'] video {
+  object-fit: contain;
+}
+.voice-screen .voice-camera {
+  bottom: 32px;
 }

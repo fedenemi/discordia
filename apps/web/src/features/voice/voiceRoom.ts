@@ -1,5 +1,6 @@
 import {
   VoiceMicrophone,
+  claimConversationAudio,
   reserveVoiceVideoSlots,
   negotiatedVoiceVideoSlots,
   prepareVoiceVideoAnswer,
@@ -25,6 +26,10 @@ export type VoiceRoomSnapshot = Readonly<{
   cameraError?: string;
   localCamera?: MediaStream;
   remoteCameras?: ReadonlyMap<string, MediaStream>;
+  screen?: VoiceVideoSnapshot<MediaStreamTrack>;
+  screenError?: string;
+  localScreen?: MediaStream;
+  remoteScreens?: ReadonlyMap<string, MediaStream>;
   speakingParticipants?: ReadonlySet<string>;
   connectedPeers: number;
   microphone: VoiceMicrophoneSnapshot;
@@ -89,6 +94,7 @@ function leaveError(reason: string): string {
  * peer audio, so every exit path must also close peers and stop microphone tracks.
  */
 export class WebVoiceRoom {
+  private releaseAudio?: () => void;
   private readonly video = new VoiceVideo(() => this.emit());
   private readonly activity = new VoiceActivity(() => this.emit());
   private readonly microphoneState: VoiceMicrophone;
@@ -148,6 +154,11 @@ export class WebVoiceRoom {
     this.microphoneState.setMuted(muted);
   }
 
+  /** Sharing requires room admission, independently of microphone mute. */
+  setScreen(enabled: boolean): void {
+    if (this.active && this.status === 'joined') this.video.setScreen(enabled);
+  }
+
   /** Camera capture is independent of speak permission and microphone mute.
    * Admission is required; toggling never replaces the audio sender.
    */
@@ -174,6 +185,7 @@ export class WebVoiceRoom {
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
+    this.releaseAudio = claimConversationAudio(() => this.leave());
     if (!globalThis.RTCPeerConnection) {
       this.fail('Este navegador no permite llamadas de voz.');
       return;
@@ -630,6 +642,8 @@ export class WebVoiceRoom {
   }
 
   private stop(): void {
+    this.releaseAudio?.();
+    this.releaseAudio = undefined;
     this.active = false;
     this.captureVersion += 1;
     this.video.close();

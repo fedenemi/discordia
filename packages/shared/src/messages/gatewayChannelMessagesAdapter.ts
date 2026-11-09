@@ -476,14 +476,21 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
     this.rejectPending(
       new ChannelMessagesError(
         '',
-        envelope.code as 'forbidden_word' | 'message_filter_unavailable',
+        envelope.code as
+          | 'forbidden_word'
+          | 'message_filter_unavailable'
+          | 'mentions_unavailable',
       ),
     );
   }
 
   private handleServerError(envelope: Record<string, unknown>): void {
     const { code, request_id: requestId } = envelope;
-    if (code === 'forbidden_word' || code === 'message_filter_unavailable') {
+    if (
+      code === 'forbidden_word' ||
+      code === 'message_filter_unavailable' ||
+      code === 'mentions_unavailable'
+    ) {
       this.handleFilterError(envelope);
       return;
     }

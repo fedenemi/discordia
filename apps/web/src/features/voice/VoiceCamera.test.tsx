@@ -7,7 +7,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VoiceCamera } from './VoiceCamera';
-import { CameraButton } from './VoiceCallControls';
+import { CameraButton, ScreenButton } from './VoiceCallControls';
 import { VoiceParticipantCard } from './VoiceParticipantCard';
 import { initialVoiceState } from './VoiceSession';
 
@@ -102,4 +102,40 @@ it('removes remote video on off and preserves name, microphone state and audio m
   );
   expect(screen.queryByLabelText('Cámara de Ana')).not.toBeInTheDocument();
   expect(screen.getByText('Ana')).toBeInTheDocument();
+});
+
+it('allows cancelling a screen picker while keeping the microphone untouched', () => {
+  const setScreen = vi.fn();
+  const state = {
+    ...initialVoiceState,
+    screen: { status: 'starting' as const, pending: true },
+  };
+  const { rerender } = render(
+    <ScreenButton state={state} setScreen={setScreen} />,
+  );
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Cancelar compartir pantalla' }),
+  );
+  expect(setScreen).toHaveBeenCalledWith(false);
+  rerender(
+    <ScreenButton
+      state={{ ...state, screen: { status: 'off', pending: true } }}
+      setScreen={setScreen}
+    />,
+  );
+  expect(
+    screen.getByRole('button', { name: 'Compartir pantalla' }),
+  ).toBeDisabled();
+});
+
+it('marks local screen views for unmirrored full-image rendering and keeps them silent', () => {
+  const stream = {} as MediaStream;
+  const { unmount } = render(
+    <VoiceCamera stream={stream} label="Tu pantalla" self kind="screen" />,
+  );
+  const video = screen.getByLabelText<HTMLVideoElement>('Tu pantalla');
+  expect(video.muted).toBe(true);
+  expect(video.parentElement).toHaveAttribute('data-kind', 'screen');
+  unmount();
+  expect(video.srcObject).toBeNull();
 });

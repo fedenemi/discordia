@@ -1,3 +1,4 @@
+import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -147,11 +148,17 @@ export function DirectMessages({
         connected={model.connection === 'connected'}
         back={model.back}
         action={
-          <IconButton
-            icon="user"
-            label={`Administrar contacto privado con ${model.selected.name}`}
-            onPress={() => setManagingContact(true)}
-          />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            <PrivateCallButton
+              conversationId={model.conversationId}
+              name={model.selected.name}
+            />
+            <IconButton
+              icon="user"
+              label={`Administrar contacto privado con ${model.selected.name}`}
+              onPress={() => setManagingContact(true)}
+            />
+          </View>
         }
       />
 

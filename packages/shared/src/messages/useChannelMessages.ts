@@ -1,3 +1,5 @@
+import { useMentionComposer } from './useMentionComposer';
+import { validateMentionContent } from './mentionComposer';
 import { useChannelMessageActions } from './useChannelMessageActions';
 import {
   useCallback,
@@ -11,7 +13,6 @@ import { useChannelMessageList } from './useChannelMessageList';
 import {
   ChannelMessagesError,
   channelMessagesErrorMessage,
-  validateChannelMessage,
   type ChannelConnectionStatus,
   type ChannelMessage,
   type ChannelMessagesAdapter,
@@ -347,39 +348,36 @@ function useChannelConnection(
 }
 
 function useMessageDraft(destination: string) {
-  const [draft, setDraftValue] = useState('');
+  const composer = useMentionComposer(destination);
   const [draftError, setDraftError] = useState('');
   const pending = useRef<PendingMessage | undefined>(undefined);
-
   useEffect(() => {
     pending.current = undefined;
+    setDraftError('');
   }, [destination]);
-
-  function setDraft(value: string) {
-    if (
-      pending.current &&
-      (pending.current.content !== value ||
-        pending.current.destination !== destination)
-    ) {
-      pending.current = undefined;
-    }
-    setDraftValue(value);
+  function setDraft(value: string, cursor?: number) {
+    composer.setText(value, cursor);
     setDraftError('');
   }
-
   function completeSend(target: string, clientMessageId: string) {
     if (
       target !== destination ||
       pending.current?.clientMessageId !== clientMessageId
-    ) {
+    )
       return;
-    }
+    if (pending.current.content === composer.serialized) composer.clear();
     pending.current = undefined;
-    setDraftValue('');
     setDraftError('');
   }
-
-  return { draft, draftError, setDraft, setDraftError, pending, completeSend };
+  return {
+    ...composer,
+    draft: composer.text,
+    draftError,
+    setDraft,
+    setDraftError,
+    pending,
+    completeSend,
+  };
 }
 
 function useSendAttempt() {
@@ -462,19 +460,19 @@ function createSendCommand(args: {
   const previous = args.draft.pending.current;
   const clientMessageId =
     previous?.destination === args.destination &&
-    previous.content === args.draft.draft
+    previous.content === args.draft.serialized
       ? previous.clientMessageId
       : args.generateClientMessageId();
   args.draft.pending.current = {
     destination: args.destination,
-    content: args.draft.draft,
+    content: args.draft.serialized,
     clientMessageId,
   };
   return {
     serverId: args.serverId,
     channelId: args.channelId,
     clientMessageId,
-    content: args.draft.draft,
+    content: args.draft.serialized,
   };
 }
 
@@ -492,7 +490,7 @@ type ChannelSendContext = {
 
 function prepareChannelSend(args: ChannelSendContext) {
   if (args.attempt.sending || args.channel.forbidden) return;
-  const invalid = validateChannelMessage(args.draft.draft);
+  const invalid = validateMentionContent(args.draft.serialized);
   args.draft.setDraftError(invalid ?? '');
   args.channel.clearError();
   if (invalid) return;
@@ -657,6 +655,7 @@ export function useChannelMessages(
       ? messages.getRecoveryCursor()
       : undefined,
     draft: draft.draft,
+    mentionComposer: draft,
     setDraft: draft.setDraft,
     draftError: draft.draftError,
     error: channel.error,

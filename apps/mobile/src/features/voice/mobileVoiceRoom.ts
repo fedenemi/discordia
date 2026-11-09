@@ -15,6 +15,7 @@ import type {
 } from 'react-native-webrtc';
 import {
   VoiceMicrophone,
+  claimConversationAudio,
   type VoiceMicrophoneSnapshot,
   getActiveSession,
   parseVoiceEvent,
@@ -73,17 +74,19 @@ function roomError(code: string): string {
 /**
  * Own one native voice attempt, including permission, capture and peer cleanup.
  * Shared code validates the wire protocol; Servers decides room access. Native
- * Native audio plays independently of the video-only views owned by the camera
- * adapter. This controller lives only
- * while its route is focused and its host is visible; each retry replaces it so late
+ * Audio plays independently of the video-only views. This controller follows
+ * route focus and activity visibility, except an active screen presentation may
+ * continue audio with its native foreground service; each retry replaces it so late
  * native promises cannot revive an old microphone or send old SDP on a new socket.
  */
 export class MobileVoiceRoom {
+  private releaseAudio?: () => void;
   private readonly activity = new MobileVoiceActivity(() => this.emit());
-  private readonly video = new MobileVoiceVideo(() => this.emit());
+  private readonly video = new MobileVoiceVideo(() => this.videoChanged());
   private rtc?: NativeRtc;
   private visibility?: NativeVoiceVisibility;
   private visibilitySubscription?: { remove(): void };
+  private screenSubscriptions: { remove(): void }[] = [];
   private readonly microphoneState: VoiceMicrophone;
   private socket?: WebSocket;
   private microphone?: MediaStream;
@@ -160,6 +163,42 @@ export class MobileVoiceRoom {
     return this.visibility?.isVisible() ?? false;
   }
 
+  /** Only an already-running presentation may outlive the visible activity.
+   * Pending consent is not permission to remain in the background. Route exit,
+   * lock and destruction still terminate the attempt through their own hooks.
+   */
+  keepsScreenCallAlive(): boolean {
+    return this.active && this.video.keepsCallAlive;
+  }
+
+  setScreen(enabled: boolean): void {
+    if (this.active && this.status === 'joined' && this.rtc)
+      this.video.setScreen(enabled, !!this.microphone);
+  }
+
+  private background(): void {
+    if (!this.keepsScreenCallAlive()) {
+      this.close('La app pasó a segundo plano. Volvé a unirte para hablar.');
+      return;
+    }
+    this.setCamera(false);
+  }
+
+  private videoChanged(): void {
+    const screen = this.video.snapshot.screen;
+    if (
+      this.active &&
+      this.visibility &&
+      !this.visibility.isVisible() &&
+      !this.keepsScreenCallAlive() &&
+      screen.status !== 'starting'
+    ) {
+      this.close('Terminó la pantalla compartida. Volvé a unirte para hablar.');
+      return;
+    }
+    this.emit();
+  }
+
   /** Camera is an explicit admitted action, independent of microphone mute. */
   setCamera(enabled: boolean): void {
     if (this.active && this.status === 'joined' && this.rtc)
@@ -170,15 +209,22 @@ export class MobileVoiceRoom {
   async join(): Promise<void> {
     if (this.started) return;
     this.started = this.active = true;
+    this.releaseAudio = claimConversationAudio(() => this.leave());
     try {
       this.rtc = await import('react-native-webrtc');
       this.video.prepare(this.rtc);
       const visibility = await loadNativeVoiceVisibility();
       if (!this.active) return;
       this.visibility = visibility ?? undefined;
+      this.video.prepare(this.rtc, this.visibility);
       this.visibilitySubscription = visibility?.addListener('background', () =>
-        this.close('La app pasó a segundo plano. Volvé a unirte para hablar.'),
+        this.background(),
       );
+      if (visibility?.startScreenAudio) {
+        this.screenSubscriptions = ['locked', 'destroyed'].map(event =>
+          visibility.addListener(event as 'locked' | 'destroyed', () => this.close()),
+        );
+      }
       if (visibility && !visibility.isVisible()) {
         this.close();
         return;
@@ -202,6 +248,7 @@ export class MobileVoiceRoom {
     const version = this.captureVersion;
     try {
       if (!(await this.requestRecordingPermission(version))) return;
+      await this.video.prepareMicrophone();
       if (!this.active || !this.canSpeak || version !== this.captureVersion) return;
       try {
         const stream = await this.rtc!.mediaDevices.getUserMedia({
@@ -637,10 +684,14 @@ export class MobileVoiceRoom {
 
   /** Stop capture and native peers too: socket closure cannot terminate peer media. */
   private stop(): void {
+    this.releaseAudio?.();
+    this.releaseAudio = undefined;
     this.active = false;
     this.visibilitySubscription?.remove();
     this.visibilitySubscription = undefined;
     this.visibility = undefined;
+    for (const subscription of this.screenSubscriptions) subscription.remove();
+    this.screenSubscriptions = [];
     this.video.close();
     this.activity.stop();
     this.captureVersion += 1;

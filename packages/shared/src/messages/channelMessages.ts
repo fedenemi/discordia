@@ -1,3 +1,4 @@
+import type { MentionTarget } from './mentions';
 import type {
   ChannelReaction,
   ChannelReactionUpdate,
@@ -20,6 +21,8 @@ export type ChannelMessage = Readonly<{
   editedAt?: string | null;
   deletedAt?: string | null;
   own: boolean;
+  /** Legacy local fixtures may omit this; wire readers normalize it to []. */
+  mentions?: readonly MentionTarget[];
   /** Absent on creation events; only personalized history establishes a baseline. */
   reactions?: readonly ChannelReaction[];
   reactionsRevision?: number;
@@ -106,6 +109,7 @@ export class ChannelMessagesError extends Error {
       | 'validation'
       | 'forbidden_word'
       | 'message_filter_unavailable'
+      | 'mentions_unavailable'
       | 'unavailable'
       | 'delivery_failed'
       | 'not_found'
@@ -139,6 +143,8 @@ export function channelMessagesErrorMessage(error: unknown): string {
       return 'El mensaje no es válido.';
     case 'forbidden_word':
       return 'El mensaje contiene una palabra prohibida por este servidor.';
+    case 'mentions_unavailable':
+      return 'No pudimos verificar las menciones. El mensaje no se guardó; podés reintentar.';
     case 'message_filter_unavailable':
       return 'No pudimos verificar el filtro del servidor. El cambio no se guardó; intentá nuevamente.';
     case 'delivery_failed':

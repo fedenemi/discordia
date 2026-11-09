@@ -1,6 +1,12 @@
 import type { VoiceRoomSnapshot } from './voiceRoom';
 
 const voiceIconShapes = {
+  screen: (
+    <>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8m-4-4v4M8 10l4-4 4 4m-4-4v8" />
+    </>
+  ),
   camera: (
     <>
       <rect x="2" y="5" width="14" height="14" rx="3" />
@@ -131,6 +137,7 @@ export function MicrophoneFeedback({ state, setMuted }: MicrophoneProps) {
 
 type CallControlsProps = MicrophoneProps & {
   setCamera?: (enabled: boolean) => void;
+  setScreen?: (enabled: boolean) => void;
   everyoneSilenced: boolean;
   toggleEveryoneSilenced: () => void;
   join: () => void;
@@ -158,6 +165,36 @@ export function CameraButton({
         onClick={() => setCamera?.(!enabled)}
       >
         <VoiceIcon kind="camera" off={!enabled} />
+      </button>
+    </div>
+  );
+}
+
+export function ScreenButton({
+  state,
+  setScreen,
+}: Pick<CallControlsProps, 'state' | 'setScreen'>) {
+  const enabled =
+    state.screen?.status === 'on' || state.screen?.status === 'starting';
+  const label =
+    state.screen?.status === 'starting'
+      ? 'Cancelar compartir pantalla'
+      : enabled
+        ? 'Dejar de compartir pantalla'
+        : 'Compartir pantalla';
+  return (
+    <div className="voice-control">
+      <button
+        type="button"
+        className="voice-control-button"
+        aria-label={label}
+        title={label}
+        aria-pressed={enabled}
+        aria-busy={state.screen?.pending}
+        disabled={Boolean(state.screen?.pending && !enabled)}
+        onClick={() => setScreen?.(!enabled)}
+      >
+        <VoiceIcon kind="screen" />
       </button>
     </div>
   );
@@ -221,6 +258,7 @@ function CallAction({
 
 function VoiceCallControls({
   setCamera,
+  setScreen,
   state,
   setMuted,
   everyoneSilenced,
@@ -240,6 +278,7 @@ function VoiceCallControls({
         <>
           <MicrophoneButton state={state} setMuted={setMuted} />
           <CameraButton state={state} setCamera={setCamera} />
+          <ScreenButton state={state} setScreen={setScreen} />
           <SilenceEveryoneButton
             everyoneSilenced={everyoneSilenced}
             toggleEveryoneSilenced={toggleEveryoneSilenced}
@@ -270,6 +309,9 @@ export function VoiceCallFooter(props: CallControlsProps) {
       )}
       {joined && props.state.cameraError && (
         <p role="alert">{props.state.cameraError}</p>
+      )}
+      {joined && props.state.screenError && (
+        <p role="alert">{props.state.screenError}</p>
       )}
       <VoiceCallControls {...props} />
     </footer>

@@ -1,3 +1,4 @@
+import { parseNotificationMentionState } from './notificationMentions';
 import { parseNotificationAlertState } from './notificationMutes';
 import { getActiveSession } from '../auth/activeSession';
 import {
@@ -58,13 +59,18 @@ function parseSnapshot(
   ) {
     throw new UnreadError('unexpected_response');
   }
+  const alertState = parseNotificationAlertState(value.alert_state);
+  const mentionState = parseNotificationMentionState(
+    value.mention_state,
+    unreadChannelIds,
+    alertState,
+  );
   return {
+    ...(mentionState ? { mentionState } : {}),
     serverId: expectedServerId,
     hasUnread: value.has_unread,
     unreadChannelIds,
-    ...(value.alert_state
-      ? { alertState: parseNotificationAlertState(value.alert_state) }
-      : {}),
+    ...(alertState ? { alertState } : {}),
   };
 }
 
@@ -218,7 +224,7 @@ export function createGatewayUnreadAdapter({
       try {
         assertNotAborted(controller.signal);
         const response = await fetcher(
-          `${base}/${encodeURIComponent(serverId)}/unread?include_alert_state=true`,
+          `${base}/${encodeURIComponent(serverId)}/unread?include_alert_state=true&include_mentions=true`,
           {
             method: 'GET',
             signal: controller.signal,

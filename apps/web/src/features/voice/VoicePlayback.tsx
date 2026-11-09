@@ -7,7 +7,7 @@ import './voice-connection.css';
  * another channel. Stream replacement detaches its old element; the call owner
  * alone stops tracks and peers.
  */
-function RemoteAudio({
+export function RemoteAudio({
   stream,
   muted,
   volume,

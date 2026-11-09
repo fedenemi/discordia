@@ -9,10 +9,12 @@ export function VoiceCamera({
   stream,
   label,
   self,
+  kind = 'camera',
 }: {
   stream: MediaStream;
   label: string;
   self: boolean;
+  kind?: 'camera' | 'screen';
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -31,7 +33,7 @@ export function VoiceCamera({
     };
   }, [stream]);
   return (
-    <div className="voice-camera" data-self={self}>
+    <div className="voice-camera" data-self={self} data-kind={kind}>
       <video
         ref={video}
         autoPlay
