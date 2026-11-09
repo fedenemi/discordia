@@ -26,6 +26,7 @@ from app.modules.community.internal_router import router as internal_community_r
 from app.modules.community.kicks_router import router as kicks_router
 from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.membership_router import router as membership_router
+from app.modules.community.mention_options_router import router as mention_options_router
 from app.modules.community.metrics import ServerMetricRepository
 from app.modules.community.metrics_router import router as metrics_router
 from app.modules.community.ordering_router import router as ordering_router
@@ -169,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(
         channel_permissions_router, prefix="/api/v1/servers", tags=["servers"]
     )
+    application.include_router(mention_options_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,
