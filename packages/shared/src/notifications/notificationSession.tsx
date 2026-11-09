@@ -93,14 +93,19 @@ function useNotificationActivityNotice(
   useEffect(() => {
     visibility.current = canAlert;
   }, [canAlert]);
-  return useCallback(() => {
-    if (visibility.current && !visibility.current()) return;
-    publish?.(
-      'Tenés mensajes nuevos en tus canales.',
-      'success',
-      'notification-activity',
-    );
-  }, [publish]);
+  return useCallback(
+    (kind: 'activity' | 'mention') => {
+      if (visibility.current && !visibility.current()) return;
+      publish?.(
+        kind === 'mention'
+          ? 'Te mencionaron'
+          : 'Tenés mensajes nuevos en tus canales.',
+        'success',
+        kind === 'mention' ? 'notification-mention' : 'notification-activity',
+      );
+    },
+    [publish],
+  );
 }
 
 export function useNotificationSession(): NotificationSessionState {

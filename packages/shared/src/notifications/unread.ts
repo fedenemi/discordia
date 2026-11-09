@@ -1,3 +1,4 @@
+import type { NotificationMentionState } from './notificationMentions';
 export type NotificationAlertState = Readonly<{
   membershipId: string;
   serverMuted: boolean;
@@ -8,6 +9,7 @@ export type ServerUnreadSnapshot = Readonly<{
   serverId: string;
   hasUnread: boolean;
   alertState?: NotificationAlertState;
+  mentionState?: NotificationMentionState;
   unreadChannelIds: readonly string[];
 }>;
 
