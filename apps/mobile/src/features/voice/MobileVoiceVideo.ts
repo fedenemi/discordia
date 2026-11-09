@@ -75,6 +75,7 @@ export class MobileVoiceVideo {
   private readonly screen: VoiceVideoSource<MediaStreamTrack>;
   private native?: NativeVoiceVisibility;
   private screenLease?: string;
+  private screenAudioReady: Promise<void> = Promise.resolve();
   private screenError?: string;
   private withMicrophone = false;
   private rtc?: NativeRtc;
@@ -132,15 +133,26 @@ export class MobileVoiceVideo {
     return !!this.screenLease && this.screen.snapshot.status === 'on';
   }
 
-  /** A listener can later gain speech permission. Upgrade the same foreground
-   * lease while Discordia is visible before opening that new microphone.
+  /** Recording permission has been granted for this call. Remember it even if
+   * screen sharing starts while microphone acquisition is pending. Wait for an
+   * initial service start before upgrading its lease; native starts cannot overlap.
    */
   async prepareMicrophone(): Promise<void> {
-    if (this.screenLease) await this.native?.startScreenAudio?.(this.screenLease, true);
+    this.withMicrophone = true;
+    const lease = this.screenLease;
+    if (!lease) return;
+    this.screenAudioReady = this.screenAudioReady
+      .then(async () => {
+        if (this.screenLease === lease) await this.native!.startScreenAudio!(lease, true);
+      })
+      .catch(error => {
+        if (this.screenLease === lease) throw error;
+      });
+    await this.screenAudioReady;
   }
 
   setScreen(enabled: boolean, withMicrophone: boolean): void {
-    this.withMicrophone = withMicrophone;
+    this.withMicrophone ||= withMicrophone;
     this.setSource('screen', enabled);
   }
 
@@ -218,7 +230,11 @@ export class MobileVoiceVideo {
     const lease = `${this.captureId}:${revision}`;
     this.screenLease = lease;
     try {
-      await this.native.startScreenAudio(lease, this.withMicrophone);
+      this.screenAudioReady = this.native.startScreenAudio(lease, this.withMicrophone);
+      await this.screenAudioReady;
+      // A microphone request may have queued an upgrade during initial startup.
+      // Finish it while visible, before opening Android's consent activity.
+      await this.screenAudioReady;
       if (!this.active || revision !== this.revisions.screen)
         throw new Error('screen_retired');
       return await this.rtc!.mediaDevices.getDisplayMedia({
@@ -448,7 +464,8 @@ export class MobileVoiceVideo {
     try {
       await this.replace(id, peer, kind, track);
     } catch {
-      if (!this.current(id, peer)) return;
+      // A delayed failure belongs to its capture, never a later restart.
+      if (!this.current(id, peer) || this[kind].snapshot.track !== track) return;
       if (kind === 'camera')
         this.error = 'No pudimos enviar la cámara. El audio sigue conectado.';
       else this.screenError = 'No pudimos enviar la pantalla. El audio sigue conectado.';

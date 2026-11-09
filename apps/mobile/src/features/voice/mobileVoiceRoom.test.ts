@@ -1053,3 +1053,30 @@ it('does not keep a call alive for a pending screen picker and releases its late
   expect(track.stop).toHaveBeenCalledOnce();
   expect(room.keepsScreenCallAlive()).toBe(false);
 });
+
+it('keeps microphone foreground permission when sharing starts during acquisition', async () => {
+  const support = screenSupport();
+  const { room, states } = createRoom();
+  await room.join();
+  const socket = await admit(alice, false);
+  await roster(socket, [alice]);
+  let finishMicrophone!: (value: typeof stream) => void;
+  native.capture.mockReturnValueOnce(
+    new Promise(resolve => {
+      finishMicrophone = resolve;
+    }),
+  );
+  room.setMuted(false);
+  await settle();
+  expect(native.capture).toHaveBeenCalledOnce();
+  room.setScreen(true);
+  await settle();
+  expect(states.at(-1)?.video.screen.status).toBe('on');
+  finishMicrophone(stream);
+  await settle();
+  expect(states.at(-1)?.microphone.trackAvailable).toBe(true);
+  expect(support.visibility.startScreenAudio).toHaveBeenLastCalledWith(
+    expect.any(String),
+    true,
+  );
+});

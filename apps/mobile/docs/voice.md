@@ -120,13 +120,12 @@ Automated checks must cover independent sources, cancelled/late consent, screen
 ended, newcomers, native background/lock/destruction and silent unmirrored views.
 Build an APK as well as exporting JavaScript; exports cannot validate services.
 
-Local validation passed with 3,748 tests, the Web build and both bundle exports:
+Run the full workspace checks with:
 `VITE_API_BASE_URL=http://127.0.0.1:18006 EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006 npm run validate`.
-The dependency audit and Web image build passed; its runtime user is `101`.
-An arm64 APK assembled successfully. Inspection confirmed bundled JavaScript,
-both native services, their four foreground permissions and the notification icon.
-The build image matched all changed runtime/configuration sources. This testing
-APK uses a loopback Gateway; rebuild with a phone-accessible LAN URL before use.
+Also run the dependency audit and build the nonroot Web image. For Android,
+assemble an arm64 APK and inspect its bundled JavaScript, both native services,
+four foreground permissions and notification icon. Use a phone-accessible LAN
+Gateway URL; loopback points at the phone itself. Rebuild after changing that URL.
 
 Warnings remain for the existing auth-ref lint, Web chunk size and native
 toolchain deprecations, including the notification fallback for Android below 26.

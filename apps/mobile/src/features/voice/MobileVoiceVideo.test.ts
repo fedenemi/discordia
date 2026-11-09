@@ -535,3 +535,94 @@ it('upgrades the active audio lease before a listener opens a newly permitted mi
   expect(native.display).toHaveBeenCalledOnce();
   expect(media.snapshot.screen.status).toBe('on');
 });
+
+it('keeps a replacement screen when an old newcomer attachment fails', async () => {
+  native.display.mockResolvedValueOnce(new Stream([new Track()]));
+  media.setScreen(true, false);
+  await settle();
+  expect(media.snapshot.screen.status).toBe('on');
+  const connection = new Peer();
+  let rejectOld!: (error: Error) => void;
+  connection.lanes[2].sender.replaceTrack.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectOld = reject;
+      }),
+  );
+  media.addPeer('new', connection as unknown as RTCPeerConnection, true);
+  const negotiation = media.negotiated('new', false);
+  await settle();
+  expect(rejectOld).toBeTypeOf('function');
+  media.setScreen(false, false);
+  const replacement = new Stream([new Track()]);
+  native.display.mockResolvedValueOnce(replacement);
+  media.setScreen(true, false);
+  await settle();
+  expect(media.snapshot.screen.status).toBe('starting');
+  const stoppedServices = screenNative.stopScreenAudio.mock.calls.length;
+  rejectOld(new Error('old replacement failed'));
+  await negotiation;
+  await settle();
+  expect(media.snapshot.screen.status).toBe('on');
+  expect(replacement.tracks[0].readyState).toBe('live');
+  expect(connection.lanes[2].sender.track).toBe(replacement.tracks[0]);
+  expect(media.snapshot.screenError).toBeUndefined();
+  expect(screenNative.stopScreenAudio).toHaveBeenCalledTimes(stoppedServices);
+});
+
+it('waits for initial audio service startup before upgrading microphone access', async () => {
+  screenStream();
+  let finish!: () => void;
+  screenNative.startScreenAudio.mockReturnValueOnce(
+    new Promise(resolve => {
+      finish = resolve;
+    }),
+  );
+  let finishUpgrade!: () => void;
+  screenNative.startScreenAudio.mockReturnValueOnce(
+    new Promise(resolve => {
+      finishUpgrade = resolve;
+    }),
+  );
+  media.setScreen(true, false);
+  const preparing = media.prepareMicrophone();
+  await settle();
+  expect(screenNative.startScreenAudio).toHaveBeenCalledOnce();
+  finish();
+  await settle();
+  expect(native.display).not.toHaveBeenCalled();
+  finishUpgrade();
+  await preparing;
+  await settle();
+  const lease = screenNative.startScreenAudio.mock.calls[0][0];
+  expect(screenNative.startScreenAudio).toHaveBeenLastCalledWith(lease, true);
+  expect(media.snapshot.screen.status).toBe('on');
+});
+
+it.each(['stop', 'close'] as const)(
+  'keeps retired service upgrades harmless after %s',
+  async action => {
+    native.display.mockResolvedValueOnce(new Stream([new Track()]));
+    media.setScreen(true, false);
+    await settle();
+    let rejectUpgrade!: (error: Error) => void;
+    screenNative.startScreenAudio.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectUpgrade = reject;
+      }),
+    );
+    const preparing = media.prepareMicrophone();
+    const result = preparing.then(
+      () => 'resolved',
+      () => 'rejected',
+    );
+    await settle();
+    screenNative.stopScreenAudio.mockImplementationOnce(() =>
+      rejectUpgrade(new Error('screen_cancelled')),
+    );
+    if (action === 'stop') media.setScreen(false, false);
+    else media.close();
+    await settle();
+    expect(await result).toBe('resolved');
+  },
+);
