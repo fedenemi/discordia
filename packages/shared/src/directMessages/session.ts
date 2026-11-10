@@ -288,8 +288,18 @@ export class DirectSession {
       recipient.userId === this.identity?.userId
     )
       return;
-    this.recipients.set(recipient.userId, recipient);
-    this.selected = recipient;
+    const existing = this.recipients.get(recipient.userId);
+    const merged: DirectRecipient = {
+      ...existing,
+      ...recipient,
+      avatarUrl:
+        recipient.avatarUrl !== undefined
+          ? recipient.avatarUrl
+          : (existing?.avatarUrl ?? null),
+      name: recipient.name || existing?.name || 'Nombre no disponible',
+    };
+    this.recipients.set(recipient.userId, merged);
+    this.selected = merged;
     this.error = null;
     this.emit();
     if (this.ready) void this.readSelected();
@@ -308,6 +318,7 @@ export class DirectSession {
         this.summaries.set(row.id, row);
         if (!this.histories.has(row.id)) await this.readPage(row.id, signal);
       }
+      await this.resolveNames(signal);
     } catch (error) {
       if (this.current(signal)) this.error = safeError(error);
     } finally {
@@ -480,22 +491,29 @@ export class DirectSession {
   }
   private async resolveNames(signal: AbortSignal) {
     const ids = [
-      ...new Set(
-        [...this.summaries.values()]
+      ...new Set([
+        ...[...this.summaries.values()]
           .flatMap((row) => row.participants)
           .filter((id) => id !== this.identity?.userId),
-      ),
+        ...(this.selected?.userId ? [this.selected.userId] : []),
+      ]),
     ];
+    if (!ids.length) return;
     try {
       const result = await this.names(ids, signal);
       if (!this.current(signal)) return;
-      result.forEach((profile, id) =>
+      result.forEach((profile, id) => {
+        const existing = this.recipients.get(id);
         this.recipients.set(id, {
           userId: id,
-          name: profile.displayName,
-          avatarUrl: profile.avatarUrl,
-        }),
-      );
+          name: profile.displayName || existing?.name || 'Nombre no disponible',
+          avatarUrl:
+            profile.avatarUrl !== undefined
+              ? profile.avatarUrl
+              : (existing?.avatarUrl ?? null),
+        });
+      });
+      this.emit();
     } catch {
       /* Name enrichment never gates message delivery. */
     }
