@@ -192,3 +192,16 @@ export * from './presence/provider';
 export * from './presence/useActivityPreference';
 export * from './presence/presentation';
 export * from './presence/presentation.fixtures';
+export { createGatewayPublicProfileAdapter } from './profile/gatewayPublicProfile';
+export { PublicProfileError } from './profile/publicProfile';
+export type {
+  PublicProfileData,
+  PublicProfileAdapter,
+  MutualServer,
+  MutualServersPage,
+} from './profile/publicProfile';
+export {
+  usePublicProfile,
+  isMutualServersEmpty,
+} from './profile/usePublicProfile';
+export type { PublicProfileModel } from './profile/publicProfileView';
