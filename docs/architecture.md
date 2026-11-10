@@ -330,6 +330,24 @@ The application owns one reusable engine and disposes it during shutdown.
 with a bounded timeout, checking the expected Alembic revision and required table
 presence. It does not audit every column, constraint, index or grant.
 
+## Authenticated public-profile read
+
+The existing profile capability owns a separate minimal read alongside own-profile
+editing and batched summaries. `ProfileService.get_public_profile` accepts only
+an active account. `find_public_profile` joins the account/profile primary keys
+and selects only public identity fields plus internal account status in one
+operation-scoped SQL snapshot. No account row, email, credentials or own-profile
+DTO is serialized. The detached public result drops status before transport;
+unknown/suspended accounts share404, while SQL dependency failures are safe503.
+
+The read performs no media access, upload, write or cross-service call. Its
+snapshot does not promise a distributed lease against a concurrent suspension.
+Gateway authenticates the observer, Servers independently intersects current
+memberships, and existing Communications presence supplies effective activity.
+See [ADR0014](adr/0014-public-profile-visibility.md) and the
+[canonical contract](../../discordia-infra/docs/contracts/public-profile-v1.md).
+No schema, environment or dependency change is required.
+
 ## Own-profile updates
 
 `POST /api/v1/users/profile-names` reuses the profile module and trusted Gateway
