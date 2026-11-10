@@ -99,7 +99,11 @@ class HttpServerUnreadVisibilityAdapter(
     override fun visibleTextChannels(
         request: ServerUnreadVisibilityRequest
     ): ServerUnreadVisibilityDecision {
-        val deadlineNanos = System.nanoTime() + unreadDeadline.toNanos()
+        val deadlineNanos =
+            minOf(
+                System.nanoTime() + unreadDeadline.toNanos(),
+                request.deadlineNanos ?: Long.MAX_VALUE,
+            )
         val pages = ServerUnreadPageAccumulator(request.serverId)
 
         do {
