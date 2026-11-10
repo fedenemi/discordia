@@ -9,7 +9,7 @@ digest only for retry comparison; the original text is never retained after dele
 import asyncio
 import hashlib
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -20,6 +20,9 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.modules.messages.direct_schemas import (
+    RECENT_ACTIVITY_DAYS,
+    DirectActivity,
+    DirectActivityPage,
     DirectConversation,
     DirectConversationPage,
     DirectDelete,
@@ -62,6 +65,51 @@ class DirectRepository:
     def __init__(self, database, client=None) -> None:
         self.db = database
         self.client = client or database.client
+
+    async def recent_activity(
+        self, user: UUID, limit: int, cursor: UUID | None
+    ) -> DirectActivityPage:
+        """Page immutable received facts on the recipient/time index, never private text.
+
+        Descending immutable anchors exclude newer arrivals from subsequent pages.
+        An anchor is looked up under the same recipient/window predicate so foreign,
+        unknown and expired cursors are indistinguishable. Edits/deletions preserve
+        metadata; no cross-conversation scan, contact lookup or new send occurs.
+        """
+        if not 1 <= limit <= 50:
+            raise DirectError("invalid_request")
+        now = datetime.now(UTC)
+        query = {
+            "recipient_id": user,
+            "created_at": {"$gte": now - timedelta(days=RECENT_ACTIVITY_DAYS), "$lte": now},
+        }
+        projection = {
+            "_id": 1,
+            "conversation_id": 1,
+            "author_id": 1,
+            "sequence": 1,
+            "created_at": 1,
+        }
+        if cursor is not None:
+            anchor = await self.db.direct_messages.find_one({**query, "_id": cursor}, projection)
+            if anchor is None:
+                raise DirectError("invalid_request")
+            query["$or"] = [
+                {"created_at": {"$lt": anchor["created_at"]}},
+                {"created_at": anchor["created_at"], "_id": {"$lt": cursor}},
+            ]
+        rows = await (
+            self.db.direct_messages.find(query, projection)
+            .hint("ix_direct_recipient_activity")
+            .sort([("created_at", -1), ("_id", -1)])
+            .limit(limit + 1)
+            .max_time_ms(2000)
+            .to_list(length=limit + 1)
+        )
+        items = [_model(DirectActivity, row) for row in rows[:limit]]
+        return DirectActivityPage(
+            items=items, next_cursor=items[-1].id if len(rows) > limit else None
+        )
 
     async def _commit(self, session) -> None:
         """Resolve ambiguous commits on the same session without reapplying writes."""

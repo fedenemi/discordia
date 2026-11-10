@@ -18,9 +18,11 @@ stage=prepare
 probe=direct_flow_probe.py
 prefix=dm.user
 database_tests=false
+full_validation=false
 for option in "$@"; do
   case "$option" in
     --database-tests) database_tests=true ;;
+    --full-validation) full_validation=true ;;
     --private-calls) probe=private_calls_flow_probe.py; prefix=call.user ;;
     *) echo "Unknown private-flow option" >&2; exit 2 ;;
   esac
@@ -51,7 +53,20 @@ stage=startup
 "${compose[@]}" up --detach --no-build --wait users communications communications-replica \
   >>"$temporary/startup.log" 2>&1
 "${compose[@]}" up --detach --no-build --wait gateway >>"$temporary/startup.log" 2>&1
-if [[ "$database_tests" == true ]]; then
+if [[ "$full_validation" == true ]]; then
+  stage=repository-validation
+  # Keep the mutation tests' explicit isolated-config guard intact.
+  cp "$infra/.env.test.example" "$temporary/.env.test"
+  # Match CI's database/broker-only environment while the full suite owns its fixtures.
+  "${compose[@]}" stop communications communications-replica >>"$temporary/startup.log" 2>&1
+  (cd "$repo" && .venv/bin/ruff check . && .venv/bin/ruff format --check . && \
+    TEST_DATABASE_ENV_FILE="$temporary/.env.test" RUN_MONGODB_INTEGRATION_TESTS=1 \
+    RUN_RABBITMQ_INTEGRATION_TESTS=1 .venv/bin/pytest -W default --cov=app --cov-report=term-missing) \
+    >"$temporary/repository-validation.log" 2>&1
+  tail -n 2 "$temporary/repository-validation.log"
+  "${compose[@]}" up --detach --no-build --wait communications communications-replica \
+    >>"$temporary/startup.log" 2>&1
+elif [[ "$database_tests" == true ]]; then
   stage=database-tests
   (cd "$repo" && TEST_DATABASE_ENV_FILE="$infra/.env.test.example" \
     RUN_MONGODB_INTEGRATION_TESTS=1 RUN_RABBITMQ_INTEGRATION_TESTS=1 \

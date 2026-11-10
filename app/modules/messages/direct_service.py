@@ -9,6 +9,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.messages.direct_schemas import (
+    DirectActivityPage,
     DirectConversation,
     DirectConversationPage,
     DirectDelete,
@@ -50,6 +51,10 @@ class DirectStore(Protocol):
     ) -> DirectHistory: ...
     async def mutate(self, author: UUID, command: DirectEdit | DirectDelete) -> DirectMessage: ...
 
+    async def recent_activity(
+        self, user: UUID, limit: int, cursor: UUID | None
+    ) -> DirectActivityPage: ...
+
 
 class DirectService:
     """Authorize private data using trusted identity and immutable participants.
@@ -63,6 +68,19 @@ class DirectService:
     def __init__(self, store: DirectStore, users: UserContactProvider) -> None:
         self.store = store
         self.users = users
+
+    async def recent_activity(
+        self, user: UUID, limit: int, cursor: UUID | None
+    ) -> DirectActivityPage:
+        """Read received metadata without enumerating or creating conversations.
+
+        The store binds both rows and cursor to this trusted recipient. Existing
+        committed history remains readable after contact is blocked; reading does
+        not make a new contact decision, mark messages read or recover live events.
+        """
+        if not 1 <= limit <= 50:
+            raise DirectError("invalid_request")
+        return await self.store.recent_activity(user, limit, cursor)
 
     async def send(self, author: UUID, command: DirectSend) -> DirectMessage:
         """Apply the current Users decision before every new durable message.

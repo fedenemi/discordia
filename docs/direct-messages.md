@@ -162,6 +162,34 @@ there are no delivery/read receipts or unread counters.
 
 ## Storage, lifecycle and rollout
 
+### Recent received metadata
+
+`GET /api/v1/messages/direct-conversations/recent-activity?limit=25&cursor=<message UUID>`
+returns `{items,next_cursor,lookback_days:30}` across the caller's received conversations, newest
+first by immutable creation time and UUID. Each item contains only `id`, `conversation_id`,
+`author_id`, decimal-string `sequence` and UTC `created_at`. There is no content, retry digest,
+attempt ID or synthetic community scope. Tombstones retain creation metadata without deleted text.
+Limits allow 1–50; unknown, foreign or expired anchors receive neutral 422. All responses are no-store.
+
+This is a refresh-only metadata read, not a live-recovery walk: it does not require `dm.ready.v1`
+and does not make a contact decision or mutate history. Existing participant history remains readable
+after blocking. Newer sends cannot extend an older descending anchor. Migration
+`0013_notification_history` adds only `ix_direct_recipient_activity` to existing private messages;
+it creates no collection, validator, event or new runtime grant. The query uses the exact index,
+finite limit and two-second server query bound. Readiness requires the ordered history and usable
+index definition. Drain old exact-history processes before migration/replacement; keep the recorded
+schema/index and repair forward on rollback.
+
+The [canonical history contract](../../discordia-infra/docs/contracts/notification-history-v1.md)
+owns the 30-day rule and App's merge with Notifications metadata. Private message text remains here.
+New migrations in this repository: exactly 1(0013). New environment variables/dependencies: None.
+The isolated direct-flow runner checks the new route through real Gateway and recipient accounts;
+its database tests also cover across-conversation ordering, cursors, tombstones and missing indexes.
+Use `bash tests/integration/assert-direct-flow.sh --full-validation` to run the full formatter/lint/
+coverage suite with all isolated MongoDB/RabbitMQ tests enabled, then the real Gateway probe.
+It pauses the API processes while tests own their fixtures and restarts them before the probe;
+the existing `--database-tests` option retains its focused DM suite.
+
 Migration `0009_direct_messages` adds two strict collections: `direct_conversations`
 with unique canonical `pair_key` and a participant/creation/UUID page index;
 `direct_messages` with unique `(author_id, client_message_id)` and

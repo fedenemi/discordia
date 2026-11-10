@@ -23,6 +23,7 @@ from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_ME
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
+from app.db.migrations.versions.v0013_notification_history import INDEX as DIRECT_ACTIVITY_INDEX
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -151,6 +152,8 @@ async def _direct_index_readiness_problem(database) -> str | None:
     """
     try:
         for collection, indexes in DIRECT_INDEXES.items():
+            if collection == "direct_messages":
+                indexes = (*indexes, DIRECT_ACTIVITY_INDEX)
             for index in indexes:
                 field = index["keys"][0][0]
                 plan = (

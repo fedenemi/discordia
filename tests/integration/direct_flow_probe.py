@@ -86,6 +86,26 @@ async def barrier():
             await asyncio.sleep(0.1)
 
 
+async def recent_activity(client, prefix, alice, bob, outsider, first, second):
+    """Prove Gateway recipient isolation and the content-free recent read on real owners."""
+    received = await request(client, "GET", prefix + "/recent-activity", bob)
+    sent_back = await request(client, "GET", prefix + "/recent-activity", alice)
+    assert [item["id"] for item in received["items"]] == [first["id"]]
+    assert [item["id"] for item in sent_back["items"]] == [second["id"]]
+    assert received["lookback_days"] == 30
+    assert set(received["items"][0]) == {
+        "id",
+        "conversation_id",
+        "author_id",
+        "sequence",
+        "created_at",
+    }
+    assert (await request(client, "GET", prefix + "/recent-activity", outsider))["items"] == []
+    await request(
+        client, "GET", prefix + "/recent-activity?cursor=" + first["id"], alice, expected=422
+    )
+
+
 async def verify():
     global stage
     async with httpx.AsyncClient(timeout=15) as client, AsyncExitStack() as stack:
@@ -137,6 +157,8 @@ async def verify():
         await request(client, "GET", prefix + "/with/" + alice_id, outsider, expected=404)
         page = await request(client, "GET", path + "?limit=1", bob)
         assert page["has_more"] and page["through"] == "2"
+        stage = "recipient-only-recent-metadata"
+        await recent_activity(client, prefix, alice, bob, outsider, first, second)
         stage = "author-mutations"
         await b.send(
             json.dumps(
@@ -248,7 +270,7 @@ async def verify():
         print(
             "DM runtime cases passed: pair creation, both directions, two-process copy, "
             "retry conflict, participant isolation, author mutations, offline recovery, "
-            "directed block, retained history, unblock, logout.",
+            "recipient-only recent metadata, directed block, retained history, unblock, logout.",
             flush=True,
         )
 

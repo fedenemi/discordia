@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_valida
 from app.modules.messages.schemas import validate_message_content
 
 Sequence = Annotated[int, Field(ge=0, le=9223372036854775807), PlainSerializer(str)]
+RECENT_ACTIVITY_DAYS = 30
 
 
 class DirectSend(BaseModel):
@@ -94,6 +95,23 @@ class DirectHistory(BaseModel):
 class DirectConversationPage(BaseModel):
     items: list[DirectConversation]
     next_cursor: UUID | None
+
+
+class DirectActivity(BaseModel):
+    """Received creation metadata; private content and retry digests never enter this surface."""
+
+    model_config = ConfigDict(frozen=True)
+    id: UUID
+    conversation_id: UUID
+    author_id: UUID
+    sequence: Sequence = Field(ge=1)
+    created_at: datetime
+
+
+class DirectActivityPage(BaseModel):
+    items: list[DirectActivity] = Field(max_length=50)
+    next_cursor: UUID | None
+    lookback_days: int = RECENT_ACTIVITY_DAYS
 
 
 class DirectEvent(BaseModel):
