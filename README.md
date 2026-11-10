@@ -555,3 +555,13 @@ Web and Android offer server/text-channel activity modes in Notificaciones, incl
 channel inheritance. Shared preserves hard mutes, unread indicators and the existing session
 lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
 or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).
+
+## Recent notification center
+
+Web and Android expose an independent Notificaciones rail destination. Shared merges bounded
+recent mention and received-DM metadata through Gateway, with direct conversation actions and
+distinct loading/error/empty states. History does not change unread or alert preferences.
+See [the client history guide](docs/notification-history.md) for source coverage, finite paging,
+login/background retirement, deployment and separate runtime/device acceptance.
+App migrations, new environment variables and dependencies: None. Compatible Notifications V7
+and Communications 0013 are prerequisites.
