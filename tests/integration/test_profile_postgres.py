@@ -11,7 +11,7 @@ from app.integrations.object_storage.ports import AvatarStorage, AvatarUploadErr
 from app.modules.identity.models import Profile, User
 from app.modules.profile.contracts import ProfileSummary
 from app.modules.profile.repository import ProfileRepository
-from app.modules.profile.service import ProfileService
+from app.modules.profile.service import ProfileNotFoundError, ProfileService
 from tests.conftest import IntegrationDatabase
 
 
@@ -73,6 +73,38 @@ async def _cleanup_user_and_profile(engine: AsyncEngine, user_id: UUID) -> None:
     async with engine.begin() as connection:
         await connection.execute(delete(Profile).where(Profile.user_id == user_id))
         await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.integration
+async def test_public_profile_reads_current_minimal_data_and_hides_suspended_accounts(
+    runtime_engine,
+):
+    target = uuid4()
+    await _seed_user_and_profile(runtime_engine, target)
+    service = _profile_service(runtime_engine)
+    try:
+        public = await service.get_public_profile(target)
+        assert vars(public) == {
+            "user_id": target,
+            "name": "Ada Lovelace",
+            "avatar": "https://res.cloudinary.com/demo/image/upload/avatars/original.png",
+            "description": "Initial description",
+        }
+        await service.edit_my_profile(
+            target, name="Current name", description="Current bio", avatar_bytes=None
+        )
+        assert (await service.get_public_profile(target)).description == "Current bio"
+        assert (await service.get_public_profile(target)).name == "Current name"
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                update(User).where(User.id == target).values(status="suspended")
+            )
+        with pytest.raises(ProfileNotFoundError):
+            await service.get_public_profile(target)
+        with pytest.raises(ProfileNotFoundError):
+            await service.get_public_profile(uuid4())
+    finally:
+        await _cleanup_user_and_profile(runtime_engine, target)
 
 
 # --- 1. Real Persistence and Consistency in PostgreSQL ---
