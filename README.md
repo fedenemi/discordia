@@ -351,6 +351,30 @@ version, audit or sessions, including a new login created after reactivation.
 No migration, dependency or environment variable is added. Suspension itself
 and the Backoffice confirmation UI remain separate capabilities.
 
+## Public profiles (DIS-24)
+
+Authenticated `GET /api/v1/users/{target_user_id}/profile` returns exactly
+`user_id`, `name`, nullable `avatar`, and `description`. Any current authenticated
+account may read an explicit target; no shared community is required. Unknown
+and suspended targets produce the same non-disclosing404. Dependency failure is
+503, not evidence that a target is unavailable. Controlled responses are
+`Cache-Control: no-store`. Email, registration, custom status, manual activity
+preference, credentials and messages are excluded from the projection.
+
+Users owns only identity/photo/description and active-account availability.
+Servers owns current communities in common; Communications owns effective
+presence. The client combines those contracts without a Users-to-Servers call,
+new projection or profile write. See [ADR0014](docs/adr/0014-public-profile-visibility.md)
+and the [canonical contract](../discordia-infra/docs/contracts/public-profile-v1.md).
+This change adds zero migrations, environment variables or dependencies.
+
+`bash tests/integration/assert-public-profile-flow.sh` builds disposable real
+Users/Servers/Gateway services, checks session enforcement, minimal fields,
+mutual membership/leave/rejoin and suspension parity, and removes its own stack.
+Set `DISCORDIA_INFRA_ROOT`, `DISCORDIA_SERVERS_ROOT` and `DISCORDIA_GATEWAY_ROOT`
+only to select sibling test sources. Unused service DNS names resolve to a
+fixture echo; this does not prove messaging, media, providers or device UI.
+
 ## Profiles and avatar uploads
 
 Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
@@ -366,7 +390,7 @@ voice presence or grant channel access; Communications/Servers own those checks.
 Use user IDs from authorized presence, not temporary participant or session IDs.
 The additive `avatar` field is the current stored image URL or `null`; existing
 name-only clients may ignore it. No image bytes, descriptions, emails or registration
-dates are returned. There is no name search or full public-profile endpoint. See
+dates are returned by this summary operation. There is no name search. See
 [ADR 0009](docs/adr/0009-authenticated-profile-name-lookup.md).
 
 From this repository, `bash tests/integration/assert-profile-names-flow.sh`
