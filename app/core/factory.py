@@ -31,6 +31,7 @@ from app.modules.community.membership_router import router as membership_router
 from app.modules.community.mention_options_router import router as mention_options_router
 from app.modules.community.metrics import ServerMetricRepository
 from app.modules.community.metrics_router import router as metrics_router
+from app.modules.community.mutual_servers_router import router as mutual_servers_router
 from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
     router as ownership_transfers_router,
@@ -164,9 +165,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def private_metric_responses(request, call_next):
-        """Prevent scoped metric responses, identity failures and validation from caching."""
+        """Keep scoped metrics and public-profile intersection responses non-cacheable."""
         response = await call_next(request)
-        if request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+        if request.url.path.startswith("/api/v1/servers/mutual/") or request.url.path.endswith(
+            ("/metrics", "/activity", "/server-metrics-access-decisions")
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -188,6 +191,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
+    application.include_router(mutual_servers_router)
     application.include_router(
         channel_permissions_router, prefix="/api/v1/servers", tags=["servers"]
     )

@@ -118,6 +118,12 @@ async def _validation_error(request: Request, error: RequestValidationError):
     stable safe errors for path, body, and identity validation. Other scoped
     routes retain their established validation representation.
     """
+    if request.url.path.startswith("/api/v1/servers/mutual/"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid mutual servers request"},
+            headers={"Cache-Control": "no-store"},
+        )
     segments = request.url.path.split("/")
     if _is_mention_options_path(request):
         return JSONResponse(

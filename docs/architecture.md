@@ -51,6 +51,30 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
+### Public-profile communities in common (DIS-24)
+
+`GET /api/v1/servers/mutual/{target_user_id}?limit=25&cursor=<membership UUID>`
+intersects the authenticated viewer's current memberships with the explicit
+target's current memberships. Limits are1–50; results contain only
+`{servers:[{id,name,icon_url}],next_cursor}`. Suspended/deleted communities are
+excluded. Zero-role memberships remain eligible. An unknown target and no
+shared communities both yield an empty page; this does not disclose global
+account state. Users separately owns active-target public-profile admission.
+
+Pages order by the viewer's descending `(joined_at,id)` and use one lookahead
+row. The optional cursor must still belong to this exact eligible pair;
+foreign/departed/unqualified anchors return safe422. Leaving and rejoining
+cannot revive the old membership UUID. Each page rechecks current rows; it is
+not a persistent authority grant or a distributed lease. All controlled responses
+are no-store, dependency failure is503, and extra query fields are rejected.
+
+The dedicated `mutual_servers` application/SQL/router modules use existing
+membership indexes and a two-second operation-local SQL statement budget inside
+a short read transaction. They do not read Users, enumerate rosters, copy private
+membership/owner data, mutate state or emit events. See the
+[canonical public-profile contract](../../discordia-infra/docs/contracts/public-profile-v1.md).
+This change adds zero migrations, environment variables and dependencies.
+
 ### Platform staff discovery
 
 `GET /api/v1/servers/admin` is a separate global read capability, not a broader
