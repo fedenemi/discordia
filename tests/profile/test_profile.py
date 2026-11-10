@@ -40,6 +40,7 @@ def test_get_my_profile_returns_current_user_profile(settings: Settings) -> None
     assert response.json() == {
         "name": "Ada Lovelace",
         "custom_status": "",
+        "activity_preference": "automatic",
         "avatar": "avatar-reference",
         "description": "Profile description",
         "registered_at": "2026-09-10T12:00:00Z",
