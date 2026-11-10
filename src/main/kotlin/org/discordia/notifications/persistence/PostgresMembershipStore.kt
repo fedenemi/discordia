@@ -175,7 +175,8 @@ class PostgresMembershipStore(
         )
 
     /**
-     * Remove read progress and mention high-waters together; inactive scopes fence later replay.
+     * Remove read progress, mention high-waters and preference overrides together; inactive scopes
+     * fence later replay.
      */
     private fun deleteReads(membershipIds: List<UUID>, serverId: UUID) {
         if (membershipIds.isEmpty()) return
@@ -185,6 +186,10 @@ class PostgresMembershipStore(
             MapSqlParameterSource()
                 .addValue("serverId", serverId)
                 .addValue("membershipIds", membershipIds),
+        )
+        jdbc.update(
+            "DELETE FROM notification_preferences WHERE server_id=:serverId AND membership_id IN (:membershipIds)",
+            MapSqlParameterSource("serverId", serverId).addValue("membershipIds", membershipIds),
         )
         jdbc.update(
             DELETE_READS_SQL,
