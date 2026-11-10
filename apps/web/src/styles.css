@@ -458,6 +458,22 @@ input:focus-visible {
   padding: 6px 0;
   overflow-wrap: anywhere;
 }
+.notification-mutes fieldset {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 8px;
+  border: 1px solid var(--border, #65616f);
+  border-radius: 8px;
+}
+.notification-mutes fieldset label {
+  display: grid;
+  min-width: 0;
+}
+.notification-mutes select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
 .notification-mutes input {
   flex: 0 0 auto;
 }
