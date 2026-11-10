@@ -38,6 +38,17 @@ It is a working reference, not an API specification: routes, payloads,
 authentication, and realtime events are implemented only after their owning
 backend service publishes an approved, versioned contract.
 
+## Public profiles (DIS-24)
+
+The public-profile reader combines Users' authenticated minimal target read and
+Servers' current pair-qualified community page through Gateway. It reuses
+Communications effective presence, clears retired view/login data and separates
+unavailable targets from retryable dependency failure. Entry points, bounded
+reads and lifecycle are described in the [shared guide](../../../docs/public-profile.md);
+the [canonical contract](../../../../discordia-infra/docs/contracts/public-profile-v1.md)
+defines ownership. No production configuration, dependency or migration is added.
+Installed-device and full integrated UI acceptance remain separate from builds.
+
 ## Current readiness
 
 The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
