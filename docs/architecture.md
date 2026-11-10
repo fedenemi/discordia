@@ -707,3 +707,23 @@ Channel messaging supports user (`<@UUID>`), role (`<@&UUID>`), and `@everyone` 
      or reintroduced tokens remain plain text.
    - **Deletions:** Message deletion tombstones redact mentions to `[]`.
    - **Historical documents:** Documents without a `mentions` field return `[]`.
+
+## Effective presence
+
+Presence uses the existing authenticated socket independently of channel and DM
+subscriptions. The coordinator serializes a socket's renewal, observations and
+cleanup; each successful heartbeat maintains one shared MongoDB lease. Server time
+sets expiry and activity boundaries, while the TTL index only reclaims old rows.
+Users' private preference is read in bounded batches before visible state is sent.
+Invisible masks all live activity; a Users or MongoDB failure invalidates an existing
+baseline instead of assuming automatic preference.
+
+Each instance receives durable preference change hints and uses transient
+`presence.user` fan-out for lease invalidations. Both are hints: a five-second
+reconciliation rereads the authorities after loss, expiry, or a crashed process.
+At most 128 users per instance have transient hint listeners; observations beyond
+that limit continue to receive updates through reconciliation without allocating
+additional broker channels or queues.
+The socket writer has a four-second deadline, and session revocation removes only the
+affected socket's lease. The public frame contract is maintained in
+[Infra](../../discordia-infra/docs/contracts/presence-v1.md).

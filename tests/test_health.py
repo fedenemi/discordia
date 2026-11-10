@@ -18,6 +18,7 @@ from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_ME
 from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
+from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 
 
 @pytest.mark.parametrize("failure", ["missing", "not_unique", "wrong_filter", "no_ttl", "hidden"])
@@ -174,6 +175,8 @@ class StubDatabase:
         return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
+        if name == "presence_connections":
+            return StubPresenceIndexes()
         if name in {
             "usage_metrics_state",
             "server_metrics_state",
@@ -195,6 +198,39 @@ class StubDatabase:
 
     def find(self, *_args):
         return StubSearchCursor(self.search_indexes)
+
+
+class StubPresenceIndexes:
+    async def index_information(self):
+        return {
+            index["name"]: {
+                "key": index["keys"],
+                **{key: value for key, value in index.items() if key not in {"keys", "name"}},
+            }
+            for index in PRESENCE_INDEXES
+        }
+
+
+@pytest.mark.parametrize("failure", ["missing", "wrong_keys", "no_ttl", "hidden"])
+async def test_presence_readiness_requires_query_and_ttl_indexes(failure):
+    indexes = await StubPresenceIndexes().index_information()
+    if failure == "missing":
+        indexes.pop("ix_presence_user_expiry")
+    elif failure == "wrong_keys":
+        indexes["ix_presence_user_expiry"]["key"] = [("user_id", 1)]
+    elif failure == "no_ttl":
+        indexes["ttl_presence_expiry"].pop("expireAfterSeconds")
+    else:
+        indexes["ttl_presence_expiry"]["hidden"] = True
+
+    class Collection:
+        async def index_information(self):
+            return indexes
+
+    assert (
+        await health._presence_index_readiness_problem({"presence_connections": Collection()})
+        == "presence_schema"
+    )
 
 
 class StubSearchCursor:

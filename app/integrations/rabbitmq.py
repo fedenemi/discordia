@@ -17,6 +17,7 @@ import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractRobustChannel, AbstractRobustConnection
 
 from app.core.config import RabbitMQSettings
+from app.integrations.activity_preferences import PreferenceChangedEvent
 from app.integrations.schemas import (
     PermissionsChangedEventEnvelope,
     PermissionsChangedPayload,
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 _REVOCATION_ROUTES = (
     "servers.membership_changed.v1",
     "users.session_revoked.v1",
+    "users.activity_preference_changed.v1",
     "servers.channel_deleted.v1",
     "servers.server_deleted.v1",
     "servers.permissions_changed.v1",
@@ -461,6 +463,17 @@ class RabbitMQRevocationConsumer:
         and permanent survival of access after a transient eviction failure.
         """
         async with message.process(requeue=True):
+            if message.routing_key == "users.activity_preference_changed.v1":
+                try:
+                    data = json.loads(message.body, object_pairs_hook=_unique_event_object)
+                    event = PreferenceChangedEvent.model_validate(data)
+                except (ValueError, TypeError, UnicodeDecodeError, RecursionError):
+                    logger.warning("Discarding malformed activity preference event")
+                    return
+                await self._handler.handle_activity_preference_changed(
+                    event.payload.user_id, int(event.payload.activity_preference_version)
+                )
+                return
             if message.routing_key == "servers.settings_changed.v1":
                 await self._settings_message(message)
                 return

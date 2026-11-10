@@ -167,6 +167,19 @@ async def _dispatch_chat_command(
     manager: ConnectionManager,
 ) -> bool:
     """Keep the raw notification parser while dispatching every existing chat command."""
+    if str(data.get("type", "")).startswith("presence."):
+        if manager.presence is None:
+            await manager.send_json(
+                websocket,
+                {
+                    "type": "presence.error.v1",
+                    "code": "unavailable",
+                    "message": "Presence request failed",
+                },
+            )
+        else:
+            await manager.presence.command(websocket, data)
+        return True
     if str(data.get("type", "")).startswith("call."):
         if manager.calls is None:
             await manager.send_json(websocket, {"type": "call.error.v1", "code": "unavailable"})

@@ -16,6 +16,7 @@ from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.core.internal_service_auth import InternalServiceAuthMiddleware
 from app.db.client import create_mongo_client
+from app.integrations.activity_preferences import HttpActivityPreferences
 from app.integrations.channel_access import (
     ChannelAccessVerifier,
     DefaultChannelAccessVerifier,
@@ -58,11 +59,13 @@ from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
 from app.modules.messages.server_metrics import ServerMetricRepository
 from app.modules.messages.server_metrics_router import router as server_metrics_router
+from app.modules.presence.repository import PresenceRepository
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.direct import DirectMessaging
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
 from app.modules.realtime.notification_feed import NotificationFeed
+from app.modules.realtime.presence import PresenceCoordinator
 from app.modules.realtime.private_calls import PrivateCallSockets
 from app.modules.realtime.router import router as realtime_router
 from app.modules.realtime.settings import SettingsSubscriptions
@@ -147,6 +150,20 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
     manager.server_activity = ServerMetricRepository(
         application.state.mongo_database, application.state.mongo_client
     )
+    presence_adapter = (
+        RabbitMQFanoutAdapter(settings.rabbitmq, topic_prefix="presence.user")
+        if settings.rabbitmq is not None
+        else MemoryFanoutAdapter()
+    )
+    manager.presence = PresenceCoordinator(
+        manager,
+        PresenceRepository(application.state.mongo_database),
+        HttpActivityPreferences(
+            settings.users, settings.internal_service, application.state.http_client
+        ),
+        presence_adapter,
+        settings.presence_idle_timeout_seconds,
+    )
     manager.navigation = NavigationWatches(manager, application.state.channel_access_verifier)
     manager.settings = SettingsSubscriptions(manager, application.state.channel_access_verifier)
     voice_adapter = (
@@ -211,6 +228,7 @@ async def _start_runtime(application: FastAPI) -> None:
     """Start publishers and consumers before the app begins accepting traffic."""
     application.state.outbox_processor.start()
     await application.state.fanout_adapter.start()
+    await application.state.connection_manager.presence.start()
     await application.state.connection_manager.voice.start()
     if application.state.connection_manager.direct is not None:
         await application.state.connection_manager.direct.adapter.start()

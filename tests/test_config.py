@@ -216,9 +216,32 @@ def test_production_settings_require_external_dependencies() -> None:
         ),
         gateway={"service_credential": "gateway-token"},
         internal_service=InternalServiceIngressSettings(credential="internal-token"),
+        users={"base_url": "https://users.internal"},
     )
 
     assert settings.environment == "production"
+
+
+def test_production_settings_require_users_for_presence() -> None:
+    with pytest.raises(ValidationError, match="USERS_BASE_URL"):
+        Settings(
+            _env_file=None,
+            environment="production",
+            mongodb=MongoSettings(
+                host="mongo",
+                port=27017,
+                name="discordia_communications",
+                user="runtime",
+                password="runtime-password",
+                replica_set="communications-rs",
+            ),
+            rabbitmq=RabbitMQSettings(host="rabbitmq", user="communications", password="password"),
+            servers=ServersSettings(
+                base_url="https://servers.internal", service_credential="token"
+            ),
+            gateway={"service_credential": "gateway-token"},
+            internal_service=InternalServiceIngressSettings(credential="internal-token"),
+        )
 
 
 def test_production_settings_require_internal_service_credential() -> None:
@@ -287,3 +310,13 @@ def test_servers_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.servers.service_auth_header == "X-Custom-Auth"
     assert settings.servers.service_credential == "secret-credential"
     assert settings.servers.timeout_seconds == 5.5
+
+
+def test_presence_idle_timeout_is_positive_and_configurable(settings, monkeypatch):
+    assert settings.presence_idle_timeout_seconds == 300
+    monkeypatch.setenv("PRESENCE_IDLE_TIMEOUT_SECONDS", "60")
+    configured = Settings(_env_file=None, mongodb=settings.mongodb)
+    assert configured.presence_idle_timeout_seconds == 60
+    monkeypatch.setenv("PRESENCE_IDLE_TIMEOUT_SECONDS", "0")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, mongodb=settings.mongodb)

@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0011_message_mentions` and every owned collection.
+ordered history through `0012_activity_presence` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -103,6 +103,29 @@ equivalent cutover for any other environment before deploying. After `0003` is
 recorded or a server fence exists, reverting to the old API image is not a valid
 rollback. Correct the new version forward without removing migration history,
 dropping `server_streams`, reverting validators, or clearing a deletion fence.
+
+Version `0012_activity_presence` creates the `presence_connections` lease collection,
+its user/expiry index and TTL cleanup index. Grant the runtime identity access to the
+new collection and run exactly one migration before starting either new instance.
+Stop older instances first: their exact-history readiness rejects the new version.
+Repair forward instead of rolling back the recorded history or deleting live leases.
+
+### Effective presence
+
+Authenticated sockets use the [presence v1 contract](../discordia-infra/docs/contracts/presence-v1.md)
+for heartbeats and explicit observations. `PRESENCE_IDLE_TIMEOUT_SECONDS` is a
+positive idle threshold (default 300); heartbeat, lease and reconciliation intervals
+are fixed at 10, 30 and 5 seconds. The service reuses `USERS_BASE_URL`, the internal
+service credential and existing RabbitMQ configuration. Provision each instance's
+durable preference-event binding before enabling the Users publisher.
+Production requires `USERS_BASE_URL` so presence can read private preferences.
+Transient hint listeners are limited to 128 users per instance; other observations
+still update through periodic reconciliation.
+
+Run focused checks with `uv run pytest -q tests/modules/presence` and, on the isolated
+MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.
+`bash tests/integration/assert-presence-flow.sh` starts a disposable Users, Gateway,
+two-Communications, MongoDB and RabbitMQ stack for the authenticated presence flow.
 
 ## Run
 
