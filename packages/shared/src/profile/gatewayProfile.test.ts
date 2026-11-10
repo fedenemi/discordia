@@ -59,6 +59,7 @@ describe('Gateway own-profile reader', () => {
       'https://gateway.example.test/api/v1/users/me/profile',
       {
         method: 'GET',
+        signal: expect.any(AbortSignal),
         headers: {
           Accept: 'application/json',
           Authorization: 'Bearer access-token',
