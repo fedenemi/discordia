@@ -162,7 +162,7 @@ class ServersSettings(BaseModel):
 
 
 class UsersSettings(BaseModel):
-    """Configure the Users-owned internal recipient directory; missing URL disables DMs."""
+    """Configure Users' internal directory and presence-preference endpoint."""
 
     base_url: str | None = None
     timeout_seconds: float = Field(default=2.0, gt=0, le=30)
@@ -197,6 +197,7 @@ class Settings(BaseSettings):
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
     servers: ServersSettings = Field(default_factory=ServersSettings)
     users: UsersSettings = Field(default_factory=UsersSettings)
+    presence_idle_timeout_seconds: int = Field(default=300, gt=0)
 
     @model_validator(mode="after")
     def validate_production_dependencies(self) -> "Settings":
@@ -216,6 +217,8 @@ class Settings(BaseSettings):
             missing.append("SERVERS_BASE_URL")
         if not self.servers.service_credential:
             missing.append("SERVERS_SERVICE_CREDENTIAL")
+        if not self.users.base_url:
+            missing.append("USERS_BASE_URL")
         if not self.gateway.service_credential.get_secret_value():
             missing.append("GATEWAY_SERVICE_CREDENTIAL")
         if not self.internal_service.credential.get_secret_value():

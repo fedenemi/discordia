@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from fastapi import WebSocket, WebSocketDisconnect
+from pymongo.errors import PyMongoError
 
 from app.integrations.channel_access import (
     ChannelAccessUnavailable,
@@ -128,6 +129,7 @@ class ConnectionManager:
         self.server_activity = None
         self.direct = None
         self.calls = None
+        self.presence = None
         self._subscriptions: defaultdict[UUID, dict[WebSocket, _LocalSubscription]] = defaultdict(
             dict
         )
@@ -250,6 +252,14 @@ class ConnectionManager:
         subscriber. Such failures are allowed to propagate so callers do not mistake
         an incomplete resource release for a clean disconnect.
         """
+        presence_error = None
+        if self.presence is not None:
+            try:
+                await self.presence.disconnect(websocket)
+            except PyMongoError as error:
+                # Continue releasing other socket resources; the lease remains bounded
+                # and the presence maintenance task retries its deletion.
+                presence_error = error
         self.forget_identity(websocket)
         if self.calls is not None:
             await self.calls.disconnect(websocket)
@@ -265,6 +275,8 @@ class ConnectionManager:
             await self.notification_feed.disconnect(websocket)
         await self.unsubscribe_all(websocket)
         self._socket_write_locks.pop(websocket, None)
+        if presence_error is not None:
+            raise presence_error
 
     async def _evict_sockets(
         self,
@@ -285,6 +297,8 @@ class ConnectionManager:
             self._revoked_sockets.add(ws)
             cleanup_succeeded = False
             try:
+                if self.presence is not None:
+                    await self.presence.disconnect(ws)
                 if self.calls is not None:
                     await self.calls.disconnect(ws)
                 if self.direct is not None:
@@ -507,6 +521,11 @@ class ConnectionManager:
                     },
                 )
         return False
+
+    async def handle_activity_preference_changed(self, user_id: UUID, version: int) -> None:
+        """Treat Users' committed event only as a hint to reread its current preference."""
+        if self.presence is not None:
+            await self.presence.preference_changed(user_id, version)
 
     async def handle_settings_changed(self, server_id: UUID, settings_version: int) -> None:
         """Deliver metadata hints only after the settings coordinator rechecks membership."""
@@ -972,6 +991,8 @@ class ConnectionManager:
         then the factory closes the adapter connection. Awaiting cancellation prevents
         listener finalizers from racing a connection that has already been destroyed.
         """
+        if self.presence is not None:
+            await self.presence.close()
         if self.calls is not None:
             await self.calls.close()
         if self.direct is not None:
