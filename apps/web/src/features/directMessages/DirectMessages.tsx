@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { PrivateCallButton } from '../privateCalls/PrivateCalls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -115,10 +116,15 @@ export function DirectMessages({
                 Volver a conversaciones
               </button>
               <div className="dm-heading-person">
-                <MessageAvatar src={model.selected.avatarUrl} />
-                <h2 ref={heading} tabIndex={-1}>
-                  {model.selected.name}
-                </h2>
+                <PublicProfileTrigger
+                  userId={model.selected.userId}
+                  label={`Ver perfil de ${model.selected.name}`}
+                >
+                  <MessageAvatar src={model.selected.avatarUrl} />
+                  <h2 ref={heading} tabIndex={-1}>
+                    {model.selected.name}
+                  </h2>
+                </PublicProfileTrigger>
               </div>
               <button
                 ref={contactAction}
