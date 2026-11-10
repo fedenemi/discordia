@@ -119,7 +119,12 @@ class ServerUnreadController(
 
 /** Maps unread failures to sanitized Problem Details. */
 @RestControllerAdvice(
-    assignableTypes = [ServerUnreadController::class, NotificationMuteController::class]
+    assignableTypes =
+        [
+            ServerUnreadController::class,
+            NotificationMuteController::class,
+            NotificationHistoryController::class,
+        ]
 )
 @Profile("!migration")
 class ServerUnreadErrorHandling {
