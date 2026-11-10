@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from bson.codec_options import UuidRepresentation
 from fastapi.testclient import TestClient
@@ -33,7 +33,7 @@ async def test_client_creation_is_lazy_bounded_and_hides_credentials(
 class StubLifespanClient:
     def __init__(self) -> None:
         self.close = AsyncMock()
-        self.database = object()
+        self.database = MagicMock()
         self.database_call: dict[str, object] | None = None
 
     def get_database(self, name: str, **kwargs: object) -> object:
