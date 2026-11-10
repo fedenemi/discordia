@@ -8,7 +8,10 @@ const state = vi.hoisted(() => ({
   pending: false,
   error: '',
   setMuted: vi.fn(),
+  setPreference: vi.fn(),
+  preferencesAvailable: true,
   alertState: {
+    preferences: { server: 'mentions', channels: { text: 'all' } },
     serverMuted: true,
     mutedChannelIds: [] as string[],
   },
@@ -56,4 +59,31 @@ it('binds accessible native switches to server and channel preferences', async (
       .props.onValueChange(true),
   );
   expect(state.setMuted).toHaveBeenCalledWith('text', true);
+});
+
+it('offers accessible selected radio choices and channel inheritance', async () => {
+  await act(async () => {
+    view = createRoot({ textComponentTypes: ['Text'] });
+    view.render(<NotificationMutes server={server} />);
+  });
+  await act(async () =>
+    view!.container
+      .queryAll(node => node.props.accessibilityRole === 'button')[0]
+      .props.onPress(),
+  );
+  const radios = view!.container.queryAll(
+    node => node.props.accessibilityRole === 'radio',
+  );
+  expect(radios).toHaveLength(7);
+  const onlyMentions = radios.find(
+    node => node.props.accessibilityLabel === 'Avisos del servidor: Solo menciones',
+  )!;
+  expect(onlyMentions.props.accessibilityState.checked).toBe(true);
+  const inherit = radios.find(
+    node =>
+      node.props.accessibilityLabel ===
+      'Avisos del canal general: Usar opción del servidor',
+  )!;
+  await act(async () => inherit.props.onPress());
+  expect(state.setPreference).toHaveBeenCalledWith('text', null);
 });
