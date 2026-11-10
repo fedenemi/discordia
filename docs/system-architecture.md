@@ -31,7 +31,7 @@ flowchart TB
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
-    notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -366,3 +366,9 @@ will reconcile the current choice from Users and derive effective presence in DI
 the event alone does not guarantee synchronization. The
 [activity preference contract](contracts/activity-preference-v1.md) defines the
 service boundary, duplicate handling, and rollout.
+
+The [recent notification history contract](contracts/notification-history-v1.md) defines the
+content-free center. Notifications retains authorized mention creation facts; Communications
+provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
+through existing Gateway routes. Private text stays in Communications; no new event, shared
+database or Gateway aggregation is introduced.

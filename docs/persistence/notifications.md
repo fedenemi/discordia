@@ -2,7 +2,7 @@
 
 [Persistence index](../persistence-design.md) · PostgreSQL / JPA / Flyway · [service README](../../../discordia-notifications/README.md)
 
-Notifications implements the V1–V4 PostgreSQL schema, strict event contracts,
+Notifications implements the V1–V7 PostgreSQL schema, strict event contracts,
 bounded dependency probes, operational configuration, the message-created
 channel-activity workflow, the membership read-scope projection, authenticated
 per-channel and global read progress, the per-server unread snapshot, and an
@@ -19,6 +19,9 @@ The owning code is the source of exact column mappings:
 - [Flyway V2](../../../discordia-notifications/src/main/resources/db/migration/V2__unread_publication_outbox.sql)
 - [Flyway V3](../../../discordia-notifications/src/main/resources/db/migration/V3__server_deletion_fence.sql)
 - [Flyway V4](../../../discordia-notifications/src/main/resources/db/migration/V4__notification_mutes.sql)
+- [Flyway V5](../../../discordia-notifications/src/main/resources/db/migration/V5__channel_mentions.sql)
+- [Flyway V6](../../../discordia-notifications/src/main/resources/db/migration/V6__notification_preferences.sql)
+- [Flyway V7](../../../discordia-notifications/src/main/resources/db/migration/V7__notification_history.sql)
 - [event contracts](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/contract/)
 
 | Table | Purpose | Important invariant |
@@ -32,12 +35,21 @@ The owning code is the source of exact column mappings:
 | `unread_publication_outbox` | Coalesced unread invalidations and checkpoint recovery metadata | Logical scope key has no foreign keys; pending/active scopes stay, retired resolved rows expire after 24 hours |
 | `server_deletions` | Terminal server fence and purge acknowledgement | Stable acknowledgement and no restoration after the fence |
 | `notification_mutes` | Personal server/channel silence per membership | Unique scope, server dominance, membership cascade; never changes read progress |
+| `channel_mentions` | Pending mention high-water per membership/channel | Source incarnation, same-server foreign keys; reading clears logically without reconstructing audiences |
+| `notification_preferences` | Explicit server/channel all/mentions/none modes | Channel override precedes server; hard mutes remain dominant; membership retirement prevents transfer |
+| `notification_history` | Content-free recent mention creation facts | Unique user/message, exact source identity, current visibility/incarnation and bounded expiry/purge |
 
 Personal muting uses the existing current-visibility provider, server/membership locks and unread
 invalidation path. Channel deletion purges mutes before acknowledging, while membership/server
 cleanup cascades their preferences. See the [muting contract](../contracts/notification-muting-v1.md)
 for the opt-in activity snapshot and foreground behavior. V4 grants SELECT/INSERT/DELETE on its
 new table; runtime cannot truncate it or alter schema. There are nine application tables through V4.
+V5–V7 bring the current total to twelve. The [preference contract](../../../discordia-notifications/docs/contracts/notification-preferences-v1.md)
+owns V6 precedence and compatibility. The [history contract](../contracts/notification-history-v1.md)
+owns the 30-day V7 ledger and App's merge with Communications received metadata. Already-read
+mentions can remain in history without becoming pending again. Membership retirement hides facts
+immediately; expiry later reclaims them in bounded leaf batches. Channel/server purge must clear
+history before acknowledgement. No private DM text or new source event is stored here.
 
 The additive V2 migration creates the outbox without changing V1. Runtime grants
 are limited to the required DML on application tables and `SELECT` on
@@ -250,10 +262,10 @@ new epoch.
 ## Readiness and operations
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
-and returns `200` only when PostgreSQL responds, Flyway versions `1` through `4`
-succeeded, all nine tables, the V2/V3 outbox and cleanup indexes, and the V4 mute index exist, a fresh bounded
+and returns `200` only when PostgreSQL responds, Flyway versions `1` through `7`
+succeeded, all twelve tables and the required outbox, mute, mention, preference and history indexes exist, a fresh bounded
 RabbitMQ handshake succeeds, the channel-activity, channel-deletion, and
-membership listeners have active consumers, and—when recovery email is
+membership, server-deletion and mention listeners have active consumers, and—when recovery email is
 enabled—the recovery listener and bounded SMTP greeting/quit exchange succeed.
 Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
@@ -279,5 +291,7 @@ deletion tombstones for replay safety. A separate cleanup policy for published
 deletion acknowledgements and terminal recovery jobs remains pending; the unread
 outbox uses the 24-hour retired-scope policy described above.
 
-Push delivery/devices, notification-center history, advanced preferences, mentions,
-DMs, and other optional notification features remain deferred.
+OS push delivery/devices and delivery attempts remain separate from the implemented recent
+creation history. V6/V7 introduce no new environment variables or dependencies; keep their
+compatible lifecycle workers and recorded schema on rollback. Private DM persistence belongs to
+Communications and is never queried through another service's database.
