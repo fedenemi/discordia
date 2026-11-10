@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { KickMemberConfirmation } from './KickMemberConfirmation';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -10,7 +11,7 @@ import {
   useModerationReports,
   type ModerationAdapter,
 } from '@discordia/shared';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { ServerButton } from './ServerControls';
 import { admin, MemberAvatar } from './AdministrationUI';

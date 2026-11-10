@@ -1,5 +1,6 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { useState, useSyncExternalStore } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   getActiveSession,
   subscribeToSession,

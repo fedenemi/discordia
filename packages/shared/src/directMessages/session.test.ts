@@ -87,6 +87,17 @@ describe('private session owner', () => {
     f.owner.select({ userId: id(1), name: 'Me' });
     expect(f.view().selected?.userId).toBe(peer);
   });
+  it('preserves cached avatarUrl when selecting a recipient without avatarUrl', async () => {
+    const f = setup();
+    await connected(f);
+    f.owner.select({
+      ...recipient,
+      avatarUrl: 'https://cdn.example/avatar.png',
+    });
+    expect(f.view().selected?.avatarUrl).toBe('https://cdn.example/avatar.png');
+    f.owner.select({ userId: recipient.userId, name: recipient.name });
+    expect(f.view().selected?.avatarUrl).toBe('https://cdn.example/avatar.png');
+  });
   it('buffers events during initial recovery and keeps the largest revision', async () => {
     const f = setup();
     const list = deferred<{

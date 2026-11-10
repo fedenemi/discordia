@@ -1,12 +1,6 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import {
-  AccessibilityInfo,
-  findNodeHandle,
-  Text,
-  TextInput,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { AccessibilityInfo, findNodeHandle, Text, View, StyleSheet } from 'react-native';
 import {
   metricLabels,
   metricCoverageText,

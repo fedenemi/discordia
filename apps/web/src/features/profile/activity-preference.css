@@ -1,0 +1,85 @@
+.activity-preference-section {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface-soft, rgba(255, 255, 255, 0.03));
+}
+
+.activity-preference-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.activity-preference-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.activity-preference-confirmed {
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.activity-preference-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.activity-preference-select {
+  flex: 1;
+  min-width: 140px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.activity-preference-select:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+.activity-preference-save {
+  min-height: 40px;
+  padding: 8px 16px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.activity-preference-uncertain {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(250, 168, 26, 0.4);
+  background: rgba(250, 168, 26, 0.08);
+  color: #faa81a;
+  font-size: 13px;
+}
+
+.activity-preference-uncertain p {
+  margin: 0;
+}
+
+.activity-preference-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(237, 66, 69, 0.4);
+  background: rgba(237, 66, 69, 0.08);
+  color: #ed4245;
+  font-size: 13px;
+}

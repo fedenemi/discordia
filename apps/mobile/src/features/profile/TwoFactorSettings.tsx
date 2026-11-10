@@ -1,5 +1,6 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   createTwoFactorQrMatrix,
   TOTP_CODE_LENGTH,

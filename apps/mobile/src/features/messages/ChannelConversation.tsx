@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Avatar } from '../../components/ui/Avatar';
@@ -14,7 +15,7 @@ import {
   Platform,
   ScrollView,
   Text,
-  TextInput,
+  type TextInput as NativeTextInput,
   View,
 } from 'react-native';
 import {
@@ -164,7 +165,7 @@ export function ChannelConversation({
   const [dismissedTriggerStart, setDismissedTriggerStart] = useState<number | null>(null);
   const trigger = detectMentionTrigger(conversation.draft, cursor);
   const selectorOpen = trigger !== null && trigger.start !== dismissedTriggerStart;
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<NativeTextInput>(null);
 
   const handleMentionSelect = (target: MentionTarget, label: string) => {
     if (!trigger) return;

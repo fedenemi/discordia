@@ -1,4 +1,5 @@
 import { ProfileStatusField } from './ProfileStatusField';
+import { ActivityPreferenceSelector } from './ActivityPreferenceSelector';
 import {
   useActionToasts,
   PROFILE_AVATAR_TYPES,
@@ -248,12 +249,14 @@ function ProfileEditForm({
 
 function ProfileEditingDetails({
   profile,
+  reader,
   updater,
   autoPick,
   onCancel,
   onUpdated,
 }: {
   profile: OwnProfile;
+  reader?: ProfileReader;
   updater: ProfileUpdater;
   autoPick: boolean;
   onCancel: () => void;
@@ -283,18 +286,23 @@ function ProfileEditingDetails({
           />
         }
       />
+      {reader && updater && (
+        <ActivityPreferenceSelector reader={reader} updater={updater} />
+      )}
     </section>
   );
 }
 
 function ProfileDetails({
   profile,
+  reader,
   updater,
   initialEditing = false,
   onBack,
 }: {
   initialEditing?: boolean;
   profile: OwnProfile;
+  reader?: ProfileReader;
   updater?: ProfileUpdater;
   onBack: () => void;
 }) {
@@ -315,6 +323,7 @@ function ProfileDetails({
     return (
       <ProfileEditingDetails
         profile={visibleProfile}
+        reader={reader}
         updater={updater}
         autoPick={pickAvatar}
         onCancel={onBack}
@@ -335,6 +344,9 @@ function ProfileDetails({
           }}
         />
       </ProfileIdentity>
+      {reader && updater && (
+        <ActivityPreferenceSelector reader={reader} updater={updater} />
+      )}
       <section
         className="profile-information"
         aria-label="Información del perfil"
@@ -402,6 +414,7 @@ function ProfileContent({
   return (
     <ProfileDetails
       profile={state.profile}
+      reader={reader}
       updater={updater}
       initialEditing={initialEditing}
       onBack={onBack}

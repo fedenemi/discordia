@@ -184,3 +184,11 @@ export * from './messages/gatewayMentionOptions';
 export * from './messages/useMentionOptions';
 export * from './notifications/notificationMentions';
 export * from './messages/useMessageMentionNames';
+
+export * from './presence/protocol';
+export * from './presence/gateway';
+export * from './presence/session';
+export * from './presence/provider';
+export * from './presence/useActivityPreference';
+export * from './presence/presentation';
+export * from './presence/presentation.fixtures';
