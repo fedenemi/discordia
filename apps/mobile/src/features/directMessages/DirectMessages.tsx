@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
@@ -149,6 +150,11 @@ export function DirectMessages({
         back={model.back}
         action={
           <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            <PublicProfileTrigger
+              userId={model.selected.userId}
+              label={`Ver perfil de ${model.selected.name}`}>
+              Ver perfil
+            </PublicProfileTrigger>
             <PrivateCallButton
               conversationId={model.conversationId}
               name={model.selected.name}
