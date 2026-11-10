@@ -3,6 +3,10 @@
  * remove an indicator. Membership replacement resets the comparison baseline.
  */
 import {
+  effectiveNotificationMode,
+  notificationModeStable,
+} from './notificationPreferences';
+import {
   UnreadError,
   type ServerUnreadSnapshot,
   type NotificationAlertState,
@@ -96,6 +100,8 @@ export function hasNewNotificationMention(
     return false;
   return Object.entries(after.channelSequences).some(
     ([id, seq]) =>
+      notificationModeStable(oldMute, mute, id) &&
+      effectiveNotificationMode(mute.preferences, id) !== 'none' &&
       !oldMute.mutedChannelIds.includes(id) &&
       !mute.mutedChannelIds.includes(id) &&
       BigInt(seq) > BigInt(before.channelSequences[id] ?? '0'),
