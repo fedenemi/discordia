@@ -170,6 +170,16 @@ Notifications or adding a broker or Gateway route.
 - The gateway owns routing and edge policy, not domain authorization or response
   aggregation.
 
+## Authenticated public profiles
+
+Users owns the minimal active-account public identity/description projection;
+Servers owns the current viewer/target membership intersection; Communications
+continues owning effective presence. App combines these existing Gateway paths
+without a cross-service owner call, copied projection or new socket. The
+[canonical public-profile contract and sequence](contracts/public-profile-v1.md)
+records privacy, unavailable-target parity, current cursors and rollout. This
+adds no migration, production environment variable or dependency in any owner.
+
 ## Communication
 
 - Use synchronous HTTP only when an immediate user-facing decision or result is
