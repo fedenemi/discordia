@@ -16,12 +16,21 @@ class ProfileNamesRequest(BaseModel):
 
 
 class ProfileNameResponse(BaseModel):
-    """The only profile fields exposed to other authenticated accounts."""
+    """The bounded name-summary operation does not include full public profiles."""
 
     user_id: UUID
     name: str
     avatar: str | None
     custom_status: str
+
+
+class PublicProfileResponse(BaseModel):
+    """Explicit public projection; availability reasons and private fields stay absent."""
+
+    user_id: UUID
+    name: str
+    avatar: str | None
+    description: str
 
 
 class ProfileResponse(BaseModel):
