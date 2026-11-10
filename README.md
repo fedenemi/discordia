@@ -1,5 +1,10 @@
 # Discordia
 
+Web and Android expose authenticated public profiles from channel authors,
+member actions and the selected direct-message header. Shared coordinates
+minimal owner reads and login/view cancellation; effective activity reuses the
+existing presence observer. See [public profiles](docs/public-profile.md).
+
 Web and Android mount a login-owned effective-presence connection and activity
 bindings. Both clients expose preference editing and member presence using Shared
 observation hooks. See [activity and presence](docs/activity-presence.md)
