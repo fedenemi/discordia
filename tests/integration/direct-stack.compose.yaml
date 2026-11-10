@@ -1,5 +1,11 @@
 # Add DM-specific settings to Infra's isolated test stack. No development volumes.
 services:
+  rabbitmq-test:
+    # Keep broker and health checks on the same identity; a root-created cookie is unreadable.
+    # These IDs belong to the pinned Alpine test image, and this storage is disposable.
+    user: "100:101"
+    tmpfs: !override
+      - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
   communications-db-test:
     environment:
       # Match CI on kernels >=6.19 (SERVER-121912); disposable test process only.
