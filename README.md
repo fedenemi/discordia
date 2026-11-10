@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0012_activity_presence` and every owned collection.
+ordered history through `0013_notification_history` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -657,3 +657,14 @@ defines the membership-aware validator; it remains the pending development migra
 schema version. Source memberships are never recomputed on publication or send retry.
 See Notifications' [consumer contract](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
 and canonical fixture for the version-one event and opt-in snapshot used by the integrated probe.
+
+
+### Recent received private activity
+
+Migration 0013_notification_history adds a recipient/time/message index for the bounded
+GET /api/v1/messages/direct-conversations/recent-activity metadata read. The notification center
+can list received facts across conversations without copying private text or walking every history.
+See [the direct-message contract](docs/direct-messages.md#recent-received-metadata) for privacy,
+cursors, readiness, coordinated replacement and rollback. New migrations here: exactly 1(0013);
+new environment variables/dependencies: None. The isolated direct-flow runner checks the new
+recipient-only route through real Gateway and both Communications processes.
