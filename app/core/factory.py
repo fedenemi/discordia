@@ -179,6 +179,11 @@ from app.modules.identity.two_factor.service import (
     TwoFactorUnavailableError,
     TwoFactorVerificationService,
 )
+from app.modules.profile.internal_router import router as activity_preferences_router
+from app.modules.profile.publisher import (
+    ActivityPreferencePublicationRepository,
+    ActivityPreferencePublisherWorker,
+)
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.router import (
     avatar_upload_error_handler,
@@ -277,6 +282,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if (
                 resolved_settings.recovery_publisher.enabled
                 or resolved_settings.session_revocation_publisher.enabled
+                or (
+                    resolved_settings.rabbitmq.user
+                    and resolved_settings.rabbitmq.password.get_secret_value()
+                )
             )
             else None
         )
@@ -411,6 +420,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         application.state.revocation_publisher_worker = revocation_publisher_worker
 
+        activity_worker = None
+        activity_task = None
+        if identity_event_publisher is not None:
+            activity_worker = ActivityPreferencePublisherWorker(
+                repository=ActivityPreferencePublicationRepository(session_factory),
+                event_publisher=identity_event_publisher,
+                batch_size=10,
+                poll_interval_seconds=1,
+            )
+            activity_task = asyncio.create_task(
+                activity_worker.run(), name="activity-preference-outbox-publisher"
+            )
+
         try:
             async with datadog_exporter(
                 resolved_settings.datadog,
@@ -421,6 +443,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 yield
         finally:
+            if activity_worker is not None:
+                activity_worker.stop()
+            if activity_task is not None:
+                await activity_task
             if revocation_publisher_worker is not None:
                 revocation_publisher_worker.stop()
             if recovery_publisher_worker is not None:
@@ -446,7 +472,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         InternalServiceAuthMiddleware,
         settings=(settings.internal_service if settings is not None else InternalServiceSettings()),
-        protected_prefixes=("/internal/v1/contact-decisions", "/internal/v1/account-existence"),
+        protected_prefixes=(
+            "/internal/v1/contact-decisions",
+            "/internal/v1/account-existence",
+            "/internal/v1/activity-preferences",
+        ),
     )
     application.include_router(health_router)
     application.include_router(identity_registration_router)
@@ -456,6 +486,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(identity_pin_router)
     application.include_router(identity_two_factor_router)
     application.include_router(profile_router)
+    application.include_router(activity_preferences_router)
     application.include_router(metrics_router)
     application.include_router(identity_administration_router)
     application.include_router(identity_internal_router)
