@@ -1,3 +1,4 @@
+import { PublicProfileProvider } from './features/profile/ConnectedPublicProfile';
 import { bindWebPresenceLifecycle } from './core/webPresence';
 import { WebPrivateCalls } from './features/privateCalls/PrivateCalls';
 import { bindWebDirectLifecycle } from './features/directMessages/DirectSession';
@@ -9,6 +10,7 @@ import {
   clearActiveSession,
   PresenceProvider,
   createGatewayPresenceAdapter,
+  createGatewayPublicProfileAdapter,
   createGatewayDirectAdapter,
   DirectMessagesProvider,
   createGatewayMessageSearchReader,
@@ -68,6 +70,7 @@ if (!root) {
 const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
+const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
 const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
 const presenceAdapter = createGatewayPresenceAdapter(
   apiBaseUrl,
@@ -163,60 +166,64 @@ async function start(rootElement: HTMLElement) {
           adapter={presenceAdapter}
           bindLifecycle={bindWebPresenceLifecycle}
         >
-          <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
-            <WebServerMetadataLifecycle />
-            <NotificationSessionProvider
-              adapter={gatewayUnreadAdapter}
-              canAlert={() => document.visibilityState === 'visible'}
-              liveAdapter={webUnreadLiveAdapter}
-            >
-              <WebUnreadLifecycle />
-              <DirectMessagesProvider
-                adapter={directAdapter}
-                names={gatewayProfileSummariesReader}
-                bindLifecycle={bindWebDirectLifecycle}
+          <PublicProfileProvider adapter={publicProfileAdapter}>
+            <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
+              <WebServerMetadataLifecycle />
+              <NotificationSessionProvider
+                adapter={gatewayUnreadAdapter}
+                canAlert={() => document.visibilityState === 'visible'}
+                liveAdapter={webUnreadLiveAdapter}
               >
-                <RegistrationEnergyProvider>
-                  <WebPrivateCalls
-                    base={apiBaseUrl}
-                    refresh={refreshSession}
-                    names={gatewayProfileSummariesReader}
-                  >
-                    <App
-                      login={login}
-                      googleLogin={googleLogin}
-                      userBlocksAdapter={gatewayUserBlocksAdapter}
-                      register={register}
-                      logout={logout}
-                      refreshSession={refreshSession}
-                      recoveryAdapter={gatewayPasswordRecovery}
-                      profileReader={gatewayProfileReader}
-                      profileUpdater={gatewayProfileUpdater}
-                      serversAdapter={gatewayServersAdapter}
-                      rolesAdapter={gatewayRolesAdapter}
-                      channelRoleOverridesAdapter={channelRoleOverridesAdapter}
-                      roleMemberNamesReader={gatewayProfileNamesReader}
-                      memberRolesAdapter={gatewayRolesAdapter}
-                      profileNamesReader={gatewayProfileNamesReader}
-                      profileSummariesReader={gatewayProfileSummariesReader}
-                      moderationAdapter={gatewayModerationAdapter}
-                      messagesAdapter={webChannelMessagesAdapter}
-                      messageSearchReader={messageSearchReader}
-                      voicePresenceAdapter={webVoicePresenceAdapter}
-                      invitationsAdapter={gatewayInvitationsAdapter}
-                      unreadAdapter={gatewayUnreadAdapter}
-                      ownershipTransfersAdapter={
-                        gatewayOwnershipTransfersAdapter
-                      }
-                      redeemInvitation={redeemInvitation}
-                      initialInviteToken={initialInviteToken}
-                      twoFactorAdapter={gatewayTwoFactorAdapter}
-                    />
-                  </WebPrivateCalls>
-                </RegistrationEnergyProvider>
-              </DirectMessagesProvider>
-            </NotificationSessionProvider>
-          </ServerMetadataSessionProvider>
+                <WebUnreadLifecycle />
+                <DirectMessagesProvider
+                  adapter={directAdapter}
+                  names={gatewayProfileSummariesReader}
+                  bindLifecycle={bindWebDirectLifecycle}
+                >
+                  <RegistrationEnergyProvider>
+                    <WebPrivateCalls
+                      base={apiBaseUrl}
+                      refresh={refreshSession}
+                      names={gatewayProfileSummariesReader}
+                    >
+                      <App
+                        login={login}
+                        googleLogin={googleLogin}
+                        userBlocksAdapter={gatewayUserBlocksAdapter}
+                        register={register}
+                        logout={logout}
+                        refreshSession={refreshSession}
+                        recoveryAdapter={gatewayPasswordRecovery}
+                        profileReader={gatewayProfileReader}
+                        profileUpdater={gatewayProfileUpdater}
+                        serversAdapter={gatewayServersAdapter}
+                        rolesAdapter={gatewayRolesAdapter}
+                        channelRoleOverridesAdapter={
+                          channelRoleOverridesAdapter
+                        }
+                        roleMemberNamesReader={gatewayProfileNamesReader}
+                        memberRolesAdapter={gatewayRolesAdapter}
+                        profileNamesReader={gatewayProfileNamesReader}
+                        profileSummariesReader={gatewayProfileSummariesReader}
+                        moderationAdapter={gatewayModerationAdapter}
+                        messagesAdapter={webChannelMessagesAdapter}
+                        messageSearchReader={messageSearchReader}
+                        voicePresenceAdapter={webVoicePresenceAdapter}
+                        invitationsAdapter={gatewayInvitationsAdapter}
+                        unreadAdapter={gatewayUnreadAdapter}
+                        ownershipTransfersAdapter={
+                          gatewayOwnershipTransfersAdapter
+                        }
+                        redeemInvitation={redeemInvitation}
+                        initialInviteToken={initialInviteToken}
+                        twoFactorAdapter={gatewayTwoFactorAdapter}
+                      />
+                    </WebPrivateCalls>
+                  </RegistrationEnergyProvider>
+                </DirectMessagesProvider>
+              </NotificationSessionProvider>
+            </ServerMetadataSessionProvider>
+          </PublicProfileProvider>
         </PresenceProvider>
       </ToastProvider>
     </StrictMode>,

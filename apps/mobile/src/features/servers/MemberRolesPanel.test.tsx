@@ -19,6 +19,8 @@ import {
   assignmentPage,
 } from '../../../../../scripts/memberRolesPanel.fixtures';
 import { MemberRolesPanel } from './MemberRolesPanel';
+import { PublicProfileProvider } from '../profile/ConnectedPublicProfile';
+import { publicReaderFixture } from '../../../../../packages/shared/src/profile/publicProfile.test-support';
 
 vi.mock('../../core/mobileRolesAdapter', () => ({ mobileRolesAdapter: {} }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -65,6 +67,27 @@ it('shows a searchable inline roster with compact identities and no account IDs'
   expect(input(root, 'Buscar miembros')).toBeDefined();
   expect(text(root)).not.toContain(firstMember.userId);
   expect(fixture.adapter.readMemberRoles).not.toHaveBeenCalled();
+});
+
+it('opens the selected member account without transferring membership or role state', async () => {
+  const fixture = panelFixture(),
+    publicReader = publicReaderFixture();
+  const view = createRoot({ textComponentTypes: ['Text'] });
+  roots.push(view);
+  await act(async () =>
+    view.render(
+      <PublicProfileProvider adapter={publicReader}>
+        <MemberRolesPanel {...fixture} serverId={serverId} />
+      </PublicProfileProvider>,
+    ),
+  );
+  const entries = nodes(view.container, 'Pressable').filter(node =>
+    /^Ver perfil/.test(node.props.accessibilityLabel ?? ''),
+  );
+  expect(entries).toHaveLength(2);
+  await act(async () => entries[1].props.onPress());
+  expect(publicReader.readProfile.mock.calls[0][0]).toBe(secondMember.userId);
+  expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
 });
 it('expands the exact membership incarnation despite duplicate display names', async () => {
   const { root, fixture } = await show();

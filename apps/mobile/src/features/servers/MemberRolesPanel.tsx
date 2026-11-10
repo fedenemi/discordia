@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import {
@@ -220,6 +221,9 @@ function MemberCard({
         </View>
         <Text style={admin.muted}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
+      <PublicProfileTrigger userId={member.userId} label={`Ver perfil de ${display}`}>
+        Ver perfil
+      </PublicProfileTrigger>
       <DirectMessageAction recipient={{ userId: member.userId, name: display }} />
       {expanded && <MemberDetails model={model} member={member} name={name} />}
     </View>
