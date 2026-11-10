@@ -426,3 +426,19 @@ still exist; session validation and private block decisions retain their indepen
 contracts. The internal middleware rejects missing, duplicate, wrong or unconfigured
 credentials before the existence body is parsed. No database write, migration or
 public Gateway route is involved. See the [contract](../README.md#internal-recipient-existence).
+
+### Activity preference ownership
+
+Users owns the authenticated account's manual activity preference, separately from
+custom status. Profile writes serialize on the existing row lock; a real transition
+increments its dedicated revision and adds an identity outbox row in the same
+transaction. Trusted Communications reads bounded snapshots over the internal service
+credential; `profile-names` intentionally excludes this private choice.
+
+The preference publisher shares the confirmed RabbitMQ adapter but claims only its
+own event type. Its locked, bounded attempts persist retry state, and a confirmation
+followed by a failed database commit can produce duplicates. Events are hints rather
+than a complete snapshot: Communications must requery Users after interruptions and
+ignore older revisions. Presence calculation and socket distribution belong to
+Communications, not Users. See the Infra
+[activity preference contract](../../discordia-infra/docs/contracts/activity-preference-v1.md).

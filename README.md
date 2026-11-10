@@ -497,3 +497,39 @@ Responses are non-cacheable; malformed/extra fields receive safe 422 errors.
 No new Users migration, dependency or environment variable is added. Verify with
 `.venv/bin/pytest tests/test_account_directory.py`; the Communications isolated DM
 runner also exercises this contract against real account persistence.
+
+## Activity preference
+
+`GET /api/v1/users/me/profile` returns the authenticated account's
+`activity_preference`. The existing multipart PATCH accepts `automatic`,
+`do_not_disturb`, or `invisible`; omission preserves the current value and empty,
+`null`, or unknown text is rejected. This preference is independent of custom status
+and is never included in `profile-names`. It does not change notification behavior.
+
+Trusted services use `POST /internal/v1/activity-preferences` with a `user_ids` array
+of 1–50 UUIDs. The response is an array of existing profiles containing `user_id`,
+`activity_preference`, and decimal-string `activity_preference_version`. The existing
+internal service credential protects this endpoint. It is not a client route.
+
+Every actual preference change increments its own revision and commits an outbox row
+in the same profile transaction. When RabbitMQ credentials are configured, a worker
+publishes `users.activity_preference_changed.v1` to `discordia.events` in batches of
+10 with a one-second idle poll and persistent retries. An HTTP success confirms the
+commit, not socket delivery. Broker confirms do not guarantee consumer processing;
+duplicates and out-of-order events are possible. Communications must query Users at
+startup and after interruptions, tolerate duplicates, and ignore stale revisions.
+Deploy its queue and binding before enabling this publisher.
+
+Apply migration `0008_activity_preference` before starting this version. Defaults keep
+older profile writers compatible, but older readiness probes reject the new revision.
+Prefer forward repair after use: downgrade rejects non-default preferences, advanced
+revisions, and retained preference events. No new environment variables are needed.
+The shared contract and rollout sequence are in Infra's
+[activity preference contract](../discordia-infra/docs/contracts/activity-preference-v1.md).
+
+To run the focused PostgreSQL, authenticated internal HTTP, and RabbitMQ recovery
+checks with disposable dependencies and dynamically allocated ports:
+
+```bash
+bash tests/integration/assert-activity-preference-flow.sh
+```
