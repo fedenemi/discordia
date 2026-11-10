@@ -21,7 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
-    /** Returns `UP` only when V1-V6 and every required runtime table and index are present. */
+    /** Returns `UP` only when V1-V7 and every required runtime table and index are present. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -35,7 +35,7 @@ class SchemaHealthIndicator(
 }
 
 /**
- * Checks Flyway V1-V6 history, every runtime table, and required cleanup/outbox indexes in one
+ * Checks Flyway V1-V7 history, every runtime table, and required cleanup/outbox indexes in one
  * bounded query so readiness stays down for partially migrated schemas.
  *
  * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
@@ -64,6 +64,10 @@ private val SCHEMA_READINESS_SQL =
         EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '4' AND success)
             AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '5' AND success)
             AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '6' AND success)
+            AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '7' AND success)
+            AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_history_user')
+            AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_history_channel')
+            AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_history_expiry')
             AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_preferences_channel')
             AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_notification_preferences_server')
             AND EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_channel_mentions_cleanup'),
@@ -84,7 +88,7 @@ private val SCHEMA_READINESS_SQL =
             WHERE version = '3' AND success
         ),
         (
-            SELECT count(*) = 11
+            SELECT count(*) = 12
             FROM information_schema.tables
             WHERE table_schema = 'public'
               AND table_name IN (
@@ -98,7 +102,8 @@ private val SCHEMA_READINESS_SQL =
                   'server_deletions',
                   'notification_mutes',
                   'channel_mentions',
-                  'notification_preferences'
+                  'notification_preferences',
+                  'notification_history'
               )
         ),
         (
