@@ -23,7 +23,11 @@ function run(role) {
 }
 const fresh = run();
 assert(fresh.privileges.some(p => p.resource.collection === 'message_reactions' && p.actions.includes('remove')));
-const prior = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'message_reactions'), roles: []};
+const prior = {privileges: fresh.privileges.filter(p => !['message_reactions', 'direct_conversations', 'direct_messages', 'private_calls', 'presence_connections'].includes(p.resource.collection)), roles: []};
+const beforePresence = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'presence_connections'), roles: []};
+assert.deepEqual(JSON.parse(JSON.stringify(run(beforePresence))), JSON.parse(JSON.stringify(fresh)));
+const presence = fresh.privileges.find(p => p.resource.collection === 'presence_connections');
+assert.deepEqual([...presence.actions].sort(), ['find', 'insert', 'listIndexes', 'remove', 'update']);
 assert.deepEqual(JSON.parse(JSON.stringify(run(prior))), JSON.parse(JSON.stringify(fresh)));
 assert.equal(run(fresh), undefined);
 const retained = fresh.privileges.find(p => p.resource.collection === 'usage_metric_days');
