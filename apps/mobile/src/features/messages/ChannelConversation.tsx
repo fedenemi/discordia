@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -305,28 +306,41 @@ export function ChannelConversation({
                     continued && { paddingTop: 2 },
                     editing && { backgroundColor: '#282945' },
                   ]}>
-                  <View style={{ width: 32 }}>
-                    {!continued && <Avatar size={32} uri={avatarUrl} />}
-                  </View>
-                  <Pressable
-                    style={styles.messageCopy}
-                    accessibilityLabel={continued ? author : undefined}
-                    onLongPress={() =>
-                      conversation.openMessageActions(
-                        message,
-                        Boolean(!message.own || conversation.canReact),
-                      )
-                    }
-                    delayLongPress={350}>
-                    {!continued && <Text style={styles.messageAuthor}>{author}</Text>}
-                    {editing ? (
-                      <MessageEditor conversation={conversation} />
-                    ) : (
-                      <MessageContent message={message} mentionNames={mentionNames} />
+                  <View style={{ width: 48 }}>
+                    {!continued && (
+                      <PublicProfileTrigger
+                        userId={message.authorId}
+                        label={`Ver perfil de ${author}`}>
+                        <Avatar size={32} uri={avatarUrl} />
+                      </PublicProfileTrigger>
                     )}
-                    {message.editedAt && <Text style={styles.hint}>editado</Text>}
-                    <ReactionChips message={message} conversation={conversation} />
-                  </Pressable>
+                  </View>
+                  <View style={styles.messageCopy}>
+                    {!continued && (
+                      <PublicProfileTrigger
+                        userId={message.authorId}
+                        label={`Ver perfil de ${author}`}>
+                        <Text style={styles.messageAuthor}>{author}</Text>
+                      </PublicProfileTrigger>
+                    )}
+                    <Pressable
+                      accessibilityLabel={continued ? author : undefined}
+                      onLongPress={() =>
+                        conversation.openMessageActions(
+                          message,
+                          Boolean(!message.own || conversation.canReact),
+                        )
+                      }
+                      delayLongPress={350}>
+                      {editing ? (
+                        <MessageEditor conversation={conversation} />
+                      ) : (
+                        <MessageContent message={message} mentionNames={mentionNames} />
+                      )}
+                      {message.editedAt && <Text style={styles.hint}>editado</Text>}
+                      <ReactionChips message={message} conversation={conversation} />
+                    </Pressable>
+                  </View>
                   <MessageActions
                     message={message}
                     conversation={conversation}
