@@ -1,9 +1,11 @@
 import type { AuthenticatedUser } from '../auth/types';
+import type { ActivityPreference } from '../presence/protocol';
 
 /** Stable presentation model used by mock and Gateway-backed readers. */
 export type OwnProfile = Readonly<{
   displayName: string;
   customStatus?: string;
+  activityPreference?: ActivityPreference;
   avatarUrl: string | null;
   description: string | null;
   registeredAt: string | null;
@@ -25,6 +27,7 @@ export type ProfileAvatarUpload =
 export type ProfileUpdateInput = Readonly<{
   displayName?: string;
   customStatus?: string;
+  activityPreference?: ActivityPreference;
   description?: string;
   avatar?: ProfileAvatarUpload;
 }>;
