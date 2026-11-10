@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
@@ -314,18 +315,32 @@ export function ChannelConversation({
                   tabIndex={-1}
                 >
                   {!continuation && (
-                    <MessageAvatar
-                      src={
-                        authorProfiles.get(message.authorId)?.avatarUrl ??
-                        (message.own ? ownFallback : null)
-                      }
-                    />
+                    <PublicProfileTrigger
+                      userId={message.authorId}
+                      label={`Ver perfil de ${authorName}`}
+                    >
+                      <MessageAvatar
+                        src={
+                          authorProfiles.get(message.authorId)?.avatarUrl ??
+                          (message.own ? ownFallback : null)
+                        }
+                      />
+                    </PublicProfileTrigger>
                   )}
                   <div className="message-body">
                     <strong
                       className={continuation ? 'visually-hidden' : undefined}
                     >
-                      {authorName}
+                      {continuation ? (
+                        authorName
+                      ) : (
+                        <PublicProfileTrigger
+                          userId={message.authorId}
+                          label={`Ver perfil de ${authorName}`}
+                        >
+                          {authorName}
+                        </PublicProfileTrigger>
+                      )}
                     </strong>
                     {!message.own && !continuation && (
                       <DirectMessageAction
