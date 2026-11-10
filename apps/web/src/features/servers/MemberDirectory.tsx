@@ -1,14 +1,17 @@
 import { DirectMessageAction } from '../directMessages/DirectSession';
-import { useId, useRef, useState, type RefObject } from 'react';
+import { useId, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   useAuthSession,
+  usePresence,
   type MemberPermissionPresentation,
+  type PresenceStatus,
   type RolePermission,
   type ServerMemberRef,
 } from '@discordia/shared';
 import type { MemberRolesWorkspaceModel } from './MemberRolesPanel';
 import { canChangeMemberRole } from './memberRolePresentation';
 import { MessageAvatar } from '../messages/MessageAvatar';
+import { PresenceIndicator } from './PresenceIndicator';
 import { SearchableSelect } from '../../components/ui/SearchableSelect';
 import { RoleMessage } from './RoleMessage';
 import './member-directory.css';
@@ -27,6 +30,7 @@ const searchName = (value: string) =>
  */
 export function MemberDirectory({ model, ownAvatarUrl }: DirectoryProps) {
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
   const { session } = useAuthSession();
   const matches = model.displayedMembers.filter((member) => {
     const name = model.names.names.get(member.membershipId);
@@ -36,6 +40,16 @@ export function MemberDirectory({ model, ownAvatarUrl }: DirectoryProps) {
         searchName(name.displayName).includes(searchName(query.trim())))
     );
   });
+  const currentPage = Math.min(
+    page,
+    Math.max(0, Math.ceil(matches.length / 100) - 1),
+  );
+  const visible = matches.slice(currentPage * 100, (currentPage + 1) * 100);
+  const userIds = useMemo(
+    () => visible.map((member) => member.userId),
+    [visible],
+  );
+  const presence = usePresence(userIds);
   return (
     <section className="member-directory" aria-label="Lista de miembros">
       <input
@@ -45,15 +59,19 @@ export function MemberDirectory({ model, ownAvatarUrl }: DirectoryProps) {
         aria-label="Buscar miembro"
         value={query}
         disabled={model.assignments.busy}
-        onChange={(event) => setQuery(event.currentTarget.value)}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setPage(0);
+        }}
       />
       <DirectoryFeedback model={model} empty={!matches.length} />
       <ul className="roles-panel__list roles-panel__accordion member-directory-list">
-        {matches.map((member) => (
+        {visible.map((member) => (
           <MemberCard
             key={member.membershipId}
             model={model}
             member={member}
+            presenceStatus={presence.statuses.get(member.userId)}
             avatar={
               member.userId === session?.identity.userId
                 ? ownAvatarUrl
@@ -62,6 +80,28 @@ export function MemberDirectory({ model, ownAvatarUrl }: DirectoryProps) {
           />
         ))}
       </ul>
+      {matches.length > 100 && (
+        <div>
+          <button
+            type="button"
+            disabled={currentPage === 0}
+            onClick={() => setPage(currentPage - 1)}
+          >
+            Miembros anteriores
+          </button>
+          <span>
+            {' '}
+            Página {currentPage + 1} de {Math.ceil(matches.length / 100)}{' '}
+          </span>
+          <button
+            type="button"
+            disabled={(currentPage + 1) * 100 >= matches.length}
+            onClick={() => setPage(currentPage + 1)}
+          >
+            Miembros siguientes
+          </button>
+        </div>
+      )}
       {model.roster.hasMore && (
         <button
           type="button"
@@ -117,10 +157,12 @@ function MemberCard({
   model,
   member,
   avatar,
+  presenceStatus,
 }: {
   model: Model;
   member: ServerMemberRef;
   avatar?: string | null;
+  presenceStatus?: PresenceStatus;
 }) {
   const name = model.names.names.get(member.membershipId);
   const expanded = model.selectedMembershipId === member.membershipId;
@@ -132,6 +174,7 @@ function MemberCard({
         model={model}
         member={member}
         avatar={avatar}
+        presenceStatus={presenceStatus}
         trigger={trigger}
         expanded={expanded}
         panelId={panelId}
@@ -173,6 +216,7 @@ type CardHeadingProps = {
   model: Model;
   member: ServerMemberRef;
   avatar?: string | null;
+  presenceStatus?: PresenceStatus;
   trigger: RefObject<HTMLButtonElement | null>;
   expanded: boolean;
   panelId: string;
@@ -191,6 +235,7 @@ function MemberCardHeading(props: CardHeadingProps) {
       ref={props.trigger}
       type="button"
       className="roles-panel__role-toggle"
+      aria-label={displayName}
       title={displayName}
       aria-expanded={expanded}
       aria-controls={expanded ? props.panelId : undefined}
@@ -202,7 +247,10 @@ function MemberCardHeading(props: CardHeadingProps) {
       <span className="roles-panel__role-copy">
         <MessageAvatar src={props.avatar} />
         <span className="roles-panel__role-name">
-          {displayName}
+          <span className="member-name-row">
+            {displayName}
+            <PresenceIndicator status={props.presenceStatus} />
+          </span>
           {name?.status === 'resolved' && name.customStatus && (
             <small className="member-custom-status">{name.customStatus}</small>
           )}
