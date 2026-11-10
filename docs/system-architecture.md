@@ -31,7 +31,7 @@ flowchart TB
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
-    notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -343,3 +343,9 @@ transient loss. Session revocation removes the same personal resources. Infra
 maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
 service credential, and grants find/insert/update on the two private collections.
 See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).
+
+The [recent notification history contract](contracts/notification-history-v1.md) defines the
+content-free center. Notifications retains authorized mention creation facts; Communications
+provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
+through existing Gateway routes. Private text stays in Communications; no new event, shared
+database or Gateway aggregation is introduced.
