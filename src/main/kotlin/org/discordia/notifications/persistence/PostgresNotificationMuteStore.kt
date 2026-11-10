@@ -61,6 +61,79 @@ open class PostgresNotificationMuteStore(
     }
 
     /**
+     * Serializes an override with departures, deletion, mutes and other preference writes. The
+     * recipient invalidation shares the transaction; publication admission failure rolls back the
+     * override. Conditional updates make exact retries quiet and last committed writes
+     * authoritative. A missing channel row is allowed because a new channel may have no messages.
+     */
+    @Transactional
+    override fun setPreference(
+        userId: UUID,
+        access: ServerUnreadVisibilityDecision.Allowed,
+        channelId: UUID?,
+        mode: String?,
+    ) {
+        require(mode == null || mode in setOf("all", "mentions", "none"))
+        val p =
+            scope(userId, access)
+                .addValue("scopeType", if (channelId == null) "server" else "channel")
+                .addValue("scopeId", channelId ?: access.serverId)
+                .addValue("mode", mode)
+        verify(p, access)
+        if (channelId != null) verifyChannel(channelId, access.serverId)
+        val changed =
+            if (mode == null)
+                jdbc.update(
+                    """DELETE FROM notification_preferences WHERE membership_id=:membershipId
+                AND server_id=:serverId AND scope_type=:scopeType AND scope_id=:scopeId""",
+                    p,
+                )
+            else
+                jdbc.update(
+                    """INSERT INTO notification_preferences(membership_id,server_id,scope_type,scope_id,mode)
+                VALUES (:membershipId,:serverId,:scopeType,:scopeId,:mode)
+                ON CONFLICT (membership_id,scope_type,scope_id) DO UPDATE SET mode=EXCLUDED.mode
+                WHERE notification_preferences.mode IS DISTINCT FROM EXCLUDED.mode""",
+                    p,
+                )
+        if (changed > 0)
+            publications.record(
+                UnreadPublicationScope(
+                    change = "membership",
+                    serverId = access.serverId,
+                    recipientUserId = userId,
+                    membershipId = access.membershipId,
+                )
+            )
+    }
+
+    /** Bounded same-transaction projection; invisible channel overrides never leave the owner. */
+    private fun preferences(
+        p: MapSqlParameterSource,
+        access: ServerUnreadVisibilityDecision.Allowed,
+    ): Pair<String, Map<String, String>> {
+        val rows =
+            jdbc.query(
+                """SELECT scope_type,scope_id,mode FROM notification_preferences
+            WHERE membership_id=:membershipId AND server_id=:serverId LIMIT 10002""",
+                p,
+            ) { row, _ ->
+                Triple(
+                    row.getString("scope_type"),
+                    row.getObject("scope_id", UUID::class.java),
+                    row.getString("mode"),
+                )
+            }
+        if (rows.size > 10001) throw ProjectionSynchronizationException()
+        val visible = access.textChannelIds.toSet()
+        return (rows.singleOrNull { it.first == "server" }?.third ?: "all") to
+            rows
+                .filter { it.first == "channel" && it.second in visible }
+                .sortedBy { it.second.toString() }
+                .associate { it.second.toString() to it.third }
+    }
+
+    /**
      * Captures only currently visible activity and this incarnation's preferences in one local
      * repeatable-read transaction. Zero baselines admit a channel's first message; terminal fences
      * and unavailable projections fail closed instead of enabling highlights from uncertain data.
@@ -97,6 +170,7 @@ open class PostgresNotificationMuteStore(
                     }
                 }
                 .toMap()
+        val preferences = preferences(p, access)
         return NotificationAlertState(
             access.membershipId,
             mutes.any { it.first == "server" },
@@ -105,6 +179,8 @@ open class PostgresNotificationMuteStore(
                 .map { it.second }
                 .sortedBy(UUID::toString),
             access.textChannelIds.associate { it.toString() to "0" } + sequences,
+            preferences.first,
+            preferences.second,
         )
     }
 
