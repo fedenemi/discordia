@@ -121,7 +121,7 @@ class MessageMentionsContractTests {
         JacksonConfiguration().strictJsonMapperCustomizer().customize(builder)
         return MessageMentionsConsumer(
             builder.build(),
-            MessageMentions(MessageMentionsStore(record)),
+            MessageMentions(MessageMentionsStore { event -> record(event.payload) }),
         )
     }
 
