@@ -32,3 +32,4 @@ class ProfileResponse(BaseModel):
     custom_status: str
     description: str
     registered_at: datetime
+    activity_preference: str
