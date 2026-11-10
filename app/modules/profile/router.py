@@ -50,6 +50,7 @@ def _to_response(profile: ProfileRecord) -> ProfileResponse:
         avatar=profile.avatar,
         description=profile.description,
         registered_at=profile.registered_at,
+        activity_preference=profile.activity_preference,
     )
 
 
@@ -111,6 +112,7 @@ async def edit_my_profile(
     description: Annotated[str | None, Form()] = None,
     custom_status: Annotated[str | None, Form()] = None,
     avatar: Annotated[UploadFile | None, File()] = None,
+    activity_preference: Annotated[str | None, Form()] = None,
 ) -> ProfileResponse:
     """Keep omitted fields unchanged while retaining explicitly empty form values.
 
@@ -126,6 +128,8 @@ async def edit_my_profile(
         description = ""
     if custom_status is None and "custom_status" in form:
         custom_status = ""
+    if activity_preference is None and "activity_preference" in form:
+        activity_preference = ""
     avatar_bytes = (
         await _read_validated_avatar(avatar, settings=avatar_settings)
         if avatar is not None
@@ -138,6 +142,7 @@ async def edit_my_profile(
         description=description,
         avatar_bytes=avatar_bytes,
         custom_status=custom_status,
+        activity_preference=activity_preference,
     )
     return _to_response(profile)
 

@@ -183,7 +183,13 @@ def get_real_service() -> ProfileService:
             return self.profile
 
         async def update(
-            self, user_id: UUID, display_name=None, bio=None, avatar_url=None, custom_status=None
+            self,
+            user_id: UUID,
+            display_name=None,
+            bio=None,
+            avatar_url=None,
+            custom_status=None,
+            activity_preference=None,
         ) -> ProfileRecord | None:
             new_name = display_name if display_name is not None else self.profile.name
             new_desc = bio if bio is not None else self.profile.description
@@ -192,6 +198,9 @@ def get_real_service() -> ProfileService:
             # Replace the immutable instance by creating a new ProfileRecord
             self.profile = dataclasses.replace(
                 self.profile,
+                activity_preference=activity_preference
+                if activity_preference is not None
+                else self.profile.activity_preference,
                 name=new_name,
                 description=new_desc,
                 avatar=new_avatar,

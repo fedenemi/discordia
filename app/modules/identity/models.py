@@ -105,6 +105,11 @@ class Profile(Base):
     __table_args__ = (
         CheckConstraint("length(btrim(display_name)) > 0", name="display_name_nonempty"),
         CheckConstraint("version > 0", name="version"),
+        CheckConstraint(
+            "activity_preference IN ('automatic', 'do_not_disturb', 'invisible')",
+            name="activity_preference",
+        ),
+        CheckConstraint("activity_preference_version > 0", name="activity_preference_version"),
         Index(
             "ix_profiles_display_name_prefix",
             literal_column("lower(display_name)").label("display_name_lower"),
@@ -119,6 +124,8 @@ class Profile(Base):
     avatar_url: Mapped[str | None] = mapped_column(Text)
     bio: Mapped[str] = mapped_column(String(500), server_default="")
     custom_status: Mapped[str] = mapped_column(String(64), server_default="")
+    activity_preference: Mapped[str] = mapped_column(String(16), server_default="automatic")
+    activity_preference_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -416,7 +423,8 @@ class IdentityOutbox(Base):
         CheckConstraint("published_at IS NULL OR failed_at IS NULL", name="terminal_state"),
         CheckConstraint(
             "event_type IN ('users.account_security_changed.v1', "
-            "'users.session_revoked.v1', 'users.password_recovery_requested.v1')",
+            "'users.session_revoked.v1', 'users.password_recovery_requested.v1', "
+            "'users.activity_preference_changed.v1')",
             name="event_type",
         ),
         Index(
