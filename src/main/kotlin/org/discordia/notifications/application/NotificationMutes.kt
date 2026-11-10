@@ -13,11 +13,20 @@ data class NotificationAlertState(
     val serverMuted: Boolean,
     val mutedChannelIds: List<UUID>,
     val channelSequences: Map<String, String>,
+    val serverPreference: String = "all",
+    val channelPreferences: Map<String, String> = emptyMap(),
 )
 
 /** Owning persistence boundary; current Servers visibility must precede every call. */
 interface NotificationMuteStore {
     fun read(userId: UUID, access: ServerUnreadVisibilityDecision.Allowed): NotificationAlertState
+
+    fun setPreference(
+        userId: UUID,
+        access: ServerUnreadVisibilityDecision.Allowed,
+        channelId: UUID?,
+        mode: String?,
+    )
 
     fun set(
         userId: UUID,
@@ -49,6 +58,33 @@ class NotificationMutes(
         }
         return try {
             store.set(userId, access, channelId, muted)
+            store.read(userId, access)
+        } catch (failure: ProjectionSynchronizationException) {
+            throw failure
+        } catch (failure: ChannelNotFoundException) {
+            throw failure
+        } catch (failure: RuntimeException) {
+            throw DependencyUnavailableException(failure)
+        }
+    }
+
+    /**
+     * Persists an explicit mode or removes its override. Channel overrides precede the server mode;
+     * independent hard mutes remain dominant. Current visibility and exact membership fencing are
+     * identical to mute writes, and no preference changes read progress.
+     */
+    fun setPreference(
+        userId: UUID,
+        serverId: UUID,
+        channelId: UUID?,
+        mode: String?,
+    ): NotificationAlertState {
+        require(mode == null || mode in setOf("all", "mentions", "none"))
+        val access = authorize(userId, serverId)
+        if (channelId != null && channelId !in access.textChannelIds)
+            throw ServerUnreadAccessDeniedException()
+        return try {
+            store.setPreference(userId, access, channelId, mode)
             store.read(userId, access)
         } catch (failure: ProjectionSynchronizationException) {
             throw failure

@@ -121,6 +121,13 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
         jdbc.update(DELETE_ACTIVITY_SQL, parameters)
         if (rowsRemain("channel_activity", parameters)) return
 
+        jdbc.update(
+            """DELETE FROM notification_preferences WHERE ctid IN (
+            SELECT ctid FROM notification_preferences WHERE server_id=:serverId LIMIT :limit)""",
+            parameters,
+        )
+        if (rowsRemain("notification_preferences", parameters)) return
+
         jdbc.update(DELETE_MEMBERSHIPS_SQL, parameters)
         if (rowsRemain("membership_read_scopes", parameters)) return
 
