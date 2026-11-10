@@ -93,11 +93,19 @@ const directRuntimePrivileges = [
 ];
 
 // Call readiness verifies the exact partial reservation index, hence scoped listIndexes.
-const runtimePrivileges = [
+const callRuntimePrivileges = [
   ...directRuntimePrivileges,
   {
     resource: { db: databaseName, collection: "private_calls" },
     actions: ["find", "insert", "update", "listIndexes"],
+  },
+];
+
+const runtimePrivileges = [
+  ...callRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "presence_connections" },
+    actions: ["find", "insert", "remove", "update", "listIndexes"],
   },
 ];
 
@@ -166,6 +174,7 @@ function ensureRuntimeRole() {
       scopedMetricRuntimePrivileges,
       reactionRuntimePrivileges,
       directRuntimePrivileges,
+      callRuntimePrivileges,
     ].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),

@@ -360,3 +360,9 @@ instances. Media remains WebRTC between clients. The service's
 [private-call flow and contract](../../discordia-communications/docs/private-calls.md)
 and [coordination decision](../../discordia-communications/docs/adr/0006-private-call-coordination.md)
 define the separate lifecycle, with no new service or Gateway route.
+
+Users commits manual activity preferences with durable outbox events. Communications
+will reconcile the current choice from Users and derive effective presence in DIS-375;
+the event alone does not guarantee synchronization. The
+[activity preference contract](contracts/activity-preference-v1.md) defines the
+service boundary, duplicate handling, and rollout.
