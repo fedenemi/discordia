@@ -556,3 +556,10 @@ Older Servers responses without `total_members` show feature-unavailable feedbac
 Shared owns validated reads and request/session cleanup; Web uses SVG and Android
 uses native views, with no new dependency or environment variable. Deploy only
 after Servers migration `0013_member_growth` and the compatible service.
+
+## Personal notification preferences
+
+Web and Android offer server/text-channel activity modes in Notificaciones, including explicit
+channel inheritance. Shared preserves hard mutes, unread indicators and the existing session
+lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
+or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).

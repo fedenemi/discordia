@@ -31,12 +31,14 @@ function harness() {
   const live = liveHarness();
   let sequence = '7';
   let muted = false;
+  let mode: 'all' | 'mentions' | 'none' = 'all';
   let foreground = true;
   const readServer = vi.fn<UnreadAdapter['readServer']>(async () => ({
     serverId,
     hasUnread: true,
     unreadChannelIds: [channelId],
     alertState: {
+      preferences: { server: mode, channels: {} },
       membershipId: channelId,
       serverMuted: muted,
       mutedChannelIds: [],
@@ -48,7 +50,12 @@ function harness() {
       muted = value;
     },
   );
-  const adapter = { readServer, setMute };
+  const setPreference = vi.fn<NonNullable<UnreadAdapter['setPreference']>>(
+    async (_server, _channel, value) => {
+      mode = value ?? 'all';
+    },
+  );
+  const adapter = { readServer, setMute, setPreference };
   function wrapper({ children }: PropsWithChildren) {
     return createElement(ActionToastProvider, {
       children: createElement(NotificationSessionProvider, {
@@ -72,6 +79,7 @@ function harness() {
     live,
     readServer,
     setMute,
+    setPreference,
     sequence: (value: string) => {
       sequence = value;
     },
@@ -158,4 +166,48 @@ it('keeps an uncertain write honest and permits retry without changing the confi
     void h.result.current.mutes.setMuted(undefined, true);
   });
   expect(h.result.current.mutes.alertState?.serverMuted).toBe(true);
+});
+
+it('serializes mode writes with muting and waits for the authoritative reread', async () => {
+  const h = harness();
+  await settle(() => h.result.current.owner.retainScopes([serverId]));
+  await settle(() => {
+    h.live.ready();
+    h.live.heartbeat();
+  });
+  let complete!: () => void;
+  h.setPreference.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        complete = resolve;
+      }),
+  );
+  act(() => {
+    void h.result.current.mutes.setPreference(undefined, 'mentions');
+    void h.result.current.mutes.setMuted(undefined, true);
+  });
+  expect(h.setPreference).toHaveBeenCalledTimes(1);
+  expect(h.setMute).not.toHaveBeenCalled();
+  expect(h.result.current.mutes.alertState?.preferences?.server).toBe('all');
+  await settle(() => complete());
+  await settle(() => {
+    void h.result.current.mutes.setPreference(undefined, 'none');
+  });
+  expect(h.result.current.mutes.alertState?.preferences?.server).toBe('none');
+});
+it('reconciles uncertain preference writes without inventing a successful selection', async () => {
+  const h = harness();
+  await settle(() => h.result.current.owner.retainScopes([serverId]));
+  await settle(() => {
+    h.live.ready();
+    h.live.heartbeat();
+  });
+  h.setPreference.mockRejectedValueOnce(new Error('lost acknowledgement'));
+  const before = h.readServer.mock.calls.length;
+  await settle(() => {
+    void h.result.current.mutes.setPreference(undefined, 'none');
+  });
+  expect(h.result.current.mutes.error).toContain('No pudimos confirmar');
+  expect(h.result.current.mutes.alertState?.preferences?.server).toBe('all');
+  expect(h.readServer.mock.calls.length).toBeGreaterThan(before);
 });

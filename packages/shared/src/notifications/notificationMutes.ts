@@ -1,3 +1,9 @@
+import {
+  effectiveNotificationMode,
+  notificationModeStable,
+  parseNotificationPreferences,
+  type NotificationMode,
+} from './notificationPreferences';
 import { useEffect, useRef, useState } from 'react';
 import { getActiveSession } from '../auth/activeSession';
 import { useOptionalNotificationSession } from './notificationSession';
@@ -42,7 +48,14 @@ export function parseNotificationAlertState(
     )
       return undefined;
   }
+  let preferences;
+  try {
+    preferences = parseNotificationPreferences(value);
+  } catch {
+    return undefined;
+  }
   return {
+    ...(preferences ? { preferences } : {}),
     membershipId: value.membership_id,
     serverMuted: value.server_muted,
     mutedChannelIds: value.muted_channel_ids as string[],
@@ -70,6 +83,8 @@ export function hasNewNotificationActivity(
     return false;
   return next.unreadChannelIds.some(
     (id) =>
+      notificationModeStable(before, after, id) &&
+      effectiveNotificationMode(after.preferences, id) === 'all' &&
       !before.mutedChannelIds.includes(id) &&
       !after.mutedChannelIds.includes(id) &&
       before.channelSequences[id] !== undefined &&
@@ -94,23 +109,36 @@ export function useNotificationMutes(
     session?.scopeHealth[serverId],
     session?.error,
   );
+  // One command slot covers both mute and mode writes, including calls within the same render.
+  const write = (
+    operation: ((signal: AbortSignal) => Promise<void>) | undefined,
+  ) => {
+    if (!alertState || !operation || request.pending || request.current.current)
+      return Promise.resolve();
+    return writeMute(request, operation, () => session?.invalidate(serverId));
+  };
   return {
     alertState,
     pending: request.pending,
     error: request.error,
     available: !!(alertState && adapter?.setMute),
-    setMuted: (channelId: string | undefined, muted: boolean) => {
-      if (
-        !alertState ||
-        !adapter?.setMute ||
-        request.pending ||
-        request.current.current
-      )
-        return Promise.resolve();
-      return writeMute(request, adapter, serverId, channelId, muted, () =>
-        session?.invalidate(serverId),
-      );
-    },
+    preferencesAvailable: !!(alertState?.preferences && adapter?.setPreference),
+    setPreference: (
+      channelId: string | undefined,
+      mode: NotificationMode | null,
+    ) =>
+      write(
+        alertState?.preferences && adapter?.setPreference
+          ? (signal) =>
+              adapter.setPreference!(serverId, channelId, mode, signal)
+          : undefined,
+      ),
+    setMuted: (channelId: string | undefined, muted: boolean) =>
+      write(
+        adapter?.setMute
+          ? (signal) => adapter.setMute!(serverId, channelId, muted, signal)
+          : undefined,
+      ),
   };
 }
 
@@ -150,10 +178,7 @@ function useMuteWriteState(
 /** Reconcile after uncertain transport failure as well as success; a commit may precede disconnect. */
 async function writeMute(
   state: ReturnType<typeof useMuteWriteState>,
-  adapter: UnreadAdapter,
-  serverId: string,
-  channelId: string | undefined,
-  muted: boolean,
+  write: (signal: AbortSignal) => Promise<void>,
   refresh: () => void,
 ) {
   const controller = new AbortController();
@@ -161,7 +186,7 @@ async function writeMute(
   state.setPending(true);
   state.setError('');
   try {
-    await adapter.setMute!(serverId, channelId, muted, controller.signal);
+    await write(controller.signal);
     state.awaitingSnapshot.current = true;
   } catch {
     if (!controller.signal.aborted) {

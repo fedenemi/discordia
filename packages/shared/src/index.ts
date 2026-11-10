@@ -192,3 +192,4 @@ export * from './presence/provider';
 export * from './presence/useActivityPreference';
 export * from './presence/presentation';
 export * from './presence/presentation.fixtures';
+export * from './notifications/notificationPreferences';

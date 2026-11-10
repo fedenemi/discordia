@@ -752,3 +752,21 @@ independent of channels. Shared serializes `dm.*.v1` mutations, validates all
 responses and reconciles fixed-through history before uncertain retries. See
 [the maintained client contract](../../../docs/direct-messages.md) for session
 lifecycle, error semantics, the explicit Gateway probe and separate native acceptance.
+
+## Activity notification preferences
+
+Notificaciones adds **Todos los mensajes**, **Solo menciones**, and **Ninguno** for the server
+and each text channel. Channels also offer **Usar opción del servidor**; selecting an explicit
+channel mode replaces the server choice. The independent mute switches remain a pause that
+suppresses all alerts, including mentions, without losing the selected modes or unread badges.
+Shared owns precedence, validated snapshots, Gateway writes, serialization and authoritative
+rereads; the platform owns accessible controls and feedback. Another session refreshes through
+the existing recipient invalidation feed. Changed policies establish a quiet comparison baseline.
+
+The API must expose both new alert-state fields before controls become available. Older APIs
+retain unread/mute support. Deploy Notifications **V6 (one migration)** before the clients;
+App migrations and new environment variables: **None**. No push permission/dependency is added.
+See [the owning API contract](../../../../discordia-notifications/docs/contracts/notification-preferences-v1.md).
+Verify actual foreground regular/mention suppression, channel inheritance/reset, reload, another
+session, uncertain writes, permission withdrawal and long-name/accessibility behavior. Browser
+checks and bundle exports do not establish physical Android or production delivery acceptance.

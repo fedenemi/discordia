@@ -248,6 +248,19 @@ export function createGatewayUnreadAdapter({
         signal.removeEventListener('abort', cancel);
       }
     },
+    async setPreference(serverId, channelId, mode, signal) {
+      const scope =
+        `${base}/${encodeURIComponent(serverId)}` +
+        (channelId ? `/channels/${encodeURIComponent(channelId)}` : '');
+      const value = await request(
+        `${scope}/preference`,
+        'PUT',
+        signal,
+        JSON.stringify({ mode }),
+      );
+      const state = parseNotificationAlertState(value);
+      if (!state?.preferences) throw new UnreadError('unexpected_response');
+    },
     async markChannel(serverId, channelId, sequence, signal) {
       if (!Number.isSafeInteger(sequence) || sequence < 1) {
         throw new UnreadError('unexpected_response');
