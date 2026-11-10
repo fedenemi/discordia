@@ -1,5 +1,10 @@
 # Discordia
 
+Web and Android mount a login-owned effective-presence connection and activity
+bindings. Both clients expose preference editing and member presence using Shared
+observation hooks. See [activity and presence](docs/activity-presence.md)
+for lifecycle, unavailable states and the isolated Gateway verification command.
+
 Web and Android private calls start from existing DMs and receive incoming calls
 across navigation. Shared owns lifecycle/signaling; each platform owns microphone
 and WebRTC playback. See the [call flow](docs/private-calls.md) and

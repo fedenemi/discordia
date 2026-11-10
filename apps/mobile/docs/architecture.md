@@ -160,3 +160,12 @@ The selected participant header reuses the workspace `UserBlocksProvider` sheet.
 That provider reconciles Users state independently; a neutral Communications send
 denial retains the DM owner's history and draft without exposing block direction.
 See [the maintained client contract](../../../docs/direct-messages.md).
+
+## Activity presence
+
+The application root mounts Shared's `PresenceProvider` above navigation, with a
+dedicated Gateway socket independent of DM admission. Shared owns heartbeat,
+observation baselines, reconnect and login cleanup; platform bindings supply
+interaction and visibility. See [activity and presence](../../../docs/activity-presence.md)
+for the Web hidden-tab and Android foreground boundaries, consumer hooks and
+separate presentation/device acceptance.
