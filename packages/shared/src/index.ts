@@ -196,3 +196,16 @@ export * from './notifications/notificationPreferences';
 export * from './notifications/notificationHistory';
 export * from './notifications/useNotificationHistory';
 export * from './notifications/gatewayNotificationHistory';
+export { createGatewayPublicProfileAdapter } from './profile/gatewayPublicProfile';
+export { PublicProfileError } from './profile/publicProfile';
+export type {
+  PublicProfileData,
+  PublicProfileAdapter,
+  MutualServer,
+  MutualServersPage,
+} from './profile/publicProfile';
+export {
+  usePublicProfile,
+  isMutualServersEmpty,
+} from './profile/usePublicProfile';
+export type { PublicProfileModel } from './profile/publicProfileView';

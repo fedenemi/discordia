@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useId, useMemo, useRef, useState, type RefObject } from 'react';
 import {
@@ -179,6 +180,12 @@ function MemberCard({
         expanded={expanded}
         panelId={panelId}
       />
+      <PublicProfileTrigger
+        userId={member.userId}
+        label={`Ver perfil de ${name?.status === 'resolved' ? name.displayName : 'miembro'}`}
+      >
+        Ver perfil
+      </PublicProfileTrigger>
       <DirectMessageAction
         recipient={{
           userId: member.userId,
