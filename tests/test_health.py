@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,7 +60,8 @@ def _set_connector(
     error: Exception | None = None,
 ) -> StubConnector:
     connector = StubConnector(connection, error=error)
-    monkeypatch.setattr(health.asyncpg, "connect", connector)
+    # Keep the probe stub local: background publishers use asyncpg independently.
+    monkeypatch.setattr(health, "asyncpg", SimpleNamespace(connect=connector))
     return connector
 
 
