@@ -7,7 +7,13 @@ const state = vi.hoisted(() => ({
   pending: false,
   error: '',
   setMuted: vi.fn(),
+  setPreference: vi.fn(),
+  preferencesAvailable: true,
   alertState: {
+    preferences: { server: 'mentions', channels: { text: 'all' } } as {
+      server: string;
+      channels: Record<string, string>;
+    },
     serverMuted: true,
     mutedChannelIds: [] as string[],
   },
@@ -51,4 +57,19 @@ it('disables writes while pending and exposes save failures', () => {
   expect(screen.getByRole('alert', { hidden: true }).textContent).toContain(
     'No pudimos confirmar',
   );
+});
+
+it('offers server modes and independent channel inheritance without optimistic mutation', () => {
+  render(<NotificationMutes server={server} />);
+  fireEvent.change(screen.getByLabelText('Avisos del servidor'), {
+    target: { value: 'none' },
+  });
+  expect(state.setPreference).toHaveBeenCalledWith(undefined, 'none');
+  fireEvent.change(screen.getByLabelText('Avisos del canal general'), {
+    target: { value: 'inherit' },
+  });
+  expect(state.setPreference).toHaveBeenCalledWith('text', null);
+  expect(
+    (screen.getByLabelText('Avisos del servidor') as HTMLSelectElement).value,
+  ).toBe('mentions');
 });
