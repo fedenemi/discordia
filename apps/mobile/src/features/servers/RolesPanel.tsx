@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import {
   useActionToastResult,
   useAuthSession,
@@ -18,7 +19,7 @@ import {
   type ServerRole,
 } from '@discordia/shared';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 
 import {

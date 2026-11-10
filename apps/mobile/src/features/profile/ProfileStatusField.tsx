@@ -1,5 +1,6 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { profileStatusLength, type useProfileEditor } from '@discordia/shared';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { profileStyles as styles } from './styles';
 
 /** Shared validation counts Unicode code points, including full emoji. */

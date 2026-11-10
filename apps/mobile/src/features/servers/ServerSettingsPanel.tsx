@@ -1,6 +1,7 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { useSyncExternalStore } from 'react';
-import { Alert, Image, Text, TextInput, View } from 'react-native';
+import { Alert, Image, Text, View } from 'react-native';
 import {
   getActiveSession,
   subscribeToSession,

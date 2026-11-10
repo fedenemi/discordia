@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { NotificationMutes } from './NotificationMutes';
 import {
@@ -54,7 +55,6 @@ import {
   Image,
   ScrollView,
   Text,
-  TextInput,
   View,
   type StyleProp,
   type TextStyle,

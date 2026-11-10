@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
 import {
@@ -6,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import type { DirectMessage, DirectMessagesViewModel } from '@discordia/shared';

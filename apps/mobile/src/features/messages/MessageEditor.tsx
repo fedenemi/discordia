@@ -1,4 +1,5 @@
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
+import { StyleSheet, Text, View } from 'react-native';
 import { useChannelMessages } from '@discordia/shared';
 import { IconButton } from '../../components/ui/Icon';
 import { styles } from '../servers/styles';

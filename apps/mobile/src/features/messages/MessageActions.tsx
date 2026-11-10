@@ -1,8 +1,9 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useEffect, useState } from 'react';
 import { ReactionChoices } from './MessageReactions';
 import { ActionToast } from '../../components/ui/ActionToast';
-import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import {
   type ChannelMessage,
   type ProfileSummary,
