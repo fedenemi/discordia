@@ -137,6 +137,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0009_direct_messages",
         "0010_private_calls",
         "0011_message_mentions",
+        "0012_activity_presence",
         EXPECTED_SCHEMA_VERSION,
     ]
 
