@@ -13,6 +13,7 @@ from starlette.requests import HTTPConnection
 
 from app.modules.messages.deps import get_current_user_id
 from app.modules.messages.direct_schemas import (
+    DirectActivityPage,
     DirectConversation,
     DirectConversationPage,
     DirectHistory,
@@ -35,6 +36,20 @@ def _http_error(error: DirectError | PyMongoError) -> HTTPException:
         status_code={"not_found": 404, "invalid_request": 422, "conflict": 409}.get(code, 503),
         detail=code,
     )
+
+
+@router.get("/recent-activity", response_model=DirectActivityPage)
+async def recent_activity(
+    user: Annotated[UUID, Depends(get_current_user_id)],
+    service: Annotated[DirectService, Depends(get_direct_service)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 25,
+    cursor: UUID | None = None,
+) -> DirectActivityPage:
+    """Refresh metadata without claiming live catch-up or requiring personal socket admission."""
+    try:
+        return await service.recent_activity(user, limit, cursor)
+    except (DirectError, PyMongoError) as error:
+        raise _http_error(error) from error
 
 
 @router.get("", response_model=DirectConversationPage)
