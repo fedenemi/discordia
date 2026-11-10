@@ -71,7 +71,7 @@ class ServerUnreadWorkflowIntegrationTests {
     fun resetState() {
         upstream.reset()
         jdbc.execute(
-            "TRUNCATE channel_mentions, channel_deletion_acks, channel_reads, channel_activity"
+            "TRUNCATE notification_history, channel_mentions, channel_deletion_acks, channel_reads, channel_activity"
         )
         jdbc.update("DELETE FROM membership_read_scopes")
         seedScope(MEMBERSHIP_ID, 7)
