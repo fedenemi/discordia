@@ -22,6 +22,7 @@ from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
+from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -113,7 +114,10 @@ async def _data_readiness_problem(database) -> str | None:
                     return "server_metrics_schema"
     except OperationFailure as error:
         return _command_failure("server_metrics_schema", error)
-    return await _call_index_readiness_problem(database)
+    call_problem = await _call_index_readiness_problem(database)
+    if call_problem is not None:
+        return call_problem
+    return await _presence_index_readiness_problem(database)
 
 
 async def _reaction_index_readiness_problem(database) -> str | None:
@@ -187,6 +191,33 @@ async def _call_index_readiness_problem(database) -> str | None:
                 return "private_calls_schema"
     except OperationFailure as error:
         return _command_failure("private_calls_schema", error)
+    return None
+
+
+async def _presence_index_readiness_problem(database) -> str | None:
+    """Check lease query and TTL indexes using collection-scoped listIndexes access.
+
+    The TTL option is not visible in a query plan. A missing or altered index would
+    either grow retained leases indefinitely or make bounded user queries inefficient.
+    Expiry decisions themselves do not depend on the TTL worker.
+    """
+    try:
+        indexes = await database["presence_connections"].index_information()
+        for expected in PRESENCE_INDEXES:
+            actual = indexes.get(expected["name"], {})
+            if list(actual.get("key", [])) != expected["keys"]:
+                return "presence_schema"
+            if actual.get("expireAfterSeconds") != expected.get("expireAfterSeconds"):
+                return "presence_schema"
+            if (
+                actual.get("unique", False)
+                or actual.get("sparse", False)
+                or actual.get("hidden", False)
+                or actual.get("partialFilterExpression")
+            ):
+                return "presence_schema"
+    except OperationFailure as error:
+        return _command_failure("presence_schema", error)
     return None
 
 
