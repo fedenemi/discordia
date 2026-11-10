@@ -19,11 +19,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 @Timeout(60)
 class UnreadMigrationIntegrationTests {
     @Test
-    fun cleanInstallCreatesTenTablesThroughV5AndRequiredIndexes() {
+    fun cleanInstallCreatesElevenTablesThroughV6AndRequiredIndexes() {
         UnreadPublicationDatabase().use { database ->
             database.start()
             assertEquals(
-                setOf("1", "2", "3", "4", "5"),
+                setOf("1", "2", "3", "4", "5", "6"),
                 database.jdbc
                     .queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL",
@@ -127,7 +127,8 @@ class UnreadMigrationIntegrationTests {
                         it == "unread_publication_outbox" ||
                             it == "server_deletions" ||
                             it == "notification_mutes" ||
-                            it == "channel_mentions"
+                            it == "channel_mentions" ||
+                            it == "notification_preferences"
                     }
                     .associateWith {
                         database.jdbc.queryForList(
@@ -139,7 +140,7 @@ class UnreadMigrationIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(database.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(4, database.migrate())
+            assertEquals(5, database.migrate())
             assertEquals(0, database.migrate())
             originals.forEach { (table, rows) ->
                 assertEquals(
@@ -323,6 +324,7 @@ class UnreadMigrationIntegrationTests {
                 "server_deletions",
                 "notification_mutes",
                 "channel_mentions",
+                "notification_preferences",
             )
         val REQUIRED_INDEXES =
             listOf("ix_unread_publication_pending", "ix_unread_publication_retention")
