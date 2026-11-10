@@ -1,6 +1,6 @@
 # discordia-notifications
 
-Notifications contains the V1–V5 PostgreSQL persistence model, strict versioned
+Notifications contains the V1–V6 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
 password-recovery email delivery, and a transactional outbox for live unread
@@ -406,7 +406,7 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 5 succeeded, all ten
+only when the process is live, Flyway versions 1 through 6 succeeded, all eleven
 application tables, unread-outbox/server-deletion index pairs and mute/mention cleanup indexes are present, PostgreSQL
 responds, a fresh bounded RabbitMQ handshake succeeds, the
 channel-activity, channel-deletion, server-deletion, membership and mention listeners have active
@@ -425,7 +425,7 @@ shutdown.
 
 ## Deferred work
 
-Preferences, push delivery, and notification-center history are intentionally
+Push delivery and notification-center history are intentionally
 outside this milestone.
 
 ## Tests
@@ -488,7 +488,7 @@ The Communications producer must emit `recipients: [{user_id, membership_id}]`; 
 user-only payload is incompatible and is rejected to the mention DLQ. This producer adjustment
 and the Web/Android presentation are separate prerequisite/client work.
 
-Readiness now requires V1–V5, `channel_mentions`, its cleanup index and the active mention listener.
+Readiness now requires V1–V6, `channel_mentions`, its cleanup index and the active mention listener.
 No environment variable or dependency is added. Run focused verification before full checks:
 
 ```bash
@@ -498,3 +498,13 @@ No environment variable or dependency is added. Run focused verification before 
 The focused tests require real PostgreSQL 17 and RabbitMQ 4 and do not treat unavailable Docker
 as successful verification. The canonical producer fixture is under
 `src/test/resources/contracts/dis-368/message-mentions-created.json`.
+
+
+## Personal notification preferences
+
+The existing Notificaciones controls support all messages, mentions only, or no alerts per
+server/text channel. Explicit channel modes override server modes; absent channel modes inherit.
+Hard mutes still pause all alerts for their scope, preserving the selected modes and unread badges.
+See the [canonical preference contract](docs/contracts/notification-preferences-v1.md) for routes,
+JSON examples, ownership, ordering, compatibility and rollout. Apply **one new migration (V6)**
+before deploying; readiness requires its table and index. No new environment variable or dependency.
