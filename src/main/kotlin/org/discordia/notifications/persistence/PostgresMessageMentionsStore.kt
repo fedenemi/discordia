@@ -4,8 +4,10 @@ import java.util.UUID
 import org.discordia.notifications.application.MentionIdentityConflictException
 import org.discordia.notifications.application.MentionProjectionLagException
 import org.discordia.notifications.application.MessageMentionsStore
+import org.discordia.notifications.application.NOTIFICATION_HISTORY_DAYS
 import org.discordia.notifications.application.UnreadPublicationScope
 import org.discordia.notifications.application.UnreadPublicationStore
+import org.discordia.notifications.contract.MessageMentionsCreatedEvent
 import org.discordia.notifications.contract.MessageMentionsCreatedPayload
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
@@ -15,10 +17,10 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * Stores one high-water per source membership/channel, not a notification history. The shared
- * server fence lock serializes this writer with reads, membership changes and deletion cleanup.
- * Membership rows precede the channel advisory lock. Source lag rolls back the entire audience;
- * departed incarnations and terminal fences are quiet, so replay cannot resurrect their state.
+ * Stores pending high-waters and separate content-free recent creation facts. The shared server
+ * fence lock serializes this writer with reads, membership changes and deletion cleanup. Membership
+ * rows precede the channel advisory lock. Source lag rolls back the entire audience; departed
+ * incarnations and terminal fences are quiet, so replay cannot resurrect their state.
  */
 @Repository
 @Profile("!migration")
@@ -33,9 +35,14 @@ class PostgresMessageMentionsStore(
      * and all rows.
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    override fun record(payload: MessageMentionsCreatedPayload): Int {
+    override fun record(event: MessageMentionsCreatedEvent): Int {
+        val payload = event.payload
         if (jdbc.lockServerAndCheckDeleted(payload.serverId)) return 0
-        val parameters = parameters(payload)
+        val parameters =
+            parameters(payload)
+                .addValue("event", event.id)
+                .addValue("message", payload.messageId)
+                .addValue("occurred", event.occurredAt.atOffset(java.time.ZoneOffset.UTC))
         val activity = activity(parameters)
         if (activity != null && activity.serverId != payload.serverId)
             throw MentionIdentityConflictException()
@@ -46,6 +53,7 @@ class PostgresMessageMentionsStore(
         jdbc.query(CHANNEL_LOCK, parameters) { _, _ -> Unit }
         if (activity == null || activity.sequence < payload.sequence)
             throw MentionProjectionLagException()
+        recordHistory(parameters)
         val changed =
             jdbc.query(UPSERT, parameters) { row, _ ->
                 row.getObject("membership_id", UUID::class.java)
@@ -64,6 +72,17 @@ class PostgresMessageMentionsStore(
         return changed.size
     }
 
+    /**
+     * History is independent of read progress and high-water coalescing. The audience is already
+     * locked/validated, so creation facts and pending invalidations share one atomic outcome.
+     * Existing immutable identities must match; replay never overwrites content or extends expiry.
+     */
+    private fun recordHistory(parameters: MapSqlParameterSource) {
+        jdbc.update(INSERT_HISTORY, parameters)
+        if (jdbc.queryForObject(CONFLICTING_HISTORY, parameters, Boolean::class.java) == true)
+            throw MentionIdentityConflictException()
+    }
+
     /** Bulk identity validation prevents both cross-user leakage and partial audience intake. */
     private fun validateMemberships(payload: MessageMentionsCreatedPayload, members: List<Member>) {
         val expected = payload.recipients.associate { it.membershipId to it.userId }
@@ -77,6 +96,7 @@ class PostgresMessageMentionsStore(
             .addValue("server", payload.serverId)
             .addValue("channel", payload.channelId)
             .addValue("sequence", payload.sequence)
+            .addValue("historyDays", NOTIFICATION_HISTORY_DAYS)
             .addValue("memberships", payload.recipients.map { it.membershipId })
 
     /** Stable row order agrees with other membership writers under the shared server fence. */
@@ -106,6 +126,26 @@ class PostgresMessageMentionsStore(
     private data class Activity(val serverId: UUID, val sequence: Long, val deleted: Boolean)
 
     private companion object {
+        val INSERT_HISTORY =
+            """
+            INSERT INTO notification_history(user_id,membership_id,server_id,channel_id,message_id,
+                source_event_id,sequence,occurred_at,expires_at)
+            SELECT user_id,membership_id,:server,:channel,:message,:event,:sequence,:occurred,
+                LEAST(CAST(:occurred AS timestamptz),CURRENT_TIMESTAMP)+make_interval(days => :historyDays)
+            FROM membership_read_scopes WHERE membership_id IN (:memberships) AND is_active
+                AND CAST(:occurred AS timestamptz)>CURRENT_TIMESTAMP-make_interval(days => :historyDays)
+            ON CONFLICT (user_id,message_id) DO NOTHING
+            """
+                .trimIndent()
+        val CONFLICTING_HISTORY =
+            """
+            SELECT EXISTS (SELECT 1 FROM notification_history h
+            JOIN membership_read_scopes m ON m.user_id=h.user_id
+            WHERE m.membership_id IN (:memberships) AND m.is_active AND h.message_id=:message
+                AND (h.membership_id<>m.membership_id OR h.server_id<>:server OR h.channel_id<>:channel
+                    OR h.source_event_id<>:event OR h.sequence<>:sequence OR h.occurred_at<>:occurred))
+            """
+                .trimIndent()
         const val CHANNEL_LOCK =
             "SELECT pg_advisory_xact_lock(hashtextextended(CAST(:channel AS text), 0))"
         const val ACTIVITY =

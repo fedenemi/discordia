@@ -125,9 +125,9 @@ open class PostgresChannelDeletionStore(
     }
 
     /**
-     * Locks one selected tombstone, deletes at most [READS_PER_TRANSACTION] rows, and records its
-     * acknowledgement only after no reads remain. A concurrent worker may already own or finish the
-     * selected channel; that case is a safe no-op.
+     * Locks one selected tombstone, deletes at most [READS_PER_TRANSACTION] rows per projection,
+     * and records its acknowledgement only after owned state is absent. A worker may own or finish
+     * the selected channel; that case is a safe no-op.
      */
     @Transactional
     override fun cleanDeletedChannel(channelId: UUID) {
@@ -160,6 +160,7 @@ open class PostgresChannelDeletionStore(
                 .addValue("sourceEventId", deletion.eventId)
                 .addValue("readLimit", READS_PER_TRANSACTION)
         if (deleteMentionBatch(parameters) == READS_PER_TRANSACTION) return
+        if (deleteHistoryBatch(parameters) == READS_PER_TRANSACTION) return
         if (deletePreferenceBatch(parameters) == READS_PER_TRANSACTION) return
         if (deleteMuteBatch(parameters) == READS_PER_TRANSACTION) return
         jdbc.update(DELETE_READS_SQL, parameters)
@@ -168,6 +169,11 @@ open class PostgresChannelDeletionStore(
                 ?: error("Channel read existence query returned no result")
         if (readsRemain) return
 
+        completeCleanup(parameters)
+    }
+
+    /** Clear activity and create the receipt together inside the caller's fenced transaction. */
+    private fun completeCleanup(parameters: MapSqlParameterSource) {
         check(jdbc.update(CLEAR_ACTIVITY_SQL, parameters) == 1) {
             "Locked channel deletion fence changed before cleanup completion"
         }
@@ -223,7 +229,19 @@ open class PostgresChannelDeletionStore(
 
     private data class FencedChannel(val channelId: UUID, val serverId: UUID, val eventId: UUID)
 
-    /** One bounded mention purge step; the caller keeps the terminal channel fence locked. */
+    // The caller keeps the terminal channel fence locked during each bounded projection batch.
+    /**
+     * Content-free history must be absent before its channel FK or completion receipt can retire.
+     */
+    private fun deleteHistoryBatch(parameters: MapSqlParameterSource): Int =
+        jdbc.update(
+            """DELETE FROM notification_history WHERE (membership_id,message_id) IN (
+        SELECT membership_id,message_id FROM notification_history
+        WHERE server_id=:serverId AND channel_id=:channelId
+        ORDER BY membership_id,message_id LIMIT :readLimit)""",
+            parameters,
+        )
+
     private fun deleteMentionBatch(parameters: MapSqlParameterSource): Int =
         jdbc.update(
             """DELETE FROM channel_mentions WHERE ctid IN (

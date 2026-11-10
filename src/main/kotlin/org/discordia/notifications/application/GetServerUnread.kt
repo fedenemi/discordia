@@ -33,8 +33,16 @@ data class LocalUnreadSnapshot(
     val mentionSequences: Map<String, String> = emptyMap(),
 )
 
-/** Request sent to Servers for the caller's current visible text-channel pages. */
-data class ServerUnreadVisibilityRequest(val userId: UUID, val serverId: UUID)
+/**
+ * Current visibility request. An optional process-local monotonic deadline lets history share one
+ * finite budget across represented servers; it is never serialized or interpreted as UTC time.
+ * Ordinary unread requests keep the adapter's existing configured per-server deadline.
+ */
+data class ServerUnreadVisibilityRequest(
+    val userId: UUID,
+    val serverId: UUID,
+    val deadlineNanos: Long? = null,
+)
 
 /** Authoritative current visibility result returned by Servers. */
 sealed interface ServerUnreadVisibilityDecision {

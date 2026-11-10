@@ -1,6 +1,6 @@
 # discordia-notifications
 
-Notifications contains the V1–V6 PostgreSQL persistence model, strict versioned
+Notifications contains the V1–V7 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
 password-recovery email delivery, and a transactional outbox for live unread
@@ -406,7 +406,7 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 6 succeeded, all eleven
+only when the process is live, Flyway versions 1 through 7 succeeded, all twelve
 application tables, unread-outbox/server-deletion index pairs and mute/mention cleanup indexes are present, PostgreSQL
 responds, a fresh bounded RabbitMQ handshake succeeds, the
 channel-activity, channel-deletion, server-deletion, membership and mention listeners have active
@@ -425,8 +425,7 @@ shutdown.
 
 ## Deferred work
 
-Push delivery and notification-center history are intentionally
-outside this milestone.
+OS push delivery remains separate from the recent metadata history described below.
 
 ## Tests
 
@@ -488,7 +487,8 @@ The Communications producer must emit `recipients: [{user_id, membership_id}]`; 
 user-only payload is incompatible and is rejected to the mention DLQ. This producer adjustment
 and the Web/Android presentation are separate prerequisite/client work.
 
-Readiness now requires V1–V6, `channel_mentions`, its cleanup index and the active mention listener.
+Readiness requires V1–V7, `channel_mentions`, its cleanup index and the active mention listener,
+plus the preference/history schema and indexes described below.
 No environment variable or dependency is added. Run focused verification before full checks:
 
 ```bash
@@ -508,3 +508,27 @@ Hard mutes still pause all alerts for their scope, preserving the selected modes
 See the [canonical preference contract](docs/contracts/notification-preferences-v1.md) for routes,
 JSON examples, ownership, ordering, compatibility and rollout. Apply **one new migration (V6)**
 before deploying; readiness requires its table and index. No new environment variable or dependency.
+
+## Recent mention history
+
+Apply **one new migration, V7__notification_history.sql**, outside API startup. It adds a content-free
+user/message ledger with user/time, server/channel cleanup and expiry indexes. Readiness requires
+the revision, table and all three indexes. Runtime receives CRUD only. There are no new environment
+variables, dependencies, events or Gateway routes.
+
+The existing mention envelope now preserves its source event ID/time through the same application
+transaction. Recent facts survive reading and high-water coalescing; stored exact replay does not
+extend expiry. A current active source membership is required. Existing coalesced high-waters cannot
+reconstruct older audiences, so no retrospective notification backfill is invented.
+
+`GET /api/v1/notifications/history` returns bounded authorized mention metadata, not private message
+text or delivery receipts. It reuses the unread feature gate and current Servers visibility before
+locally refencing membership/channel/server state. A filtered empty page can still continue.
+Membership retirement hides rows immediately; bounded expiry reclaims them later. Channel/server
+purges clear history before completion acknowledgement. Retain V7-aware cleanup on rollback.
+
+The [canonical history contract](../discordia-infra/docs/contracts/notification-history-v1.md)
+defines the 30-day retention, cursor/error rules, App's two-owner chronological merge and rollout with
+Communications 0013. Run `./gradlew test --tests '*NotificationHistory*' --tests '*MessageMentions*'
+--no-daemon`, then the full repository checks and runtime image build. Real PostgreSQL/RabbitMQ and
+installed-device acceptance are distinct evidence.

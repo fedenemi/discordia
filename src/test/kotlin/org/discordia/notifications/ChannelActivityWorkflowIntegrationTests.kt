@@ -64,7 +64,7 @@ class ChannelActivityWorkflowIntegrationTests {
         rabbitAdmin.purgeQueue(ChannelActivityTopology.DEAD_LETTER_QUEUE, false)
         // Include the deletion outbox and reads so an older tombstone cannot block fixture reset.
         jdbc.execute(
-            "TRUNCATE channel_mentions, channel_deletion_acks, channel_reads, channel_activity"
+            "TRUNCATE notification_history, channel_mentions, channel_deletion_acks, channel_reads, channel_activity"
         )
         faultControl.reset()
         startListener()

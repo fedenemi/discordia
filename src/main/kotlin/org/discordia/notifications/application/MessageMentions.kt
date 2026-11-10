@@ -1,14 +1,13 @@
 package org.discordia.notifications.application
 
 import org.discordia.notifications.contract.MessageMentionsCreatedEvent
-import org.discordia.notifications.contract.MessageMentionsCreatedPayload
 import org.springframework.context.annotation.Profile
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 /** One current external boundary: atomically project the bounded audience and its invalidations. */
 fun interface MessageMentionsStore {
-    fun record(payload: MessageMentionsCreatedPayload): Int
+    fun record(event: MessageMentionsCreatedEvent): Int
 }
 
 /** Missing local source projections are retryable even after the short listener retry round. */
@@ -24,5 +23,5 @@ class MentionIdentityConflictException : RuntimeException("Mention source identi
 @Service
 @Profile("!migration")
 class MessageMentions(private val store: MessageMentionsStore) {
-    @Transactional fun handle(event: MessageMentionsCreatedEvent): Int = store.record(event.payload)
+    @Transactional fun handle(event: MessageMentionsCreatedEvent): Int = store.record(event)
 }

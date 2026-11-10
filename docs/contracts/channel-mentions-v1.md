@@ -48,7 +48,9 @@ sequenceDiagram
 
 V5 adds `channel_mentions`, keyed by source membership and channel, with server-qualified foreign
 keys to local memberships and activity. Its maximum sequence is a projection, not delivery history.
-No per-message ledger or mention count is maintained. All writers take the existing server advisory
+The high-water maintains neither a per-message ledger nor a mention count. V7 separately retains
+recent content-free creation facts under the [history contract](../../../discordia-infra/docs/contracts/notification-history-v1.md),
+including already-read facts; it never reconstructs missing audiences from this maximum. All writers take the existing server advisory
 lock before narrower locks. Mention intake locks membership rows in stable ID order, then takes the
 channel lock; this serializes it with reading, mark-all, departures and terminal deletion.
 
@@ -94,7 +96,8 @@ Reading below the mention keeps it pending; reading through it clears it logical
 row remains for monotonic deduplication. Mark-all uses the same read sequences. Read invalidations
 already refresh clients; no extra write path or WebSocket event is needed. Personal channel/server
 muting leaves pending highlights intact and continues to suppress foreground alerts under the
-existing mute policy. No OS push or notification history is added.
+existing mute policy. OS push remains separate; the V7 recent-history ledger does not alter these
+pending-indicator or read-progress semantics.
 
 ## Lifecycle and deployment
 
