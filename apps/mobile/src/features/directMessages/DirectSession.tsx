@@ -17,7 +17,7 @@ export function bindMobileDirectLifecycle(owner: DirectSession) {
   );
   return () => subscription.remove();
 }
-function openDirect() {
+export function openDirect() {
   router.replace({
     pathname: '/home',
     params: { view: 'direct', server: undefined, channel: undefined },

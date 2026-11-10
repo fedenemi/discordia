@@ -745,3 +745,14 @@ See [the owning API contract](../../../../discordia-notifications/docs/contracts
 Verify actual foreground regular/mention suppression, channel inheritance/reset, reload, another
 session, uncertain writes, permission withdrawal and long-name/accessibility behavior. Browser
 checks and bundle exports do not establish physical Android or production delivery acceptance.
+
+## Recent notification center
+
+The Notificaciones rail entry opens the independent notifications hash destination.
+ConnectedNotificationCenter binds document visibility and the existing channel/direct navigation
+owners to Shared's bounded history reader. It never uses a history row as an access grant or puts
+private conversation IDs in a URL. The [client history guide](../../../docs/notification-history.md)
+and [canonical contract](../../../../discordia-infra/docs/contracts/notification-history-v1.md)
+define the two owner reads, 30-day coverage, filtered continuation and empty/error behavior.
+No new App migration, dependency or environment variable is added. Test real Gateway/owners and
+browser navigation separately from the synthetic component layout fixture.

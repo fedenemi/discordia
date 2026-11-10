@@ -770,3 +770,15 @@ See [the owning API contract](../../../../discordia-notifications/docs/contracts
 Verify actual foreground regular/mention suppression, channel inheritance/reset, reload, another
 session, uncertain writes, permission withdrawal and long-name/accessibility behavior. Browser
 checks and bundle exports do not establish physical Android or production delivery acceptance.
+
+## Recent notification center
+
+The Notificaciones rail entry opens the ordinary home route with view=notifications.
+ConnectedNotificationCenter binds AppState, native Back and safe-area inset; it delegates source
+paging/login retirement to Shared and conversation access to the existing channel/DM owners.
+The [client history guide](../../../docs/notification-history.md) and
+[canonical contract](../../../../discordia-infra/docs/contracts/notification-history-v1.md)
+define finite windows, 30-day source coverage and distinct filtered/error/empty states.
+No App migration, dependency or new environment variable is added. Verify foreground/background,
+Back, enlarged text, safe areas and correct conversation actions on installed Android separately;
+native tests and Android/iOS exports are not physical-device acceptance.

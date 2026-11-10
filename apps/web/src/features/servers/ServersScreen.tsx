@@ -1,4 +1,5 @@
 import { ConnectedDirectMessages } from '../directMessages/DirectSession';
+import { ConnectedNotificationCenter } from '../notifications/ConnectedNotificationCenter';
 import { ServerRail } from './ServerRail';
 import {
   ServerDeletionProvider,
@@ -321,7 +322,9 @@ function ServersWorkspace({
               {departureNotice}
             </p>
           )}
-          {page === 'direct' ? (
+          {page === 'notifications' ? (
+            <ConnectedNotificationCenter navigate={navigate} />
+          ) : page === 'direct' ? (
             <ConnectedDirectMessages
               ownAvatarUrl={
                 ownProfile.state.status === 'ready'

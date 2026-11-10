@@ -1,4 +1,5 @@
 import { ConnectedDirectMessages } from '../directMessages/DirectSession';
+import { ConnectedNotificationCenter } from '../notifications/ConnectedNotificationCenter';
 import { mobileMessageSearchReader } from '../../core/mobileMessageSearch';
 import { MobileBottomNavigation } from '../../components/ui/MobileBottomNavigation';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
@@ -218,7 +219,12 @@ export function ServersScreen({
             style={styles.body}
             replayKey={`${view}/${server}/${channel}`}
             distance={viewingChannel ? 0 : 12}>
-            {view === 'direct' ? (
+            {view === 'notifications' ? (
+              <ConnectedNotificationCenter
+                topInset={insets.top}
+                navigationExpanded={rail.expanded}
+              />
+            ) : view === 'direct' ? (
               <ConnectedDirectMessages
                 topInset={insets.top}
                 navigationExpanded={rail.expanded}
