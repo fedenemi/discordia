@@ -33,6 +33,13 @@ import tools.jackson.databind.ObjectMapper
 )
 class ServerUnreadConfiguration {
 
+    /** History shares current visibility without keeping a database transaction during HTTP. */
+    @Bean
+    fun getNotificationHistory(
+        visibility: ServerUnreadVisibilityPort,
+        store: org.discordia.notifications.application.NotificationHistoryStore,
+    ) = org.discordia.notifications.application.GetNotificationHistory(visibility, store)
+
     /** Reuses the bounded HTTP client name used by the existing channel-read configuration. */
     @Bean("channelReadHttpClient")
     @ConditionalOnMissingBean(name = ["channelReadHttpClient"])
