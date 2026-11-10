@@ -3,6 +3,7 @@ import {
   GatewayProfileError,
   getActiveSession,
   getSessionState,
+  isActivityPreference,
   type OwnProfile,
   type ProfileAvatarUpload,
   type ProfileUpdater,
@@ -100,6 +101,15 @@ export function createMobileNativeProfileUploader(
   const profileUrl = `${apiBaseUrl.replace(/\/$/, '')}${OWN_PROFILE_PATH}`;
 
   return async input => {
+    if (
+      input.activityPreference !== undefined &&
+      !isActivityPreference(input.activityPreference)
+    ) {
+      throw new GatewayProfileError(
+        'invalid_profile',
+        'Elegí un estado de actividad válido.',
+      );
+    }
     if (!input.avatar || !isNativeAvatar(input.avatar)) {
       throw new GatewayProfileError(
         'invalid_profile',
@@ -144,6 +154,9 @@ export function createMobileNativeProfileUploader(
 
 function profileParameters(input: Parameters<ProfileUpdater>[0]) {
   return {
+    ...(input.activityPreference !== undefined
+      ? { activity_preference: input.activityPreference }
+      : {}),
     ...(input.customStatus !== undefined ? { custom_status: input.customStatus } : {}),
     ...(input.displayName !== undefined ? { name: input.displayName } : {}),
     ...(input.description !== undefined ? { description: input.description } : {}),
