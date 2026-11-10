@@ -183,3 +183,6 @@ export * from './notifications/notificationMentions';
 export * from './messages/useMessageMentionNames';
 
 export * from './notifications/notificationPreferences';
+export * from './notifications/notificationHistory';
+export * from './notifications/useNotificationHistory';
+export * from './notifications/gatewayNotificationHistory';
