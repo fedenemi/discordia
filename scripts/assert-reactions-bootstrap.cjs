@@ -23,10 +23,14 @@ function run(role) {
 }
 const fresh = run();
 assert(fresh.privileges.some(p => p.resource.collection === 'message_reactions' && p.actions.includes('remove')));
-const laterCollections = ['message_reactions', 'direct_conversations', 'direct_messages', 'private_calls'];
+const laterCollections = ['message_reactions', 'direct_conversations', 'direct_messages', 'private_calls', 'presence_connections'];
 const prior = {privileges: fresh.privileges.filter(p => !laterCollections.includes(p.resource.collection)), roles: []};
+const beforePresence = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'presence_connections'), roles: []};
+assert.deepEqual(JSON.parse(JSON.stringify(run(beforePresence))), JSON.parse(JSON.stringify(fresh)));
+const presence = fresh.privileges.find(p => p.resource.collection === 'presence_connections');
+assert.deepEqual([...presence.actions].sort(), ['find', 'insert', 'listIndexes', 'remove', 'update']);
 assert.deepEqual(JSON.parse(JSON.stringify(run(prior))), JSON.parse(JSON.stringify(fresh)));
-const directPrior = {privileges: fresh.privileges.filter(p => p.resource.collection !== 'private_calls'), roles: []};
+const directPrior = {privileges: fresh.privileges.filter(p => !['private_calls', 'presence_connections'].includes(p.resource.collection)), roles: []};
 assert.deepEqual(JSON.parse(JSON.stringify(run(directPrior))), JSON.parse(JSON.stringify(fresh)));
 assert.equal(run(fresh), undefined);
 const calls = fresh.privileges.find(p => p.resource.collection === 'private_calls');
