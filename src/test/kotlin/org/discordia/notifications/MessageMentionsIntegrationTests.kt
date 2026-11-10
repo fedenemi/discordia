@@ -203,7 +203,7 @@ class MessageMentionsIntegrationTests {
         db.transaction { deletion.cleanDeletedChannel(CHANNEL) }
         assertEquals(105, count(db))
         assertTrue(db.transaction { deletion.findPendingAcknowledgements(10) }.isEmpty())
-        repeat(3) { db.transaction { deletion.cleanDeletedChannel(CHANNEL) } }
+        repeat(5) { db.transaction { deletion.cleanDeletedChannel(CHANNEL) } }
         assertEquals(0, count(db))
         assertEquals(1, db.transaction { deletion.findPendingAcknowledgements(10) }.size)
         assertEquals(0, db.transaction { store.record(payload()) })
@@ -241,7 +241,7 @@ class MessageMentionsIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(2, db.migrate())
+            assertEquals(3, db.migrate())
             assertEquals(
                 Status.UP,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
@@ -283,7 +283,19 @@ class MessageMentionsIntegrationTests {
     private fun payload(
         sequence: Long = 7,
         recipients: List<MentionRecipient> = listOf(MentionRecipient(USER, MEMBERSHIP)),
-    ) = MessageMentionsCreatedPayload(SERVER, CHANNEL, UUID.randomUUID(), sequence, recipients)
+    ) =
+        EventEnvelope(
+            UUID.nameUUIDFromBytes("mention-$sequence-$recipients".toByteArray()),
+            EventTypes.MESSAGE_MENTIONS_CREATED,
+            TIME,
+            MessageMentionsCreatedPayload(
+                SERVER,
+                CHANNEL,
+                UUID.nameUUIDFromBytes("message-$sequence".toByteArray()),
+                sequence,
+                recipients,
+            ),
+        )
 
     private fun count(db: UnreadPublicationDatabase) =
         db.jdbc.queryForObject("SELECT count(*) FROM channel_mentions", Int::class.java)!!
