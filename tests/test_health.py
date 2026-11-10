@@ -19,6 +19,7 @@ from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
+from app.db.migrations.versions.v0013_notification_history import INDEX as ACTIVITY_INDEX
 
 
 @pytest.mark.parametrize("failure", ["missing", "not_unique", "wrong_filter", "no_ttl", "hidden"])
@@ -157,6 +158,10 @@ class StubDatabase:
                 for index in indexes
             }
         )
+        self.search_indexes[ACTIVITY_INDEX["name"]] = {
+            "key": ACTIVITY_INDEX["keys"],
+            "unique": ACTIVITY_INDEX["unique"],
+        }
         self.call_indexes = {
             index["name"]: {
                 "key": index["keys"],
