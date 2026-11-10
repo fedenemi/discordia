@@ -389,3 +389,33 @@ describe('notification mute transport', () => {
     ).rejects.toMatchObject({ code: 'service_unavailable' });
   });
 });
+
+it('writes authoritative server/channel preferences and rejects legacy acknowledgements', async () => {
+  const state = {
+    membership_id: channelId,
+    server_muted: false,
+    muted_channel_ids: [],
+    channel_sequences: {},
+    server_preference: 'mentions',
+    channel_preferences: {},
+  };
+  fetcher.mockResolvedValueOnce(Response.json(state));
+  await client().setPreference!(serverId, channelId, null, signal());
+  expect(fetcher.mock.calls[0][0]).toBe(
+    `https://gateway.test/api/v1/notifications/servers/${serverId}/channels/${channelId}/preference`,
+  );
+  expect(fetcher.mock.calls[0][1]?.body).toBe('{"mode":null}');
+  expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({
+    Authorization: 'Bearer test-access',
+  });
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      ...state,
+      server_preference: undefined,
+      channel_preferences: undefined,
+    }),
+  );
+  await expect(
+    client().setPreference!(serverId, undefined, 'none', signal()),
+  ).rejects.toMatchObject({ code: 'unexpected_response' });
+});
