@@ -1,4 +1,9 @@
-"""HTTP routes for the authenticated user's profile."""
+"""HTTP profile operations keep public and own-only response boundaries distinct.
+
+Gateway authenticates each observer. The new explicit-target read delegates
+active-account admission and returns only public fields, while existing own
+editing and bounded identity summaries retain their separate DTOs and policy.
+"""
 
 from typing import Annotated
 from uuid import UUID
@@ -18,9 +23,15 @@ from fastapi.responses import JSONResponse
 from app.core.config import CloudinarySettings
 from app.core.gateway_auth import get_authenticated_user_id
 from app.integrations.object_storage.ports import AvatarUploadError
+from app.modules.profile.contracts import ProfileReadUnavailableError
 from app.modules.profile.images import validate_avatar
 from app.modules.profile.repository import ProfileRecord
-from app.modules.profile.schemas import ProfileNameResponse, ProfileNamesRequest, ProfileResponse
+from app.modules.profile.schemas import (
+    ProfileNameResponse,
+    ProfileNamesRequest,
+    ProfileResponse,
+    PublicProfileResponse,
+)
 from app.modules.profile.service import (
     ProfileNotFoundError,
     ProfileService,
@@ -96,6 +107,36 @@ async def get_my_profile(
     response.headers["Cache-Control"] = "no-store"
     profile = await service.get_my_profile(user_id)
     return _to_response(profile)
+
+
+@router.get("/{target_user_id}/profile", response_model=PublicProfileResponse)
+async def get_public_profile(
+    target_user_id: UUID,
+    response: Response,
+    _actor: Annotated[UUID, Depends(get_authenticated_user_id)],
+    service: Annotated[ProfileService, Depends(get_profile_service)],
+) -> PublicProfileResponse | JSONResponse:
+    """Any current Gateway-authenticated account may read this minimal public view.
+
+    Account availability remains Users policy; effective state and common servers
+    belong to their existing owners. Never accept another viewer or infer absence
+    from an uncertain projection. All responses are private to this read.
+    """
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        profile = await service.get_public_profile(target_user_id)
+    except ProfileReadUnavailableError:
+        return JSONResponse(
+            status_code=503,
+            headers={"Cache-Control": "no-store"},
+            content={"detail": "Could not read the public profile."},
+        )
+    return PublicProfileResponse(
+        user_id=profile.user_id,
+        name=profile.name,
+        avatar=profile.avatar,
+        description=profile.description,
+    )
 
 
 @router.patch(

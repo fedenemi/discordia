@@ -1,9 +1,19 @@
-"""Application workflow for reading and editing the authenticated user's profile."""
+"""Coordinate distinct public-profile admission and existing own-profile editing.
+
+Public reads expose only the approved detached fields for an active account;
+unknown/suspended targets remain indistinguishable. Own-profile writes keep
+validation and media boundaries independent of this read-only operation.
+"""
 
 from uuid import UUID
 
 from app.integrations.object_storage.ports import AvatarStorage
-from app.modules.profile.contracts import ProfileRecord, ProfileRepository, ProfileSummary
+from app.modules.profile.contracts import (
+    ProfileRecord,
+    ProfileRepository,
+    ProfileSummary,
+    PublicProfileRecord,
+)
 
 MAX_NAME_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 500
@@ -12,7 +22,7 @@ MAX_PROFILE_NAME_IDS = 50
 
 
 class ProfileNotFoundError(Exception):
-    """Raised when the requested user's profile does not exist."""
+    """The requested profile is absent or unavailable; do not reveal account state."""
 
 
 class ProfileValidationError(Exception):
@@ -55,6 +65,20 @@ class ProfileService:
             raise ProfileNotFoundError
 
         return profile
+
+    async def get_public_profile(self, user_id: UUID) -> PublicProfileRecord:
+        """Expose the approved public fields only for a currently active account.
+
+        Absent and suspended targets share one outcome. This is a committed read
+        snapshot, not a future availability grant; no upload or own-profile read
+        is needed and private preference/registration fields never enter the result.
+        """
+        candidate = await self._repository.find_public_profile(user_id)
+        if candidate is None or candidate.account_status != "active":
+            raise ProfileNotFoundError
+        return PublicProfileRecord(
+            candidate.user_id, candidate.name, candidate.avatar, candidate.description
+        )
 
     async def edit_my_profile(
         self,
