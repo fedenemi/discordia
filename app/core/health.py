@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0007_custom_status"
+EXPECTED_DATABASE_REVISION = "0008_activity_preference"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -40,6 +40,9 @@ SCHEMA_READINESS_QUERY = """
         AND to_regclass('public.user_activity_coverage') IS NOT NULL
         AND to_regclass('public.ix_sessions_created_at_user') IS NOT NULL
         AND to_regclass('public.pk_user_activity_days') IS NOT NULL
+        AND (SELECT count(*) = 2 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'profiles'
+             AND column_name IN ('activity_preference', 'activity_preference_version'))
         AND (SELECT count(*) = 1 FROM public.user_activity_coverage WHERE id = 1) AS schema_ready
     """
 
