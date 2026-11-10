@@ -84,12 +84,29 @@ const reactionRuntimePrivileges = [
 ];
 
 // Private messages retain tombstones; the runtime never removes private history.
-const runtimePrivileges = [
+const directRuntimePrivileges = [
   ...reactionRuntimePrivileges,
   ...["direct_conversations", "direct_messages"].map((collection) => ({
     resource: { db: databaseName, collection },
     actions: ["find", "insert", "update"],
   })),
+];
+
+// Preserve the current Communications call permissions when upgrading an existing role.
+const callRuntimePrivileges = [
+  ...directRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "private_calls" },
+    actions: ["find", "insert", "update", "listIndexes"],
+  },
+];
+
+const runtimePrivileges = [
+  ...callRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "presence_connections" },
+    actions: ["find", "insert", "remove", "update", "listIndexes"],
+  },
 ];
 
 function normalizedRoles(roles) {
@@ -156,6 +173,8 @@ function ensureRuntimeRole() {
       globalRuntimePrivileges,
       scopedMetricRuntimePrivileges,
       reactionRuntimePrivileges,
+      directRuntimePrivileges,
+      callRuntimePrivileges,
     ].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),
