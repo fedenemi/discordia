@@ -343,3 +343,9 @@ transient loss. Session revocation removes the same personal resources. Infra
 maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
 service credential, and grants find/insert/update on the two private collections.
 See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).
+
+Users commits manual activity preferences with durable outbox events. Communications
+will reconcile the current choice from Users and derive effective presence in DIS-375;
+the event alone does not guarantee synchronization. The
+[activity preference contract](contracts/activity-preference-v1.md) defines the
+service boundary, duplicate handling, and rollout.
