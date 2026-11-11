@@ -72,7 +72,7 @@ flowchart LR
     serverstream["server_streams<br/>_id = server_id · deletion fence / purge receipt"]
     stream["channel_streams<br/>_id = channel_id · sequence / deletion fence"]
     msg["messages<br/>_id · channel_id / author_id / sequence"]
-    mo["message_outbox<br/>_id = event_id · channel_id / metadata"]
+    mo["message_outbox<br/>_id = event_id · channel_id / metadata<br/>or content-free DM push fact"]
     metricDays["usage_metric_days<br/>_id = UTC midnight · sent-message aggregate"]
     metricCoverage["usage_metrics_state<br/>singleton · rollout timestamp"]
     stream -. server_id .-> serverstream
@@ -90,6 +90,8 @@ flowchart LR
     mentions["channel_mentions<br/>PK membership + channel · pending high-water"]
     preferences["notification_preferences<br/>PK membership + type + scope · alert mode"]
     notificationHistory["notification_history<br/>PK membership + message · unique user/message · expiry"]
+    pushDevices["push_devices<br/>PK installation_id · unique token · user / session"]
+    pushDeliveries["push_deliveries<br/>PK installation + message · short-lived queue"]
     job["recovery_email_jobs<br/>PK source event_id · unique reset_id"]
     attempt["email_delivery_attempts<br/>PK id · FK job_id"]
     ack["channel_deletion_acks<br/>PK id · unique channel_id"]
@@ -100,6 +102,8 @@ flowchart LR
     preferences -->|same server · membership cascade| scope
     notificationHistory -->|same server · membership cascade| scope
     notificationHistory -->|same server| activity
+    pushDeliveries -->|device cascade| pushDevices
+    pushDeliveries -->|mention membership cascade| scope
     reads -->|same server| scope
     reads -->|same server| activity
     attempt --> job

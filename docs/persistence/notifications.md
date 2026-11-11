@@ -22,6 +22,7 @@ The owning code is the source of exact column mappings:
 - [Flyway V5](../../../discordia-notifications/src/main/resources/db/migration/V5__channel_mentions.sql)
 - [Flyway V6](../../../discordia-notifications/src/main/resources/db/migration/V6__notification_preferences.sql)
 - [Flyway V7](../../../discordia-notifications/src/main/resources/db/migration/V7__notification_history.sql)
+- [Flyway V8](../../../discordia-notifications/src/main/resources/db/migration/V8__push_notifications.sql)
 - [event contracts](../../../discordia-notifications/src/main/kotlin/org/discordia/notifications/contract/)
 
 | Table | Purpose | Important invariant |
@@ -38,13 +39,17 @@ The owning code is the source of exact column mappings:
 | `channel_mentions` | Pending mention high-water per membership/channel | Source incarnation, same-server foreign keys; reading clears logically without reconstructing audiences |
 | `notification_preferences` | Explicit server/channel all/mentions/none modes | Channel override precedes server; hard mutes remain dominant; membership retirement prevents transfer |
 | `notification_history` | Content-free recent mention creation facts | Unique user/message, exact source identity, current visibility/incarnation and bounded expiry/purge |
+| `push_settings` | Account-wide push switch | Absent row means enabled; turning off deletes pending deliveries |
+| `push_devices` | Installation bound to user, Gateway session and FCM token | One account per installation and token; at most 10 per user; session revocation deletes |
+| `push_deliveries` | Short-lived per-device notice queue | Device and membership cascade; leased claims; dropped after 10 minutes or four attempts |
 
 Personal muting uses the existing current-visibility provider, server/membership locks and unread
 invalidation path. Channel deletion purges mutes before acknowledging, while membership/server
 cleanup cascades their preferences. See the [muting contract](../contracts/notification-muting-v1.md)
 for the opt-in activity snapshot and foreground behavior. V4 grants SELECT/INSERT/DELETE on its
 new table; runtime cannot truncate it or alter schema. There are nine application tables through V4.
-V5–V7 bring the current total to twelve. The [preference contract](../../../discordia-notifications/docs/contracts/notification-preferences-v1.md)
+V5–V7 bring the total to twelve and V8 adds the three push tables for fifteen; see the
+[push contract](../contracts/push-notifications-v1.md). The [preference contract](../../../discordia-notifications/docs/contracts/notification-preferences-v1.md)
 owns V6 precedence and compatibility. The [history contract](../contracts/notification-history-v1.md)
 owns the 30-day V7 ledger and App's merge with Communications received metadata. Already-read
 mentions can remain in history without becoming pending again. Membership retirement hides facts
@@ -262,10 +267,10 @@ new epoch.
 ## Readiness and operations
 
 `/livez` is dependency-independent. `/readyz` retains the existing response body
-and returns `200` only when PostgreSQL responds, Flyway versions `1` through `7`
-succeeded, all twelve tables and the required outbox, mute, mention, preference and history indexes exist, a fresh bounded
-RabbitMQ handshake succeeds, the channel-activity, channel-deletion, and
-membership, server-deletion and mention listeners have active consumers, and—when recovery email is
+and returns `200` only when PostgreSQL responds, Flyway versions `1` through `8`
+succeeded, all fifteen tables and the required outbox, mute, mention, preference, history and push indexes exist, a fresh bounded
+RabbitMQ handshake succeeds, the channel-activity, channel-deletion,
+membership, server-deletion, mention, direct-message and session-revocation listeners have active consumers, and—when recovery email is
 enabled—the recovery listener and bounded SMTP greeting/quit exchange succeed.
 Dependency, listener, or deadline failures return `503`.
 Probe connections, statements, sockets, and executor tasks are closed or cancelled
