@@ -65,7 +65,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0012_activity_presence` and every owned collection.
+ordered history through `0013_message_attachments` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -657,3 +657,13 @@ defines the membership-aware validator; it remains the pending development migra
 schema version. Source memberships are never recomputed on publication or send retry.
 See Notifications' [consumer contract](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
 and canonical fixture for the version-one event and opt-in snapshot used by the integrated probe.
+
+
+### Private message attachments
+
+Channel and DM sends accept up to five JPEG/PNG/WebP/PDF files, each at most 10 MiB.
+The [attachment contract](docs/message-attachments.md) defines reservation/upload,
+authorized downloads, retries, cleanup, client examples and verification. Reconcile
+Infra's runtime role and run **one migration**, `0013_message_attachments`, with old
+writers stopped before replacing both instances. Compose supplies private local
+storage; production uses the complete Communications Cloudinary credential group.

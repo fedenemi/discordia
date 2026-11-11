@@ -322,7 +322,8 @@ prevents an event committed during recovery from being missed, displayed before 
 history, or displayed twice. A cursor ahead of durable history is rejected. A gap in
 live sequence delivery stops that channel subscription and asks the client to recover
 from its last cursor instead of silently skipping the missing event.
-Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+Peer audio/video media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+Message attachment bytes use the separate authenticated HTTP storage boundary.
 
 ## Message reactions
 
@@ -359,7 +360,7 @@ query plans using runtime read privileges without listing indexes.
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 complete ordered migration history from `0001_message_storage` through
-`0008_message_reactions` within a
+`0013_message_attachments` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
@@ -727,3 +728,18 @@ additional broker channels or queues.
 The socket writer has a four-second deadline, and session revocation removes only the
 affected socket's lease. The public frame contract is maintained in
 [Infra](../../discordia-infra/docs/contracts/presence-v1.md).
+
+
+## Private message attachments
+
+`AttachmentService` applies existing Servers/Users send policy without creating
+empty conversations, while `AttachmentRepository` owns immutable reservations and
+conditional lifecycle transitions. Existing message repositories associate files in
+the message transaction and stage cleanup during redaction; fenced purges retire
+attachment references before removing history. `AttachmentCleanup` resolves uncertain
+uploads and deletes bytes with shared MongoDB leases. The small storage port has
+local private-origin and authenticated Cloudinary adapters. No file bytes enter
+MongoDB, RabbitMQ or the Communications filesystem. HTTP responses proxy authorized
+originals with no-store rather than exposing signed provider URLs. See the maintained
+[attachment contract](message-attachments.md) for wire shapes, races, operational
+limits, provider requirements and the `0013_message_attachments` rollout.
