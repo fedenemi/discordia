@@ -4,6 +4,7 @@ from app.db.base import Base
 from app.modules.identity.models import User
 
 EXPECTED_TABLES = {
+    "platform_incidents",
     "user_activity_days",
     "user_activity_coverage",
     "users",
@@ -36,7 +37,7 @@ def test_every_internal_user_reference_restricts_physical_deletion() -> None:
         if isinstance(constraint, ForeignKeyConstraint)
     ]
 
-    assert len(foreign_keys) == 13
+    assert len(foreign_keys) == 15
     assert {constraint.ondelete for constraint in foreign_keys} == {"RESTRICT"}
     assert {
         element.target_fullname for constraint in foreign_keys for element in constraint.elements

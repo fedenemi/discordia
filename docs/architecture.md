@@ -460,3 +460,13 @@ than a complete snapshot: Communications must requery Users after interruptions 
 ignore older revisions. Presence calculation and socket distribution belong to
 Communications, not Users. See the Infra
 [activity preference contract](../../discordia-infra/docs/contracts/activity-preference-v1.md).
+
+## Declared platform status
+
+Users owns a separate `platform_status` module and retained PostgreSQL incidents.
+Current authenticated accounts read; current platform staff publish and resolve.
+Apply `0009_platform_incidents` before starting this version; readiness expects that
+head. Runtime cannot delete incidents; rollback preserves retained records.
+
+The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.

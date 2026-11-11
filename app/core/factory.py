@@ -179,6 +179,7 @@ from app.modules.identity.two_factor.service import (
     TwoFactorUnavailableError,
     TwoFactorVerificationService,
 )
+from app.modules.platform_status.router import router as platform_status_router
 from app.modules.profile.internal_router import router as activity_preferences_router
 from app.modules.profile.publisher import (
     ActivityPreferencePublicationRepository,
@@ -479,6 +480,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ),
     )
     application.include_router(health_router)
+    application.include_router(platform_status_router)
     application.include_router(identity_registration_router)
     application.include_router(identity_recovery_router)
     application.include_router(identity_router)

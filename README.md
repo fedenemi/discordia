@@ -557,3 +557,13 @@ checks with disposable dependencies and dynamically allocated ports:
 ```bash
 bash tests/integration/assert-activity-preference-flow.sh
 ```
+
+## Declared platform status
+
+Users owns a separate `platform_status` module and retained PostgreSQL incidents.
+Current authenticated accounts read; current platform staff publish and resolve.
+Apply `0009_platform_incidents` before starting this version; readiness expects that
+head. Runtime cannot delete incidents; rollback preserves retained records.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.
