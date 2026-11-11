@@ -1,3 +1,9 @@
+import { loadWebConfig } from '../../core/config';
+import {
+  AttachmentDraftPreview,
+  AttachmentPicker,
+  MessageAttachments,
+} from '../messages/Attachments';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
@@ -8,6 +14,7 @@ import { MessageActions, restoreMessageFocus } from './MessageActions';
 import { MessageReportDialog } from './MessageReportDialog';
 import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
+  useAttachmentDraft,
   CHANNEL_MESSAGE_MAX_LENGTH,
   detectMentionTrigger,
   messageMentionSegments,
@@ -89,6 +96,11 @@ export function ChannelConversation({
     adapter,
     undefined,
     { canManageMessages, refreshNavigation },
+  );
+  const attachments = useAttachmentDraft(
+    channelId,
+    { channel_id: channelId },
+    () => loadWebConfig().apiBaseUrl,
   );
   const previouslyConnected = useRef(false);
   useEffect(() => {
@@ -471,13 +483,23 @@ export function ChannelConversation({
         onSubmit={(event) => {
           event.preventDefault();
           composer.current?.focus({ preventScroll: true });
-          void conversation.send();
+          void (attachments.files.length
+            ? attachments.send(
+                conversation.mentionComposer.serialized,
+                conversation.sendAttachments,
+              )
+            : conversation.send());
         }}
       >
         <label className="visually-hidden" htmlFor="channel-message">
           Mensaje para #{channelName}
         </label>
+        <AttachmentDraftPreview draft={attachments} />
         <div className="message-input-bar">
+          <AttachmentPicker
+            draft={attachments}
+            disabled={conversation.sending}
+          />
           {selectorOpen && (
             <MentionSelector
               ref={selectorRef}
@@ -509,7 +531,9 @@ export function ChannelConversation({
             }
             placeholder={`Escribí en #${channelName}`}
             value={conversation.draft}
-            readOnly={conversation.sending}
+            readOnly={
+              conversation.sending || attachments.busy || attachments.locked
+            }
             aria-busy={conversation.sending}
             disabled={
               conversation.editing?.saving || conversation.deleting?.pending
@@ -584,7 +608,8 @@ export function ChannelConversation({
             title="Enviar mensaje"
             aria-busy={conversation.sending}
             disabled={
-              !conversation.draft.trim() ||
+              (!conversation.draft.trim() && !attachments.files.length) ||
+              attachments.busy ||
               overLimit ||
               conversation.sending ||
               conversation.editing?.saving ||
@@ -638,22 +663,31 @@ function MessageContent({
 }) {
   const segments = messageMentionSegments(message, mentionNames);
   if (!segments.length) {
-    return <p>{message.content}</p>;
+    return (
+      <>
+        <p>{message.content}</p>
+        <MessageAttachments files={message.attachments} />
+      </>
+    );
   }
   return (
-    <p>
-      {segments.map((segment, index) =>
-        segment.kind === 'mention' ? (
-          <span
-            key={index}
-            className={`mention-pill mention-pill--${segment.target.kind}`}
-          >
-            {segment.text}
-          </span>
-        ) : (
-          <span key={index}>{segment.text}</span>
-        ),
-      )}
-    </p>
+    <>
+      {' '}
+      <MessageAttachments files={message.attachments} />
+      <p>
+        {segments.map((segment, index) =>
+          segment.kind === 'mention' ? (
+            <span
+              key={index}
+              className={`mention-pill mention-pill--${segment.target.kind}`}
+            >
+              {segment.text}
+            </span>
+          ) : (
+            <span key={index}>{segment.text}</span>
+          ),
+        )}
+      </p>
+    </>
   );
 }
