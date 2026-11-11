@@ -31,6 +31,7 @@ from app.modules.messages.schemas import (
     DeleteMessageCommand,
     EditMessageCommand,
     MessageMentionResult,
+    MessageReportTargetDecisionResponse,
     MessageResult,
     SendMessageCommand,
 )
@@ -235,4 +236,17 @@ class MessageService:
             server_id,
             channel_id,
             sequence,
+        )
+
+    async def read_message_report_target(
+        self,
+        server_id: UUID,
+        channel_id: UUID,
+        message_id: UUID,
+    ) -> MessageReportTargetDecisionResponse | None:
+        """Return content-free metadata only when the exact server message is active."""
+        return await self._repository.read_message_report_target(
+            server_id,
+            channel_id,
+            message_id,
         )

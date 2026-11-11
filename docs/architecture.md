@@ -233,6 +233,22 @@ The decision reflects the transaction snapshot. A later deletion fence may
 commit before Notifications consumes a positive result, so this check is not a
 lease against later deletion.
 
+### Moderation report target validation
+
+Servers owns moderation reports and current reporter/channel authorization. For a
+new message report it calls the separately authenticated
+`POST /internal/v1/message-report-target-decisions` boundary with only the exact
+server, channel, and message IDs. The shared internal credential is checked before
+body validation or database dependency resolution.
+
+`MessageRepository` uses one primary snapshot transaction to reject a terminally
+deleted server, a missing/mismatched/fenced channel, and a missing or tombstoned
+server message. It projects only message ID, author ID, and creation time. Private
+messages live in a separate collection and cannot match. The read does not reserve
+the message or write any state; a later deletion does not invalidate a report
+already committed by Servers. The maintained wire and rollout contract is
+[`moderation-report-targets.md`](moderation-report-targets.md).
+
 ### Access loss and revocation enforcement
 
 Active connections are registered in `ConnectionManager` by both `user_id` and

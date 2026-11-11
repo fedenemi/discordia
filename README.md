@@ -36,8 +36,9 @@ revocation consumer, and Servers must be reached through `SERVERS_BASE_URL` with
 a service credential. `GATEWAY_SERVICE_CREDENTIAL` is also required so the
 public Render origin rejects API and WebSocket traffic that bypasses Kong.
 `INTERNAL_SERVICE_CREDENTIAL` is separately required in production for the
-Notifications sequence-validation endpoint; the shared internal header defaults
-to `X-Service-Authorization`. An empty internal credential rejects every request.
+Notifications sequence-validation and Servers report-target endpoints; the shared
+internal header defaults to `X-Service-Authorization`. An empty internal credential
+rejects every request.
 For a local Communications process, set `INTERNAL_SERVICE_CREDENTIAL` in `.env`
 to the shared internal service credential; `.env.example` leaves it blank.
 Set `RABBITMQ_TLS=true` when the broker requires AMQPS, such as CloudAMQP's TLS
@@ -262,6 +263,19 @@ inside one primary MongoDB snapshot transaction. A stream high-water value alone
 cannot produce a positive result. The result describes that transaction's
 snapshot and is not a lease against a deletion committed afterward. Notifications
 must complete the user's Servers access check before calling this endpoint.
+
+### Moderation report message targets
+
+Servers calls `POST /internal/v1/message-report-target-decisions` with the same
+shared internal credential to validate one exact server-message report target.
+Communications authenticates before parsing, then reads the active server fence,
+channel fence/scope, and exact non-deleted message in one primary MongoDB snapshot.
+A `200` response contains only server, channel, message, author, and creation
+identifiers/metadata; absent, deleted, direct, or mismatched targets receive one
+neutral `404`. The query never projects message content and performs no mutation.
+Servers checks reporter membership and channel visibility before this call. See the
+[moderation report target contract](docs/moderation-report-targets.md) for strict
+wire shapes, privacy boundaries, rollout, and verification.
 
 ### Configuration rollback
 
