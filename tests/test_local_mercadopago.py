@@ -15,7 +15,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "local-payments"))
-server = importlib.import_module("server")
+mercadopago = importlib.import_module("mercadopago_mock")
+common = importlib.import_module("mock_common")
 
 SECRET = "s" * 40
 TOKEN = {"Authorization": "Bearer TEST-local-mock"}
@@ -48,16 +49,17 @@ def documented_signature_is_valid(path, headers):
     return hmac.compare_digest(expected, parts["v1"])
 
 
-class PaymentsMockTests(unittest.TestCase):
+class MercadoPagoMockTests(unittest.TestCase):
     def setUp(self):
         self.receiver = self.serve(Receiver)
         self.receiver.received = queue.Queue()
         self.receiver.failures = 0
         hook = "http://%s:%s/webhooks/mercado-pago?source=test" % self.receiver.server_address
         self.hook = hook
-        self.http = self.serve(server.Handler)
-        notifier = server.Notifier(SECRET, timeout_seconds=2, retry_seconds=0.01)
-        self.http.mock = server.PaymentsMock("http://127.0.0.1:18011", notifier, hook)
+        self.http = self.serve(mercadopago.Handler)
+        sender = common.WebhookSender(timeout_seconds=2, retry_seconds=0.01)
+        notifier = mercadopago.Notifier(SECRET, sender)
+        self.http.mock = mercadopago.MercadoPagoMock("http://127.0.0.1:18011", notifier, hook)
 
     def serve(self, handler):
         http_server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -261,13 +263,13 @@ class PaymentsMockTests(unittest.TestCase):
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
 
     def test_configuration_rejects_placeholder_or_short_secrets(self):
-        base = {"PAYMENTS_MOCK_PUBLIC_URL": "http://127.0.0.1:18011"}
+        base = {"MERCADOPAGO_MOCK_PUBLIC_URL": "http://127.0.0.1:18011"}
         for secret in ("", "short", "replace-with-a-local-payments-webhook-secret"):
             with self.assertRaises(SystemExit):
-                server.configure({**base, "PAYMENTS_MOCK_WEBHOOK_SECRET": secret})
+                mercadopago.configure({**base, "MERCADOPAGO_MOCK_WEBHOOK_SECRET": secret})
         with self.assertRaises(SystemExit):
-            server.configure({"PAYMENTS_MOCK_WEBHOOK_SECRET": SECRET})
-        mock = server.configure({**base, "PAYMENTS_MOCK_WEBHOOK_SECRET": SECRET})
+            mercadopago.configure({"MERCADOPAGO_MOCK_WEBHOOK_SECRET": SECRET})
+        mock = mercadopago.configure({**base, "MERCADOPAGO_MOCK_WEBHOOK_SECRET": SECRET})
         self.assertIsNone(mock.notification_url)
 
 

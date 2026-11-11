@@ -1,26 +1,24 @@
-"""Imitate the Mercado Pago endpoints that Discordia monetization needs, for Compose only.
+"""Imitate the Mercado Pago endpoints Discordia needs for ARS payments, for Compose only.
 
-Discordia selected Mercado Pago for paid features (see ADR 0007). Testing against
+Discordia bills Argentine users through Mercado Pago (see ADR 0007). Testing against
 the real sandbox needs internet access, a developer account and a public HTTPS
 webhook URL, so this process stands in for the provider during local development:
 
-* Checkout Pro: ``POST /checkout/preferences`` returns an ``init_point`` that opens
-  a local checkout page where a developer approves, leaves pending or rejects the
+* Checkout Pro: ``POST /checkout/preferences`` returns an ``init_point`` that opens a
+  local checkout page where a developer approves, leaves pending or rejects the
   payment. ``GET /v1/payments/{id}`` returns the result.
-* Subscriptions without a plan: ``POST /preapproval`` returns an ``init_point``
-  where the payer authorizes it. ``GET`` and ``PUT /preapproval/{id}`` read and
-  cancel it.
-* Webhooks: each state change is POSTed to the notification URL with the
-  documented ``x-signature`` HMAC-SHA256 header, so a consumer exercises its real
-  verification code. Delivery is retried briefly and can be replayed on demand to
-  test duplicate handling.
+* Subscriptions without a plan: ``POST /preapproval`` returns an ``init_point`` where
+  the payer authorizes it. ``GET`` and ``PUT /preapproval/{id}`` read and cancel it.
+* Webhooks: each state change is POSTed to the notification URL with the documented
+  ``x-signature`` HMAC-SHA256 header, so a consumer exercises its real verification
+  code. Delivery is retried briefly and can be replayed to test duplicate handling.
 
-State lives in memory on purpose: a restart forgets every preference, payment and
-subscription, which suits a disposable development double and avoids pretending to
-be a durable ledger. The mock never contacts Mercado Pago and accepts any bearer
-token; real credentials must never be configured here. It does not simulate
-recurring renewal charges, refunds, chargebacks, card tokenization, plans or
-provider outages. Field names follow the public API reference; IDs are synthetic.
+State lives in memory on purpose: a restart forgets every record, which suits a
+disposable development double and avoids pretending to be a durable ledger. The mock
+never contacts Mercado Pago and accepts any bearer token; real credentials must never
+be configured here. It does not simulate recurring renewal charges, refunds,
+chargebacks, card tokenization, plans or provider outages. Field names follow the
+public API reference; IDs are synthetic.
 """
 
 import hashlib
@@ -29,17 +27,24 @@ import html
 import json
 import os
 import secrets
-import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs
 from uuid import uuid4
 
-MAX_BODY_BYTES = 64 * 1024
+from mock_common import (
+    MockError,
+    MockHandler,
+    WebhookSender,
+    http_url,
+    positive_integer,
+    positive_number,
+    serve,
+    text,
+    with_query,
+)
+
 COLLECTOR_ID = 100200300
 APPLICATION_ID = 1234567812345678
 ARGENTINA = timezone(timedelta(hours=-3))
@@ -51,75 +56,17 @@ PAYMENT_OUTCOMES = {
 }
 # Billing periods are approximate: a month is 30 days in this mock.
 FREQUENCY_DAYS = {"days": 1, "months": 30}
-WEBHOOK_ATTEMPTS = 3
 RESOURCES = {
     "/checkout/preferences/": "preference",
     "/v1/payments/": "payment",
     "/preapproval/": "preapproval",
 }
 ERROR_NAMES = {400: "bad_request", 401: "unauthorized", 404: "not_found", 413: "payload_too_large"}
-PAGE_STYLE = "body{font-family:sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem}"
-
-
-class MockError(Exception):
-    """Carry a Mercado Pago style error status and message to the HTTP boundary."""
-
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
 
 
 def now() -> str:
     """Return provider-style ISO timestamps in Argentina time with milliseconds."""
     return datetime.now(ARGENTINA).isoformat(timespec="milliseconds")
-
-
-def http_url(value: object, field: str, required: bool = False) -> str | None:
-    """Accept only absolute HTTP(S) URLs for redirects and webhook targets.
-
-    Real Mercado Pago requires a public HTTPS notification URL. The mock also accepts
-    plain HTTP so Compose service names such as ``http://users:8000`` work; that is a
-    local convenience, not a property the production integration may rely on.
-    """
-    if value in (None, "") and not required:
-        return None
-    # Whitespace and control characters could split the Location header of a redirect.
-    unsafe = not isinstance(value, str) or any(ord(character) < 33 for character in value)
-    parts = None if unsafe else urlsplit(value)
-    if parts is None or parts.scheme not in ("http", "https") or not parts.netloc:
-        raise MockError(400, f"{field} must be an absolute http(s) URL")
-    return value
-
-
-def positive_number(value: object, field: str) -> float:
-    """Reject booleans, strings and non-positive amounts before any record exists."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise MockError(400, f"{field} must be a positive number")
-    return value
-
-
-def positive_integer(value: object, field: str) -> int:
-    """Validate quantities and billing frequencies as positive JSON integers."""
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise MockError(400, f"{field} must be a positive integer")
-    return value
-
-
-def text(value: object, field: str, required: bool = False) -> str:
-    """Return a bounded string field, or an empty string when it is optional."""
-    if value in (None, "") and not required:
-        return ""
-    if not isinstance(value, str) or not value or len(value) > 256:
-        raise MockError(400, f"{field} must be a string of 1 to 256 characters")
-    return value
-
-
-def with_query(url: str, values: dict) -> str:
-    """Append query values without discarding parameters the caller already set."""
-    parts = urlsplit(url)
-    query = "&".join(filter(None, [parts.query, urlencode(values)]))
-    return urlunsplit(parts._replace(query=query))
 
 
 def sign(secret: str, data_id: str, request_id: str, timestamp: str) -> str:
@@ -135,34 +82,21 @@ def sign(secret: str, data_id: str, request_id: str, timestamp: str) -> str:
     return hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
 
 
-def log(message: str) -> None:
-    """Write one operational line without URLs, tokens, payer data or secrets."""
-    print(message, file=sys.stderr, flush=True)
-
-
 class Notifier:
-    """Deliver signed webhooks in the background with a short bounded retry.
+    """Build Mercado Pago notifications and sign every delivery attempt freshly.
 
-    Delivery starts only after the state change is stored and runs outside the
-    request, like the provider, so a slow consumer never blocks the checkout page.
-    Mercado Pago keeps retrying for days; the mock stops after three attempts and
-    offers replay routes instead. Delivery is at least once: an event can arrive
-    more than once and consumers must deduplicate against the fetched resource state.
+    The provider sends a new ``x-request-id`` per attempt, so each retry carries a new
+    request ID and signature over the same body.
     """
 
-    def __init__(self, secret: str, timeout_seconds: float = 5, retry_seconds: float = 1) -> None:
+    def __init__(self, secret: str, sender: WebhookSender | None = None) -> None:
         self.secret = secret
-        self.timeout_seconds = timeout_seconds
-        self.retry_seconds = retry_seconds
+        self.sender = sender or WebhookSender()
 
     def send(self, url: str | None, topic: str, resource_id: str, action: str) -> None:
         """Queue one notification when an application or resource URL is configured."""
         if url is None:
             return
-        arguments = (url, topic, resource_id, action)
-        threading.Thread(target=self._deliver, args=arguments, daemon=True).start()
-
-    def _deliver(self, url: str, topic: str, resource_id: str, action: str) -> None:
         body = json.dumps(
             {
                 "id": secrets.randbelow(10**12),
@@ -176,42 +110,22 @@ class Notifier:
             }
         ).encode()
         target = with_query(url, {"data.id": resource_id, "type": topic})
-        for attempt in range(1, WEBHOOK_ATTEMPTS + 1):
-            status = self._post(target, body, resource_id)
-            log(f"webhook {topic} {resource_id} attempt {attempt}: {status or 'unreachable'}")
-            if status in (200, 201):
-                return
-            if attempt < WEBHOOK_ATTEMPTS:
-                time.sleep(self.retry_seconds * attempt)
+        self.sender.send(target, body, lambda: self._headers(resource_id), f"{topic} {resource_id}")
 
-    def _post(self, target: str, body: bytes, resource_id: str) -> int | None:
-        """Sign each attempt freshly, as the provider sends a new request ID per try."""
+    def _headers(self, resource_id: str) -> dict:
         timestamp = str(int(time.time() * 1000))
         request_id = str(uuid4())
         signature = sign(self.secret, resource_id, request_id, timestamp)
-        headers = {
-            "Content-Type": "application/json",
-            "x-request-id": request_id,
-            "x-signature": f"ts={timestamp},v1={signature}",
-        }
-        request = urllib.request.Request(target, data=body, headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                return response.status
-        except urllib.error.HTTPError as error:
-            error.close()
-            return error.code
-        except OSError:
-            return None
+        return {"x-request-id": request_id, "x-signature": f"ts={timestamp},v1={signature}"}
 
 
-class PaymentsMock:
+class MercadoPagoMock:
     """Own the in-memory provider records and every state transition.
 
     One lock serializes transitions so concurrent checkout clicks cannot reuse a
-    payment ID and a subscription cannot be authorized and cancelled at once.
-    Readers receive copies taken under the lock. Webhooks are queued after the
-    transition is stored, so a consumer that reacts immediately reads the new state.
+    payment ID and a subscription cannot be authorized and cancelled at once. Readers
+    receive copies taken under the lock. Webhooks are queued after the transition is
+    stored, so a consumer that reacts immediately reads the new state.
     """
 
     def __init__(self, public_url: str, notifier: Notifier, notification_url: str | None) -> None:
@@ -491,91 +405,73 @@ def resource_route(path: str) -> tuple[str, str]:
     raise MockError(404, "resource not found")
 
 
-class Handler(BaseHTTPRequestHandler):
-    """Route provider API calls, browser checkout pages and mock-only controls.
+class Handler(MockHandler):
+    """Route Mercado Pago API calls, browser checkout pages and mock-only controls.
 
-    Provider routes require a bearer token like the real API; the value is not
-    checked because the mock owns no account. Browser pages and ``/mock/`` controls
-    need none, since they stand in for the payer and for test tooling.
+    Provider routes require a bearer token like the real API; the value is not checked
+    because the mock owns no account. Browser pages and ``/mock/`` controls need none,
+    since they stand in for the payer and for test tooling.
     """
 
-    server_version = "DiscordiaPaymentsMock/1"
+    server_version = "DiscordiaMercadoPagoMock/1"
 
-    def log_message(self, _format: str, *_args: object) -> None:
-        """Keep tokens, references and back URLs out of default request logs."""
+    def error_payload(self, error: MockError) -> dict:
+        return {
+            "message": error.message,
+            "error": error.code or ERROR_NAMES.get(error.status, "error"),
+            "status": error.status,
+            "cause": [],
+        }
 
-    def do_GET(self) -> None:
-        self._dispatch(self._get)
-
-    def do_POST(self) -> None:
-        self._dispatch(self._post)
-
-    def do_PUT(self) -> None:
-        self._dispatch(self._put)
-
-    def _dispatch(self, route) -> None:
-        try:
-            route(urlsplit(self.path))
-        except MockError as error:
-            payload = {
-                "message": error.message,
-                "error": ERROR_NAMES.get(error.status, "error"),
-                "status": error.status,
-                "cause": [],
-            }
-            self._json(error.status, payload)
-
-    def _get(self, url) -> None:
+    def route_get(self, url) -> None:
         mock = self.server.mock
-        query = parse_qs(url.query)
+        query = {name: values[0] for name, values in parse_qs(url.query).items()}
         if url.path == "/healthz":
-            self._json(200, {"status": "ok"})
+            self.send_json(200, {"status": "ok"})
         elif url.path == "/checkout/v1/redirect":
-            preference = mock.get("preference", query.get("pref_id", [None])[0])
-            self._page(200, checkout_page(preference))
+            self.send_page(200, checkout_page(mock.get("preference", query.get("pref_id"))))
         elif url.path == "/subscriptions/checkout":
-            preapproval = mock.get("preapproval", query.get("preapproval_id", [None])[0])
-            self._page(200, subscription_page(preapproval))
+            preapproval = mock.get("preapproval", query.get("preapproval_id"))
+            self.send_page(200, subscription_page(preapproval))
         else:
             self._authorize()
-            self._json(200, mock.get(*resource_route(url.path)))
+            self.send_json(200, mock.get(*resource_route(url.path)))
 
-    def _post(self, url) -> None:
+    def route_post(self, url) -> None:
         mock = self.server.mock
         if url.path.startswith("/mock/"):
             self._control(url.path)
         elif url.path == "/checkout/preferences":
             self._authorize()
-            self._json(201, mock.create_preference(self._json_body()))
+            self.send_json(201, mock.create_preference(self.json_body()))
         elif url.path == "/preapproval":
             self._authorize()
-            self._json(201, mock.create_preapproval(self._json_body()))
+            self.send_json(201, mock.create_preapproval(self.json_body()))
         else:
             raise MockError(404, "resource not found")
 
-    def _put(self, url) -> None:
+    def route_put(self, url) -> None:
         kind, resource_id = resource_route(url.path)
         if kind != "preapproval":
             raise MockError(404, "resource not found")
         self._authorize()
-        self._json(200, self.server.mock.update_preapproval(resource_id, self._json_body()))
+        self.send_json(200, self.server.mock.update_preapproval(resource_id, self.json_body()))
 
     def _control(self, path: str) -> None:
         """Serve checkout submissions and webhook replays that only exist locally."""
         mock = self.server.mock
         parts = path.removeprefix("/mock/").split("/")
         if len(parts) == 2 and parts[0] == "checkout":
-            outcome = parse_qs(self._read_body().decode()).get("outcome", [""])[0]
-            payment, redirect = mock.pay_preference(parts[1], outcome)
+            payment, redirect = mock.pay_preference(parts[1], self.form_value("outcome"))
             if redirect:
-                self._redirect(redirect)
+                self.send_redirect(redirect)
             else:
-                self._page(200, f"<p>Payment {payment['id']}: {payment['status']}</p>")
+                self.send_page(200, f"<p>Payment {payment['id']}: {payment['status']}</p>")
         elif len(parts) == 3 and parts[0] == "subscriptions" and parts[2] == "authorize":
-            self._redirect(mock.authorize_preapproval(parts[1]))
+            self.send_redirect(mock.authorize_preapproval(parts[1]))
         elif len(parts) == 3 and parts[0] in ("payments", "preapproval") and parts[2] == "notifications":
             mock.replay("payment" if parts[0] == "payments" else "preapproval", parts[1])
-            self._json(202, {"status": "queued"})
+            self.send_json(202, {"status": "queued"})
         else:
             raise MockError(404, "resource not found")
 
@@ -584,75 +480,28 @@ class Handler(BaseHTTPRequestHandler):
         if scheme != "Bearer" or not token.strip():
             raise MockError(401, "invalid access token")
 
-    def _read_body(self) -> bytes:
-        """Read a bounded, length-delimited body; chunked uploads are refused."""
-        if self.headers.get("Transfer-Encoding"):
-            raise MockError(400, "chunked bodies are not supported")
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-        except ValueError as error:
-            raise MockError(400, "invalid Content-Length") from error
-        if not 0 <= size <= MAX_BODY_BYTES:
-            raise MockError(413, "request body is too large")
-        self.connection.settimeout(5)
-        return self.rfile.read(size)
 
-    def _json_body(self) -> dict:
-        try:
-            body = json.loads(self._read_body() or b"null")
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise MockError(400, "body must be JSON") from error
-        if not isinstance(body, dict):
-            raise MockError(400, "body must be a JSON object")
-        return body
-
-    def _json(self, status: int, payload: dict) -> None:
-        self._send(status, json.dumps(payload).encode(), "application/json")
-
-    def _page(self, status: int, body: str) -> None:
-        document = f"<!doctype html><meta charset=utf-8><style>{PAGE_STYLE}</style>{body}"
-        self._send(status, document.encode(), "text/html; charset=utf-8")
-
-    def _redirect(self, location: str) -> None:
-        self.send_response(303)
-        self.send_header("Location", location)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'")
-        self.end_headers()
-        self.wfile.write(body)
-
-
-def configure(environment: dict) -> PaymentsMock:
+def configure(environment: dict) -> MercadoPagoMock:
     """Build the mock from environment values, refusing unusable configuration.
 
     The webhook secret plays the role of Mercado Pago's per-application signature
     secret. Rejecting short or placeholder values keeps a copied ``.env.example``
     from producing signatures that every consumer would then accept.
     """
-    secret = environment.get("PAYMENTS_MOCK_WEBHOOK_SECRET", "")
+    secret = environment.get("MERCADOPAGO_MOCK_WEBHOOK_SECRET", "")
     if len(secret) < 32 or secret.startswith("replace-with-"):
-        raise SystemExit("PAYMENTS_MOCK_WEBHOOK_SECRET must be a generated value of 32+ characters")
+        raise SystemExit("MERCADOPAGO_MOCK_WEBHOOK_SECRET must be a generated value of 32+ characters")
     try:
         public_url = http_url(
-            environment.get("PAYMENTS_MOCK_PUBLIC_URL"), "PAYMENTS_MOCK_PUBLIC_URL", required=True
+            environment.get("MERCADOPAGO_MOCK_PUBLIC_URL"), "MERCADOPAGO_MOCK_PUBLIC_URL", required=True
         )
         notification_url = http_url(
-            environment.get("PAYMENTS_MOCK_NOTIFICATION_URL"), "PAYMENTS_MOCK_NOTIFICATION_URL"
+            environment.get("MERCADOPAGO_MOCK_NOTIFICATION_URL"), "MERCADOPAGO_MOCK_NOTIFICATION_URL"
         )
     except MockError as error:
         raise SystemExit(error.message) from error
-    return PaymentsMock(public_url, Notifier(secret), notification_url)
+    return MercadoPagoMock(public_url, Notifier(secret), notification_url)
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("0.0.0.0", 8000), Handler)
-    server.mock = configure(dict(os.environ))
-    server.serve_forever()
+    serve(Handler, configure(dict(os.environ)))
