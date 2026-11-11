@@ -193,3 +193,9 @@ export * from './presence/useActivityPreference';
 export * from './presence/presentation';
 export * from './presence/presentation.fixtures';
 export * from './notifications/notificationPreferences';
+
+export * from './messages/attachments';
+export * from './messages/gatewayMessageAttachments';
+export * from './messages/attachmentUpload';
+
+export * from './messages/useAttachmentDraft';

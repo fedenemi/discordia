@@ -1,3 +1,4 @@
+import { validAttachmentIds } from './attachments';
 import { parseChannelMessage } from './channelMessageWire';
 import { parseReactionUpdate, reactionRequestId } from './channelReactionWire';
 import type {
@@ -118,6 +119,9 @@ function sendCommand(command: SendChannelMessage): string {
     channel_id: command.channelId,
     client_message_id: command.clientMessageId,
     content: command.content,
+    ...(command.attachmentIds?.length
+      ? { attachment_ids: command.attachmentIds }
+      : {}),
   });
 }
 
@@ -173,6 +177,8 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   send(command: SendChannelMessage): Promise<ChannelMessage> {
+    if (!validAttachmentIds(command.attachmentIds ?? []))
+      return Promise.reject(new ChannelMessagesError('', 'validation'));
     return this.execute('send', command.clientMessageId, sendCommand(command));
   }
 
