@@ -732,3 +732,39 @@
   border-top: 1px solid #282a47;
   text-align: center;
 }
+
+.message-attachments {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0;
+}
+.message-attachments > div {
+  overflow-wrap: anywhere;
+}
+.message-attachments a {
+  color: #bca6ff;
+}
+.message-input-bar .message-attach {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-muted);
+}
+.message-input-bar .message-attach:hover:not(:disabled),
+.message-input-bar .message-attach:focus-visible {
+  background: var(--color-brand-soft);
+  color: var(--color-text);
+}
+.message-input-bar .message-attach:disabled {
+  opacity: 0.4;
+}
+.message-attachments img {
+  display: block;
+  border-radius: 8px;
+}

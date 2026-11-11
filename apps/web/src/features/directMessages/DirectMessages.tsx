@@ -1,11 +1,18 @@
 import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
+import { loadWebConfig } from '../../core/config';
+import {
+  AttachmentDraftPreview,
+  AttachmentPicker,
+  MessageAttachments,
+} from '../messages/Attachments';
 import { PrivateCallButton } from '../privateCalls/PrivateCalls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type {
-  DirectMessage,
-  DirectMessagesViewModel,
-  DirectRecipient,
+import {
+  useAttachmentDraft,
+  type DirectMessage,
+  type DirectMessagesViewModel,
+  type DirectRecipient,
 } from '@discordia/shared';
 import { MessageAvatar } from '../messages/MessageAvatar';
 import { UserBlockDialog } from '../userBlocks/UserBlockDialog';
@@ -42,6 +49,15 @@ export function DirectMessages({
   model: DirectMessagesViewModel;
   ownAvatarUrl?: string | null;
 }) {
+  const attachments = useAttachmentDraft(
+    model.selected?.userId ?? '',
+    { recipient_id: model.selected?.userId ?? '' },
+    () => loadWebConfig().apiBaseUrl,
+  );
+  const send = () =>
+    attachments.files.length && model.sendAttachments
+      ? attachments.send(model.draft, model.sendAttachments)
+      : model.send();
   const heading = useRef<HTMLHeadingElement>(null);
   const contactAction = useRef<HTMLButtonElement>(null);
   const [blockTarget, setBlockTarget] = useState<DirectRecipient | null>(null);
@@ -50,7 +66,8 @@ export function DirectMessages({
   }, [model.selected?.userId]);
 
   const canSend =
-    Boolean(model.draft.trim()) &&
+    (Boolean(model.draft.trim()) || attachments.files.length > 0) &&
+    !attachments.busy &&
     !model.pending &&
     !model.uncertain &&
     model.connection === 'connected';
@@ -182,17 +199,23 @@ export function DirectMessages({
               className="message-composer dm-composer"
               onSubmit={(event) => {
                 event.preventDefault();
-                model.send();
+                send();
               }}
             >
               <label className="visually-hidden" htmlFor="dm-draft">
                 Mensaje para {model.selected.name}
               </label>
+              <AttachmentDraftPreview draft={attachments} />
               <div className="message-input-bar">
+                <AttachmentPicker
+                  draft={attachments}
+                  disabled={model.pending || model.uncertain}
+                />
                 <textarea
                   rows={1}
                   id="dm-draft"
                   placeholder={`Escribí a ${model.selected.name}`}
+                  readOnly={attachments.busy || attachments.locked}
                   value={model.draft}
                   onChange={(event) => model.setDraft(event.target.value)}
                   onKeyDown={(event) => {
@@ -203,12 +226,13 @@ export function DirectMessages({
                     )
                       return;
                     event.preventDefault();
-                    if (!event.repeat && canSend) model.send();
+                    if (!event.repeat && canSend) send();
                   }}
                 />
                 <button
                   disabled={
-                    !model.draft.trim() ||
+                    (!model.draft.trim() && !attachments.files.length) ||
+                    attachments.busy ||
                     model.pending ||
                     model.uncertain ||
                     model.connection !== 'connected'
@@ -288,7 +312,11 @@ function MessageRow({
                     setEditingContent(null);
                   } else if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault();
-                    if (!event.repeat && draft.trim() && canAct)
+                    if (
+                      !event.repeat &&
+                      (draft.trim() || message.attachments?.length) &&
+                      canAct
+                    )
                       model.edit(message.id, draft);
                   }
                 }}
@@ -296,7 +324,13 @@ function MessageRow({
                 onChange={(event) => setDraft(event.target.value)}
               />
             </label>
-            <button disabled={!draft.trim() || !canAct}>Guardar</button>
+            <button
+              disabled={
+                (!draft.trim() && !message.attachments?.length) || !canAct
+              }
+            >
+              Guardar
+            </button>
             <button
               type="button"
               disabled={model.pending}
@@ -306,7 +340,10 @@ function MessageRow({
             </button>
           </form>
         ) : (
-          <p>{message.content}</p>
+          <>
+            <p>{message.content}</p>
+            <MessageAttachments files={message.attachments} />
+          </>
         )}
         {message.edited && <span className="message-edited">editado</span>}
       </div>

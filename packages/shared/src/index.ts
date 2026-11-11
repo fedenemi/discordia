@@ -213,3 +213,9 @@ export type { PublicProfileModel } from './profile/publicProfileView';
 export * from './platformStatus/contract';
 export * from './platformStatus/gateway';
 export * from './platformStatus/usePlatformStatus';
+
+export * from './messages/attachments';
+export * from './messages/gatewayMessageAttachments';
+export * from './messages/attachmentUpload';
+
+export * from './messages/useAttachmentDraft';

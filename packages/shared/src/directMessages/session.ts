@@ -1,3 +1,5 @@
+import { MessageAttachmentError } from '../messages/attachments';
+import type { MessageAttachmentUpload } from '../messages/attachmentUpload';
 import { getActiveSession } from '../auth/activeSession';
 import { validateChannelMessage } from '../messages/channelMessages';
 import type { ProfileSummariesReader } from '../profile/gatewayProfileNames';
@@ -20,9 +22,14 @@ type History = {
   pageAfter?: string;
   more: boolean;
 };
-type Attempt = { command: DirectCommand; recipient: string };
+type Attempt = {
+  command: DirectCommand;
+  recipient: string;
+  upload?: MessageAttachmentUpload;
+};
 const freshHistory = (): History => ({ rows: [], cursor: '0', more: false });
 const safeError = (error: unknown, command?: DirectCommand) => {
+  if (error instanceof MessageAttachmentError) return error.message;
   if (!(error instanceof DirectError))
     return 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
   if (error.code === 'delivery_unavailable')
@@ -50,6 +57,7 @@ export class DirectSession {
   private status: DirectMessagesViewModel['connection'] = 'disconnected';
   private error: string | null = null;
   private pending = false;
+  private uploading?: AbortController;
   private attempt?: Attempt;
   private uncertain = false;
   private controller?: AbortController;
@@ -132,6 +140,7 @@ export class DirectSession {
       messages: (history?.rows ?? []).map((row) => ({
         id: row.id,
         content: row.content ?? 'Mensaje eliminado',
+        attachments: row.attachments ?? [],
         deleted: !!row.deleted_at,
         own: row.author_id === this.identity?.userId,
         author:
@@ -157,6 +166,7 @@ export class DirectSession {
     return {
       select: this.select,
       back: () => {
+        this.uploading?.abort();
         this.selected = null;
         this.emit();
       },
@@ -173,6 +183,8 @@ export class DirectSession {
       send: () => {
         void this.send();
       },
+      sendAttachments: (upload: MessageAttachmentUpload) =>
+        this.sendAttachments(upload),
       retry: () => {
         void this.retry();
       },
@@ -251,6 +263,7 @@ export class DirectSession {
     }
   }
   suspend = () => {
+    this.uploading?.abort();
     this.suspended = true;
     clearTimeout(this.retryTimer);
     this.controller?.abort();
@@ -299,6 +312,7 @@ export class DirectSession {
       name: recipient.name || existing?.name || 'Nombre no disponible',
     };
     this.recipients.set(recipient.userId, merged);
+    if (this.selected?.userId !== recipient.userId) this.uploading?.abort();
     this.selected = merged;
     this.error = null;
     this.emit();
@@ -344,19 +358,30 @@ export class DirectSession {
     history.more = page.has_more;
     history.pageAfter = page.next_cursor ?? page.through;
   }
+  /** Validate recovered attachment identity before publishing any private row.
+   * A tombstone still confirms the original send but intentionally has no files.
+   */
   private merge(row: DirectRow) {
+    const command = this.attempt?.command;
+    const matches =
+      command?.type === 'dm.send.v1' &&
+      row.author_id === this.identity?.userId &&
+      row.client_message_id === command.client_message_id &&
+      row.recipient_id === command.recipient_id;
+    if (
+      matches &&
+      command.attachment_ids &&
+      !row.deleted_at &&
+      JSON.stringify(row.attachments?.map((file) => file.id) ?? []) !==
+        JSON.stringify(command.attachment_ids)
+    )
+      throw new DirectError('unavailable');
     const history = this.history(row.conversation_id);
     history.rows = mergeDirectRows(history.rows, row);
     const positions = new Set(history.rows.map((item) => item.sequence));
     while (positions.has(String(BigInt(history.cursor) + 1n)))
       history.cursor = String(BigInt(history.cursor) + 1n);
-    if (
-      this.attempt?.command.type === 'dm.send.v1' &&
-      row.author_id === this.identity?.userId &&
-      row.client_message_id === this.attempt.command.client_message_id &&
-      row.recipient_id === this.attempt.command.recipient_id
-    )
-      this.confirmSend();
+    if (matches) this.confirmSend();
   }
   private receive(row: DirectRow) {
     if (this.recovering) {
@@ -604,6 +629,59 @@ export class DirectSession {
     };
     await this.execute(this.attempt);
   }
+  /** Upload admission shares the existing one-command gate. Navigation cancels
+   * pre-send work; a submitted attempt instead belongs to durable reconciliation.
+   * The immutable upload captures text, recipient and IDs before any HTTP I/O.
+   */
+  private async sendAttachments(upload: MessageAttachmentUpload) {
+    if (upload.getSnapshot().state === 'confirmed' || !this.available()) return;
+    const recipient = this.selected!.userId;
+    if (
+      upload.destination.recipient_id !== recipient ||
+      upload.destination.channel_id !== undefined
+    ) {
+      this.error = 'El adjunto pertenece a otra conversación.';
+      this.emit();
+      return;
+    }
+    const controller = new AbortController();
+    this.uploading = controller;
+    this.pending = true;
+    this.error = null;
+    this.emit();
+    try {
+      const input = await upload.prepare(controller.signal);
+      if (
+        !this.current(controller.signal) ||
+        this.suspended ||
+        this.selected?.userId !== recipient ||
+        !this.ready
+      )
+        return;
+      const attempt: Attempt = {
+        recipient,
+        upload,
+        command: {
+          type: 'dm.send.v1',
+          recipient_id: recipient,
+          content: input.content,
+          client_message_id: input.clientMessageId,
+          attachment_ids: input.attachmentIds,
+        },
+      };
+      upload.markSubmitted();
+      this.attempt = attempt;
+      await this.execute(attempt);
+    } catch (error) {
+      if (this.current(controller.signal)) this.error = safeError(error);
+    } finally {
+      if (this.uploading === controller) {
+        this.uploading = undefined;
+        this.pending = false;
+        this.emit();
+      }
+    }
+  }
   private async mutate(id: string, content?: string) {
     if (!this.available()) return;
     const row = this.conversation();
@@ -615,8 +693,14 @@ export class DirectSession {
       message.deleted_at
     )
       return;
-    if (content !== undefined && validateChannelMessage(content)) {
-      this.error = validateChannelMessage(content)!;
+    if (
+      content !== undefined &&
+      validateChannelMessage(content, message.attachments?.length)
+    ) {
+      this.error = validateChannelMessage(
+        content,
+        message.attachments?.length,
+      )!;
       this.emit();
       return;
     }
@@ -635,6 +719,7 @@ export class DirectSession {
     if (attempt?.command.type !== 'dm.send.v1') return;
     if (this.drafts.get(attempt.recipient) === attempt.command.content)
       this.drafts.set(attempt.recipient, '');
+    attempt.upload?.confirm();
     this.attempt = undefined;
     this.uncertain = false;
   }
@@ -658,6 +743,11 @@ export class DirectSession {
     } catch (error) {
       if (!this.current() || this.retired) return;
       if (this.attempt === attempt) {
+        if (
+          error instanceof DirectError &&
+          ['not_found', 'invalid_request'].includes(error.code)
+        )
+          attempt.upload?.markRejected();
         this.uncertain =
           error instanceof DirectError && error.code === 'uncertain';
         if (this.uncertain) this.needsReconciliation = true;

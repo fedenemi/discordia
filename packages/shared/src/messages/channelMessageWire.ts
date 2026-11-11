@@ -1,3 +1,4 @@
+import { parseMessageAttachments } from './attachments';
 import { parseMessageMentions } from './mentions';
 import { validateChannelMessage, type ChannelMessage } from './channelMessages';
 import { parseReactionHistory } from './channelReactionWire';
@@ -35,6 +36,8 @@ function validIdentity(
 }
 
 function validMutation(item: Record<string, unknown>): boolean {
+  const attachments = parseMessageAttachments(item.attachments);
+  if (!attachments) return false;
   const revision = item.revision === undefined ? 0 : item.revision;
   const edited = item.edited_at ?? null;
   const deleted = item.deleted_at ?? null;
@@ -44,14 +47,16 @@ function validMutation(item: Record<string, unknown>): boolean {
   if ((edited !== null || deleted !== null) !== (revision as number) > 0)
     return false;
   return deleted !== null
-    ? item.content === null
-    : typeof item.content === 'string' && !validateChannelMessage(item.content);
+    ? item.content === null && attachments.length === 0
+    : typeof item.content === 'string' &&
+        !validateChannelMessage(item.content, attachments.length);
 }
 
 /**
  * Read the Communications mutation contract once for HTTP and WebSocket.
  * Legacy rows omit mutation fields; edited and deleted states must satisfy
  * the same revision/content invariants as the owning service's MessageResult.
+ * Valid files may replace text on active rows; tombstones cannot retain files.
  */
 export function parseChannelMessage(
   value: unknown,
@@ -67,6 +72,7 @@ export function parseChannelMessage(
   return {
     ...reactions,
     mentions,
+    attachments: parseMessageAttachments(item.attachments)!,
     id: item.id as string,
     serverId: context.serverId,
     channelId: context.channelId,

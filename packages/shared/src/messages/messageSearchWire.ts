@@ -1,3 +1,4 @@
+import { parseMessageAttachments } from './attachments';
 import { validateChannelMessage } from './channelMessages';
 import {
   isSearchUuid,
@@ -32,6 +33,7 @@ function parseItem(
   request: MessageSearchRequest,
 ): MessageSearchItem {
   const row = record(value);
+  const attachments = parseMessageAttachments(row.attachments);
   if (
     !isSearchUuid(row.id) ||
     row.server_id !== request.serverId ||
@@ -39,7 +41,8 @@ function parseItem(
     !isSearchUuid(row.author_id) ||
     (request.authorId && row.author_id !== request.authorId) ||
     typeof row.content !== 'string' ||
-    validateChannelMessage(row.content) ||
+    !attachments ||
+    validateChannelMessage(row.content, attachments.length) ||
     !date(row.created_at) ||
     (row.edited_at !== null && !date(row.edited_at)) ||
     !Number.isSafeInteger(row.revision) ||
@@ -55,6 +58,7 @@ function parseItem(
     channelId: row.channel_id,
     authorId: row.author_id,
     content: row.content,
+    attachments,
     createdAt: row.created_at,
     editedAt: row.edited_at as string | null,
     revision: row.revision as number,

@@ -8,6 +8,7 @@ export type IconName =
   | 'plus'
   | 'edit'
   | 'send'
+  | 'attachment'
   | 'more'
   | 'channels'
   | 'settings'
@@ -66,6 +67,14 @@ const symbolGlyphs = {
 
 function IconShape({ name, color }: { name: IconName; color: string }) {
   const line = { borderColor: color };
+  if (name === 'attachment')
+    return (
+      <View style={s.attachment}>
+        <View style={[s.clipOuter, line]} />
+        <View style={[s.clipTurn, line]} />
+        <View style={[s.clipInner, line]} />
+      </View>
+    );
   if (name === 'user')
     return (
       <>
@@ -162,6 +171,45 @@ const s = StyleSheet.create({
     fontSize: 26,
     lineHeight: 28,
     fontWeight: '500',
+  },
+  // The open ends overlap on the same vertical strokes before rotation.
+  attachment: {
+    width: 24,
+    height: 24,
+    transform: [{ rotate: '42deg' }],
+  },
+  clipOuter: {
+    position: 'absolute',
+    left: 5,
+    top: 6,
+    width: 14,
+    height: 16,
+    borderWidth: 1.7,
+    borderTopWidth: 0,
+    borderBottomLeftRadius: 7,
+    borderBottomRightRadius: 7,
+  },
+  clipTurn: {
+    position: 'absolute',
+    left: 9,
+    top: 2,
+    width: 10,
+    height: 11,
+    borderWidth: 1.7,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 5,
+    borderTopRightRadius: 5,
+  },
+  clipInner: {
+    position: 'absolute',
+    left: 9,
+    top: 10,
+    width: 6,
+    height: 8,
+    borderWidth: 1.7,
+    borderTopWidth: 0,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
   },
   head: {
     position: 'absolute',

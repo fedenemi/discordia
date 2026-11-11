@@ -1,3 +1,5 @@
+import type { MessageAttachment } from '../messages/attachments';
+import type { MessageAttachmentUpload } from '../messages/attachmentUpload';
 /** Presentation contract for direct messages. Transport and authorization belong
  * to the session owner; views must preserve the order supplied by that owner. */
 export type DirectRecipient = {
@@ -10,6 +12,7 @@ export type DirectMessage = {
   id: string;
   author: string;
   content: string;
+  attachments?: readonly MessageAttachment[];
   own: boolean;
   edited?: boolean;
   deleted?: boolean;
@@ -38,6 +41,7 @@ export type DirectMessagesViewModel = {
   loadMoreHistory: () => void;
   setDraft: (value: string) => void;
   send: () => void;
+  sendAttachments?: (upload: MessageAttachmentUpload) => Promise<void>;
   retry: () => void;
   edit: (id: string, content: string) => void;
   delete: (id: string) => void;

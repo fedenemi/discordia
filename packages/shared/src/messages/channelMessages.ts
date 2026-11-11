@@ -1,3 +1,4 @@
+import type { MessageAttachment } from './attachments';
 import type { MentionTarget } from './mentions';
 import type {
   ChannelReaction,
@@ -21,6 +22,7 @@ export type ChannelMessage = Readonly<{
   editedAt?: string | null;
   deletedAt?: string | null;
   own: boolean;
+  attachments?: readonly MessageAttachment[];
   /** Legacy local fixtures may omit this; wire readers normalize it to []. */
   mentions?: readonly MentionTarget[];
   /** Absent on creation events; only personalized history establishes a baseline. */
@@ -44,6 +46,7 @@ export type SendChannelMessage = Readonly<{
   channelId: string;
   clientMessageId: string;
   content: string;
+  attachmentIds?: readonly string[];
 }>;
 
 export type ChannelConnectionStatus =
@@ -119,9 +122,15 @@ export class ChannelMessagesError extends Error {
   }
 }
 
-/** Mirrors the Communications text-message validation contract. */
-export function validateChannelMessage(value: string): string | undefined {
-  if (!value.trim()) return 'Escribí un mensaje antes de enviarlo.';
+/** Validate text with an already validated attachment count. File references and
+ * their ownership are checked separately; the server authorizes association.
+ */
+export function validateChannelMessage(
+  value: string,
+  attachmentCount = 0,
+): string | undefined {
+  if (!value.trim() && !attachmentCount)
+    return 'Escribí un mensaje antes de enviarlo.';
   if (value.includes('\0')) return 'El mensaje contiene un carácter no válido.';
   if ([...value].length > CHANNEL_MESSAGE_MAX_LENGTH) {
     return `El mensaje puede tener hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres.`;

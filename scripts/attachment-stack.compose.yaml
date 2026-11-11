@@ -1,0 +1,5 @@
+# App adapter acceptance reuses DIS-377's isolated backend stack with a random port.
+services:
+  gateway:
+    ports: !override
+      - '127.0.0.1::8000'

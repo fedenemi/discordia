@@ -10,6 +10,7 @@ export const item: MessageSearchItem = {
   channelId,
   authorId,
   content: 'Hola desde el servidor',
+  attachments: [],
   createdAt: '2026-10-20T12:00:00Z',
   editedAt: null,
   revision: 0,
