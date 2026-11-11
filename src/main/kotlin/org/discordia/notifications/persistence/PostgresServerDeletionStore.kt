@@ -109,6 +109,9 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
                 .singleOrNull() == true
         if (!cleaning) return
 
+        jdbc.update(DELETE_PUSH_DELIVERIES_SQL, parameters)
+        if (rowsRemain("push_deliveries", parameters)) return
+
         jdbc.update(DELETE_HISTORY_SQL, parameters)
         if (rowsRemain("notification_history", parameters)) return
 
@@ -262,6 +265,8 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
             """
                 .trimIndent()
 
+        private val DELETE_PUSH_DELIVERIES_SQL =
+            boundedDelete("push_deliveries", "candidate.installation_id, candidate.message_id")
         private val DELETE_HISTORY_SQL =
             boundedDelete(
                 "notification_history",

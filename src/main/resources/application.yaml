@@ -86,6 +86,9 @@ discordia:
     envelope-key-id: ${RECOVERY_ENVELOPE_KEY_ID:}
     envelope-key: ${RECOVERY_ENVELOPE_KEY:}
     lease-duration: ${RECOVERY_EMAIL_LEASE_SECONDS:30}s
+  push:
+    enabled: ${PUSH_NOTIFICATIONS_ENABLED:false}
+    service-account-base64: ${FCM_SERVICE_ACCOUNT_BASE64:}
 
 ---
 spring:
@@ -127,7 +130,7 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,schema,rabbit,mail,channelActivityListener,channelDeletionListener,serverDeletionListener,membershipListener,messageMentionsListener,recoveryEmailListener
+          include: readinessState,schema,rabbit,mail,channelActivityListener,channelDeletionListener,serverDeletionListener,membershipListener,messageMentionsListener,directMessagesListener,sessionRevocationsListener,recoveryEmailListener
   health:
     db:
       enabled: false

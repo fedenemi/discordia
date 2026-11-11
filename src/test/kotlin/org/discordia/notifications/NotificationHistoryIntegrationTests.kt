@@ -39,7 +39,11 @@ class NotificationHistoryIntegrationTests {
     @Test
     fun recordsEachCreationOnceIncludingReadAndLowerHighWaters() = database { db ->
         val intake =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         val history = PostgresNotificationHistoryStore(db.namedJdbc)
         val newest = event(7)
         db.transaction { intake.record(newest) }
@@ -75,7 +79,11 @@ class NotificationHistoryIntegrationTests {
     @Test
     fun oldFactsExpireAndDepartedScopesAreImmediatelyInvisible() = database { db ->
         val intake =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         val history = PostgresNotificationHistoryStore(db.namedJdbc)
         val current = event(7)
         db.transaction { intake.record(event(4, Instant.now().minusSeconds(31L * 86400))) }
@@ -113,7 +121,7 @@ class NotificationHistoryIntegrationTests {
             )
             val health = SchemaHealthIndicator(db.dataSource, DatabaseProperties())
             assertEquals(Status.DOWN, health.health().status)
-            assertEquals(1, db.migrate())
+            assertEquals(2, db.migrate())
             assertEquals(Status.UP, health.health().status)
             assertEquals(
                 "mentions",
@@ -151,7 +159,11 @@ class NotificationHistoryIntegrationTests {
     @Test
     fun channelCleanupAndExpiryRemainBoundedBeforeAcknowledgement() = database { db ->
         val intake =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         val history = PostgresNotificationHistoryStore(db.namedJdbc)
         db.jdbc.update("UPDATE channel_activity SET latest_message_sequence=200")
         (1L..101L).forEach { sequence -> db.transaction { intake.record(event(sequence)) } }
@@ -181,7 +193,11 @@ class NotificationHistoryIntegrationTests {
     @Test
     fun expiryAndServerPurgeDeleteOnlyBoundedBatches() = database { db ->
         val intake =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         val history = PostgresNotificationHistoryStore(db.namedJdbc)
         db.jdbc.update("UPDATE channel_activity SET latest_message_sequence=200")
         (1L..101L).forEach { sequence -> db.transaction { intake.record(event(sequence)) } }
@@ -227,7 +243,9 @@ class NotificationHistoryIntegrationTests {
                 }
             }
         assertFailsWith<UnreadPublicationCapacityException> {
-            db.transaction { PostgresMessageMentionsStore(db.namedJdbc, failing).record(event(7)) }
+            db.transaction {
+                PostgresMessageMentionsStore(db.namedJdbc, failing, NO_PUSH).record(event(7))
+            }
         }
         assertEquals(
             0,
@@ -247,6 +265,7 @@ class NotificationHistoryIntegrationTests {
                 PostgresMessageMentionsStore(
                     db.namedJdbc,
                     PostgresUnreadPublicationStore(db.namedJdbc),
+                    NO_PUSH,
                 )
             db.jdbc.update("UPDATE channel_activity SET latest_message_sequence=200")
             (1L..101L).forEach { sequence -> db.transaction { intake.record(event(sequence)) } }

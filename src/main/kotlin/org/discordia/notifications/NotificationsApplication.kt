@@ -5,6 +5,7 @@ import org.discordia.notifications.config.ChannelReadProperties
 import org.discordia.notifications.config.DatabaseProperties
 import org.discordia.notifications.config.GatewayServiceAuthProperties
 import org.discordia.notifications.config.HealthReadinessProperties
+import org.discordia.notifications.config.PushProperties
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.discordia.notifications.config.RecoveryEmailProperties
 import org.discordia.notifications.config.SmtpProbeProperties
@@ -24,6 +25,7 @@ import org.springframework.core.env.Profiles
     SmtpProbeProperties::class,
     HealthReadinessProperties::class,
     GatewayServiceAuthProperties::class,
+    PushProperties::class,
 )
 class NotificationsApplication
 

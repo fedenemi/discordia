@@ -4,7 +4,9 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlin.test.assertTrue
+import org.discordia.notifications.application.PushDeliveryRecorder
 import org.discordia.notifications.application.UnreadPublicationScope
+import org.discordia.notifications.contract.DirectMessageCreatedPayload
 import org.flywaydb.core.Flyway
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -57,7 +59,7 @@ internal class UnreadPublicationDatabase : AutoCloseable {
 
     fun clear() {
         jdbc.execute(
-            "TRUNCATE notification_history, channel_mentions, unread_publication_outbox, channel_deletion_acks, channel_reads, " +
+            "TRUNCATE push_deliveries, push_devices, push_settings, notification_history, channel_mentions, unread_publication_outbox, channel_deletion_acks, channel_reads, " +
                 "channel_activity, notification_mutes, notification_preferences, membership_read_scopes"
         )
     }
@@ -127,6 +129,21 @@ internal val CHANNEL = UUID.fromString("11000000-0000-4000-8000-000000000001")
 internal val USER = UUID.fromString("12000000-0000-4000-8000-000000000001")
 internal val MEMBERSHIP = UUID.fromString("13000000-0000-4000-8000-000000000001")
 internal val TIME: Instant = Instant.parse("2026-10-01T12:00:00Z")
+
+/** Mention intake without push work, for suites that do not exercise push delivery. */
+internal val NO_PUSH =
+    object : PushDeliveryRecorder {
+        override fun recordMentions(
+            serverId: UUID,
+            channelId: UUID,
+            messageId: UUID,
+            sequence: Long,
+            occurredAt: Instant,
+            membershipIds: List<UUID>,
+        ) = 0
+
+        override fun recordDirectMessage(payload: DirectMessageCreatedPayload) = 0
+    }
 
 internal fun activityScope(channelId: UUID = CHANNEL): UnreadPublicationScope =
     UnreadPublicationScope("channel_activity", SERVER, channelId)
