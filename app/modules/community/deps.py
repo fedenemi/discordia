@@ -25,6 +25,15 @@ from app.modules.community.moderation import (
     ModerationUnavailableError,
     ServerBanConflictError,
 )
+from app.modules.community.moderation_audit import (
+    InvalidModerationAuditCursorError,
+    ModerationAuditPermissionDeniedError,
+    ModerationAuditService,
+    ModerationAuditUnavailableError,
+)
+from app.modules.community.moderation_audit_repository import (
+    SqlAlchemyModerationAuditRepository,
+)
 from app.modules.community.moderation_repository import SqlAlchemyModerationRepository
 from app.modules.community.ownership_transfer_repository import (
     SqlAlchemyOwnershipTransferRepository,
@@ -267,6 +276,21 @@ async def get_moderation_report_service(
         raise _moderation_error(422, "invalid_moderation_report_cursor") from exc
     except MessageReportValidationUnavailableError as exc:
         raise _moderation_error(503, "message_report_validation_unavailable") from exc
+
+
+async def get_moderation_audit_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[ModerationAuditService]:
+    """Compose current audit reads and translate their non-disclosing failures."""
+    service = ModerationAuditService(SqlAlchemyModerationAuditRepository(session))
+    try:
+        yield service
+    except ModerationAuditPermissionDeniedError as exc:
+        raise _moderation_error(403, "Missing required permission") from exc
+    except ModerationAuditUnavailableError as exc:
+        raise _moderation_error(404, "Moderation audit unavailable") from exc
+    except InvalidModerationAuditCursorError as exc:
+        raise _moderation_error(422, "Invalid moderation audit cursor") from exc
 
 
 async def get_ownership_transfer_service(

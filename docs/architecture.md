@@ -632,6 +632,45 @@ stable event after failure, and broker downtime delays downstream cleanup.
 Rolling back endpoint code retains committed bans, revocations, removals, joins and
 pending events; it does not compensate completed moderation or membership changes.
 
+## Moderation audit log
+
+`community/moderation_audit.py` owns current-page authorization and opaque cursor
+policy. `moderation_audit_repository.py` resolves server-scoped anchors and reads
+immutable entries newest first by `(occurred_at, id)`. The public router returns
+stable user and resource UUIDs only, through Gateway, with `Cache-Control: no-store`.
+Every continuation repeats active membership plus owner, administrator, or
+`ban_members` authority before any cursor lookup.
+
+Mute and ban creation/manual revocation stage an audit row in the same existing
+PostgreSQL transaction as the moderation transition. Actor and target are stable
+user UUIDs, so later membership deletion cannot erase history. A revocation appends
+another action; natural mute expiry appends nothing. Terminal server deletion
+explicitly removes its audit rows before deleting the server root.
+
+Communications remains authoritative for message authorship and committed message
+deletion. Its transactional outbox publishes the strict, content-free
+`communications.message_deleted_by_moderator.v1` event. Servers consumes it on a
+dedicated durable work queue, validates the complete versioned shape, and inserts
+under a unique source-event constraint. Exact or concurrent duplicates become
+no-ops; conflicting reuse is invalid, and transient failures remain pending for
+retry. A known channel must belong to the stated server, while an absent channel is
+allowed for delayed delivery after channel cleanup.
+
+```mermaid
+flowchart LR
+  moderation["Servers mute or ban transaction"] -->|same transaction| audit["Servers moderation audit"]
+  messages["Communications moderator deletion"] -->|transactional outbox| broker["RabbitMQ"]
+  broker -->|at least once| consumer["Servers audit work queue"]
+  consumer --> audit
+  clients["Web and Android"] -->|Gateway GET| audit
+```
+
+Migration `0015_moderation_audit` backfills only mute and ban actions that can be
+reconstructed from retained Servers rows. It cannot infer historical message
+moderators. The [v1 contract](contracts/moderation-audit-v1.md) defines the exact
+HTTP/event shapes, privacy exclusions, rollout, and forward-only rollback policy;
+the [decision record](adr/0012-moderation-audit.md) explains ownership and tradeoffs.
+
 ## Ownership transfers
 
 `community/ownership_transfers_router.py` exposes the protected proposal,
@@ -1250,9 +1289,9 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0016_merge_reports_words`,
-preserving both independent migration histories, plus scoped channel-rule
-foreign keys/checks/indexes, the forbidden-word schema, moderation-report schema,
+with a bounded timeout. Readiness requires exactly `0018_merge_moderation_audit`,
+preserving every independent migration history, plus scoped channel-rule
+foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas,
 the independent typed channel revision, the existing required tables/indexes and
 category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact

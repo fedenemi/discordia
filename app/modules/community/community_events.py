@@ -20,6 +20,9 @@ from sqlalchemy import select
 
 from app.db.session import SessionFactory
 from app.modules.community.models import CommunityOutbox
+from app.modules.community.moderation_audit_repository import (
+    record_moderator_message_deletion,
+)
 from app.modules.community.repository import record_purge_acknowledgement
 from app.modules.community.server_deletion_repository import (
     record_server_purge_acknowledgement,
@@ -36,6 +39,7 @@ HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"
 SERVER_STATE_ACK = "notifications.server_state_deleted.v1"
+MODERATOR_MESSAGE_DELETED = "communications.message_deleted_by_moderator.v1"
 _EVENT_TIMESTAMP_KEYS = {
     DELETION_EVENT: "requested_at",
     SERVER_DELETION_EVENT: "requested_at",
@@ -217,12 +221,34 @@ class ServerStateDeletedEnvelope(BaseModel):
     payload: ServerStateDeletedPayload
 
 
-class DeletionAcknowledgementHandler:
-    """Accept only receipts for the exact committed channel or server deletion.
+class ModeratorMessageDeletedPayload(BaseModel):
+    """Carry only stable references from one committed foreign-message deletion."""
 
-    A resource ID alone is insufficient: every receipt must correlate to the source
-    event and owner-specific contract. Row locks make duplicate delivery harmless,
-    including two Servers processes competing on the shared durable work queue.
+    model_config = ConfigDict(extra="forbid")
+    server_id: UUID
+    channel_id: UUID
+    message_id: UUID
+    actor_user_id: UUID
+    target_user_id: UUID
+    deleted_at: AwareDatetime
+
+
+class ModeratorMessageDeletedEnvelope(BaseModel):
+    """Require the exact versioned Communications moderation event."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    type: Literal["communications.message_deleted_by_moderator.v1"]
+    occurred_at: AwareDatetime
+    payload: ModeratorMessageDeletedPayload
+
+
+class InboundCommunityEventHandler:
+    """Accept exact deletion receipts and moderation audit events.
+
+    Receipts correlate to committed Servers events. Moderator message-deletion events
+    are strict, content-free, and idempotent by their Communications outbox identity.
+    Each database transaction commits before RabbitMQ acknowledgement.
     """
 
     def __init__(self, session_factory: SessionFactory) -> None:
@@ -250,8 +276,13 @@ class DeletionAcknowledgementHandler:
                 event.payload.source_event_id,
                 "notifications",
             )
+        elif routing_key == MODERATOR_MESSAGE_DELETED:
+            event = ModeratorMessageDeletedEnvelope.model_validate_json(body)
+            if event.occurred_at != event.payload.deleted_at:
+                raise ValueError("Moderator deletion envelope time does not match payload")
+            await self._record_message_deletion(event)
         else:
-            raise ValueError("Unexpected acknowledgement routing key")
+            raise ValueError("Unexpected inbound community routing key")
 
     async def _record_channel(
         self, payload: HistoryDeletedPayload | StateDeletedPayload, service: str
@@ -273,3 +304,22 @@ class DeletionAcknowledgementHandler:
             await record_server_purge_acknowledgement(
                 session, server_id, deletion_event_id, service
             )
+
+    async def _record_message_deletion(self, event: ModeratorMessageDeletedEnvelope) -> None:
+        """Commit a new audit row or one exact duplicate before broker ACK."""
+        payload = event.payload
+        async with self._session_factory() as session, session.begin():
+            await record_moderator_message_deletion(
+                session,
+                source_event_id=event.id,
+                server_id=payload.server_id,
+                channel_id=payload.channel_id,
+                message_id=payload.message_id,
+                actor_user_id=payload.actor_user_id,
+                target_user_id=payload.target_user_id,
+                occurred_at=payload.deleted_at,
+            )
+
+
+# Kept as an internal import alias for existing receipt-focused tests and callers.
+DeletionAcknowledgementHandler = InboundCommunityEventHandler

@@ -817,6 +817,7 @@ async def test_database_constraint_names_match_mapped_names(
                           'servers', 'memberships', 'invitations', 'categories',
                           'channels', 'roles', 'role_permissions', 'membership_roles',
                           'server_bans', 'member_mutes', 'ownership_transfers',
+                          'moderation_audit_entries',
                           'channel_deletions', 'server_deletions', 'community_outbox',
                           'server_first_joins', 'server_metrics_state', 'server_membership_days',
                           'channel_role_overrides', 'forbidden_words',
@@ -845,7 +846,12 @@ async def test_runtime_role_has_approved_dml_and_read_only_migration_history(
                 )
                 for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
             }
-            for table_name in ("servers", "member_mutes", "channel_role_overrides")
+            for table_name in (
+                "servers",
+                "member_mutes",
+                "moderation_audit_entries",
+                "channel_role_overrides",
+            )
         }
         history_privileges = {
             privilege: await connection.scalar(
@@ -857,9 +863,16 @@ async def test_runtime_role_has_approved_dml_and_read_only_migration_history(
 
     assert all(
         granted
-        for table_privileges in business_privileges.values()
+        for table_name, table_privileges in business_privileges.items()
+        if table_name != "moderation_audit_entries"
         for granted in table_privileges.values()
     )
+    assert business_privileges["moderation_audit_entries"] == {
+        "SELECT": True,
+        "INSERT": True,
+        "UPDATE": False,
+        "DELETE": True,
+    }
     assert history_privileges == {
         "SELECT": True,
         "INSERT": False,
@@ -978,7 +991,7 @@ async def test_category_uniqueness_migration_round_trip(
         else:
             assert completed.returncode != 0
 
-    assert await migration_state() == ("0017_mention_everyone", True, True)
+    assert await migration_state() == ("0018_merge_moderation_audit", True, True)
 
     run_migration("downgrade", "0003_owner_membership_backfill")
     assert await migration_state() == ("0003_owner_membership_backfill", True, False)
@@ -1017,7 +1030,7 @@ async def test_category_uniqueness_migration_round_trip(
             )
 
     run_migration("upgrade", "head")
-    assert await migration_state() == ("0017_mention_everyone", True, True)
+    assert await migration_state() == ("0018_merge_moderation_audit", True, True)
 
     with TestClient(create_app(integration_database.runtime)) as client:
         assert client.get("/readyz").status_code == 200
