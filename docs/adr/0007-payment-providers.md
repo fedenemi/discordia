@@ -1,4 +1,4 @@
-# ADR 0007: Mercado Pago as the payment provider
+# ADR 0007: Mercado Pago and PayPal as payment providers
 
 - Status: Accepted
 - Date: 2026-11-11
@@ -9,64 +9,74 @@
 
 The Monetization epic needs two real-money flows: one-time purchases of point packs
 (DIS-95) and a recurring Premium subscription that users can cancel (DIS-94, DIS-93).
-Discordia is a university project run from Argentina, so the provider must:
+Discordia is a university project run from Argentina, and users outside Argentina
+must be billable in USD. The providers must:
 
-- be free to integrate and test, with charges only on real sales;
-- accept a developer account created from Argentina without misrepresenting the
+- add no monetary cost to integrate and test, with fees only on real sales;
+- accept developer accounts created from Argentina without misrepresenting the
   team's country;
-- support both one-time checkout and recurring billing with webhooks;
+- support one-time checkout and recurring billing with webhooks;
 - be possible to imitate locally so services can be developed and tested offline.
 
 The free options compared on 2026-11-11 were:
 
-| Option | Argentina sign-up | One-time and recurring | Local double |
-| --- | --- | --- | --- |
-| Mercado Pago (Checkout Pro, Subscriptions) | Native; ARS and local cards | Yes | None official |
-| Stripe (test mode, sandboxes) | Not offered: the sign-up country list excludes Argentina | Yes | Official stateless `stripe-mock` |
-| PayPal REST sandbox | Yes; no ARS settlement | Yes | None official |
-| Polar.sh sandbox | Sandbox yes; payouts follow Stripe Connect countries | Yes | None |
-| Lemon Squeezy test mode | Yes | Yes | None |
+| Option | Argentina sign-up | Currencies for this team | One-time and recurring | Local double |
+| --- | --- | --- | --- | --- |
+| Mercado Pago (Checkout Pro, Subscriptions) | Native; local cards | ARS only for an Argentine account; USD only through a cross-border program not documented for Argentina | Yes | None official |
+| PayPal REST (Orders v2, Subscriptions v1) | Yes; Argentine accounts receive USD from abroad | USD and other PayPal currencies; no ARS | Yes | None official |
+| Stripe (test mode, sandboxes) | Not offered: the sign-up country list excludes Argentina | — | Yes | Official stateless `stripe-mock` |
+| Polar.sh, Lemon Squeezy, Paddle (merchants of record) | Sandboxes yes; Argentine payouts unconfirmed (Polar pays out through Stripe) | USD | Yes | None |
 
-Stripe has the best local tooling, but registering under another country to obtain an
-account would break its terms, so it is excluded rather than ranked.
+Stripe has the best local tooling, but registering under another country would break
+its terms, so it is excluded rather than ranked. Merchants of record charge about
+5% + 50¢ per sale and could not be confirmed to pay out to Argentina.
 
 ## Decision
 
-Use Mercado Pago:
+Use two providers, selected per purchase:
 
-- **Checkout Pro preferences** (`POST /checkout/preferences`, `GET /v1/payments/{id}`)
-  for point purchases.
-- **Subscriptions without an associated plan** (`POST /preapproval`,
-  `GET`/`PUT /preapproval/{id}`) for Premium and its cancellation.
-- **Signed webhooks** (`x-signature`, HMAC-SHA256 over
-  `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`) as the trigger to re-read the
-  resource; the webhook body is never trusted as the payment state.
+- **Mercado Pago** for users billed in Argentina, in ARS: Checkout Pro preferences
+  (`POST /checkout/preferences`, `GET /v1/payments/{id}`) for points and
+  subscriptions without a plan (`POST /preapproval`, `GET`/`PUT /preapproval/{id}`)
+  for Premium. Webhooks carry an HMAC-SHA256 `x-signature` over
+  `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`.
+- **PayPal** for users billed outside Argentina, in USD: Orders v2 with `CAPTURE`
+  intent for points and Subscriptions v1 (product, plan, subscription, cancel) for
+  Premium. Webhooks are verified through `POST /v1/notifications/verify-webhook-signature`
+  or PayPal's certificate signature.
 
-Infra provides an opt-in Compose service, `payments-mock`, built from
-`local-payments/`. It imitates only those endpoints, renders local checkout pages for
-the approve/pending/reject outcomes of the documented test cardholders `APRO`, `CONT`
-and `OTHE`, and signs webhooks with a generated local secret. Setup and the exact mock
-contract are in the [Mercado Pago guide](../payments-mercado-pago.md).
+With both providers, a webhook only triggers a read of the payment, order or
+subscription; its body is never trusted as the payment state. How a purchase is
+assigned to a provider (for example a billing country chosen at checkout) belongs to
+the owning service.
+
+Infra provides two opt-in Compose services behind the `payments` profile, built from
+one `local-payments/` image: `mercadopago-mock` and `paypal-mock`. They imitate only
+the endpoints above, render local buyer pages for each test outcome and deliver signed
+webhooks. Setup and the exact mock contracts are in the [payments guide](../payments.md).
 
 The owning business service is not decided here. DIS-93, DIS-94 and DIS-95 currently
-carry the Users label; the owner records its own payment, entitlement and idempotency
-decisions when that work starts.
+carry the Users label; the owner records its own payment, entitlement, currency and
+idempotency decisions when that work starts.
 
 ## Consequences
 
-- The team needs one Mercado Pago developer account and application. Test credentials,
-  test users (at most 15, not deletable, country fixed at creation) and the webhook
-  secret stay in ignored files or deployment secrets, never in Git or Linear.
-- Real webhooks require a public HTTPS notification URL. Local development uses the mock
-  over the private Compose network instead; deployed testing needs a Gateway route that
-  the owner will add.
-- Local development no longer depends on the provider being reachable, but the mock is
-  not proof of provider behavior: it keeps state in memory, accepts any bearer token,
-  approximates months as 30 days, and does not simulate renewal charges, refunds,
-  chargebacks, plans or card tokenization. Integration must still be checked once
-  against the Mercado Pago sandbox.
-- Subscription webhook `action` values are not documented by Mercado Pago; the mock
-  sends `updated`. Consumers must re-fetch the preapproval and decide from its status.
-- Choosing a provider without an official local image adds a small Infra-owned image
-  to maintain. If the team later moves to another provider, this ADR is superseded and
-  `local-payments/` is replaced, without changing any service contract today.
+- No new monetary cost: both developer accounts, sandboxes and test users are free,
+  neither provider charges a monthly fee, and both charge per real sale. PayPal adds a
+  currency-conversion fee when USD is converted to ARS, and withdrawing USD to an
+  Argentine bank has historically been restricted.
+- The team needs one Mercado Pago application and one PayPal REST app. Access tokens,
+  client secrets, webhook secrets and test-account passwords stay in ignored files or
+  deployment secrets, never in Git or Linear.
+- The owner implements two adapters with different authentication, idempotency and
+  webhook verification, and must grant each order or Premium period at most once even
+  if both providers or repeated webhooks report it.
+- Real webhooks require public HTTPS URLs. Local development uses the mocks over the
+  private Compose network; deployed testing needs Gateway routes the owner will add.
+- The mocks are not proof of provider behavior: they keep state in memory, approximate
+  billing periods, and do not simulate renewal charges, refunds, disputes, trials or
+  card tokenization. The PayPal mock signs webhooks with an internal HMAC key, so only
+  the verification postback works locally, not certificate verification. Integration
+  must still be checked once against each real sandbox.
+- If the team later replaces a provider, this ADR is superseded and the matching mock
+  module is replaced, without changing any service contract today.
