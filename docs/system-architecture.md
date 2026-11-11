@@ -31,7 +31,7 @@ flowchart TB
     usersDb[("Users PostgreSQL<br/>16 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
-    notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>15 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -51,7 +51,7 @@ flowchart TB
   servers -->|Committed membership joins| broker
   servers -->|Permission-change invalidation| broker
   servers -->|Channel / server deletion request| broker
-  communications -->|Message activity / history-purge receipt| broker
+  communications -->|Message activity, direct-message created,<br/>history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient channel/personal realtime fan-out| broker
@@ -65,6 +65,7 @@ flowchart TB
   broker -->|Channel / server deletion request| notifications
   broker -->|Channel / server deletion request| communications
   broker -->|Session-revocation events| communications
+  broker -->|Mentions, direct messages, session revocations<br/>for push| notifications
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
 
@@ -79,6 +80,10 @@ flowchart TB
     traversal["STUN / TURN if required<br/>Provider TBD"]
   end
   notifications -->|Local recovery email delivery| smtp
+  fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
+  notifications -. "Content-free push notices<br/>gate defaults off" .-> fcm
+  fcm -. "OS notification" .-> web
+  fcm -. "OS notification" .-> mobile
   communications -->|Channel and server-metrics access decisions| servers
   servers -->|Exact message report target metadata| communications
   communications -->|Internal recipient existence boolean| users
@@ -116,7 +121,7 @@ flowchart TB
   class gateway,users,servers,communications,notifications,broker,unreadBus foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
   class cloudinary,localCdn imageStorage;
-  class web,mobile,backoffice,smtp,observability,voice,traversal planned;
+  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm planned;
 ```
 
 Solid edges show implemented integrations; dotted edges mark optional,
@@ -387,6 +392,13 @@ content-free center. Notifications retains authorized mention creation facts; Co
 provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
 through existing Gateway routes. Private text stays in Communications; no new event, shared
 database or Gateway aggregation is introduced.
+
+Push notifications follow the [push contract](contracts/push-notifications-v1.md). Notifications owns
+device registrations, the account push switch and FCM delivery; it reuses the mention fact it already
+projects, consumes a new content-free `communications.direct_message_created.v1` outbox event, and
+withdraws registrations on the existing `users.session_revoked.v1`. App registers Web/Android FCM
+tokens through the existing Gateway prefix and suppresses OS notices in the foreground. Gateway,
+Users and Servers are unchanged. The `PUSH_NOTIFICATIONS_ENABLED` gate defaults off.
 
 ## Declared platform status
 
