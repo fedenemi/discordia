@@ -244,3 +244,13 @@ The optional Infra local Datadog emulator uses the exact
 development; production builds retain the official HTTPS Datadog destination check.
 The URL still comes from Users after staff authorization and HMAC signing. No new
 client configuration, credential, metrics calculation or persistence is introduced.
+
+## Declared platform status
+
+The Platform status page publishes and resolves staff notices through Gateway.
+Publication requires review and freezes its UUID/payload for explicit retries after
+an uncertain result. Resolution requires confirmation. Command success is reported
+separately from a later failed list refresh. The existing staff session owns renewal.
+
+The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.

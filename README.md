@@ -317,3 +317,13 @@ and use this Backoffice's `npm run dev` server. It receives real locally exporte
 metrics through a signed iframe. Only the exact loopback emulator URL is allowed
 in development; production builds reject it. See the local emulator section in
 the linked Datadog guide.
+
+## Declared platform status
+
+The Platform status page publishes and resolves staff notices through Gateway.
+Publication requires review and freezes its UUID/payload for explicit retries after
+an uncertain result. Resolution requires confirmation. Command success is reported
+separately from a later failed list refresh. The existing staff session owns renewal.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.
