@@ -14,12 +14,13 @@ from tests.test_voice import setup as setup
 from tests.test_voice_observers import ObserverAccess, rosters, watch_command
 
 
-def microphone(participant, muted):
+def microphone(participant, muted, deafened=False):
     return VoiceSetMicrophone(
         type="voice_set_microphone",
         request_id=uuid4(),
         participant_id=participant.public.participant_id,
         muted=muted,
+        deafened=deafened,
     )
 
 

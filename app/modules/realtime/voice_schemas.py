@@ -5,26 +5,44 @@ WebSocket frames and broker payloads are checked here before they can affect a r
 SDP and ICE are bounded negotiation data; they are neither stored nor logged.
 """
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 
 class VoiceModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class VoiceJoin(VoiceModel):
+class VoiceAudioState(VoiceModel):
+    """Keep capture and playback declarations consistent at both wire boundaries.
+
+    Old mute-only clients omit deafened and declare false. Reject contradictory
+    pairs instead of normalizing them: consumers must never advertise silence
+    while the same declaration says the microphone is active.
+    """
+
+    muted: bool = Field(default=False, strict=True)
+    deafened: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def consistent_audio(self) -> Self:
+        """Validate complete declarations from clients and other instances alike."""
+        if self.deafened and not self.muted:
+            raise ValueError("Deafened participation must also be muted")
+        return self
+
+
+class VoiceJoin(VoiceAudioState):
     type: Literal["voice_join"]
     request_id: UUID
     server_id: UUID
     channel_id: UUID
-    muted: bool = Field(default=False, strict=True)
     supports_listen_only: bool = Field(default=False, strict=True)
 
 
-class VoiceSetMicrophone(VoiceModel):
+class VoiceSetMicrophone(VoiceAudioState):
     type: Literal["voice_set_microphone"]
     request_id: UUID
     participant_id: UUID
@@ -82,10 +100,9 @@ VoiceCommand = TypeAdapter(
 )
 
 
-class Participant(VoiceModel):
+class Participant(VoiceAudioState):
     participant_id: UUID
     user_id: UUID
-    muted: bool = Field(default=False, strict=True)
     can_speak: bool = Field(default=True, strict=True)
 
 

@@ -528,9 +528,9 @@ sequenceDiagram
     Client->>Rooms: directed offer / answer / ICE
     Rooms->>Broker: authorized peer signal
     Broker->>Other: forward only to admitted target socket
-    Client->>Rooms: voice_set_microphone for own participant
+    Client->>Rooms: voice_set_microphone: own muted + deafened
     Rooms->>Servers: current connect_voice decision
-    Rooms->>Broker: full sequenced roster with muted state
+    Rooms->>Broker: full sequenced roster with muted + deafened
     Rooms-->>Client: voice_microphone_set (local acceptance)
     Broker->>Other: updated roster
     Other-->>Peer: voice_participants / authorized voice_presence
@@ -546,7 +546,7 @@ sequenceDiagram
 
 ### Own microphone declarations
 
-`VoiceRooms` owns each participant's temporary `muted` state, independently of
+`VoiceRooms` owns each participant's temporary `muted`/`deafened` pair, independently of
 other tabs/devices. The authenticated socket can assign only its own current
 participant after a fresh Servers `connect_voice` check; identity is rechecked
 after permission and broker awaits. `voice_microphone_set` confirms local
