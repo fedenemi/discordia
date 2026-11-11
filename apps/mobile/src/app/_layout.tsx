@@ -1,3 +1,4 @@
+import { MobilePlatformStatus } from '../features/platformStatus/PlatformStatus';
 import { PublicProfileProvider } from '../features/profile/ConnectedPublicProfile';
 import {
   bindMobilePresenceLifecycle,
@@ -23,6 +24,7 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 
 import {
   clearActiveSession,
+  createGatewayPlatformStatusReader,
   PresenceProvider,
   createGatewayPresenceAdapter,
   createGatewayPublicProfileAdapter,
@@ -44,6 +46,7 @@ import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifec
 import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
 
 const { apiBaseUrl } = loadMobileConfig();
+const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
 const presenceAdapter = createGatewayPresenceAdapter(apiBaseUrl, openNativeSocket);
 const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openNativeSocket);
 const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
@@ -126,7 +129,12 @@ function RegistrationNavigation() {
   useEffect(() => {
     if (phase !== 'idle' && path !== '/register' && path !== '/home') cancel();
   }, [path, phase, cancel]);
-  return <MotionStack />;
+  return (
+    <View style={{ flex: 1 }}>
+      <MobilePlatformStatus reader={platformStatusReader} />
+      <MotionStack />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({

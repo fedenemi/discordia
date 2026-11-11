@@ -209,3 +209,7 @@ export {
   isMutualServersEmpty,
 } from './profile/usePublicProfile';
 export type { PublicProfileModel } from './profile/publicProfileView';
+
+export * from './platformStatus/contract';
+export * from './platformStatus/gateway';
+export * from './platformStatus/usePlatformStatus';
