@@ -131,3 +131,12 @@ observation baselines, reconnect and login cleanup; platform bindings supply
 interaction and visibility. See [activity and presence](../../../docs/activity-presence.md)
 for the Web hidden-tab and Android foreground boundaries, consumer hooks and
 separate presentation/device acceptance.
+
+## Declared platform status
+
+`src/features/platformStatus` renders the shared authenticated status reader and
+polling lifecycle. The platform supplies foreground visibility (document visibility
+on Web; AppState on Android) and accessible notice details. Existing session code
+continues to own refresh and logout. Failed reads remain visibly stale/unavailable.
+The [canonical contract](../../../../discordia-infra/docs/contracts/platform-status-v1.md)
+records the flow, polling delay, permissions and deployment requirements.

@@ -578,3 +578,15 @@ See [the client history guide](docs/notification-history.md) for source coverage
 login/background retirement, deployment and separate runtime/device acceptance.
 App migrations, new environment variables and dependencies: None. Compatible Notifications V7
 and Communications 0013 are prerequisites.
+
+## Declared platform status
+
+Web and Android use `packages/shared/src/platformStatus` for validated authenticated
+reads and a foreground poll loop. Existing session code owns renewal; logout/login
+changes retire old reads. Status details show active notices, affected services and
+pagination. Failed reads preserve explicitly stale notices or show unavailable; they
+never invent a healthy result. Updates occur on login/foreground/token renewal and
+30 seconds after each completed read, with an 8-second request deadline.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.

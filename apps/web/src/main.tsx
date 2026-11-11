@@ -1,3 +1,5 @@
+import { WebPlatformStatus } from './features/platformStatus/PlatformStatus';
+import { createGatewayPlatformStatusReader } from '@discordia/shared';
 import { PublicProfileProvider } from './features/profile/ConnectedPublicProfile';
 import { bindWebPresenceLifecycle } from './core/webPresence';
 import { WebPrivateCalls } from './features/privateCalls/PrivateCalls';
@@ -70,6 +72,7 @@ if (!root) {
 const initialInviteToken = consumeInvitationToken();
 
 const { apiBaseUrl } = loadWebConfig();
+const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
 const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
 const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
 const presenceAdapter = createGatewayPresenceAdapter(
@@ -162,6 +165,7 @@ async function start(rootElement: HTMLElement) {
   createRoot(rootElement).render(
     <StrictMode>
       <ToastProvider>
+        <WebPlatformStatus reader={platformStatusReader} />
         <PresenceProvider
           adapter={presenceAdapter}
           bindLifecycle={bindWebPresenceLifecycle}
