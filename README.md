@@ -173,6 +173,13 @@ existing files are preserved. Never copy it into Gateway or a client. See the
 [2FA deployment guide](docs/two-factor-deployment.md) for rollout, verification and
 non-destructive rollback.
 
+Moderation message reports use a private, metadata-only Servers-to-Communications
+decision. `SERVERS_COMMUNICATIONS_BASE_URL` and its timeout are mapped only to
+Servers, which reuses the existing internal service credential; Web and Android
+receive neither value. Deploy the compatible Communications endpoint before the
+additive Servers report migration and runtime. See the
+[moderation-report deployment guide](docs/moderation-reports-deployment.md).
+
 Diagnostic API and data ports bind to `127.0.0.1`; Gateway, Web and images
 bind to `0.0.0.0` for direct phone access. Containers use Compose DNS names
 such as `users-db:5432`; host processes use the published ports below.
@@ -316,6 +323,22 @@ bash scripts/assert-two-factor-deployment.sh \
 The assertion owns a temporary Compose project, key material and PostgreSQL volume and
 removes them on exit. The [2FA deployment guide](docs/two-factor-deployment.md)
 documents the production-sensitive ordering and rollback limits.
+
+Verify moderation-report deployment ordering, exact message validation, concurrent
+duplicates, provider isolation, restart persistence, review and server cleanup with
+real Gateway, Servers, Communications, PostgreSQL and MongoDB processes:
+
+```bash
+bash scripts/assert-moderation-reports-deployment.sh \
+  .env.test.example compose.test.yaml \
+  ../discordia-users ../discordia-gateway \
+  ../discordia-servers ../discordia-communications
+```
+
+The runner creates a random Compose project and project-owned database volumes, then
+removes only those resources. It never reuses normal development data. The
+[deployment guide](docs/moderation-reports-deployment.md) records compatible
+revisions, configuration isolation, rollout and non-destructive rollback.
 
 Verify authenticated persisted delivery through Kong and two Communications
 processes:
@@ -480,3 +503,9 @@ or Infra migration is added. Runtime receives find/insert/update, without remove
 or schema privileges, on `direct_conversations` and `direct_messages`.
 The [DM contract](../discordia-communications/docs/direct-messages.md) owns recovery,
 rollback and isolated verification. Client UI and block enforcement are separate.
+
+Private-call control adds **one further Communications migration**,
+`0010_private_calls`. Reconcile find/insert/update/listIndexes on `private_calls`
+before replacing both Communications instances. This adds no environment variables,
+services or Infra migrations. The [call contract](../discordia-communications/docs/private-calls.md)
+describes the state/negotiation split and the isolated two-instance assertion.

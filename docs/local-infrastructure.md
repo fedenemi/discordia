@@ -34,6 +34,8 @@ INTERNAL_SERVICE_CREDENTIAL -> Servers.INTERNAL_SERVICE_CREDENTIAL,
   Notifications.CHANNEL_READ_SERVICE_CREDENTIAL,
   CDN.CDN_UPLOAD_CREDENTIAL, Users.CDN_UPLOAD_CREDENTIAL, and
   Servers.CDN_UPLOAD_CREDENTIAL
+SERVERS_COMMUNICATIONS_BASE_URL -> Servers.COMMUNICATIONS_BASE_URL
+SERVERS_COMMUNICATIONS_TIMEOUT_SECONDS -> Servers.COMMUNICATIONS_TIMEOUT_SECONDS
 ```
 
 `scripts/local-up.sh` is the first-run entry point. It creates the ignored
@@ -70,6 +72,13 @@ healthy. Communications uses the same shared credential for its authenticated
 `POST /internal/v1/channel-sequence-validations` endpoint; that response checks
 the exact message and active stream within one primary MongoDB transaction
 snapshot and is not a lease against a later deletion.
+
+Servers uses `SERVERS_COMMUNICATIONS_BASE_URL` and the same internal credential
+for the metadata-only message-report target decision. The URL and credential stay
+inside the backend network and are never mapped to Web or Android. Communications
+unavailability fails new message reports closed without disabling independently
+validated user reports or retained moderator review. See the
+[moderation-report deployment guide](moderation-reports-deployment.md).
 
 ## Live unread notifications
 

@@ -87,11 +87,19 @@ flowchart LR
     scope["membership_read_scopes<br/>PK membership_id · server_id / user_id"]
     reads["channel_reads<br/>PK membership_id + channel_id"]
     mutes["notification_mutes<br/>PK membership + type + scope · personal silence"]
+    mentions["channel_mentions<br/>PK membership + channel · pending high-water"]
+    preferences["notification_preferences<br/>PK membership + type + scope · alert mode"]
+    notificationHistory["notification_history<br/>PK membership + message · unique user/message · expiry"]
     job["recovery_email_jobs<br/>PK source event_id · unique reset_id"]
     attempt["email_delivery_attempts<br/>PK id · FK job_id"]
     ack["channel_deletion_acks<br/>PK id · unique channel_id"]
     outbox["unread_publication_outbox<br/>logical scope IDs · epoch / revision"]
     mutes -->|same server · membership cascade| scope
+    mentions -->|same server| scope
+    mentions -->|same server| activity
+    preferences -->|same server · membership cascade| scope
+    notificationHistory -->|same server · membership cascade| scope
+    notificationHistory -->|same server| activity
     reads -->|same server| scope
     reads -->|same server| activity
     attempt --> job
@@ -115,7 +123,7 @@ flowchart LR
   class u,p,sess,reset,audit,io,activityDay,activityCoverage identityNode;
   class srv,mem,inv,cat,ch,role,perm,grant,ban,mute,transfer,deletion,co communityNode;
   class serverstream,stream,msg,mo,metricDays,metricCoverage historyNode;
-  class activity,scope,reads,job,attempt,ack,outbox deliveryNode;
+  class activity,scope,reads,job,attempt,ack,outbox,mentions,preferences,notificationHistory deliveryNode;
 ```
 
 Domain IDs are immutable UUIDs; metric day/singleton keys are explicit. Tombstones and historical references survive removal of
@@ -128,6 +136,11 @@ Gateway identity, DIS-99, DIS-150, and other cross-service effects remain pendin
 The Notifications unread outbox points to server, channel, user, and membership
 scopes with logical identifiers; it has no foreign keys to those records or to
 the local activity/read-scope rows.
+
+Pending mention high-waters and alert modes are distinct from recent creation history. The
+[history contract](../contracts/notification-history-v1.md) defines the content-free V7 ledger,
+current visibility/incarnation checks, expiry and bounded purge before acknowledgement. DM text and
+received metadata remain in Communications; the client center combines owner reads through Gateway.
 
 Exact fields, uniqueness, defaults and retention are linked from the owning pages:
 [Users](users.md), [Servers](servers.md), [Communications](communications.md),

@@ -35,12 +35,13 @@ runtime identity has a custom role with CRUD on `server_streams`,
 `channel_streams`, `messages`, `message_reactions`, `message_outbox`, `server_metric_days`, and
 `server_activity_days`; find/insert/update (without remove) on `usage_metric_days`;
 find/insert/update (without remove) on `direct_conversations` and `direct_messages`;
+find/insert/update and collection-scoped `listIndexes` on `private_calls`;
 read-only `usage_metrics_state`, `server_metrics_state`, and
 `_schema_migrations`, and database-level
 `listCollections` for the API readiness check. It cannot administer
 collections/indexes or write migration history. Authenticated bootstrap can narrow
 the known former `readWrite` assignment or upgrade an exact previous custom role
-with readiness, server-fence, metric or private-message privileges after verifying existing identities;
+with readiness, server-fence, metric, private-message or private-call privileges after verifying existing identities;
 unexpected roles or privileges fail closed.
 
 The reaction bootstrap recognizes the exact previous scoped-metric role and adds
@@ -48,6 +49,13 @@ CRUD only for `message_reactions`; unknown additional privileges or inherited ro
 still fail closed. Reconcile bootstrap before the new Communications migration and
 compatible-image replacement. See the [reaction rollout](../../discordia-communications/docs/message-reactions.md#migration-and-rollout).
 Verify reconciliation with `node scripts/assert-reactions-bootstrap.cjs`.
+
+Private-call readiness inspects the exact partial unique participant index;
+`listIndexes` is limited to that collection because a hinted plan cannot prove
+the partial filter. Runtime cannot remove call rows or create/drop their indexes.
+Terminal-row retention uses MongoDB TTL. Reconcile the exact previous DM role
+before applying Communications migration `0010_private_calls`; unknown privileges
+still fail closed. See the [call contract](../../discordia-communications/docs/private-calls.md).
 
 Only one Communications migration job may run at a time because the current
 runner does not implement a distributed lock.

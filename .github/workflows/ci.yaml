@@ -52,7 +52,7 @@ jobs:
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 
       - name: Check Python support script syntax
-        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py scripts/support/global-metrics-probe.py scripts/support/prepare-metrics-fixture.py scripts/support/metrics-tcp-proxy.py
+        run: python3 -m py_compile scripts/support/identity-echo.py scripts/support/live-unread-probe.py scripts/support/live-unread-contexts.py scripts/support/live_unread_messages.py scripts/support/global-metrics-probe.py scripts/support/prepare-metrics-fixture.py scripts/support/metrics-tcp-proxy.py scripts/support/prepare-moderation-reports-fixture.py scripts/support/moderation-reports-deployment-probe.py
 
       - name: Check Compose contract prerequisites
         run: command -v jq
@@ -67,6 +67,8 @@ jobs:
           bash scripts/assert-compose-contract.sh .env.example compose.yaml
           bash scripts/assert-two-factor-compose-contract.sh .env.example compose.yaml
           bash scripts/assert-two-factor-compose-contract.sh .env.test.example compose.test.yaml
+          bash scripts/assert-moderation-reports-compose-contract.sh .env.example compose.yaml
+          bash scripts/assert-moderation-reports-compose-contract.sh .env.test.example compose.test.yaml
 
       - name: Verify localhost preparation and legacy migration
         run: python3 -m unittest discover -s tests -p 'test_local_network.py'
@@ -215,3 +217,64 @@ jobs:
         env:
           METRICS_TEST_DATADOG_LOCAL: "1"
         run: bash scripts/assert-global-metrics.sh
+
+  moderation_reports:
+    name: Verify moderation-report deployment
+    if: github.event_name == 'push' || contains(github.head_ref, 'DIS-373')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: discordia/discordia-infra
+
+    steps:
+      - name: Check out Infra repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: discordia/discordia-infra
+          persist-credentials: false
+
+      - name: Check out Users repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-users
+          ref: ${{ github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-users
+          persist-credentials: false
+
+      - name: Check out Gateway repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-gateway
+          ref: ${{ github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-gateway
+          persist-credentials: false
+
+      - name: Check out compatible Servers repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-servers
+          # Keep PR and post-merge verification on the same recorded contract.
+          ref: "5059dfcf099789c46aa453a08ea23a3cd7002824"
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-servers
+          persist-credentials: false
+
+      - name: Check out compatible Communications repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-communications
+          # DIS-371 is not in dev yet; do not replace it with an incompatible branch on push.
+          ref: "7723e516211a92460d71ef2d57c21304cc36d7ea"
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-communications
+          persist-credentials: false
+
+      - name: Verify real moderation-report deployment
+        run: |
+          bash scripts/assert-moderation-reports-deployment.sh \
+            .env.test.example compose.test.yaml \
+            ../discordia-users ../discordia-gateway \
+            ../discordia-servers ../discordia-communications

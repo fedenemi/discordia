@@ -31,7 +31,7 @@ flowchart TB
     usersDb[("Users PostgreSQL<br/>15 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
-    notificationsDb[("Notifications PostgreSQL<br/>9 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -80,6 +80,7 @@ flowchart TB
   end
   notifications -->|Local recovery email delivery| smtp
   communications -->|Channel and server-metrics access decisions| servers
+  servers -->|Exact message report target metadata| communications
   communications -->|Internal recipient existence boolean| users
   notifications -. "Unread visibility-page decisions;<br/>snapshot gate defaults off" .-> servers
   notifications -->|POST exact committed-sequence decision| communications
@@ -170,6 +171,16 @@ Notifications or adding a broker or Gateway route.
 - The gateway owns routing and edge policy, not domain authorization or response
   aggregation.
 
+## Authenticated public profiles
+
+Users owns the minimal active-account public identity/description projection;
+Servers owns the current viewer/target membership intersection; Communications
+continues owning effective presence. App combines these existing Gateway paths
+without a cross-service owner call, copied projection or new socket. The
+[canonical public-profile contract and sequence](contracts/public-profile-v1.md)
+records privacy, unavailable-target parity, current cursors and rollout. This
+adds no migration, production environment variable or dependency in any owner.
+
 ## Communication
 
 - Use synchronous HTTP only when an immediate user-facing decision or result is
@@ -182,6 +193,14 @@ Notifications or adding a broker or Gateway route.
   Communications inbound sequence endpoint uses that same credential and header.
   Notifications checks the user's Servers access before asking Communications
   whether the exact message is committed.
+- Servers calls Communications'
+  `POST /internal/v1/message-report-target-decisions` only after checking the
+  reporter's current membership and channel visibility. Communications returns
+  stable server, channel, message, author and creation identifiers without content;
+  Servers remains the report owner and persists the reason, duplicate boundary and
+  moderator decision. The call uses the existing runtime-only internal credential,
+  and provider failure blocks only new message reports. See the
+  [moderation-report deployment guide](moderation-reports-deployment.md).
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Users writes a `users.session_revoked.v1` outbox row in the same transaction that
@@ -343,3 +362,23 @@ transient loss. Session revocation removes the same personal resources. Infra
 maps `COMMUNICATIONS_USERS_BASE_URL` to runtime `USERS_BASE_URL`, reuses the internal
 service credential, and grants find/insert/update on the two private collections.
 See the [private messaging contract](../../discordia-communications/docs/direct-messages.md).
+
+Private calls reuse DM membership, the Users contact decision and the existing
+Gateway socket/broker. Communications owns shared call-control metadata in
+MongoDB; RabbitMQ relays personal state hints and transient negotiation between
+instances. Media remains WebRTC between clients. The service's
+[private-call flow and contract](../../discordia-communications/docs/private-calls.md)
+and [coordination decision](../../discordia-communications/docs/adr/0006-private-call-coordination.md)
+define the separate lifecycle, with no new service or Gateway route.
+
+Users commits manual activity preferences with durable outbox events. Communications
+will reconcile the current choice from Users and derive effective presence in DIS-375;
+the event alone does not guarantee synchronization. The
+[activity preference contract](contracts/activity-preference-v1.md) defines the
+service boundary, duplicate handling, and rollout.
+
+The [recent notification history contract](contracts/notification-history-v1.md) defines the
+content-free center. Notifications retains authorized mention creation facts; Communications
+provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
+through existing Gateway routes. Private text stays in Communications; no new event, shared
+database or Gateway aggregation is introduced.
