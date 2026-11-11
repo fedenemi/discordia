@@ -186,3 +186,12 @@ docker compose down
 ```
 
 This command does not delete named volumes.
+
+## Declared platform status
+
+`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
+It is not a public bootstrap route. Users owns staff authorization, incident data
+and aggregation; Gateway adds no status business logic or cache.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.

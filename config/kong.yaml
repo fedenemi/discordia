@@ -182,6 +182,7 @@ services:
         paths:
           - /api/v1/users
           - /api/v1/profiles
+          - /api/v1/platform-status
         strip_path: false
     plugins: &standard-rate-limit
       - name: rate-limiting
