@@ -509,3 +509,31 @@ Private-call control adds **one further Communications migration**,
 before replacing both Communications instances. This adds no environment variables,
 services or Infra migrations. The [call contract](../discordia-communications/docs/private-calls.md)
 describes the state/negotiation split and the isolated two-instance assertion.
+
+
+## Private message attachment storage
+
+Communications uses the authenticated `/private/attachments/` namespace of the same
+local origin for upload, read and delete, including PDF, with its own 10 MiB limit.
+Public avatar/icon routes retain their existing policy. Both Compose files map
+`CDN_UPLOAD_URL=http://cdn:8000` and `CDN_UPLOAD_CREDENTIAL` using the existing
+internal service credential. These are backend values, never client configuration.
+
+For Cloudinary use the complete `COMMUNICATIONS_CLOUDINARY_CLOUD_NAME`,
+`COMMUNICATIONS_CLOUDINARY_API_KEY`, `COMMUNICATIONS_CLOUDINARY_API_SECRET` group.
+Compose maps them only into Communications as unprefixed `CLOUDINARY_*` values.
+Complete credentials take priority; partial groups fail startup. Production must
+omit local CDN settings and configure Cloudinary for authenticated originals,
+including raw PDF delivery. Provider URLs remain private to Communications.
+
+Reconcile the MongoDB bootstrap role before starting new writers: runtime needs
+find/insert/update/listIndexes on `message_attachments`. Stop older Communications
+instances, apply **one Communications migration**, `0014_message_attachments`, and
+replace both instances together. Confirm readiness before enabling client uploads;
+recovery is forward-only once the version is recorded. Infra/Gateway add no migrations.
+An environment that already recorded the preliminary `0013_message_attachments`
+has a different migration history and needs a data-preserving recovery plan before
+this rollout. Do not delete its migration records or attachment data.
+The [attachment contract](../discordia-communications/docs/message-attachments.md)
+owns authorization, lifecycle, cleanup, examples and the isolated
+`bash tests/integration/assert-attachments-flow.sh` verification command.
