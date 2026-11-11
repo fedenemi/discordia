@@ -36,6 +36,11 @@ from app.integrations.rabbitmq import (
 )
 from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
 from app.integrations.user_directory import HttpRecipientDirectory
+from app.modules.attachments.cleanup import AttachmentCleanup
+from app.modules.attachments.repository import AttachmentRepository
+from app.modules.attachments.router import router as attachments_router
+from app.modules.attachments.service import AttachmentService
+from app.modules.attachments.storage import configured_storage
 from app.modules.calls.repository import CallRepository
 from app.modules.calls.service import PrivateCalls
 from app.modules.messages.deletion import DeletionEventHandler
@@ -222,10 +227,20 @@ def _configure_runtime(application: FastAPI, settings: Settings) -> None:
     _configure_channel_access(application, settings)
     _configure_message_runtime(application, settings)
     _configure_realtime_runtime(application, settings)
+    repository = AttachmentRepository(application.state.mongo_database)
+    storage = configured_storage(settings.attachment_storage, application.state.http_client)
+    application.state.attachment_service = AttachmentService(
+        repository,
+        storage,
+        application.state.channel_access_verifier,
+        application.state.direct_service,
+    )
+    application.state.attachment_cleanup = AttachmentCleanup(repository, storage)
 
 
 async def _start_runtime(application: FastAPI) -> None:
     """Start publishers and consumers before the app begins accepting traffic."""
+    application.state.attachment_cleanup.start()
     application.state.outbox_processor.start()
     await application.state.fanout_adapter.start()
     await application.state.connection_manager.presence.start()
@@ -243,6 +258,7 @@ async def _start_runtime(application: FastAPI) -> None:
 async def _stop_runtime(application: FastAPI) -> None:
     """Stop callbacks before their shared sockets, brokers, HTTP client, and database."""
     stops = (
+        application.state.attachment_cleanup.stop,
         application.state.unread_consumer.stop,
         application.state.event_consumer.stop,
         application.state.revocation_consumer.stop,
@@ -317,7 +333,7 @@ async def private_responses(request, call_next):
     """Prevent caching of private history, identity failures and metric responses."""
     response = await call_next(request)
     if request.url.path.startswith(
-        "/api/v1/messages/direct-conversations"
+        ("/api/v1/messages/direct-conversations", "/api/v1/messages/attachments")
     ) or request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -362,6 +378,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
     application.include_router(direct_router)
+    application.include_router(attachments_router)
     application.include_router(messages_router)
     application.include_router(internal_messages_router)
     application.include_router(realtime_router)
