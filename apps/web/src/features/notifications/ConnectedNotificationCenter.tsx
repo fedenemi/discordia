@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   createGatewayNotificationHistoryAdapter,
+  createGatewayPushNotificationsAdapter,
   useNotificationHistory,
   useOptionalDirectSession,
   type NotificationHistoryItem,
 } from '@discordia/shared';
-import { loadWebConfig } from '../../core/config';
+import { loadWebConfig, loadWebPushConfig } from '../../core/config';
 import { NotificationCenter } from './NotificationCenter';
+import { PushNotificationSettings } from './PushNotificationSettings';
 
 export function NotificationCenterEntry({
   expanded,
@@ -53,6 +55,13 @@ export function ConnectedNotificationCenter({
     () => createGatewayNotificationHistoryAdapter(loadWebConfig()),
     [],
   );
+  const push = useMemo(
+    () => ({
+      adapter: createGatewayPushNotificationsAdapter(loadWebConfig()),
+      config: loadWebPushConfig(),
+    }),
+    [],
+  );
   const [active, setActive] = useState(document.visibilityState !== 'hidden');
   useEffect(() => {
     const visibility = () => setActive(document.visibilityState !== 'hidden');
@@ -69,5 +78,13 @@ export function ConnectedNotificationCenter({
       navigate('direct');
     }
   };
-  return <NotificationCenter model={model} onOpen={open} />;
+  return (
+    <NotificationCenter
+      model={model}
+      onOpen={open}
+      settings={
+        <PushNotificationSettings adapter={push.adapter} config={push.config} />
+      }
+    />
+  );
 }

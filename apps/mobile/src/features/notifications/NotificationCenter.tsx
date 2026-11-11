@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import {
   isNotificationHistoryEmpty,
@@ -98,10 +99,13 @@ export function NotificationCenter({
   model,
   onOpen,
   topInset = 0,
+  settings,
 }: {
   model: NotificationHistoryModel;
   onOpen: (item: NotificationHistoryItem) => void;
   topInset?: number;
+  /** Account notification settings rendered above the history. */
+  settings?: ReactNode;
 }) {
   return (
     <ScrollView
@@ -114,6 +118,7 @@ export function NotificationCenter({
       </Text>
       <Text style={{ color: '#cbc7d4' }}>Últimos {NOTIFICATION_HISTORY_DAYS} días</Text>
       <Button title="Actualizar" press={model.refresh} disabled={model.loading} />
+      {settings}
       <Feedback model={model} />
       {model.items.map(item => (
         <Entry key={`${item.kind}:${item.id}`} item={item} onOpen={onOpen} />
