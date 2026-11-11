@@ -48,6 +48,9 @@ jobs:
       - name: Verify local Datadog emulator contracts
         run: python3 -m unittest discover -s tests -p test_datadog_local.py
 
+      - name: Verify local Mercado Pago mock contracts
+        run: python3 -m unittest discover -s tests -p test_local_payments.py
+
       - name: Check shell script syntax
         run: find . -type f -name '*.sh' -print0 | xargs --null --no-run-if-empty --max-args=1 bash -n
 

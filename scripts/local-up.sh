@@ -83,6 +83,7 @@ if not environment.exists():
         TOTP_ENVELOPE_KEY=base64.urlsafe_b64encode(
             secrets.token_bytes(32)
         ).decode().rstrip("="),
+        PAYMENTS_MOCK_WEBHOOK_SECRET=secrets.token_hex(32),
         TWO_FACTOR_ENABLED="true",
         USERS_RECOVERY_ENABLED="true",
         USERS_RECOVERY_PUBLISHER_ENABLED="true",
