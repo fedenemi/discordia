@@ -84,7 +84,7 @@ def test_send_message_command_rejects_empty_or_whitespace_content(
         )
 
     errors = exc_info.value.errors()
-    assert any("content" in error["loc"] for error in errors)
+    assert any("content" in error["msg"].lower() for error in errors)
 
 
 @pytest.mark.parametrize(
