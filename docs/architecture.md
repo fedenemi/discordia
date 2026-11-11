@@ -404,7 +404,10 @@ When a channel message is created, `MessageService` atomically writes a
 `communications.message_created.v1` record with status `pending` into MongoDB's
 `message_outbox` collection alongside the message document and stream counter. A
 moderator deletion similarly writes its content-free
-`communications.message_deleted_by_moderator.v1` intent with the tombstone.
+`communications.message_deleted_by_moderator.v1` intent with the tombstone. A new
+direct message writes a content-free `communications.direct_message_created.v1`
+push intent in its own transaction; that row has no server or channel ID, so no
+community purge can match it (see [direct messages](direct-messages.md#push-notification-event)).
 
 An asynchronous background worker (`OutboxProcessor`) runs continuously during the application lifespan:
 - Atomically leases pending records (`find_one_and_update` on `available_at <= now()`) with an assigned `lease_id` to prevent duplicate concurrent processing across horizontal service instances.
@@ -415,7 +418,9 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
   `attempt_count`. Ordinary message-created events fail after the configured attempt
   limit. Deletion acknowledgements and moderator audit facts remain pending across
   that limit because losing them would make committed destructive actions
-  unauditable. Permanently malformed rows fail without retrying forever.
+  unauditable. Mention and direct-message push events use mandatory routing and also
+  stay pending, so a missing Notifications queue delays rather than drops them.
+  Permanently malformed rows fail without retrying forever.
 
 ### Moderator deletion audit boundary
 

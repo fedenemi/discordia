@@ -124,7 +124,35 @@ contains `message_id` and occurs **after a durable ACK** when transient publicat
 fails; it does not mean the message was rejected. An ACK write failure or sender
 disconnect still attempts publication to both participants. Retrying a matching
 send or delete can republish committed state. Broker acceptance does not prove
-socket delivery; this is a transient live path with MongoDB recovery, not an outbox.
+socket delivery; live fan-out is a transient path with MongoDB recovery, not an
+outbox. Only the separate push-notification event below uses the outbox.
+
+## Push-notification event
+
+A **new** committed message also inserts one `communications.direct_message_created.v1`
+row into `message_outbox` in the same transaction as the message, sequence and global
+count. Replays, edits and deletions add none, and an aborted send leaves none. The
+outbox worker publishes it to `discordia.events` with the type as routing key,
+publisher confirms and mandatory routing; Notifications consumes it from
+`discordia.notifications.direct-messages.v1` and owns the push decision. The event is
+content-free: conversation, message, author and recipient IDs, the decimal-string
+`sequence` and UTC `created_at`; never text, the retry digest or `client_message_id`.
+The [push notifications v1 contract](../../discordia-infra/docs/contracts/push-notifications-v1.md#direct-message-event)
+owns the wire shape; `tests/fixtures/dis-78/direct-message-created.json` is its
+canonical example.
+
+Delivery is at least once and reuses the outbox row ID as the event ID. A broker
+outage or an unroutable return keeps the row pending with bounded backoff instead of
+marking it failed; Notifications ignores events older than ten minutes. The rows have
+no server or channel ID, so community purges never touch them, and published rows
+expire after seven days like other outbox rows.
+
+Migration `0014_direct_message_events` only widens the strict outbox validator; it
+adds no collection, index, runtime grant or environment variable. Deploy Notifications
+first so its queue is bound, then drain older Communications processes, apply the
+migration once and start the new image. Older images reject the newer history, so
+repair forward rather than removing the recorded version or reverting the validator
+once direct-message events exist.
 
 ## Private HTTP reads and reconnect
 
@@ -195,10 +223,10 @@ with unique canonical `pair_key` and a participant/creation/UUID page index;
 `direct_messages` with unique `(author_id, client_message_id)` and
 `(conversation_id, sequence)` indexes. Readiness checks their presence, migration
 history and exact usable index plans. Transactions commit pair creation, message,
-sequence and the existing content-free global UTC-day send count together with
-primary snapshot reads and majority write concern. They never write channel/server
-streams or channel unread outbox events. Conflicting first sends converge through
-bounded transaction retries. Ambiguous commits retry only the commit on its same
+sequence, the existing content-free global UTC-day send count and the content-free
+push outbox row together with primary snapshot reads and majority write concern.
+They never write channel/server streams or channel-scoped outbox events. Conflicting
+first sends converge through bounded transaction retries. Ambiguous commits retry only the commit on its same
 session; an unresolved result returns `unavailable` and the client retries the
 original attempt ID.
 
