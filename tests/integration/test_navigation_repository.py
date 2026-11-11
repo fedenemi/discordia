@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
@@ -24,6 +25,7 @@ from app.modules.community.repository import (
     find_server_for_member,
     list_servers_for_member,
 )
+from app.modules.community.service import list_member_servers
 
 
 async def _seed_server_with_member(
@@ -133,6 +135,63 @@ async def test_member_list_uses_bounded_pages_and_never_includes_other_users_ser
     assert [server.id for server, _ in second] == [server_ids[0]]
     assert [server.id for server, _ in outsider_page] == [outsider_server]
     assert foreign_cursor is None
+
+
+@pytest.mark.integration
+async def test_member_list_breaks_join_time_ties_without_skips_or_duplicates(
+    database_connection: AsyncConnection,
+) -> None:
+    user_id = uuid4()
+    joined = datetime(2026, 9, 1, tzinfo=UTC)
+    for _ in range(5):
+        await _seed_server_with_member(database_connection, user_id, joined)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        ordered = await list_servers_for_member(session, user_id, 5, None)
+        cursor, collected = None, []
+        for expected_size in (2, 2, 1):
+            page = await list_member_servers(session, user_id, 2, cursor)
+            assert len(page.servers) == expected_size
+            collected.extend(server.id for server in page.servers)
+            cursor = page.next_cursor
+
+    assert cursor is None
+    assert len(set(collected)) == 5
+    assert collected == [server.id for server, _ in ordered]
+    assert [member.id for _, member in ordered] == sorted(
+        (member.id for _, member in ordered), reverse=True
+    )
+
+
+@pytest.mark.integration
+async def test_member_list_rejects_departed_cursor_even_after_rejoin(
+    database_connection: AsyncConnection,
+) -> None:
+    user_id = uuid4()
+    for _ in range(2):
+        await _seed_server_with_member(database_connection, user_id)
+
+    async with AsyncSession(bind=database_connection, expire_on_commit=False) as session:
+        first = await list_member_servers(session, user_id, 1, None)
+        departed_server = first.servers[0].id
+        old_cursor = first.next_cursor
+        assert old_cursor is not None
+        await session.execute(delete(Membership).where(Membership.id == old_cursor))
+
+        with pytest.raises(HTTPException) as departed:
+            await list_member_servers(session, user_id, 1, old_cursor)
+        assert departed.value.status_code == 422
+        remaining = await list_member_servers(session, user_id, 2, None)
+        assert departed_server not in {server.id for server in remaining.servers}
+
+        await session.execute(
+            insert(Membership).values(id=uuid4(), server_id=departed_server, user_id=user_id)
+        )
+        with pytest.raises(HTTPException) as rejoined:
+            await list_member_servers(session, user_id, 1, old_cursor)
+        assert rejoined.value.status_code == 422
+        refreshed = await list_member_servers(session, user_id, 2, None)
+        assert departed_server in {server.id for server in refreshed.servers}
 
 
 @pytest.mark.integration

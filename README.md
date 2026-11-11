@@ -355,6 +355,8 @@ the direct Servers port or provide trusted identity headers themselves.
 newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
+The [member discovery decision](docs/adr/0013-member-server-discovery.md)
+explains pagination, cursor lifetime, and why this read needs no broker event.
 
 ### Ownership transfers
 
