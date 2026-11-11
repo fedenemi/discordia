@@ -6,6 +6,7 @@ import {
   setAuthenticatedUser,
 } from './activeSession';
 import { AuthError } from './authError';
+import { isInvalidStoredSession } from './sessionRestoration';
 import { createGatewayPinClient } from './gatewayPinClient';
 import {
   createGatewaySessionClient,
@@ -402,6 +403,14 @@ export function createPersistentGatewaySession({
         }
       });
     },
+    /**
+     * A cold start must prove the saved session before publishing any identity.
+     * Only a credential rejection removes the native record. An unavailable
+     * network, response or store rejects to the startup gate with no active
+     * session, retaining the record for explicit retry. If a lost response had
+     * already rotated the token, Users will reject that old token on retry;
+     * this does not introduce a grace period or guarantee offline recovery.
+     */
     restore() {
       const expectedIdentity = captureSessionIdentity();
       return enqueue(async () => {
@@ -414,7 +423,9 @@ export function createPersistentGatewaySession({
           const user = await resolvePresentationUser(session, stored.user);
           setAuthenticatedUser(user);
           return user;
-        } catch {
+        } catch (error) {
+          clearActiveSession();
+          if (!isInvalidStoredSession(error)) throw error;
           await clearLocalDuringTurn().catch(() => undefined);
           return undefined;
         }

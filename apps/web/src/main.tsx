@@ -58,6 +58,7 @@ import {
 import { WebPushNotifications } from './features/notifications/WebPushNotifications';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
+import { SessionBootstrap } from './core/SessionBootstrap';
 import { createWebServersAdapter } from './core/webServersAdapter';
 import { WebServerMetadataLifecycle } from './core/WebServerMetadataLifecycle';
 import { createWebOwnershipTransfersAdapter } from './core/webOwnershipTransfersAdapter';
@@ -169,14 +170,26 @@ const refreshSession: RefreshSessionHandler = async () => {
   }
 };
 
-async function start(rootElement: HTMLElement) {
-  const restoredUser = await restoreSessionUser(refreshSession);
-  if (restoredUser) {
-    setAuthenticatedUser(await resolveWebSessionIdentity(restoredUser));
-  } else clearActiveSession();
+/**
+ * Startup uses the raw refresh adapter: the in-session wrapper would erase the
+ * label on an outage. Keep identity unpublished until restoration completes,
+ * including profile-label persistence; a failed attempt stays behind the gate.
+ */
+async function restoreWebSession() {
+  try {
+    const restoredUser = await restoreSessionUser(gatewayRefreshSession);
+    if (restoredUser) {
+      setAuthenticatedUser(await resolveWebSessionIdentity(restoredUser));
+    } else clearActiveSession();
+  } catch (error) {
+    clearActiveSession();
+    throw error;
+  }
+}
 
-  createRoot(rootElement).render(
-    <StrictMode>
+createRoot(root).render(
+  <StrictMode>
+    <SessionBootstrap restore={restoreWebSession}>
       <ToastProvider>
         <WebPlatformStatus reader={platformStatusReader} />
         <PresenceProvider
@@ -247,8 +260,6 @@ async function start(rootElement: HTMLElement) {
           </PublicProfileProvider>
         </PresenceProvider>
       </ToastProvider>
-    </StrictMode>,
-  );
-}
-
-void start(root);
+    </SessionBootstrap>
+  </StrictMode>,
+);
