@@ -101,7 +101,10 @@ export function MicrophoneButton({ state, setMuted }: MicrophoneProps) {
 }
 
 export function MicrophoneFeedback({ state, setMuted }: MicrophoneProps) {
-  if (state.microphone.canSpeak === false)
+  if (
+    state.microphone.canSpeak === false &&
+    state.microphone.announcement !== 'error'
+  )
     return <p role="status">Solo escucha: tu rol no permite hablar.</p>;
   if (
     !state.microphone.trackAvailable &&

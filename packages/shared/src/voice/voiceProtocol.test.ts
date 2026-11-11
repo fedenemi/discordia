@@ -130,3 +130,37 @@ it('validates microphone ACKs and boolean states in every roster', () => {
     }),
   ).toBeUndefined();
 });
+
+it.each([
+  'voice_joined',
+  'voice_microphone_set',
+  'voice_participants',
+  'voice_presence',
+])('validates the complete pair in %s while retaining old clients', (type) => {
+  const envelope = {
+    type,
+    request_id: self,
+    channel_id: peer,
+    server_id: self,
+  };
+  function event(state: object) {
+    const participant = { participant_id: self, user_id: peer, ...state };
+    return {
+      ...envelope,
+      ...(['voice_participants', 'voice_presence'].includes(type)
+        ? { participants: [participant] }
+        : { participant }),
+    };
+  }
+  for (const state of [
+    { muted: true, deafened: true },
+    { muted: true, deafened: false },
+    { muted: false },
+  ]) {
+    expect(parse(event(state))).toEqual(event(state));
+  }
+  for (const deafened of [null, 1, 'true', [], {}])
+    expect(parse(event({ muted: true, deafened }))).toBeUndefined();
+  expect(parse(event({ muted: false, deafened: true }))).toBeUndefined();
+  expect(parse(event({ deafened: true }))).toBeUndefined();
+});

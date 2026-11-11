@@ -15,43 +15,65 @@ with the new participant. Web keeps its call and microphone/silence-everyone
 choices across channel/server navigation; workspace/session departure forgets
 them. Android screen departure still ends the call and forgets its choice.
 
-## Protocol and rollout
+## Silence everyone and rollout
 
-Use DIS-204's `voice_join.muted`, `voice_set_microphone` and
-`voice_microphone_set`. The ACK must match the request, channel, participant,
-user and requested value. Only `invalid_voice_command` for our announcement is
-recoverable; access loss and room failures still end the attempt.
+Web's headset control now declares `deafened` together with `muted` through the
+existing join, microphone command and acknowledgement. Enabling it silences
+playback and capture immediately. Disabling it restores playback while preserving
+mute; a permitted microphone unmute clears it. Joined/pre-join cards and sidebar
+rows show headset first, otherwise mic, otherwise neither. Observers reuse their
+existing rosters and profile summaries without media permission or another watch.
 
-Both Communications instances must run the DIS-204 contract before this client.
-The initial protocol verification used local `feature/DIS-204` source at
-`4fb61a3`; its integration into the main service checkout was still pending.
-No new App dependencies, configuration or migrations are required. Reverting the
-client removes its controls without changing persistent data.
+Shared serializes complete pairs and checks request, channel, participant, user
+and both values. Late replies cannot undo the newest local choice. After ten
+seconds, uncertainty keeps local silence and offers retry; an already queued newer
+pair is sent first. Listen-only participants can deafen without capture and can
+retry announcements while speech remains forbidden. A late capture cannot unmute
+after a newer silence choice.
+
+Browsing preserves the call. Explicit leave/replacement resets deafening and
+retires callbacks. Retrying the same failed call retains the local pair and
+announces it on a new participant. Logout ends its owner. Android keeps its
+existing mute-only UI; Shared accepts older rosters without inventing deafening.
+
+Replace both strict Communications instances before enabling this Web version.
+Existing mute-only commands omit `deafened` and assign false. For rollback,
+withdraw the new client declarations, including open tabs, before draining and
+replacing both backends together. No dependency, environment variable or migration
+is added. The [backend protocol](../../discordia-communications/docs/voice-protocol.md)
+owns wire details; [ADR 0015](adr/0015-own-microphone-control.md) explains the choices.
 
 ## Verification
 
-Automated checks cover protocol booleans, ACK correlation, deadlines, retries,
-absent/ended tracks, retained choice, stale responses, outgoing track changes,
-incoming audio preservation, participant labels and both platform controls.
-Run `npm run validate` for formatting, lint, types, coverage, Web build and
-Android/iOS bundle exports. Exports and mocked native tracks do not prove
-microphone behavior on an Android device.
+Use both public URL variables from CI when running `npm run validate`:
+`VITE_API_BASE_URL=http://127.0.0.1:18006` and
+`EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:18006`.
+They are existing configuration, not new feature settings.
 
-Local checks on 2026-10-06 passed with Node 22.22.3/npm 10.9.8:
-`npm run validate` (536 Shared, 127 Web and 152 Mobile tests), dependency audit
-and Web container build; runtime user is `101`. Metro warned about conflicting
-`NO_COLOR`/`FORCE_COLOR` settings; exports still completed.
+Local verification on 2026-11-11:
 
-A temporary Chrome DevTools driver exercised the actual Web voice screen and
-controller from `feature/DIS-205` (base `19a5455`, uncommitted changes). Two separate
-Google Chrome 152.0.7977.82 processes used distinct WAV microphone tones through
-Gateway, Users, Servers and two Communications instances. Both running instances'
-Python source matched DIS-204 `4fb61a3`; two RabbitMQ channel bindings confirmed
-distributed recipients. Receiver audio changed from tone to sustained silence and
-back, incoming audio remained available, roster labels followed the change,
-participation stayed unchanged during mute, and explicit retry after socket loss
-created a fresh muted participation. Explicit leave completed on both clients.
-This measures synthetic browser audio; it is not listening evidence from a phone.
+- Formatting, lint and all workspace typechecks passed. Shared coverage tests
+  passed (2,756), Web coverage tests passed (631), and Mobile tests passed (585).
+  The aggregate command first stopped on missing Mobile configuration; the Mobile
+  suite and remaining builds then passed with both CI variables supplied.
+- `npm run build` passed: Web production build and Android/iOS bundle exports.
+  The Web Docker build passed and runs as user `101`.
+- `node scripts/audit-npm-vulnerabilities.mjs` passed, including the repository's
+  verified security backports. Bare npm audit still reports upstream advisories.
+- The real-session protocol probe passed through Gateway, Users, Servers and two
+  Communications processes. It checked complete pairs, late observers, legacy
+  commands and foreign/stale participant rejection.
+- **Full browser acceptance is incomplete.** Chrome established a real peer
+  connection, but the broker then closed a channel with
+  `CHANNEL_ERROR - expected 'channel.open'`; participants were removed as
+  `unavailable`. A wider broker suite also failed intermittently during reconnect.
+  The unchanged `dev` voice broker tests passed in a separate run, so the cause
+  has not been isolated. Do not count this as successful browser/media acceptance.
+
+Automated controller tests cover immediate local mute/playback, rapid changes,
+ACK/error/timeout ordering, listen-only operation, delayed capture, navigation,
+retry/replacement and remote card/sidebar badges. Exports and mocked native tracks
+cannot prove microphone behavior on an Android device.
 
 Real Web↔Android acceptance still requires a native Android build and microphone
 permission, Gateway, Users, Servers and two compatible Communications instances:

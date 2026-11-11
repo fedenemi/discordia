@@ -2,6 +2,7 @@ import type { VoiceEvent, VoiceParticipant } from './voiceProtocol';
 
 export type VoiceMicrophoneSnapshot = Readonly<{
   muted: boolean;
+  deafened?: boolean;
   canSpeak?: boolean;
   trackAvailable: boolean;
   announcement: 'idle' | 'confirmed' | 'pending' | 'error';
@@ -11,6 +12,7 @@ export type VoiceMicrophoneSnapshot = Readonly<{
 type AudioTrack = { enabled: boolean; readyState: string };
 type Options = Readonly<{
   initialMuted: boolean;
+  initialDeafened?: boolean;
   channelId: string;
   getTracks: () => readonly AudioTrack[];
   send: (command: Record<string, unknown>) => boolean;
@@ -19,11 +21,13 @@ type Options = Readonly<{
 }>;
 
 /**
- * Keep local capture separate from the server's acceptance of its announcement.
+ * Keep local capture/playback separate from the server's acceptance of its announcement.
  * The platform owns tracks and transport; this class shares the actual business
  * rule across Web and Android. One request may be pending, with a ten-second
  * deadline. Local mute stays available during pending unmute; its announcement
- * follows that request. A failed announcement never reverses the local choice.
+ * follows that request. Deafening shares the same pending command and newest
+ * desired pair; it never waits to silence local audio. A failed announcement
+ * never reverses the local choice.
  * Rosters may revoke speech capability; only a matching ACK settles our command.
  */
 export class VoiceMicrophone {
@@ -31,12 +35,14 @@ export class VoiceMicrophone {
   private participant?: VoiceParticipant;
   private requestId?: string;
   private announcedMuted?: boolean;
+  private announcedDeafened?: boolean;
   private issued = new Set<string>();
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly options: Options) {
     this.state = {
-      muted: options.initialMuted,
+      muted: options.initialMuted || options.initialDeafened === true,
+      deafened: options.initialDeafened ?? false,
       trackAvailable: false,
       announcement: 'idle',
     };
@@ -57,9 +63,13 @@ export class VoiceMicrophone {
     this.state = {
       ...this.state,
       announcement:
-        participant.muted === this.state.muted ? 'confirmed' : 'error',
+        participant.muted === this.state.muted &&
+        (participant.deafened ?? false) === this.state.deafened
+          ? 'confirmed'
+          : 'error',
       error:
-        participant.muted === this.state.muted
+        participant.muted === this.state.muted &&
+        (participant.deafened ?? false) === this.state.deafened
           ? undefined
           : 'La sala no confirmó el estado del micrófono. Reintentá el aviso.',
     };
@@ -69,9 +79,6 @@ export class VoiceMicrophone {
   setCanSpeak(canSpeak: boolean): void {
     const wasDenied = this.state.canSpeak === false;
     if (!canSpeak) {
-      clearTimeout(this.timer);
-      this.requestId = undefined;
-      this.announcedMuted = undefined;
       for (const track of this.options.getTracks()) track.enabled = false;
     }
     this.state = {
@@ -79,8 +86,12 @@ export class VoiceMicrophone {
       canSpeak,
       muted: !canSpeak || wasDenied ? true : this.state.muted,
       announcement:
-        !canSpeak || wasDenied ? 'confirmed' : this.state.announcement,
-      error: !canSpeak || wasDenied ? undefined : this.state.error,
+        (!canSpeak || wasDenied) &&
+        !this.requestId &&
+        this.state.announcement !== 'error'
+          ? 'confirmed'
+          : this.state.announcement,
+      error: this.state.error,
     };
     this.options.onChange();
   }
@@ -102,7 +113,7 @@ export class VoiceMicrophone {
     this.state = {
       ...this.state,
       muted,
-      trackAvailable: true,
+      deafened: muted ? this.state.deafened : false,
       announcement: 'pending',
     };
     if (this.requestId) {
@@ -112,10 +123,28 @@ export class VoiceMicrophone {
     this.announce();
   }
 
+  /** Silence playback even for a listener without capture. Both flags are one
+   * declaration; restoring playback leaves the microphone muted. Platforms apply
+   * this snapshot to their playback elements immediately, before any ACK arrives.
+   */
+  setDeafened(deafened: boolean): void {
+    if (!this.participant) return;
+    if (deafened) this.applyTracks(true);
+    this.state = {
+      ...this.state,
+      muted: deafened || this.state.muted,
+      deafened,
+      announcement: 'pending',
+    };
+    if (!this.requestId) this.announce();
+    else this.options.onChange();
+  }
+
   /** Serialize announcements, but never make a pending unmute delay local silence. */
   private announce(): void {
     if (!this.participant) return;
     this.announcedMuted = this.state.muted;
+    this.announcedDeafened = this.state.deafened ?? false;
     this.requestId = this.options.newRequestId();
     this.issued.add(this.requestId);
     if (this.issued.size > 32)
@@ -128,6 +157,9 @@ export class VoiceMicrophone {
           request_id: this.requestId,
           participant_id: this.participant.participant_id,
           muted: this.announcedMuted,
+          ...(this.participant.deafened !== undefined || this.announcedDeafened
+            ? { deafened: this.announcedDeafened }
+            : {}),
         })
       )
         this.settle(false);
@@ -145,7 +177,8 @@ export class VoiceMicrophone {
       event.channel_id !== this.options.channelId ||
       event.participant.participant_id !== this.participant?.participant_id ||
       event.participant.user_id !== this.participant.user_id ||
-      event.participant.muted !== this.announcedMuted
+      event.participant.muted !== this.announcedMuted ||
+      (event.participant.deafened ?? false) !== this.announcedDeafened
     )
       return;
     this.settle(true);
@@ -160,7 +193,10 @@ export class VoiceMicrophone {
 
   private applyTracks(muted: boolean): boolean {
     const tracks = this.options.getTracks();
-    if (!tracks.length || tracks.some((track) => track.readyState !== 'live')) {
+    if (
+      !muted &&
+      (!tracks.length || tracks.some((track) => track.readyState !== 'live'))
+    ) {
       this.state = {
         ...this.state,
         trackAvailable: false,
@@ -171,7 +207,10 @@ export class VoiceMicrophone {
       return false;
     }
     for (const track of tracks) track.enabled = !muted;
-    this.state = { ...this.state, trackAvailable: true };
+    this.state = {
+      ...this.state,
+      trackAvailable: tracks.some((track) => track.readyState === 'live'),
+    };
     return true;
   }
 
@@ -182,10 +221,15 @@ export class VoiceMicrophone {
    */
   private settle(confirmed: boolean): void {
     const announced = this.announcedMuted;
+    const deafened = this.announcedDeafened;
     clearTimeout(this.timer);
     this.requestId = undefined;
     this.announcedMuted = undefined;
-    if (this.participant && announced !== this.state.muted) {
+    this.announcedDeafened = undefined;
+    if (
+      this.participant &&
+      (announced !== this.state.muted || deafened !== this.state.deafened)
+    ) {
       this.announce();
       return;
     }
@@ -205,9 +249,11 @@ export class VoiceMicrophone {
     this.requestId = undefined;
     this.participant = undefined;
     this.announcedMuted = undefined;
+    this.announcedDeafened = undefined;
     this.issued.clear();
     this.state = {
       muted: this.state.muted,
+      deafened: this.state.deafened,
       trackAvailable: false,
       announcement: 'idle',
     };

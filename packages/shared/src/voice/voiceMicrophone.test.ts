@@ -6,7 +6,7 @@ import {
 } from './voiceMicrophone';
 import type { VoiceEvent } from './voiceProtocol';
 
-function fixture(initialMuted = false) {
+function fixture(initialMuted = false, initialDeafened = false) {
   const track = { enabled: true, readyState: 'live' };
   const commands: Record<string, unknown>[] = [];
   const send = vi.fn((command: Record<string, unknown>) => {
@@ -17,6 +17,7 @@ function fixture(initialMuted = false) {
   const changed = vi.fn();
   const control = new VoiceMicrophone({
     initialMuted,
+    initialDeafened,
     channelId: 'channel',
     getTracks,
     send,
@@ -28,6 +29,7 @@ function fixture(initialMuted = false) {
     participant_id: 'self',
     user_id: 'user',
     muted: initialMuted,
+    deafened: initialDeafened,
   });
   function ack(
     overrides: Partial<
@@ -43,6 +45,7 @@ function fixture(initialMuted = false) {
         participant_id: 'self',
         user_id: 'user',
         muted: command.muted as boolean,
+        deafened: command.deafened as boolean,
       },
       ...overrides,
     };
@@ -265,4 +268,105 @@ it('keeps a listener muted across a late unmute rejection and restored capabilit
   f.control.setCanSpeak(true);
   expect(f.track.enabled).toBe(false);
   expect(f.control.snapshot.muted).toBe(true);
+});
+
+it.each(['ack', 'error', 'timeout'])(
+  'coalesces both audio choices after %s without undoing local silence',
+  (outcome) => {
+    vi.useFakeTimers();
+    const f = fixture(true);
+    f.control.setMuted(false);
+    const unmute = f.ack();
+    f.control.setDeafened(true);
+    f.control.setDeafened(false);
+    f.control.setDeafened(true);
+    expect(f.track.enabled).toBe(false);
+    expect(f.commands).toHaveLength(1);
+    expect(f.control.snapshot).toMatchObject({
+      muted: true,
+      deafened: true,
+      announcement: 'pending',
+    });
+    if (outcome === 'ack') f.control.accept(unmute);
+    else if (outcome === 'error') f.control.handleError(unmute.request_id);
+    else vi.advanceTimersByTime(10_000);
+    expect(f.commands).toHaveLength(2);
+    expect(f.commands[1]).toMatchObject({ muted: true, deafened: true });
+    const correct = f.ack();
+    f.control.accept({
+      ...correct,
+      participant: { ...correct.participant, deafened: false },
+    });
+    f.control.accept({
+      ...correct,
+      participant: { ...correct.participant, deafened: undefined },
+    });
+    f.control.accept(unmute);
+    expect(f.control.snapshot.announcement).toBe('pending');
+    f.control.accept(correct);
+    expect(f.control.snapshot.announcement).toBe('confirmed');
+    expect(f.track.enabled).toBe(false);
+    f.control.setDeafened(false);
+    expect(f.control.snapshot).toMatchObject({ muted: true, deafened: false });
+    f.control.accept(f.ack());
+    f.control.setMuted(false);
+    expect(f.control.snapshot).toMatchObject({ muted: false, deafened: false });
+    expect(f.track.enabled).toBe(true);
+    f.control.close();
+  },
+);
+
+it('preserves deafening on failed announcement, explicit retry and speech loss', () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.control.setDeafened(true);
+  const old = f.ack();
+  f.control.setCanSpeak(false);
+  expect(f.control.snapshot.announcement).toBe('pending');
+  vi.advanceTimersByTime(10_000);
+  expect(f.control.snapshot).toMatchObject({
+    deafened: true,
+    muted: true,
+    announcement: 'error',
+  });
+  f.getTracks.mockReturnValue([]);
+  f.control.setMuted(true);
+  expect(f.commands.at(-1)).toMatchObject({ deafened: true, muted: true });
+  f.control.accept(old);
+  expect(f.control.snapshot.announcement).toBe('pending');
+  f.control.accept(f.ack());
+  f.control.setDeafened(false);
+  expect(f.control.snapshot).toMatchObject({
+    deafened: false,
+    muted: true,
+    trackAvailable: false,
+  });
+  f.control.accept(f.ack());
+  f.control.setMuted(false);
+  expect(f.control.snapshot.muted).toBe(true);
+  f.control.close();
+});
+
+it('cannot revive a departed participation through an old deafening ACK or timer', () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.control.setDeafened(true);
+  const ack = f.ack();
+  f.control.setDeafened(false);
+  f.control.close();
+  f.control.accept(ack);
+  f.control.setDeafened(true);
+  vi.advanceTimersByTime(20_000);
+  expect(f.commands).toHaveLength(1);
+  expect(f.control.snapshot.announcement).toBe('idle');
+});
+
+it('keeps mute-only commands and ACKs usable with an older service', () => {
+  const f = fixture();
+  f.control.admitted({ participant_id: 'self', user_id: 'user', muted: false });
+  f.control.setMuted(true);
+  expect(f.commands[0]).not.toHaveProperty('deafened');
+  f.control.accept(f.ack());
+  expect(f.control.snapshot.announcement).toBe('confirmed');
+  f.control.close();
 });

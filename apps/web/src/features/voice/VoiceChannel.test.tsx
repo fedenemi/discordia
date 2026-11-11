@@ -18,11 +18,13 @@ const runtime = vi.hoisted(() => ({
     close: ReturnType<typeof vi.fn>;
     leave: ReturnType<typeof vi.fn>;
     setMuted: ReturnType<typeof vi.fn>;
+    setDeafened: ReturnType<typeof vi.fn>;
     setCamera: ReturnType<typeof vi.fn>;
     setScreen: ReturnType<typeof vi.fn>;
     setParticipantMuted: ReturnType<typeof vi.fn>;
     options: {
       initialMuted?: boolean;
+      initialDeafened?: boolean;
       onChange: (snapshot: VoiceRoomSnapshot) => void;
     };
   }[],
@@ -38,6 +40,7 @@ vi.mock('./voiceRoom', () => ({
       runtime.attempts.push(this);
     }
     setMuted = vi.fn();
+    setDeafened = vi.fn();
     setCamera = vi.fn();
     setScreen = vi.fn();
     setParticipantMuted = vi.fn();
@@ -646,4 +649,148 @@ it('shows screen and camera together, removes stopped screen frames, and routes 
   expect(room.setScreen).toHaveBeenLastCalledWith(true);
   view.unmount();
   expect(room.leave).toHaveBeenCalledOnce();
+});
+
+it('uses the remote declaration for headset/mic badges in previews, joined cards and sidebar rows', async () => {
+  const remote = {
+    participant_id: 'remote',
+    user_id: 'other',
+    displayName: 'Bruno',
+    muted: true,
+    deafened: true,
+  };
+  const refreshSession = vi.fn();
+  function Workspace({ person = remote }) {
+    const presence = { status: 'ready' as const, participants: [person] };
+    return (
+      <VoiceSessionProvider refreshSession={refreshSession}>
+        <VoiceChannel
+          serverId="server"
+          channelId="channel"
+          serverName="Server"
+          channelName="Voice"
+          refreshSession={refreshSession}
+          presence={presence}
+        />
+        <VoicePresenceList
+          state={presence}
+          serverId="server"
+          channelId="channel"
+        />
+      </VoiceSessionProvider>
+    );
+  }
+  const view = render(<Workspace />);
+  expect(
+    screen.getByRole('img', { name: 'Audio y micrófono silenciados' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByTitle('Audio y micrófono silenciados'),
+  ).toBeInTheDocument();
+  expect(screen.queryByTitle('Micrófono silenciado')).not.toBeInTheDocument();
+  expect(runtime.attempts).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const attempt = runtime.attempts[0];
+  const state: VoiceRoomSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    participants: [remote],
+    connectedPeers: 1,
+    remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
+    microphone: {
+      muted: false,
+      deafened: false,
+      trackAvailable: true,
+      announcement: 'confirmed',
+    },
+  };
+  await act(async () => attempt.options.onChange(state));
+  expect(
+    screen.getByRole('img', { name: 'Audio y micrófono silenciados' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByTitle('Audio y micrófono silenciados'),
+  ).toBeInTheDocument();
+  for (const muted of [true, false]) {
+    const person = { ...remote, deafened: false, muted };
+    view.rerender(<Workspace person={person} />);
+    await act(async () =>
+      attempt.options.onChange({ ...state, participants: [person] }),
+    );
+    expect(
+      screen.queryByTitle('Audio y micrófono silenciados'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryAllByTitle('Micrófono silenciado')).toHaveLength(
+      muted ? 1 : 0,
+    );
+    expect(
+      screen.queryAllByRole('img', { name: 'Micrófono silenciado' }),
+    ).toHaveLength(muted ? 1 : 0);
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Silenciar a todos' }));
+  expect(attempt.setDeafened).toHaveBeenCalledWith(true);
+});
+
+it('retains silence during navigation and retry, but retires it on replacement and explicit leave', async () => {
+  const refreshSession = vi.fn();
+  function Workspace({ channelId = 'channel' }) {
+    return (
+      <VoiceSessionProvider refreshSession={refreshSession}>
+        <VoiceChannel
+          serverId="server"
+          channelId={channelId}
+          serverName="Server"
+          channelName="Voice"
+          refreshSession={refreshSession}
+        />
+      </VoiceSessionProvider>
+    );
+  }
+  const view = render(<Workspace />);
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  const first = runtime.attempts[0];
+  const state: VoiceRoomSnapshot = {
+    status: 'joined',
+    participantId: 'self',
+    participants: [],
+    connectedPeers: 0,
+    remoteStreams: new Map(),
+    locallyMutedParticipants: new Set(),
+    microphone: {
+      muted: true,
+      deafened: true,
+      trackAvailable: true,
+      announcement: 'pending',
+    },
+  };
+  await act(async () => first.options.onChange(state));
+  view.rerender(<Workspace channelId="other" />);
+  expect(first.leave).not.toHaveBeenCalled();
+  view.rerender(<Workspace />);
+  expect(
+    screen.getByRole('button', { name: 'Volver a escuchar' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await act(async () => first.options.onChange({ ...state, status: 'error' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar voz' }));
+  expect(runtime.attempts[1].options).toMatchObject({
+    initialMuted: true,
+    initialDeafened: true,
+  });
+  await act(async () =>
+    first.options.onChange({
+      ...state,
+      microphone: { ...state.microphone, deafened: false },
+    }),
+  );
+  await act(async () => runtime.attempts[1].options.onChange(state));
+  view.rerender(<Workspace channelId="other" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  expect(runtime.attempts[2].options.initialDeafened).toBe(false);
+  await act(async () => runtime.attempts[2].options.onChange(state));
+  fireEvent.click(screen.getByRole('button', { name: 'Salir de voz' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Unirme a voz' }));
+  expect(runtime.attempts[3].options.initialDeafened).toBe(false);
+  view.unmount();
+  expect(runtime.attempts[3].leave).toHaveBeenCalled();
 });

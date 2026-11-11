@@ -118,6 +118,7 @@ async function joined(socket: FakeSocket, self = alice, canSpeak = true) {
         participant_id: self,
         user_id: server,
         muted: canSpeak ? request!.muted : true,
+        deafened: request!.deafened,
         can_speak: canSpeak,
       },
     });
@@ -904,3 +905,94 @@ it.each(['leave', 'close', 'disconnect'] as const)(
     expect(getDisplayMedia).toHaveBeenCalledTimes(2);
   },
 );
+
+it('declares initial silence and applies combined changes without changing participation', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const room = new WebVoiceRoom({
+    serverId: server,
+    channelId: channel,
+    apiBaseUrl: 'https://gateway.example.test',
+    initialDeafened: true,
+    refreshSession: vi.fn(),
+    onChange: (state) => states.push(state),
+  });
+  await room.join();
+  await joined(sockets[0]);
+  const socket = sockets[0];
+  expect(socket.sent.find((c) => c.type === 'voice_join')).toMatchObject({
+    muted: true,
+    deafened: true,
+  });
+  expect(track.enabled).toBe(false);
+  room.setDeafened(false);
+  expect(socket.sent.at(-1)).toMatchObject({ muted: true, deafened: false });
+  expect(states.at(-1)?.participantId).toBe(alice);
+  room.leave();
+});
+
+it('lets a listener silence playback with no capture and fences late unmute capture', async () => {
+  const states: VoiceRoomSnapshot[] = [];
+  const { room } = createRoom((state) => states.push(state));
+  await room.join();
+  const socket = sockets[0];
+  await joined(socket, alice, false);
+  expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  room.setDeafened(true);
+  expect(states.at(-1)?.microphone).toMatchObject({
+    deafened: true,
+    muted: true,
+  });
+  expect(socket.sent.at(-1)).toMatchObject({ deafened: true, muted: true });
+  const pending = socket.sent.at(-1)!;
+  socket.receive({
+    type: 'voice_microphone_set',
+    request_id: pending.request_id,
+    channel_id: channel,
+    participant: {
+      participant_id: alice,
+      user_id: server,
+      muted: true,
+      deafened: true,
+    },
+  });
+  await vi.waitFor(() =>
+    expect(states.at(-1)?.microphone.announcement).toBe('confirmed'),
+  );
+  socket.receive({
+    type: 'voice_participants',
+    server_id: server,
+    channel_id: channel,
+    participants: [
+      {
+        participant_id: alice,
+        user_id: server,
+        muted: true,
+        deafened: true,
+        can_speak: true,
+      },
+    ],
+  });
+  await vi.waitFor(() => expect(states.at(-1)?.microphone.canSpeak).toBe(true));
+  let finish!: (stream: MediaStream) => void;
+  vi.mocked(navigator.mediaDevices.getUserMedia).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  room.setMuted(false);
+  room.setDeafened(true);
+  finish({
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  } as unknown as MediaStream);
+  await vi.waitFor(() =>
+    expect(states.at(-1)?.microphone.trackAvailable).toBe(true),
+  );
+  expect(track.enabled).toBe(false);
+  expect(states.at(-1)?.microphone).toMatchObject({
+    deafened: true,
+    muted: true,
+  });
+  room.leave();
+});
