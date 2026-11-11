@@ -43,6 +43,7 @@ type Peer = {
 };
 type RoomOptions = Readonly<{
   initialMuted?: boolean;
+  initialDeafened?: boolean;
   apiBaseUrl: string;
   serverId: string;
   channelId: string;
@@ -113,6 +114,7 @@ export class WebVoiceRoom {
   private canSpeak = true;
   private captureVersion = 0;
   private capturing = false;
+  private audioChoice = 0;
   private timeout?: ReturnType<typeof setTimeout>;
   private events: Promise<void> = Promise.resolve();
   private seenSignalIds = new Set<string>();
@@ -120,6 +122,7 @@ export class WebVoiceRoom {
   constructor(private readonly options: RoomOptions) {
     this.microphoneState = new VoiceMicrophone({
       initialMuted: options.initialMuted ?? false,
+      initialDeafened: options.initialDeafened ?? false,
       channelId: options.channelId,
       getTracks: () => this.microphone?.getAudioTracks() ?? [],
       newRequestId: () => crypto.randomUUID(),
@@ -137,13 +140,17 @@ export class WebVoiceRoom {
     if (
       !this.active ||
       this.status !== 'joined' ||
-      (!muted && (!this.canSpeak || this.capturing))
+      (!muted &&
+        (!this.canSpeak ||
+          this.capturing ||
+          this.microphoneState.snapshot.announcement === 'pending'))
     )
       return;
+    const choice = ++this.audioChoice;
     if (!muted && !this.microphone) {
       void this.captureMicrophone()
         .then(() => {
-          if (this.active && this.canSpeak)
+          if (this.active && this.canSpeak && choice === this.audioChoice)
             this.microphoneState.setMuted(false);
         })
         .catch(() =>
@@ -152,6 +159,13 @@ export class WebVoiceRoom {
       return;
     }
     this.microphoneState.setMuted(muted);
+  }
+
+  /** A later silence choice also cancels unmute after delayed capture consent. */
+  setDeafened(deafened: boolean): void {
+    if (!this.active || this.status !== 'joined') return;
+    this.audioChoice += 1;
+    this.microphoneState.setDeafened(deafened);
   }
 
   /** Sharing requires room admission, independently of microphone mute. */
@@ -340,6 +354,7 @@ export class WebVoiceRoom {
         supports_listen_only: true,
         request_id: this.joinRequestId,
         muted: this.microphoneState.snapshot.muted,
+        deafened: this.microphoneState.snapshot.deafened,
         server_id: this.options.serverId,
         channel_id: this.options.channelId,
       });

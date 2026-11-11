@@ -14,9 +14,9 @@ type Props = {
   ownAvatarUrl?: string | null;
 };
 
-/** The observer supplies names and mute state without joining voice. Only the
- * current local participation exposes silence-everyone; remote silence state
- * remains separate from the Users-owned profile summaries.
+/** The observer supplies names and mute state without joining voice. The local
+ * participation uses immediate audio choices; remote badges use the same declared
+ * pair as joined cards, independently of Users-owned profile summaries.
  */
 function ParticipantRow({
   participant,
@@ -34,7 +34,7 @@ function ParticipantRow({
   );
   const self =
     inCall && participant.participant_id === call?.state.participantId;
-  const silenced = self && call?.everyoneSilenced;
+  const silenced = self ? call?.everyoneSilenced : participant.deafened;
   const muted = self ? call?.state.microphone.muted : participant.muted;
   const speaking =
     inCall &&

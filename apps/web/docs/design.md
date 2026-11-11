@@ -451,8 +451,7 @@ Call controls use icons without visible captions or routine microphone/playback
 status sentences; accessible names, hover titles and pressed states remain.
 Large participant cards show a slashed headphones badge when silenced, otherwise
 a slashed microphone badge when muted, and no badge when neither is active.
-Each visible badge retains an accessible state label. Remote silence state remains
-unavailable until the deferred backend contract supplies it.
+Each visible badge retains an accessible state label. Remote silence state comes from the same authorized participant roster.
 Microphone errors and announcement retry remain visible when needed. Silence everyone
 uses a headphones-only icon without a microphone boom. Microphone and headphones icons gently settle as their mute
 slash draws or retracts over 180 ms; reduced motion changes them immediately.
@@ -499,10 +498,8 @@ rows with round portraits and a single-line name truncated with an ellipsis;
 the full name remains available in its title and accessible label. A slashed
 headphones icon takes precedence over the slashed microphone icon, never both.
 The current local participation uses its immediate microphone/silence-everyone
-state and the already loaded own-profile photo. The current backend exposes only
-names and microphone mute for other participants: their portraits use the user
-outline fallback pending DIS-297, and no remote silence state is inferred from
-microphone mute. No additional profile requests or voice watches are created.
+state and the already loaded own-profile photo. Remote participants use the declared `deafened`/`muted` pair and existing
+profile summaries. Silence-everyone is never inferred from microphone mute. No additional profile requests or voice watches are created.
 The collapsed main rail hides channel/server names and the green headset return
 shortcut, retaining only microphone, silence-everyone and hang-up controls with
 accessible labels. Microphone errors and retry remain available in both cards.

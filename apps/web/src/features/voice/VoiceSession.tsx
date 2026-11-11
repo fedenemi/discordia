@@ -64,6 +64,10 @@ class WorkspaceVoiceCall {
       )
     )
       return;
+    const initialDeafened =
+      sameVoiceChannel(this.snapshot.target, target) &&
+      this.snapshot.state.status === 'error' &&
+      this.snapshot.state.microphone.deafened === true;
     this.stop();
     this.snapshot = {
       state: initialVoiceState,
@@ -74,6 +78,7 @@ class WorkspaceVoiceCall {
       serverId: target.serverId,
       channelId: target.channelId,
       initialMuted: this.muted,
+      initialDeafened,
       apiBaseUrl: loadWebConfig().apiBaseUrl,
       refreshSession: this.refreshSession,
       onChange: (state) => {
@@ -119,6 +124,10 @@ class WorkspaceVoiceCall {
 
   setMuted(value: boolean) {
     this.room?.setMuted(value);
+  }
+
+  setDeafened(value: boolean) {
+    this.room?.setDeafened(value);
   }
 
   setParticipantMuted(id: string, value: boolean) {
@@ -170,6 +179,9 @@ function useWorkspaceVoice(refreshSession: RefreshSessionHandler) {
     join: (target: VoiceChannelTarget) => owner.join(target),
     leave: () => owner.leave(),
     setMuted: (value: boolean) => owner.setMuted(value),
+    everyoneSilenced: call.state.microphone.deafened === true,
+    toggleEveryoneSilenced: () =>
+      owner.setDeafened(!call.state.microphone.deafened),
     setScreen: (value: boolean) => owner.setScreen(value),
     setCamera: (value: boolean) => owner.setCamera(value),
     setParticipantMuted: (id: string, value: boolean) =>
@@ -177,30 +189,6 @@ function useWorkspaceVoice(refreshSession: RefreshSessionHandler) {
     setParticipantVolume: (id: string, value: number) =>
       owner.setParticipantVolume(id, value),
   };
-}
-
-/** Microphone and silence-everyone choices belong to the call, not its screen.
- * Restoring playback alone keeps capture muted; unmuting clears both choices.
- */
-function useCallSilence(
-  state: VoiceRoomSnapshot,
-  setMicrophoneMuted: (muted: boolean) => void,
-) {
-  const [requested, setRequested] = useState(false);
-  const everyoneSilenced = requested && state.microphone.muted;
-  function setMuted(muted: boolean) {
-    if (!muted) setRequested(false);
-    setMicrophoneMuted(muted);
-  }
-  function toggleEveryoneSilenced() {
-    if (everyoneSilenced) {
-      setRequested(false);
-      return;
-    }
-    setMicrophoneMuted(true);
-    setRequested(true);
-  }
-  return { everyoneSilenced, setMuted, toggleEveryoneSilenced };
 }
 
 export function sameVoiceChannel(
@@ -212,10 +200,9 @@ export function sameVoiceChannel(
   );
 }
 
-type VoiceSession = ReturnType<typeof useWorkspaceVoice> &
-  ReturnType<typeof useCallSilence> & {
-    openCall: () => void;
-  };
+type VoiceSession = ReturnType<typeof useWorkspaceVoice> & {
+  openCall: () => void;
+};
 const VoiceSessionContext = createContext<VoiceSession | null>(null);
 
 export function useVoiceSession() {
@@ -233,7 +220,6 @@ export function VoiceSessionProvider({
 }) {
   const call = useWorkspaceVoice(refreshSession);
   const retired = useRetiredServerIds();
-  const silence = useCallSilence(call.state, call.setMuted);
   return (
     <VoiceSessionContext
       value={{
@@ -241,7 +227,6 @@ export function VoiceSessionProvider({
         join: (target) => {
           if (!retired.has(target.serverId)) call.join(target);
         },
-        ...silence,
         openCall: () => {
           if (call.target && !retired.has(call.target.serverId))
             openChannel?.(call.target);
@@ -251,7 +236,7 @@ export function VoiceSessionProvider({
       {children}
       <VoicePlayback
         state={call.state}
-        muted={silence.everyoneSilenced}
+        muted={call.everyoneSilenced}
         participantVolumes={call.participantVolumes}
       />
     </VoiceSessionContext>
