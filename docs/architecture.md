@@ -259,8 +259,10 @@ Active connections are registered in `ConnectionManager` by both `user_id` and
   `users.session_revoked.v1`, `servers.permissions_changed.v1`, and
   `servers.access_changed.v1`, and `servers.server_deleted.v1` events on the topic
   exchange `discordia.events`.
-- A session revocation closes only sockets carrying that session. Membership loss is
-  user-wide and closes every local session for that user.
+- A session revocation closes only sockets carrying that session. Membership loss
+  closes that user's community transports, preserving private-only endpoints.
+  Dispatching any community command marks a mixed socket before admission awaits;
+  that sticky mark retains existing user-wide community eviction until disconnect.
 - Each Communications instance owns a uniquely named durable revocation queue. This
   retains enforcement events while its consumer is temporarily offline and ensures
   every instance gets a copy; sharing one queue would load-balance events incorrectly.
@@ -616,8 +618,10 @@ setting is needed in Communications.
 
 ## Private conversations
 
-`DirectService` owns participant and author policy through `DirectStore` and the
-Users-owned `RecipientDirectory` boundary. `DirectRepository` owns pair/attempt
+`DirectService` owns participant and author policy through `DirectStore` and consumes
+Users-owned recipient-existence and directed-contact decisions. Every non-replay send
+rechecks the contact decision, including established conversations; denied or
+unavailable decisions fail closed without changing durable history. `DirectRepository` owns pair/attempt
 uniqueness, primary snapshot/majority transactions, bounded retries, durable
 creation sequences, author mutation revisions and global send counts. Private
 collections have no server/channel identifiers and remain outside community purges.
@@ -626,3 +630,116 @@ collections have no server/channel identifiers and remain outside community purg
 fan-out adapter in the separate `dm.user` namespace; HTTP snapshot pages provide
 finite recovery after live admission. The [DM contract](direct-messages.md) is
 canonical for commands, ordering, privacy, failure behavior, rollout and verification.
+
+## Private calls
+
+`PrivateCalls` owns the two-party lifecycle using DM membership and Users' current
+directed-contact decision. `CallRepository` stores control metadata in one document;
+partial participant uniqueness and conditional revisions settle races across instances.
+`PrivateCallSockets` owns temporary endpoint IDs, personal listeners, lease renewal
+and state reconciliation through the existing connection-manager lifecycle.
+
+```mermaid
+sequenceDiagram
+    participant Ana
+    participant A as Communications A via Gateway
+    participant Users
+    participant Mongo as MongoDB
+    participant Bus as RabbitMQ
+    participant B as Communications B via Gateway
+    participant Bruno
+    Ana->>A: Start from existing DM
+    A->>Users: Current caller-to-recipient contact decision
+    A->>Mongo: Reserve both users in one ringing document
+    A->>Bus: State hint on each participant's personal route
+    Bus->>B: Recipient hint
+    B->>Mongo: Read authorized current state
+    B->>Bruno: Incoming call
+    Bruno->>B: Accept from one endpoint
+    B->>Users: Recheck original contact direction
+    B->>Mongo: Conditional ringing-to-active transition
+    B->>Bus: State hint to both participants
+    Ana->>A: Offer for selected peer
+    A->>Bus: Transient authorized signal
+    Bus->>B: Directed signal
+    B->>Bruno: Deliver only to selected endpoint
+    Ana-->>Bruno: WebRTC media outside the backend
+```
+
+The broker distributes hints; it does not arbitrate acceptance or retain call
+history. Five-second state reads repair lost hints. Independent endpoint leases
+expire a crashed process's participation; logout/disconnect use the existing
+socket cleanup. Calls do not use Servers' room permissions or community purge
+scopes. The [wire contract](private-calls.md) and [ADR](adr/0006-private-call-coordination.md)
+define device ownership, races, retention and client-media limitations.
+
+## Channel mentions
+
+Channel messaging supports user (`<@UUID>`), role (`<@&UUID>`), and `@everyone` mentions (DIS-367).
+
+### Mention lifecycle
+
+1. **Token extraction & deduplication:**
+   During message handling (`_save_filtered_message`), `extract_mention_targets` parses the message
+   text using regular expressions for `<@UUID>`, `<@&UUID>`, and lowercase `@everyone` bounded as an
+   independent word (excluding email addresses such as `user@everyone.com` and double `@@everyone`).
+   Targets are deduplicated by `(kind, target_id)` in order of appearance. If a message contains
+   more than 20 distinct targets, the command fails validation immediately with `validation_error`.
+   Tokens that do not match canonical UUID syntax remain plain text.
+
+2. **Servers mention authority:**
+   When distinct targets exist, Communications calls Servers' `POST /internal/v1/channel-mention-decisions`
+   via `HttpChannelMentionDecisionsProvider` using the caller's session identity, server ID, and channel ID.
+   The provider checks:
+   - Status 200: all requested targets must receive a decision (`allowed` or `plain_text`), and the
+     resolved audience must contain at most 1,000 distinct UUIDs.
+   - Status 404 with `{"allowed": false}`: author lacks permission; rejected with `forbidden`.
+   - Timeout or transient error: raises `MentionsUnavailableError`, which emits a WebSocket
+     `mentions_unavailable` event carrying `channel_id` and `client_message_id`. The socket remains open
+     and the client may retry with the same ID.
+   - Idempotent retries (`find_send_retry`): confirmed retries bypass mention resolution.
+
+3. **Atomic persistence & outbox publication:**
+   Inside `_execute_send_transaction`:
+   - Message document stores `mentions: [{kind, target_id}]` for all `allowed` targets (`target_id` is
+     `null` for `everyone`).
+   - Standard `communications.message_created.v1` outbox row is staged for general activity.
+   - When `recipients: [{user_id, membership_id}]` is non-empty, an additional outbox row with event type
+     `communications.message_mentions_created.v1` is staged for the `discordia.events` topic exchange.
+     Its payload contains only metadata: `server_id`, `channel_id`, `message_id`, `sequence` as a
+     decimal string, and `recipients: [{user_id, membership_id}]`. An approved mention with an empty audience creates no
+     mention outbox row.
+   - If the outbox write fails, the entire transaction rolls back cleanly.
+   - The outbox worker publishes mention events with mandatory routing, requiring the durable queue
+     binding of Notifications (DIS-368) on `discordia.events`. If emitted before the binding exists,
+     the unroutable return keeps the event in `pending`.
+   - Mentions events are registered in `DURABLE_RETRY_EVENT_TYPES`; broker outages or unroutable
+     conditions back off without transitioning to `failed`, resuming automatically once the broker
+     and queue binding are available.
+
+4. **Mutations and tombstone redaction:**
+   - **Edits:** Message edits never query Servers. `intersect_mentions` computes the intersection between
+     the message's previously approved mentions and the tokens present in the updated text. Any newly added
+     or reintroduced tokens remain plain text.
+   - **Deletions:** Message deletion tombstones redact mentions to `[]`.
+   - **Historical documents:** Documents without a `mentions` field return `[]`.
+
+## Effective presence
+
+Presence uses the existing authenticated socket independently of channel and DM
+subscriptions. The coordinator serializes a socket's renewal, observations and
+cleanup; each successful heartbeat maintains one shared MongoDB lease. Server time
+sets expiry and activity boundaries, while the TTL index only reclaims old rows.
+Users' private preference is read in bounded batches before visible state is sent.
+Invisible masks all live activity; a Users or MongoDB failure invalidates an existing
+baseline instead of assuming automatic preference.
+
+Each instance receives durable preference change hints and uses transient
+`presence.user` fan-out for lease invalidations. Both are hints: a five-second
+reconciliation rereads the authorities after loss, expiry, or a crashed process.
+At most 128 users per instance have transient hint listeners; observations beyond
+that limit continue to receive updates through reconciliation without allocating
+additional broker channels or queues.
+The socket writer has a four-second deadline, and session revocation removes only the
+affected socket's lease. The public frame contract is maintained in
+[Infra](../../discordia-infra/docs/contracts/presence-v1.md).

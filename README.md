@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0008_message_reactions` and every owned collection.
+ordered history through `0013_notification_history` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -81,6 +81,12 @@ content-free audit payload in `message_outbox`. It does not rewrite old tombston
 historical deletions without a retained actor cannot be reconstructed safely. Apply
 the migration before deploying writers that can commit audited deletions. Do not
 roll back the validator after such a tombstone or outbox row exists.
+
+Version `0011_message_mentions` widens strict collection validators for `messages` and
+`message_outbox` (DIS-367). It adds an optional `mentions` array to messages without rewriting
+historical documents, and admits `communications.message_mentions_created.v1` in
+`message_outbox` with strict string sequence and recipient limits. Deploy this migration
+before starting writers that can commit channel mentions.
 
 Upgrading from a pre-server-deletion API requires a coordinated service replacement.
 Such an older API does not recognize `0003_server_deletion` and becomes unready
@@ -98,6 +104,29 @@ equivalent cutover for any other environment before deploying. After `0003` is
 recorded or a server fence exists, reverting to the old API image is not a valid
 rollback. Correct the new version forward without removing migration history,
 dropping `server_streams`, reverting validators, or clearing a deletion fence.
+
+Version `0012_activity_presence` creates the `presence_connections` lease collection,
+its user/expiry index and TTL cleanup index. Grant the runtime identity access to the
+new collection and run exactly one migration before starting either new instance.
+Stop older instances first: their exact-history readiness rejects the new version.
+Repair forward instead of rolling back the recorded history or deleting live leases.
+
+### Effective presence
+
+Authenticated sockets use the [presence v1 contract](../discordia-infra/docs/contracts/presence-v1.md)
+for heartbeats and explicit observations. `PRESENCE_IDLE_TIMEOUT_SECONDS` is a
+positive idle threshold (default 300); heartbeat, lease and reconciliation intervals
+are fixed at 10, 30 and 5 seconds. The service reuses `USERS_BASE_URL`, the internal
+service credential and existing RabbitMQ configuration. Provision each instance's
+durable preference-event binding before enabling the Users publisher.
+Production requires `USERS_BASE_URL` so presence can read private preferences.
+Transient hint listeners are limited to 128 users per instance; other observations
+still update through periodic reconciliation.
+
+Run focused checks with `uv run pytest -q tests/modules/presence` and, on the isolated
+MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.
+`bash tests/integration/assert-presence-flow.sh` starts a disposable Users, Gateway,
+two-Communications, MongoDB and RabbitMQ stack for the authenticated presence flow.
 
 ## Run
 
@@ -425,6 +454,15 @@ bash scripts/assert-moderation-audit-live.sh \
 
 ## Voice signaling
 
+Private 1-to-1 calls use a separate `call.*.v1` lifecycle on the same `/ws`, with
+DM membership, Users contact decisions, shared MongoDB call metadata and personal
+RabbitMQ routes. See the [private-call contract](docs/private-calls.md) and
+[coordination ADR](docs/adr/0006-private-call-coordination.md). Apply one new
+migration, `0010_private_calls`, after reconciling Infra's scoped runtime grants;
+no new environment variables or packages are required. Web/Android UI and actual
+audio acceptance remain separate work. Verify backend control with
+`bash tests/integration/assert-direct-flow.sh --private-calls --database-tests`.
+
 The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
 `voice_set_microphone`, and observer `voice_watch` / `voice_unwatch`
 commands. Read [the protocol](docs/voice-protocol.md) and
@@ -548,8 +586,99 @@ Apply **one new migration**, `0009_direct_messages`, after reconciling Infra's
 runtime grants on `direct_conversations` and `direct_messages`. Configure
 `USERS_BASE_URL` (Users' internal origin) and reuse `INTERNAL_SERVICE_CREDENTIAL`
 and `INTERNAL_SERVICE_AUTH_HEADER`; `USERS_TIMEOUT_SECONDS` defaults to 2 seconds.
-Deploy the compatible Users existence endpoint before enabling private sends.
-A missing directory URL leaves DMs unavailable while channel messaging continues.
+Deploy compatible Users account-existence and directed-contact decision endpoints
+before enabling private sends. Communications asks Users before every new message,
+including an established conversation; a block denies that direction without hiding
+history, while unblocking permits the next send. A missing Users URL or an uncertain
+decision leaves DMs unavailable while channel messaging continues.
 Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
 real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
-and DIS-315 block enforcement remain separate; this does not close DIS-37 CA3.
+inside the DM surface and private-call block enforcement remain separate.
+
+### Channel forbidden-word filtering
+
+Channel sends and edits consult the current Servers forbidden-word snapshot after
+channel authorization. Matching uses NFC, case folding, and NFC again, with Unicode
+letters, numbers, and marks forming complete words. Accents remain significant and
+stored content is unchanged. Empty lists permit messages. Both owners and members
+are subject to the same policy.
+
+WebSocket `forbidden_word` and `message_filter_unavailable` errors include
+`channel_id` and either `client_message_id` (send) or `message_id` (edit). They
+contain neither the matched word nor the list. The socket stays open; the client may
+retry manually. An unavailable Servers authorization or filter blocks the write.
+A confirmed idempotent send retry returns its existing message before reading a new
+list when the payload matches the stored message. The existing storage contract
+retains only current content: after an edit or deletion it cannot validate the
+original creation payload, so such a retry fails payload validation. A filter
+snapshot cannot be atomic with a concurrent Servers update, so an update may apply
+to the next attempt.
+
+Run `bash tests/integration/assert-forbidden-words-flow.sh` for an isolated real
+Servers, Gateway, MongoDB and RabbitMQ flow, including outage and recovery.
+
+Deploy Servers with the compatible internal forbidden-word endpoint before this
+Communications version. This feature adds no environment variables or migrations.
+
+### Channel mentions
+
+Channel messages support user, role, and `@everyone` mentions (DIS-367). Communications
+extracts canonical `<@UUID>`, `<@&UUID>`, and independent lowercase word `@everyone`
+tokens in order of appearance, deduplicating targets by kind and ID. Excluded forms such as
+`correo@everyone.com` and `@@everyone` remain plain text. Messages with more than 20 distinct
+mention targets fail input validation immediately with `validation_error` before writing.
+
+New sends with mention targets query Servers at `POST /internal/v1/channel-mention-decisions`
+under the caller's session identity, server ID, and channel ID, reusing the Servers client,
+credential, and timeout settings. Allowed decisions persist in MongoDB under
+`mentions: [{kind: "user" | "role" | "everyone", target_id: "<uuid>" | null}]`. Decisions marked
+`plain_text` leave the token as plain text in the message without recording a mention item.
+A `404 {"allowed": false}` response rejects the send with `forbidden`. If Servers times out,
+returns an unexpected HTTP status, or provides an invalid payload, Communications responds with
+`mentions_unavailable` (including `channel_id` and `client_message_id`), leaves the WebSocket
+open, and allows the client to retry with the same ID. Confirmed idempotent retries bypass
+mention resolution.
+
+When Servers returns recipient user/membership pairs (up to 1,000 distinct UUIDs), the same MongoDB
+transaction atomically commits the message, the standard `communications.message_created.v1`
+outbox row, and an additional `communications.message_mentions_created.v1` outbox row to
+`discordia.events`. The mentions event carries metadata only: `server_id`, `channel_id`,
+`message_id`, `sequence` as a decimal string, and `recipients: [{user_id, membership_id}]`. If approved mentions
+resolve to an empty audience, the mentions are saved but no mention outbox event is created.
+
+The outbox processor publishes `communications.message_mentions_created.v1` with mandatory
+routing. Communications requires confirming the durable binding of Notifications (DIS-368) on
+`discordia.events` before enabling channel mention traffic. If Communications emits before the
+Notifications queue binding exists, RabbitMQ returns the unroutable event and the outbox processor
+keeps it in `pending` with exponential backoff. Because mentions are configured for durable retry,
+exhausting max attempts during broker downtime or unroutable periods never marks the event as
+`failed`; the outbox worker resumes publication automatically once the broker and binding are
+restored.
+
+Message edits preserve only the intersection between previously approved mentions and the
+mention tokens present in the replacement text; newly added or reintroduced tokens remain plain
+text without consulting Servers. Message deletion redacts mentions to `[]`. Historical messages
+without the `mentions` field return `[]`. Channel purge deletes both message and mention outbox
+events.
+
+Run `bash tests/integration/assert-mentions-flow.sh` for an isolated real Servers (DIS-366),
+Gateway, WebSocket, MongoDB, and RabbitMQ acceptance probe.
+
+The mention audience is membership-aware throughout the send command, BSON outbox and JSON event.
+Canonical lowercase user/membership UUIDs and uniqueness of both identities are validated before
+persistence. The unresolved legacy user-only response fails closed. Migration `0011_message_mentions`
+defines the membership-aware validator; it remains the pending development migration, not an extra
+schema version. Source memberships are never recomputed on publication or send retry.
+See Notifications' [consumer contract](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
+and canonical fixture for the version-one event and opt-in snapshot used by the integrated probe.
+
+
+### Recent received private activity
+
+Migration 0013_notification_history adds a recipient/time/message index for the bounded
+GET /api/v1/messages/direct-conversations/recent-activity metadata read. The notification center
+can list received facts across conversations without copying private text or walking every history.
+See [the direct-message contract](docs/direct-messages.md#recent-received-metadata) for privacy,
+cursors, readiness, coordinated replacement and rollback. New migrations here: exactly 1(0013);
+new environment variables/dependencies: None. The isolated direct-flow runner checks the new
+recipient-only route through real Gateway and both Communications processes.

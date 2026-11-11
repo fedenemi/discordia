@@ -1,7 +1,7 @@
-"""Consume Users' minimal internal existence contract with bounded, secret-safe I/O.
+"""Consume Users' minimal internal contact contracts with bounded, secret-safe I/O.
 
 The lifespan owns the shared HTTP client. Missing configuration or provider failure
-never falls back to accepting an unknown recipient; channel messaging is independent.
+never falls back to accepting a recipient or private contact; channels are independent.
 """
 
 from uuid import UUID
@@ -18,8 +18,13 @@ class _Existence(BaseModel):
     exists: bool
 
 
+class _ContactDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    allowed: bool
+
+
 class HttpRecipientDirectory:
-    """Ask Users without forwarding client identity, credentials or message content."""
+    """Ask Users without forwarding client identity, tokens, or message content."""
 
     def __init__(
         self,
@@ -47,5 +52,27 @@ class HttpRecipientDirectory:
             if response.status_code != 200:
                 raise DirectError("unavailable")
             return _Existence.model_validate_json(response.content).exists
+        except (httpx.HTTPError, ValidationError, ValueError) as error:
+            raise DirectError("unavailable") from error
+
+    async def allows_contact(self, initiator_user_id: UUID, recipient_user_id: UUID) -> bool:
+        """Fail closed unless Users confirms the current directed-contact decision."""
+        credential = self.auth.credential.get_secret_value()
+        if not self.settings.base_url or not credential:
+            raise DirectError("unavailable")
+        try:
+            response = await self.client.post(
+                self.settings.base_url.rstrip("/") + "/internal/v1/contact-decisions",
+                headers={self.auth.auth_header: credential},
+                json={
+                    "initiator_user_id": str(initiator_user_id),
+                    "recipient_user_id": str(recipient_user_id),
+                },
+                timeout=self.settings.timeout_seconds,
+                follow_redirects=False,
+            )
+            if response.status_code != 200:
+                raise DirectError("unavailable")
+            return _ContactDecision.model_validate_json(response.content).allowed
         except (httpx.HTTPError, ValidationError, ValueError) as error:
             raise DirectError("unavailable") from error

@@ -12,6 +12,7 @@ from app.core.config import RabbitMQSettings
 from app.integrations.rabbitmq import MemoryEventPublisher, RabbitMQEventPublisher
 from app.modules.messages.documents import MessageOutboxDocument
 from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
+from tests.mention_fixtures import recipient
 
 
 def _sample_message_created_outbox_doc(
@@ -79,6 +80,42 @@ def _sample_moderator_deletion_outbox_doc(*, attempt_count: int = 0) -> MessageO
     }
 
 
+def _sample_message_mentions_created_outbox_doc(
+    *,
+    outbox_id: UUID | None = None,
+    sequence: int = 10,
+    status: str = "pending",
+    attempt_count: int = 0,
+) -> MessageOutboxDocument:
+    now = datetime.now(UTC)
+    server_id = uuid4()
+    channel_id = uuid4()
+    message_id = uuid4()
+    recipient_id = uuid4()
+    return {
+        "_id": outbox_id or uuid4(),
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "event_type": "communications.message_mentions_created.v1",
+        "payload": {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "message_id": message_id,
+            "sequence": sequence,
+            "recipients": [recipient(recipient_id)],
+        },
+        "created_at": now,
+        "status": status,
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": attempt_count,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
 def test_serialize_message_created_event_envelope() -> None:
     doc = _sample_message_created_outbox_doc(sequence=42)
     serialized_bytes = serialize_outbox_event(doc)
@@ -96,6 +133,52 @@ def test_serialize_message_created_event_envelope() -> None:
     # Decimal string encoding for Notifications contract compatibility
     assert payload["sequence"] == "42"
     assert "created_at" in payload
+
+
+def test_serialize_message_mentions_created_event_envelope() -> None:
+    now = datetime.now(UTC)
+    doc_id = uuid4()
+    server_id = uuid4()
+    channel_id = uuid4()
+    message_id = uuid4()
+    recipients = [recipient(), recipient()]
+
+    doc: MessageOutboxDocument = {
+        "_id": doc_id,
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "event_type": "communications.message_mentions_created.v1",
+        "payload": {
+            "server_id": server_id,
+            "channel_id": channel_id,
+            "message_id": message_id,
+            "sequence": "123",
+            "recipients": recipients,
+        },
+        "created_at": now,
+        "status": "pending",
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+    serialized_bytes = serialize_outbox_event(doc)
+    data = json.loads(serialized_bytes.decode("utf-8"))
+
+    assert data["id"] == str(doc_id)
+    assert data["type"] == "communications.message_mentions_created.v1"
+    assert "occurred_at" in data
+
+    payload = data["payload"]
+    assert payload["server_id"] == str(server_id)
+    assert payload["channel_id"] == str(channel_id)
+    assert payload["message_id"] == str(message_id)
+    assert payload["sequence"] == "123"
+    assert payload["recipients"] == [{k: str(v) for k, v in r.items()} for r in recipients]
 
 
 def test_serialize_channel_history_deleted_event() -> None:
@@ -280,6 +363,55 @@ async def test_moderator_audit_retries_after_normal_attempt_limit() -> None:
     assert "status" not in update
     assert update["lease_id"] is None
     assert update["last_error_code"] == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_message_mentions_created_uses_mandatory_routing() -> None:
+    doc = _sample_message_mentions_created_outbox_doc()
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    processor = OutboxProcessor(database=database, publisher=publisher)
+
+    assert await processor.process_one() is True
+
+    publisher.publish.assert_awaited_once()
+    assert publisher.publish.await_args.kwargs.get("mandatory") is True
+
+
+@pytest.mark.asyncio
+async def test_message_created_does_not_use_mandatory_routing() -> None:
+    doc = _sample_message_created_outbox_doc()
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    processor = OutboxProcessor(database=database, publisher=publisher)
+
+    assert await processor.process_one() is True
+
+    publisher.publish.assert_awaited_once()
+    assert publisher.publish.await_args.kwargs.get("mandatory") is False
+
+
+@pytest.mark.asyncio
+async def test_mentions_created_retries_durably_without_failing_at_limit() -> None:
+    doc = _sample_message_mentions_created_outbox_doc(attempt_count=5)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Broker unroutable or down")
+    processor = OutboxProcessor(database=database, publisher=publisher, max_attempts=5)
+
+    assert await processor.process_one() is True
+
+    update = database.message_outbox.update_one.await_args.args[1]["$set"]
+    assert "status" not in update
+    assert update["lease_id"] is None
+    assert update["last_error_code"] == "RuntimeError"
+    assert "available_at" in update
 
 
 @pytest.mark.asyncio

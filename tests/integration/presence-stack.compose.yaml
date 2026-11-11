@@ -1,0 +1,6 @@
+# Keep the disposable probe isolated from any user's published test ports.
+services:
+  communications-db-test:
+    ports: !reset []
+  rabbitmq-test:
+    ports: !reset []

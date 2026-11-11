@@ -2,11 +2,13 @@
 
 import asyncio
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from bson.binary import UuidRepresentation
+from bson.codec_options import CodecOptions
 from pymongo.errors import OperationFailure
 
 from app.core.health import _direct_index_readiness_problem
@@ -48,6 +50,108 @@ def send(recipient, content="Hello", attempt=None):
     )
 
 
+async def test_recent_activity_is_received_metadata_across_conversations_and_stable_pages(
+    direct_store, migration_database
+):
+    store, database, pairs = direct_store
+    _, migration = migration_database
+    alice, bob, charlie = uuid4(), uuid4(), uuid4()
+    pairs.extend([(alice, bob), (charlie, bob), (alice, charlie)])
+    incoming = [await store.send(alice, send(bob)), await store.send(charlie, send(bob))]
+    outgoing = await store.send(bob, send(alice))
+    expired = await store.send(alice, send(bob))
+    foreign = await store.send(alice, send(charlie))
+    at = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=1)
+    await migration.direct_messages.update_many(
+        {"_id": {"$in": [item.id for item in incoming]}}, {"$set": {"created_at": at}}
+    )
+    await migration.direct_messages.update_one(
+        {"_id": expired.id}, {"$set": {"created_at": at - timedelta(days=31)}}
+    )
+    await store.mutate(
+        incoming[0].author_id,
+        DirectDelete(
+            type="dm.delete.v1",
+            conversation_id=incoming[0].conversation_id,
+            message_id=incoming[0].id,
+        ),
+    )
+    first = await store.recent_activity(bob, 1, None)
+    second = await store.recent_activity(bob, 1, first.next_cursor)
+    expected = sorted((item.id for item in incoming), reverse=True)
+    assert [first.items[0].id, second.items[0].id] == expected
+    assert first.next_cursor == first.items[-1].id
+    assert second.next_cursor is None
+    assert first.lookback_days == 30
+    for item in first.items + second.items:
+        assert set(item.model_dump()) == {
+            "id",
+            "conversation_id",
+            "author_id",
+            "sequence",
+            "created_at",
+        }
+    for cursor in (outgoing.id, foreign.id, expired.id, uuid4()):
+        with pytest.raises(DirectError, match="invalid_request"):
+            await store.recent_activity(bob, 25, cursor)
+    assert (await store.recent_activity(uuid4(), 25, None)).items == []
+    assert await _direct_index_readiness_problem(database) is None
+    for boundary in (
+        {},
+        {
+            "$or": [
+                {"created_at": {"$lt": first.items[0].created_at}},
+                {"created_at": first.items[0].created_at, "_id": {"$lt": first.items[0].id}},
+            ]
+        },
+    ):
+        plan = await database.command(
+            {
+                "explain": {
+                    "find": "direct_messages",
+                    "filter": {"recipient_id": bob, **boundary},
+                    "sort": {"created_at": -1, "_id": -1},
+                    "hint": "ix_direct_recipient_activity",
+                    "limit": 26,
+                },
+                "verbosity": "queryPlanner",
+            },
+            codec_options=CodecOptions(uuid_representation=UuidRepresentation.STANDARD),
+        )
+        stages = _plan_stages(plan["queryPlanner"]["winningPlan"])
+        assert "IXSCAN" in stages
+        assert not stages.intersection({"SORT", "COLLSCAN"})
+
+
+def _plan_stages(node):
+    if isinstance(node, dict):
+        own = {node["stage"]} if "stage" in node else set()
+        return own.union(*(_plan_stages(value) for value in node.values()))
+    if isinstance(node, list):
+        return set().union(*(_plan_stages(value) for value in node))
+    return set()
+
+
+async def test_recent_activity_requires_the_owned_recipient_index(direct_store, migration_database):
+    store, database, pairs = direct_store
+    _, migration = migration_database
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    await store.send(alice, send(bob))
+    await migration.direct_messages.drop_index("ix_direct_recipient_activity")
+    try:
+        problem = await _direct_index_readiness_problem(database)
+        assert problem is not None and problem.startswith("direct_schema")
+        with pytest.raises(OperationFailure):
+            await store.recent_activity(bob, 25, None)
+    finally:
+        await migration.direct_messages.create_index(
+            [("recipient_id", 1), ("created_at", -1), ("_id", -1)],
+            name="ix_direct_recipient_activity",
+        )
+    assert await _direct_index_readiness_problem(database) is None
+
+
 async def test_first_send_races_converge_and_replays_do_not_increment_sequences_or_metrics(
     direct_store,
 ):
@@ -77,31 +181,44 @@ async def test_first_send_races_converge_and_replays_do_not_increment_sequences_
     assert await _direct_index_readiness_problem(database) is None
 
 
-async def test_established_pair_sends_during_users_outage_after_concurrent_first_sends(
+async def test_established_pair_rechecks_blocks_and_recovers_after_users_outage_or_unblock(
     direct_store,
 ):
     store, _, pairs = direct_store
     alice, bob = uuid4(), uuid4()
     pairs.append((alice, bob))
-    directory = AsyncMock()
-    directory.exists.return_value = True
-    service = DirectService(store, directory)
+    users = AsyncMock()
+    users.exists.return_value = True
+    users.allows_contact.return_value = True
+    service = DirectService(store, users)
     first, second = await asyncio.gather(
         service.send(alice, send(bob)), service.send(bob, send(alice))
     )
     assert first.conversation_id == second.conversation_id
     assert sorted((first.sequence, second.sequence)) == [1, 2]
-    assert 1 <= directory.exists.await_count <= 2
+    assert 1 <= users.exists.await_count <= 2
+    assert users.allows_contact.await_count == 2
 
-    directory.reset_mock()
-    directory.exists.side_effect = DirectError("unavailable")
-    third = await service.send(alice, send(bob))
-    fourth = await service.send(bob, send(alice))
+    users.reset_mock()
+    users.allows_contact.side_effect = DirectError("unavailable")
+    with pytest.raises(DirectError, match="unavailable"):
+        await service.send(alice, send(bob))
+    assert (await store.with_user(alice, bob)).last_sequence == 2
+
+    users.reset_mock()
+    users.allows_contact.side_effect = [False, True, True]
+    with pytest.raises(DirectError, match="not_found"):
+        await service.send(alice, send(bob))
+    third = await service.send(bob, send(alice))
+    fourth = await service.send(alice, send(bob))
     assert (third.sequence, fourth.sequence) == (3, 4)
     assert third.conversation_id == fourth.conversation_id == first.conversation_id
-    directory.exists.assert_not_awaited()
+    users.exists.assert_not_awaited()
 
     unknown = uuid4()
+    users.allows_contact.side_effect = None
+    users.allows_contact.return_value = True
+    users.exists.side_effect = DirectError("unavailable")
     with pytest.raises(DirectError, match="unavailable"):
         await service.send(alice, send(unknown))
     assert await store.with_user(alice, unknown) is None

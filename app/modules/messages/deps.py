@@ -7,6 +7,8 @@ from fastapi import Depends, Header, HTTPException, status
 from starlette.requests import HTTPConnection
 
 from app.integrations.channel_access import ChannelAccessVerifier, get_channel_access_verifier
+from app.integrations.channel_mentions import HttpChannelMentionDecisionsProvider
+from app.integrations.forbidden_words import HttpForbiddenWordsProvider
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.search import MessageSearchService
 from app.modules.messages.search_repository import MongoMessageSearchReader
@@ -47,7 +49,17 @@ async def get_message_service(conn: HTTPConnection) -> MessageService:
         database=conn.app.state.mongo_database,
         client=conn.app.state.mongo_client,
     )
-    return MessageService(repository=repository)
+    forbidden_provider = HttpForbiddenWordsProvider(
+        conn.app.state.settings.servers, conn.app.state.http_client
+    )
+    mentions_provider = HttpChannelMentionDecisionsProvider(
+        conn.app.state.settings.servers, conn.app.state.http_client
+    )
+    return MessageService(
+        repository=repository,
+        forbidden_words=forbidden_provider,
+        mentions_provider=mentions_provider,
+    )
 
 
 async def get_message_search_service(

@@ -4,8 +4,8 @@ Communications owns private conversations between two immutable Users IDs. The
 first committed message creates the conversation; reads never create empty pairs.
 There are no server/channel IDs, moderators, attachments, reactions, mentions,
 search, calls or read/unread markers in this contract. Web/Android integration
-consumes this contract separately. DIS-315 owns applying Users' contact decision
-at `DirectService.send`; this implementation alone does not close DIS-37 CA3.
+consumes this contract separately. Users remains the sole owner of directed block
+relations; Communications consumes only its current private-contact decision.
 
 ## Authentication and readiness
 
@@ -19,12 +19,18 @@ the existing `INTERNAL_SERVICE_CREDENTIAL` and `INTERNAL_SERVICE_AUTH_HEADER`
 (default `X-Service-Authorization`). `USERS_TIMEOUT_SECONDS` defaults to 2.
 Missing URL disables personal live admission and commands report `unavailable`;
 channel messaging remains available. A missing credential, timeout, redirect,
-non-200 response or invalid existence response prevents creating a new conversation.
-Matching committed retries and new sends in an existing conversation do not call
-the directory. The stored immutable pair records that the recipient existed when
-the conversation was created; it does not prove their current account status.
-Changed attempt input returns conflict. Concurrent first sends may independently
-check Users before the unique pair index makes them converge on one conversation.
+non-200 response, or invalid Users response prevents a new message. Matching
+committed retries do not call Users because they recover an existing durable result.
+Every other send calls `POST /internal/v1/contact-decisions`, including sends in an
+open or previously persisted conversation. A denied decision uses neutral `not_found`;
+an unavailable or uncertain decision uses `unavailable`. Neither result writes a
+message, advances the conversation sequence, or publishes a live event.
+
+Only a first send also calls the account-existence contract. The stored immutable
+pair records that the recipient existed when the conversation was created; it does
+not authorize later contact. Changed attempt input returns conflict before policy
+lookup. Concurrent first sends may independently check Users before the unique pair
+index makes them converge on one conversation.
 
 When enabled, the socket receives `connected`, then `{"type":"dm.ready.v1"}`
 after its personal live queue is bound. There is no client-selected recipient
@@ -48,6 +54,22 @@ It checks account existence, including suspended accounts, before the first
 conversation is created; it grants neither contact permission nor a session.
 Unknown recipients return neutral `not_found`. Existing conversations remain
 usable without another existence check; account deletion policy is separate.
+
+Users' service-authenticated `POST /internal/v1/contact-decisions` accepts only:
+
+```json
+{
+  "initiator_user_id": "55555555-5555-4555-8555-555555555555",
+  "recipient_user_id": "11111111-1111-4111-8111-111111111111"
+}
+```
+
+It returns only `{"allowed":true}` or `{"allowed":false}`. The decision is directed:
+if the recipient blocked the initiator, that direction is denied; the reverse send
+is evaluated independently. Blocking never removes the conversation or its history,
+and unblocking permits the next new send after Users confirms the changed decision.
+Edits and deletions of already committed messages remain author operations and do
+not create new private contact.
 
 After majority commit the sender receives `dm.message_ack.v1` with `message`.
 Both participants' sessions receive `dm.message_created.v1` with that same shape:
@@ -140,6 +162,34 @@ there are no delivery/read receipts or unread counters.
 
 ## Storage, lifecycle and rollout
 
+### Recent received metadata
+
+`GET /api/v1/messages/direct-conversations/recent-activity?limit=25&cursor=<message UUID>`
+returns `{items,next_cursor,lookback_days:30}` across the caller's received conversations, newest
+first by immutable creation time and UUID. Each item contains only `id`, `conversation_id`,
+`author_id`, decimal-string `sequence` and UTC `created_at`. There is no content, retry digest,
+attempt ID or synthetic community scope. Tombstones retain creation metadata without deleted text.
+Limits allow 1–50; unknown, foreign or expired anchors receive neutral 422. All responses are no-store.
+
+This is a refresh-only metadata read, not a live-recovery walk: it does not require `dm.ready.v1`
+and does not make a contact decision or mutate history. Existing participant history remains readable
+after blocking. Newer sends cannot extend an older descending anchor. Migration
+`0013_notification_history` adds only `ix_direct_recipient_activity` to existing private messages;
+it creates no collection, validator, event or new runtime grant. The query uses the exact index,
+finite limit and two-second server query bound. Readiness requires the ordered history and usable
+index definition. Drain old exact-history processes before migration/replacement; keep the recorded
+schema/index and repair forward on rollback.
+
+The [canonical history contract](../../discordia-infra/docs/contracts/notification-history-v1.md)
+owns the 30-day rule and App's merge with Notifications metadata. Private message text remains here.
+New migrations in this repository: exactly 1(0013). New environment variables/dependencies: None.
+The isolated direct-flow runner checks the new route through real Gateway and recipient accounts;
+its database tests also cover across-conversation ordering, cursors, tombstones and missing indexes.
+Use `bash tests/integration/assert-direct-flow.sh --full-validation` to run the full formatter/lint/
+coverage suite with all isolated MongoDB/RabbitMQ tests enabled, then the real Gateway probe.
+It pauses the API processes while tests own their fixtures and restarts them before the probe;
+the existing `--database-tests` option retains its focused DM suite.
+
 Migration `0009_direct_messages` adds two strict collections: `direct_conversations`
 with unique canonical `pair_key` and a participant/creation/UUID page index;
 `direct_messages` with unique `(author_id, client_message_id)` and
@@ -163,7 +213,9 @@ deletions never purge private history or close unrelated personal scopes.
 Before rollout, drain old Communications processes, reconcile Infra's runtime
 role (find/insert/update on both new collections; **no remove/schema grants**),
 run one migration job, deploy compatible Users and both Communications processes,
-configure the directory URL/shared internal credential, and verify readiness.
+configure the Users URL/shared internal credential, and verify readiness. Users must
+provide both account existence and the DIS-314 contact-decision contract before this
+Communications version accepts private sends.
 When integrating migration histories, reconcile ordered readiness constants with
 all immutable migrations before release. Do not rewrite any applied migration. Old APIs reject new history; rollback
 requires coordinated compatible images/configuration or a forward fix, retaining
@@ -181,7 +233,10 @@ bash tests/integration/assert-direct-flow.sh --database-tests
 The runner owns a separate disposable Compose project, temporary keys and test
 storage. It uses isolated test MongoDB/RabbitMQ host ports for its database tests,
 real Users/Gateway and two Communications instances for its socket probe, and
-checks two personal broker bindings for one recipient. It never starts or removes
-development volumes. On failure diagnostics remain in a private `/tmp` directory;
-do not share raw logs, credentials or message content. Web/Android UI acceptance,
-DIS-315 block enforcement and read/unread UX remain separate work.
+checks two personal broker bindings for one recipient. The probe creates an existing
+conversation, blocks one direction through Gateway, verifies the open socket cannot
+commit another message, reads the retained history, verifies the reverse direction,
+then unblocks and sends again. It never starts or removes development volumes. On
+failure diagnostics remain in a private `/tmp` directory; do not share raw logs,
+credentials or message content. Web/Android block controls inside the DM surface,
+private-call enforcement, and read/unread UX remain separate work.

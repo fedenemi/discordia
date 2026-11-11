@@ -1,6 +1,6 @@
 """Stable schema identifiers shared by migrations and readiness checks."""
 
-EXPECTED_SCHEMA_VERSION = "0009_direct_messages"
+EXPECTED_SCHEMA_VERSION = "0013_notification_history"
 EXPECTED_SCHEMA_VERSIONS = (
     "0001_message_storage",
     "0002_message_mutations",
@@ -10,6 +10,10 @@ EXPECTED_SCHEMA_VERSIONS = (
     "0006_server_metrics",
     "0007_moderator_deletion_audit",
     "0008_message_reactions",
+    "0009_direct_messages",
+    "0010_private_calls",
+    "0011_message_mentions",
+    "0012_activity_presence",
     EXPECTED_SCHEMA_VERSION,
 )
 SCHEMA_MIGRATIONS_COLLECTION = "_schema_migrations"
@@ -17,6 +21,8 @@ REQUIRED_COLLECTIONS = frozenset(
     {
         "direct_conversations",
         "direct_messages",
+        "private_calls",
+        "presence_connections",
         "channel_streams",
         "messages",
         "message_reactions",

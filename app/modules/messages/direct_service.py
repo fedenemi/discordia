@@ -1,14 +1,15 @@
-"""Own participant and author policy for private conversations.
+"""Own participant, contact, and author policy for private conversations.
 
-All new sends use this service entry point, where DIS-315 can apply Users'
-contact decision. History and author mutations deliberately do not erase prior
-contact when blocking is introduced. Persistence owns atomicity and retries.
+Every new send asks Users for the current directed-contact decision. History and
+author mutations deliberately preserve prior contact after a block. Persistence
+owns message atomicity, idempotency, and transaction retries.
 """
 
 from typing import Protocol
 from uuid import UUID
 
 from app.modules.messages.direct_schemas import (
+    DirectActivityPage,
     DirectConversation,
     DirectConversationPage,
     DirectDelete,
@@ -27,10 +28,12 @@ class DirectError(Exception):
         super().__init__(code)
 
 
-class RecipientDirectory(Protocol):
-    """Ask Users for existence without sharing identity persistence or profiles."""
+class UserContactProvider(Protocol):
+    """Consume only Users' minimal existence and private-contact decisions."""
 
     async def exists(self, user_id: UUID) -> bool: ...
+
+    async def allows_contact(self, initiator_user_id: UUID, recipient_user_id: UUID) -> bool: ...
 
 
 class DirectStore(Protocol):
@@ -48,38 +51,58 @@ class DirectStore(Protocol):
     ) -> DirectHistory: ...
     async def mutate(self, author: UUID, command: DirectEdit | DirectDelete) -> DirectMessage: ...
 
+    async def recent_activity(
+        self, user: UUID, limit: int, cursor: UUID | None
+    ) -> DirectActivityPage: ...
+
 
 class DirectService:
     """Authorize private data using trusted identity and immutable participants.
 
     Resource absence and outsider access have the same error. Author mutations
     repeat the author predicate inside persistence so a transport cannot bypass
-    ownership. A directory outage prevents creation of a new conversation but
-    does not prevent sending within an already established pair.
+    ownership. A Users policy outage prevents every new send, including one in
+    an established pair, without hiding or removing committed history.
     """
 
-    def __init__(self, store: DirectStore, directory: RecipientDirectory) -> None:
+    def __init__(self, store: DirectStore, users: UserContactProvider) -> None:
         self.store = store
-        self.directory = directory
+        self.users = users
+
+    async def recent_activity(
+        self, user: UUID, limit: int, cursor: UUID | None
+    ) -> DirectActivityPage:
+        """Read received metadata without enumerating or creating conversations.
+
+        The store binds both rows and cursor to this trusted recipient. Existing
+        committed history remains readable after contact is blocked; reading does
+        not make a new contact decision, mark messages read or recover live events.
+        """
+        if not 1 <= limit <= 50:
+            raise DirectError("invalid_request")
+        return await self.store.recent_activity(user, limit, cursor)
 
     async def send(self, author: UUID, command: DirectSend) -> DirectMessage:
-        """Check Users only before the first message establishes a participant pair.
+        """Apply the current Users decision before every new durable message.
 
-        A retry remains recoverable during a directory outage. Changed attempt data
-        conflicts even when the replacement recipient does not exist. Persistence
-        repeats the attempt check transactionally to resolve concurrent first sends.
-        Participants never change, so a committed conversation establishes that
-        recipient's existence at creation time. It does not prove current account
-        status or authorize contact after blocking; DIS-315 owns that decision.
+        A matching committed retry is recovery, not new contact, and remains
+        recoverable during a Users outage. Changed attempt data conflicts before
+        any policy lookup. A new message fails closed when Users is unavailable and
+        uses the same neutral result as an unknown recipient when contact is denied.
+
+        Participants never change, so an established pair still avoids repeating
+        the existence lookup. It never bypasses the current contact decision.
         """
         if author == command.recipient_id:
             raise DirectError("invalid_request")
         existing = await self.store.replay(author, command)
         if existing is not None:
             return existing
+        if not await self.users.allows_contact(author, command.recipient_id):
+            raise DirectError("not_found")
         if await self.store.with_user(
             author, command.recipient_id
-        ) is None and not await self.directory.exists(command.recipient_id):
+        ) is None and not await self.users.exists(command.recipient_id):
             raise DirectError("not_found")
         return await self.store.send(author, command)
 

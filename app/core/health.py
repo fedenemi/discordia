@@ -21,6 +21,9 @@ from app.db.migrations.constants import (
 from app.db.migrations.versions.v0004_message_search import SEARCH_INDEXES
 from app.db.migrations.versions.v0006_server_metrics import INDEXES as SERVER_METRIC_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_INDEXES
+from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
+from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
+from app.db.migrations.versions.v0013_notification_history import INDEX as DIRECT_ACTIVITY_INDEX
 
 router = APIRouter(tags=["health"])
 logger = logging.getLogger(__name__)
@@ -112,7 +115,10 @@ async def _data_readiness_problem(database) -> str | None:
                     return "server_metrics_schema"
     except OperationFailure as error:
         return _command_failure("server_metrics_schema", error)
-    return None
+    call_problem = await _call_index_readiness_problem(database)
+    if call_problem is not None:
+        return call_problem
+    return await _presence_index_readiness_problem(database)
 
 
 async def _reaction_index_readiness_problem(database) -> str | None:
@@ -146,6 +152,8 @@ async def _direct_index_readiness_problem(database) -> str | None:
     """
     try:
         for collection, indexes in DIRECT_INDEXES.items():
+            if collection == "direct_messages":
+                indexes = (*indexes, DIRECT_ACTIVITY_INDEX)
             for index in indexes:
                 field = index["keys"][0][0]
                 plan = (
@@ -161,6 +169,58 @@ async def _direct_index_readiness_problem(database) -> str | None:
                     return "direct_schema"
     except OperationFailure as error:
         return _command_failure("direct_schema", error)
+    return None
+
+
+async def _call_index_readiness_problem(database) -> str | None:
+    """Require the exact reservation predicate, not merely an index with its name.
+
+    Partial-index explains expose only ``isPartial``, not the filter that enforces
+    one live call per user. The runtime therefore receives listIndexes solely on
+    private_calls, alongside its find/insert/update rights. No schema write right
+    is granted. Hidden, sparse or differently filtered replacements are unready.
+    """
+    try:
+        indexes = await database["private_calls"].index_information()
+        for expected in CALL_INDEXES:
+            actual = indexes.get(expected["name"], {})
+            if list(actual.get("key", [])) != expected["keys"]:
+                return "private_calls_schema"
+            for option in ("unique", "partialFilterExpression", "expireAfterSeconds"):
+                default = False if option == "unique" else None
+                if actual.get(option, default) != expected.get(option, default):
+                    return "private_calls_schema"
+            if actual.get("sparse", False) or actual.get("hidden", False):
+                return "private_calls_schema"
+    except OperationFailure as error:
+        return _command_failure("private_calls_schema", error)
+    return None
+
+
+async def _presence_index_readiness_problem(database) -> str | None:
+    """Check lease query and TTL indexes using collection-scoped listIndexes access.
+
+    The TTL option is not visible in a query plan. A missing or altered index would
+    either grow retained leases indefinitely or make bounded user queries inefficient.
+    Expiry decisions themselves do not depend on the TTL worker.
+    """
+    try:
+        indexes = await database["presence_connections"].index_information()
+        for expected in PRESENCE_INDEXES:
+            actual = indexes.get(expected["name"], {})
+            if list(actual.get("key", [])) != expected["keys"]:
+                return "presence_schema"
+            if actual.get("expireAfterSeconds") != expected.get("expireAfterSeconds"):
+                return "presence_schema"
+            if (
+                actual.get("unique", False)
+                or actual.get("sparse", False)
+                or actual.get("hidden", False)
+                or actual.get("partialFilterExpression")
+            ):
+                return "presence_schema"
+    except OperationFailure as error:
+        return _command_failure("presence_schema", error)
     return None
 
 
@@ -271,6 +331,12 @@ async def _broker_is_ready(request: Request) -> bool:
             ):
                 return False
             manager = getattr(request.app.state, "connection_manager", None)
+            if (
+                manager is not None
+                and getattr(manager, "calls", None) is not None
+                and not await manager.calls.is_ready()
+            ):
+                return False
             if (
                 manager is not None
                 and manager.direct is not None

@@ -17,7 +17,8 @@ from app.core.config import RabbitMQSettings
 from app.integrations.rabbitmq import RabbitMQEventPublisher
 from app.modules.messages import MessageService, SendMessageCommand
 from app.modules.messages.outbox import OutboxProcessor
-from app.modules.messages.schemas import DeleteMessageCommand
+from app.modules.messages.schemas import DeleteMessageCommand, MessageMentionResult
+from tests.mention_fixtures import recipient
 
 pytest_plugins = ["tests.integration.test_mongodb"]
 
@@ -227,5 +228,106 @@ async def test_real_rabbitmq_publishes_exact_moderator_deletion_fact(
         await database.channel_streams.delete_one({"_id": channel_id})
         await database.server_streams.delete_one({"_id": server_id})
         await queue.delete()
+        await publisher.close()
+        await connection.close()
+
+
+async def test_outbox_publishes_mentions_event_to_rabbitmq(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    service = MessageService(database=database, client=client)
+    rabbit_settings = _test_rabbitmq_settings()
+
+    connection = await aio_pika.connect_robust(
+        host=rabbit_settings.host,
+        port=rabbit_settings.port,
+        login=rabbit_settings.user,
+        password=rabbit_settings.password.get_secret_value(),
+        virtualhost=rabbit_settings.virtual_host,
+        timeout=rabbit_settings.connection_timeout_seconds,
+    )
+
+    channel = await connection.channel()
+    exchange = await channel.declare_exchange(
+        rabbit_settings.events_exchange,
+        type=aio_pika.ExchangeType.TOPIC,
+        durable=True,
+    )
+    mentions_queue = await channel.declare_queue(exclusive=True)
+    await mentions_queue.bind(exchange, routing_key="communications.message_mentions_created.v1")
+
+    publisher = RabbitMQEventPublisher(rabbit_settings)
+    processor = OutboxProcessor(
+        database=database,
+        publisher=publisher,
+        events_exchange=rabbit_settings.events_exchange,
+    )
+
+    server_id = uuid4()
+    channel_id = uuid4()
+    author_id = uuid4()
+    target_user_id = uuid4()
+    recipients = [recipient(target_user_id)]
+
+    try:
+        command = SendMessageCommand(
+            server_id=server_id,
+            channel_id=channel_id,
+            author_id=author_id,
+            client_message_id=uuid4(),
+            content=f"Hey <@{target_user_id}>",
+            mentions=[MessageMentionResult(kind="user", target_id=target_user_id)],
+            recipients=recipients,
+        )
+        message_result = await service.persist_channel_message(command)
+
+        # 1. Assert both message_created and message_mentions_created outbox rows exist
+        outbox_count = await database.message_outbox.count_documents({"channel_id": channel_id})
+        assert outbox_count == 2
+
+        mentions_outbox = await database.message_outbox.find_one(
+            {
+                "channel_id": channel_id,
+                "event_type": "communications.message_mentions_created.v1",
+            }
+        )
+        assert mentions_outbox is not None
+        assert mentions_outbox["status"] == "pending"
+        assert mentions_outbox["payload"]["sequence"] == "1"
+        assert mentions_outbox["payload"]["recipients"] == recipients
+
+        # 2. Process outbox events
+        processed = await processor.process_batch(limit=10)
+        assert processed == 2
+
+        # 3. Assert document status updated to published
+        updated = await database.message_outbox.find_one({"_id": mentions_outbox["_id"]})
+        assert updated is not None
+        assert updated["status"] == "published"
+        assert updated["published_at"] is not None
+
+        # 4. Consume from RabbitMQ and assert envelope
+        delivery = await mentions_queue.get(timeout=5.0)
+        assert delivery is not None
+        await delivery.ack()
+
+        event = json.loads(delivery.body.decode("utf-8"))
+        assert event["id"] == str(mentions_outbox["_id"])
+        assert event["type"] == "communications.message_mentions_created.v1"
+        assert "occurred_at" in event
+
+        payload = event["payload"]
+        assert payload["server_id"] == str(server_id)
+        assert payload["channel_id"] == str(channel_id)
+        assert payload["message_id"] == str(message_result.id)
+        assert payload["sequence"] == "1"
+        assert payload["recipients"] == [{k: str(v) for k, v in r.items()} for r in recipients]
+    finally:
+        await database.message_outbox.delete_many({"channel_id": channel_id})
+        await database.messages.delete_many({"channel_id": channel_id})
+        await database.channel_streams.delete_one({"_id": channel_id})
+        await database.server_streams.delete_one({"_id": server_id})
+        await mentions_queue.delete()
         await publisher.close()
         await connection.close()

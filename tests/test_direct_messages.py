@@ -84,35 +84,38 @@ def test_command_rejects_client_identity(identity):
 
 
 async def test_send_checks_self_unknown_and_provider_failure_before_persistence():
-    store, directory = AsyncMock(), AsyncMock()
+    store, users = AsyncMock(), AsyncMock()
     store.replay.return_value = None
     store.with_user.return_value = None
-    service = DirectService(store, directory)
+    users.allows_contact.return_value = True
+    service = DirectService(store, users)
     author = uuid4()
     command = DirectSend(
         type="dm.send.v1", recipient_id=author, client_message_id=uuid4(), content="Hello"
     )
     with pytest.raises(DirectError, match="invalid_request"):
         await service.send(author, command)
-    directory.exists.assert_not_called()
+    users.allows_contact.assert_not_called()
+    users.exists.assert_not_called()
     command = command.model_copy(update={"recipient_id": uuid4()})
-    directory.exists.return_value = False
+    users.exists.return_value = False
     with pytest.raises(DirectError, match="not_found"):
         await service.send(author, command)
-    directory.exists.side_effect = DirectError("unavailable")
+    users.allows_contact.side_effect = DirectError("unavailable")
     with pytest.raises(DirectError, match="unavailable"):
         await service.send(author, command)
     store.send.assert_not_called()
 
 
-async def test_established_conversation_sends_in_both_directions_without_user_lookup():
+async def test_established_conversation_rechecks_directed_contact_without_existence_lookup():
     saved = message()
-    store, directory = AsyncMock(), AsyncMock()
+    store, users = AsyncMock(), AsyncMock()
     store.replay.return_value = None
     store.with_user.return_value = conversation(saved)
     store.send.return_value = saved
-    directory.exists.side_effect = DirectError("unavailable")
-    service = DirectService(store, directory)
+    users.allows_contact.return_value = True
+    users.exists.side_effect = DirectError("unavailable")
+    service = DirectService(store, users)
     for author, recipient in (
         (saved.author_id, saved.recipient_id),
         (saved.recipient_id, saved.author_id),
@@ -122,16 +125,43 @@ async def test_established_conversation_sends_in_both_directions_without_user_lo
         )
         assert await service.send(author, command) == saved
         store.with_user.assert_any_await(author, recipient)
-    directory.exists.assert_not_called()
+        users.allows_contact.assert_any_await(author, recipient)
+    users.exists.assert_not_called()
+    assert users.allows_contact.await_count == 2
     assert store.send.await_count == 2
+
+
+async def test_blocked_contact_fails_neutrally_and_unblock_restores_new_sends():
+    saved = message()
+    store, users = AsyncMock(), AsyncMock()
+    store.replay.return_value = None
+    store.with_user.return_value = conversation(saved)
+    store.send.return_value = saved
+    users.allows_contact.side_effect = [False, True]
+    service = DirectService(store, users)
+    command = DirectSend(
+        type="dm.send.v1",
+        recipient_id=saved.recipient_id,
+        client_message_id=uuid4(),
+        content="Hello",
+    )
+
+    with pytest.raises(DirectError, match="not_found"):
+        await service.send(saved.author_id, command)
+    store.send.assert_not_called()
+
+    assert await service.send(saved.author_id, command) == saved
+    store.send.assert_awaited_once_with(saved.author_id, command)
+    users.exists.assert_not_called()
 
 
 async def test_committed_retry_resolves_before_directory_and_attempt_conflict_is_preserved():
     saved = message()
-    store, directory = AsyncMock(), AsyncMock()
+    store, users = AsyncMock(), AsyncMock()
     store.replay.return_value = saved
-    directory.exists.side_effect = DirectError("unavailable")
-    service = DirectService(store, directory)
+    users.allows_contact.side_effect = DirectError("unavailable")
+    users.exists.side_effect = DirectError("unavailable")
+    service = DirectService(store, users)
     command = DirectSend(
         type="dm.send.v1",
         recipient_id=saved.recipient_id,
@@ -142,7 +172,8 @@ async def test_committed_retry_resolves_before_directory_and_attempt_conflict_is
     store.replay.side_effect = DirectError("conflict")
     with pytest.raises(DirectError, match="conflict"):
         await service.send(saved.author_id, command.model_copy(update={"recipient_id": uuid4()}))
-    directory.exists.assert_not_called()
+    users.allows_contact.assert_not_called()
+    users.exists.assert_not_called()
     store.send.assert_not_called()
 
 
@@ -226,6 +257,78 @@ async def test_directory_checks_strict_internal_contract(status, body, expected)
             assert await directory.exists(user) is expected
 
 
+@pytest.mark.parametrize(
+    "status,body,expected",
+    [
+        (200, '{"allowed":true}', True),
+        (200, '{"allowed":false}', False),
+        (200, '{"allowed":"true"}', None),
+        (200, '{"allowed":true,"blocked_by":"hidden"}', None),
+        (302, "", None),
+        (401, "", None),
+        (503, "", None),
+    ],
+)
+async def test_contact_decision_checks_strict_internal_contract(status, body, expected):
+    initiator, recipient = uuid4(), uuid4()
+
+    def respond(request):
+        assert request.url.path == "/internal/v1/contact-decisions"
+        assert request.headers["x-service-authorization"] == "test-only"
+        assert (
+            request.content
+            == (
+                '{"initiator_user_id":"'
+                + str(initiator)
+                + '","recipient_user_id":"'
+                + str(recipient)
+                + '"}'
+            ).encode()
+        )
+        return httpx.Response(status, content=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        users = HttpRecipientDirectory(
+            UsersSettings(base_url="http://users.test"),
+            InternalServiceIngressSettings(credential="test-only"),
+            client,
+        )
+        if expected is None:
+            with pytest.raises(DirectError, match="unavailable"):
+                await users.allows_contact(initiator, recipient)
+        else:
+            assert await users.allows_contact(initiator, recipient) is expected
+
+
+async def test_contact_decision_fails_closed_without_configuration_or_on_timeout():
+    initiator, recipient = uuid4(), uuid4()
+
+    def timeout(request):
+        raise httpx.ReadTimeout("private provider detail", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+        providers = (
+            HttpRecipientDirectory(
+                UsersSettings(),
+                InternalServiceIngressSettings(credential="test-only"),
+                client,
+            ),
+            HttpRecipientDirectory(
+                UsersSettings(base_url="http://users.test"),
+                InternalServiceIngressSettings(credential=""),
+                client,
+            ),
+            HttpRecipientDirectory(
+                UsersSettings(base_url="http://users.test"),
+                InternalServiceIngressSettings(credential="test-only"),
+                client,
+            ),
+        )
+        for users in providers:
+            with pytest.raises(DirectError, match="unavailable"):
+                await users.allows_contact(initiator, recipient)
+
+
 class Socket:
     def __init__(self):
         self.frames = []
@@ -253,6 +356,7 @@ async def setup_direct(saved, adapter=None):
     store.replay.return_value = None
     store.conversation.return_value = conversation(saved)
     store.send.return_value = saved
+    directory.allows_contact.return_value = True
     service = DirectService(store, directory)
     direct = DirectMessaging(manager, adapter or MemoryFanoutAdapter(), service)
     manager.direct = direct
@@ -263,6 +367,35 @@ async def setup_direct(saved, adapter=None):
         manager.connect(socket, user, uuid4())
         await direct.connect(socket)
     return manager, direct, sockets
+
+
+async def test_blocked_socket_send_returns_neutral_error_without_persistence_or_fanout():
+    saved = message()
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    store, users, adapter = AsyncMock(), AsyncMock(), AsyncMock()
+    store.replay.return_value = None
+    users.allows_contact.return_value = False
+    service = DirectService(store, users)
+    direct = DirectMessaging(manager, adapter, service)
+    manager.direct = direct
+    sender = Socket()
+    manager.connect(sender, saved.author_id, uuid4())
+
+    await direct.handle(
+        sender,
+        {
+            "type": "dm.send.v1",
+            "recipient_id": str(saved.recipient_id),
+            "client_message_id": str(uuid4()),
+            "content": "Hello",
+        },
+    )
+
+    assert sender.frames == [{"type": "dm.error.v1", "code": "not_found"}]
+    users.allows_contact.assert_awaited_once_with(saved.author_id, saved.recipient_id)
+    store.with_user.assert_not_called()
+    store.send.assert_not_called()
+    adapter.publish.assert_not_called()
 
 
 async def test_personal_live_delivery_multiple_sessions_duplicates_gaps_and_revocation():

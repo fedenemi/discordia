@@ -1,4 +1,4 @@
-"""Exercise real Gateway identity, Users existence and two-instance private messaging.
+"""Exercise real Gateway identity, Users policy and two-instance private messaging.
 
 All identities and tokens belong to this disposable fixture. Output contains only
 fixed assertion labels; HTTP bodies, socket payloads and credentials remain private.
@@ -86,6 +86,26 @@ async def barrier():
             await asyncio.sleep(0.1)
 
 
+async def recent_activity(client, prefix, alice, bob, outsider, first, second):
+    """Prove Gateway recipient isolation and the content-free recent read on real owners."""
+    received = await request(client, "GET", prefix + "/recent-activity", bob)
+    sent_back = await request(client, "GET", prefix + "/recent-activity", alice)
+    assert [item["id"] for item in received["items"]] == [first["id"]]
+    assert [item["id"] for item in sent_back["items"]] == [second["id"]]
+    assert received["lookback_days"] == 30
+    assert set(received["items"][0]) == {
+        "id",
+        "conversation_id",
+        "author_id",
+        "sequence",
+        "created_at",
+    }
+    assert (await request(client, "GET", prefix + "/recent-activity", outsider))["items"] == []
+    await request(
+        client, "GET", prefix + "/recent-activity?cursor=" + first["id"], alice, expected=422
+    )
+
+
 async def verify():
     global stage
     async with httpx.AsyncClient(timeout=15) as client, AsyncExitStack() as stack:
@@ -137,6 +157,8 @@ async def verify():
         await request(client, "GET", prefix + "/with/" + alice_id, outsider, expected=404)
         page = await request(client, "GET", path + "?limit=1", bob)
         assert page["has_more"] and page["through"] == "2"
+        stage = "recipient-only-recent-metadata"
+        await recent_activity(client, prefix, alice, bob, outsider, first, second)
         stage = "author-mutations"
         await b.send(
             json.dumps(
@@ -205,6 +227,31 @@ async def verify():
         assert replay["items"] == [offline]
         refreshed = await request(client, "GET", path, bob)
         assert refreshed["items"][0] == deleted
+        stage = "directed-block-history-and-unblock"
+        await request(client, "PUT", "/api/v1/users/me/blocks/" + alice_id, bob, expected=204)
+        await a.send(
+            json.dumps(
+                {
+                    "type": "dm.send.v1",
+                    "recipient_id": bob_id,
+                    "client_message_id": str(uuid4()),
+                    "content": "Blocked",
+                }
+            )
+        )
+        assert (await receive(a, "dm.error.v1"))["code"] == "not_found"
+        retained = await request(client, "GET", path, bob)
+        assert [item["sequence"] for item in retained["items"]] == ["1", "2", "3"]
+        opposite = await send(b, alice_id, content="Directional")
+        assert opposite["sequence"] == "4"
+        assert (
+            await receive(
+                a, "dm.message_created.v1", lambda f: f["message"]["id"] == opposite["id"]
+            )
+        )["message"] == opposite
+        await request(client, "DELETE", "/api/v1/users/me/blocks/" + alice_id, bob, expected=204)
+        restored = await send(a, bob_id, content="Restored")
+        assert restored["sequence"] == "5"
         stage = "logout-cleanup"
         await request(
             client,
@@ -219,10 +266,11 @@ async def verify():
         assert b.close_code == 1008
         await request(client, "GET", path, bob, expected=401)
         # Another user's authenticated socket remains usable after Bob's revocation.
-        assert (await send(a, bob_id))["sequence"] == "4"
+        assert (await send(a, bob_id))["sequence"] == "6"
         print(
             "DM runtime cases passed: pair creation, both directions, two-process copy, "
-            "retry conflict, participant isolation, author mutations, offline recovery, logout.",
+            "retry conflict, participant isolation, author mutations, offline recovery, "
+            "recipient-only recent metadata, directed block, retained history, unblock, logout.",
             flush=True,
         )
 
