@@ -22,6 +22,7 @@ from app.modules.community.models import (
     MemberMute,
     Membership,
     MembershipRole,
+    ModerationAuditEntry,
     ModerationReport,
     OwnershipTransfer,
     Role,
@@ -103,6 +104,7 @@ class SqlAlchemyServerDeletionRepository:
         """Delete children in foreign-key order while preserving only terminal audit rows."""
         for model in (
             CommunityOutbox,
+            ModerationAuditEntry,
             ServerFirstJoin,
             ServerMembershipDay,
             ChannelDeletion,

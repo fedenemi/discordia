@@ -14,6 +14,7 @@ from app.modules.community.models import (
     Category,
     Channel,
     Membership,
+    ModerationAuditEntry,
     Role,
     Server,
     ServerFirstJoin,
@@ -147,10 +148,11 @@ async def test_ordering_migration_preserves_rows_and_historical_group_order(
         assert categorized.one() == (early_category_id, 0)
         assert order_version == 1
 
-        # Upgrade seeded aggregate baselines for legacy test roots; this case
-        # deliberately tests ordering rollback, independently of history retention.
+        # Upgrade seeded derived rows for legacy test roots; this case deliberately
+        # tests ordering rollback, independently of newer history retention.
         async with runtime_engine.begin() as connection:
             await connection.execute(delete(ServerMembershipDay))
+            await connection.execute(delete(ModerationAuditEntry))
         migrate("downgrade", "0008_server_deletion")
         async with runtime_engine.connect() as connection:
             retained_categories = await connection.scalar(

@@ -21,6 +21,7 @@ from app.modules.community.models import (
     Invitation,
     Membership,
     MembershipRole,
+    ModerationAuditEntry,
     ModerationReport,
     OwnershipTransfer,
     Role,
@@ -36,13 +37,14 @@ from app.modules.community.repository import create_server_atomically
 
 @pytest_asyncio.fixture(autouse=True)
 async def legacy_migration_snapshot_isolation(request, integration_database):
-    """Keep older-schema fixtures from retaining newly seeded growth aggregates.
+    """Keep older-schema fixtures from retaining guarded new history.
 
     These tests intentionally migrate legacy synthetic roots back and forth.
-    Upgrade now seeds snapshots even for their raw-SQL roots. Clear only this
-    disposable database's aggregate fixtures before/after older migration cases,
-    so a later case can reach the older guard it actually tests. New growth
-    tests retain their own snapshots and exercise the real downgrade refusal.
+    Upgrade now seeds snapshots and moderation audit rows even for their raw-SQL
+    roots. Clear only this disposable database's derived fixtures before/after
+    older migration cases, so a later case can reach the older guard it actually
+    tests. Feature-owned tests retain their rows while they assert each real
+    downgrade refusal.
     """
     name = request.module.__name__.rsplit(".", 1)[-1]
     legacy = name.endswith("_migration") or name in {
@@ -58,6 +60,10 @@ async def legacy_migration_snapshot_isolation(request, integration_database):
         async with engine.begin() as connection:
             if await connection.scalar(text("SELECT to_regclass('public.server_membership_days')")):
                 await connection.execute(delete(ServerMembershipDay))
+            if await connection.scalar(
+                text("SELECT to_regclass('public.moderation_audit_entries')")
+            ):
+                await connection.execute(text("DELETE FROM moderation_audit_entries"))
 
     try:
         await clear_snapshots()
@@ -80,6 +86,7 @@ async def _remove_fixture_community(factory, server_id):
         for model in (
             ForbiddenWord,
             CommunityOutbox,
+            ModerationAuditEntry,
             ServerFirstJoin,
             ServerMembershipDay,
             ServerDeletion,
