@@ -19,6 +19,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
+from app.modules.attachments.repository import associate, stage_message_cleanup
 from app.modules.messages.direct_schemas import (
     RECENT_ACTIVITY_DAYS,
     DirectActivity,
@@ -32,6 +33,7 @@ from app.modules.messages.direct_schemas import (
     DirectSend,
 )
 from app.modules.messages.direct_service import DirectError
+from app.modules.messages.exceptions import MessageValidationError
 from app.modules.messages.metrics import stage_global_send_count
 
 
@@ -49,7 +51,11 @@ def _matching_attempt(document, command: DirectSend) -> DirectMessage | None:
     if document is None:
         return None
     digest = hashlib.sha256(command.content.encode()).hexdigest()
-    if document["recipient_id"] != command.recipient_id or document["digest"] != digest:
+    if (
+        document["recipient_id"] != command.recipient_id
+        or document["digest"] != digest
+        or document.get("attachment_ids", []) != command.attachment_ids
+    ):
         raise DirectError("conflict")
     return _model(DirectMessage, document)
 
@@ -179,6 +185,11 @@ class DirectRepository:
                 "created_at": conversation["updated_at"],
                 "revision": Int64(0),
             }
+            if command.attachment_ids:
+                document["attachments"] = await associate(
+                    self.db, session, command, author, document["_id"]
+                )
+                document["attachment_ids"] = command.attachment_ids
             await self.db.direct_messages.insert_one(document, session=session)
             await stage_global_send_count(self.db, session, document["created_at"])
             return _model(DirectMessage, document)
@@ -315,10 +326,18 @@ class DirectRepository:
                 if isinstance(command, DirectEdit):
                     raise DirectError("not_found")
                 return _model(DirectMessage, existing)
+            if (
+                isinstance(command, DirectEdit)
+                and not command.content.strip()
+                and not existing.get("attachments")
+            ):
+                raise MessageValidationError("Message needs text or attachments")
+            if not isinstance(command, DirectEdit) and existing.get("attachments"):
+                await stage_message_cleanup(self.db, session, command.message_id)
             changes = (
                 {"content": command.content, "edited_at": datetime.now(UTC)}
                 if isinstance(command, DirectEdit)
-                else {"content": None, "deleted_at": datetime.now(UTC)}
+                else {"content": None, "deleted_at": datetime.now(UTC), "attachments": []}
             )
             document = await self.db.direct_messages.find_one_and_update(
                 query,

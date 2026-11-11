@@ -65,8 +65,19 @@ def test_direct_text_rules_match_channels(content):
         DirectSend(
             type="dm.send.v1", recipient_id=uuid4(), client_message_id=uuid4(), content=content
         )
-    with pytest.raises(ValidationError):
-        DirectEdit(type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content)
+    if content.strip():
+        with pytest.raises(ValidationError):
+            DirectEdit(
+                type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content
+            )
+    else:
+        # Persistence, not client input, decides whether the existing files permit this edit.
+        assert (
+            DirectEdit(
+                type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content
+            ).content
+            == ""
+        )
 
 
 @pytest.mark.parametrize("identity", ["author_id", "user_id", "session_id", "participants"])

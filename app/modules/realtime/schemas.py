@@ -5,7 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.modules.messages.schemas import MessageResult, validate_message_content
+from app.modules.messages.attachment_schemas import AttachmentMessageInput, validate_edit_text
+from app.modules.messages.schemas import MessageResult
 
 
 class SubscribeCommand(BaseModel):
@@ -20,20 +21,13 @@ class SubscribeCommand(BaseModel):
     )
 
 
-class SendMessageCommand(BaseModel):
+class SendMessageCommand(AttachmentMessageInput):
     """Client command to send a message."""
 
     type: Literal["send_message"]
     server_id: UUID
     channel_id: UUID
     client_message_id: UUID
-    content: str = Field(min_length=1, max_length=2000)
-
-    @field_validator("content")
-    @classmethod
-    def validate_content_non_empty(cls, value: str) -> str:
-        """Ensure content contains no null bytes and has at least one non-whitespace character."""
-        return validate_message_content(value)
 
 
 class EditMessageCommand(BaseModel):
@@ -44,13 +38,13 @@ class EditMessageCommand(BaseModel):
     type: Literal["edit_message"]
     channel_id: UUID
     message_id: UUID
-    content: str = Field(min_length=1, max_length=2000)
+    content: str = Field(max_length=2000)
 
     @field_validator("content")
     @classmethod
     def validate_content_non_empty(cls, value: str) -> str:
         """Apply the creation text contract to edits as well."""
-        return validate_message_content(value)
+        return validate_edit_text(value)
 
 
 class DeleteMessageCommand(BaseModel):

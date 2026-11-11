@@ -12,6 +12,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
+from app.modules.attachments.repository import stage_scope_cleanup
 from app.modules.messages.documents import (
     MessageOutboxDocument,
     ServerHistoryDeletedPayload,
@@ -161,6 +162,8 @@ class ServerDeletionRepository:
         channel purge, terminal server purge removes these user/server facts;
         identifier-free global totals remain outside this deletion path.
         """
+        if await stage_scope_cleanup(self._database, {"server_id": server_id}, batch_size):
+            return 1
         for collection in ("message_reactions", "server_metric_days", "server_activity_days"):
             removed = await self._delete_batch(collection, {"server_id": server_id}, batch_size)
             if removed:

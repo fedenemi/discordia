@@ -13,15 +13,16 @@ from pymongo.errors import DuplicateKeyError, OperationFailure
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
+from app.modules.attachments.repository import associate, stage_message_cleanup, stage_scope_cleanup
 from app.modules.messages.documents import (
-    ChannelHistoryDeletedPayload,
     ChannelStreamDocument,
-    MessageCreatedPayload,
-    MessageDocument,
     MessageMentionsCreatedPayload,
     MessageOutboxDocument,
-    ModeratorMessageDeletedPayload,
     ServerStreamDocument,
+    build_history_deleted_outbox_document,
+    build_message_document,
+    build_moderator_deletion_outbox_document,
+    build_outbox_document,
 )
 from app.modules.messages.exceptions import (
     ChannelDeletionContractError,
@@ -84,6 +85,7 @@ class MessageRepository:
                         existing["server_id"] != command.server_id
                         or existing["channel_id"] != command.channel_id
                         or existing["content"] != command.content
+                        or existing.get("attachment_ids", []) != command.attachment_ids
                     ):
                         raise MessageValidationError(
                             f"Client message {command.client_message_id} "
@@ -206,12 +208,15 @@ class MessageRepository:
 
         message = current
         if current.get("deleted_at") is None:
+            if current.get("attachments"):
+                await stage_message_cleanup(self._database, session, command.message_id)
             is_moderator_deletion = current["author_id"] != command.requester_id
             moderation_event_id = uuid4() if is_moderator_deletion else None
             deletion_fields: dict[str, object] = {
                 "content": None,
                 "deleted_at": now,
                 "mentions": [],
+                "attachments": [],
             }
             if moderation_event_id is not None:
                 deletion_fields.update(
@@ -236,44 +241,9 @@ class MessageRepository:
                 await self._database.message_outbox.insert_one(outbox, session=session)
         return message
 
-    @staticmethod
-    def _build_moderator_deletion_outbox_document(
-        *,
-        moderation_event_id: UUID,
-        message: MessageDocument,
-        actor_user_id: UUID,
-        deleted_at: datetime,
-    ) -> MessageOutboxDocument:
-        """Build the one stable, content-free audit fact for a foreign deletion.
-
-        The outbox identifier is also retained on the tombstone. Broker retries can
-        therefore deliver at least once without inventing a second logical action,
-        while the Servers consumer deduplicates this exact identifier.
-        """
-        payload: ModeratorMessageDeletedPayload = {
-            "server_id": message["server_id"],
-            "channel_id": message["channel_id"],
-            "message_id": message["_id"],
-            "actor_user_id": actor_user_id,
-            "target_user_id": message["author_id"],
-            "deleted_at": deleted_at,
-        }
-        return {
-            "_id": moderation_event_id,
-            "server_id": message["server_id"],
-            "channel_id": message["channel_id"],
-            "event_type": "communications.message_deleted_by_moderator.v1",
-            "payload": payload,
-            "created_at": deleted_at,
-            "status": "pending",
-            "available_at": deleted_at,
-            "lease_id": None,
-            "attempt_count": 0,
-            "published_at": None,
-            "failed_at": None,
-            "last_error_code": None,
-            "purge_after": None,
-        }
+    _build_moderator_deletion_outbox_document = staticmethod(
+        build_moderator_deletion_outbox_document
+    )
 
     async def edit_message(self, command: EditMessageCommand) -> MessageResult:
         """Commit an edit before a channel fence or reject it after the fence.
@@ -319,40 +289,7 @@ class MessageRepository:
             now = datetime.now(UTC)
             await self._touch_server_stream(session, server_id, now)
 
-            current = await self._database.messages.find_one(
-                {
-                    "_id": command.message_id,
-                    "channel_id": command.channel_id,
-                    "author_id": command.author_id,
-                    "deleted_at": None,
-                },
-                session=session,
-            )
-            if current is None:
-                raise MessageNotFoundError("Message not found")
-
-            new_mentions = intersect_mentions(current.get("mentions") or [], command.content)
-
-            updated = await self._database.messages.find_one_and_update(
-                {
-                    "_id": command.message_id,
-                    "channel_id": command.channel_id,
-                    "author_id": command.author_id,
-                    "deleted_at": None,
-                },
-                {
-                    "$set": {
-                        "content": command.content,
-                        "mentions": new_mentions,
-                    },
-                    "$currentDate": {"edited_at": True},
-                    "$inc": {"revision": 1},
-                },
-                return_document=ReturnDocument.AFTER,
-                session=session,
-            )
-            if updated is None:
-                raise MessageNotFoundError("Message not found")
+            updated = await self._update_active_message(session, command)
             await stage_activity(self._database, session, server_id, command.author_id, now)
             await self._database.channel_streams.update_one(
                 {"_id": command.channel_id, "deleted_at": None},
@@ -360,6 +297,51 @@ class MessageRepository:
                 session=session,
             )
         return MessageResult.model_validate(updated)
+
+    async def _update_active_message(self, session, command):
+        """Keep empty-text policy, approved mentions and author mutation on one row.
+
+        The caller holds stream guards in the same transaction. Reading attachments
+        here prevents a text-only message from becoming empty and avoids trusting
+        attachment claims from an edit command. Files themselves are never edited.
+        """
+        current = await self._database.messages.find_one(
+            {
+                "_id": command.message_id,
+                "channel_id": command.channel_id,
+                "author_id": command.author_id,
+                "deleted_at": None,
+            },
+            session=session,
+        )
+        if current is None:
+            raise MessageNotFoundError("Message not found")
+
+        if not command.content.strip() and not current.get("attachments"):
+            raise MessageValidationError("Message needs text or attachments")
+        new_mentions = intersect_mentions(current.get("mentions") or [], command.content)
+
+        updated = await self._database.messages.find_one_and_update(
+            {
+                "_id": command.message_id,
+                "channel_id": command.channel_id,
+                "author_id": command.author_id,
+                "deleted_at": None,
+            },
+            {
+                "$set": {
+                    "content": command.content,
+                    "mentions": new_mentions,
+                },
+                "$currentDate": {"edited_at": True},
+                "$inc": {"revision": 1},
+            },
+            return_document=ReturnDocument.AFTER,
+            session=session,
+        )
+        if updated is None:
+            raise MessageNotFoundError("Message not found")
+        return updated
 
     async def get_channel_history(
         self,
@@ -513,6 +495,8 @@ class MessageRepository:
         retain counts, while terminal server purge removes only scoped facts.
         """
         now = datetime.now(UTC)
+        # BSON millisecond precision keeps the first ACK identical to confirmed replay.
+        now = now.replace(microsecond=now.microsecond // 1000 * 1000)
         message_id = uuid4()
 
         async with (
@@ -524,10 +508,20 @@ class MessageRepository:
                 max_commit_time_ms=3000,
             ),
         ):
+            retry = await HistoryRepository(self._database, self._client).find_send_retry(
+                command, session=session
+            )
+            if retry is not None:
+                return retry
             await self._touch_server_stream(session, command.server_id, now)
             sequence, message_time = await self._allocate_channel_sequence(session, command, now)
 
             message_doc = self._build_message_document(message_id, command, sequence, message_time)
+            if command.attachment_ids:
+                message_doc["attachments"] = await associate(
+                    self._database, session, command, command.author_id, message_id
+                )
+                message_doc["attachment_ids"] = command.attachment_ids
             await self._database.messages.insert_one(message_doc, session=session)
 
             outbox_doc = self._build_outbox_document(message_id, command, sequence, message_time)
@@ -628,27 +622,7 @@ class MessageRepository:
 
         return initial_sequence
 
-    @staticmethod
-    def _build_message_document(
-        message_id: UUID,
-        command: SendMessageCommand,
-        sequence: Int64,
-        now: datetime,
-    ) -> MessageDocument:
-        return {
-            "_id": message_id,
-            "server_id": command.server_id,
-            "channel_id": command.channel_id,
-            "author_id": command.author_id,
-            "client_message_id": command.client_message_id,
-            "sequence": sequence,
-            "content": command.content,
-            "created_at": now,
-            "revision": 0,
-            "edited_at": None,
-            "deleted_at": None,
-            "mentions": [{"kind": m.kind, "target_id": m.target_id} for m in command.mentions],
-        }
+    _build_message_document = staticmethod(build_message_document)
 
     @staticmethod
     def _build_mentions_outbox_document(
@@ -682,37 +656,7 @@ class MessageRepository:
             "purge_after": None,
         }
 
-    @staticmethod
-    def _build_outbox_document(
-        message_id: UUID,
-        command: SendMessageCommand,
-        sequence: Int64,
-        now: datetime,
-    ) -> MessageOutboxDocument:
-        payload: MessageCreatedPayload = {
-            "server_id": command.server_id,
-            "channel_id": command.channel_id,
-            "message_id": message_id,
-            "author_id": command.author_id,
-            "sequence": sequence,
-            "created_at": now,
-        }
-        return {
-            "_id": uuid4(),
-            "server_id": command.server_id,
-            "channel_id": command.channel_id,
-            "event_type": "communications.message_created.v1",
-            "payload": payload,
-            "created_at": now,
-            "status": "pending",
-            "available_at": now,
-            "lease_id": None,
-            "attempt_count": 0,
-            "published_at": None,
-            "failed_at": None,
-            "last_error_code": None,
-            "purge_after": None,
-        }
+    _build_outbox_document = staticmethod(build_outbox_document)
 
     async def fence_channel_stream(
         self,
@@ -858,6 +802,10 @@ class MessageRepository:
 
         Returns the number of deleted documents (0 when empty).
         """
+        if await stage_scope_cleanup(
+            self._database, {"channel_id": channel_id, "server_id": server_id}, batch_size
+        ):
+            return 1
         removed = await self._server_deletions.purge_reactions_batch(
             {"channel_id": channel_id, "server_id": server_id}, batch_size
         )
@@ -1096,33 +1044,4 @@ class MessageRepository:
         await self._database.message_outbox.insert_one(reconstructed, session=session)
         return reconstructed
 
-    @staticmethod
-    def _build_history_deleted_outbox_document(
-        purge_event_id: UUID,
-        channel_id: UUID,
-        server_id: UUID,
-        deletion_event_id: UUID,
-        purged_at: datetime,
-    ) -> MessageOutboxDocument:
-        payload: ChannelHistoryDeletedPayload = {
-            "server_id": server_id,
-            "channel_id": channel_id,
-            "deletion_event_id": deletion_event_id,
-            "purged_at": purged_at,
-        }
-        return {
-            "_id": purge_event_id,
-            "server_id": server_id,
-            "channel_id": channel_id,
-            "event_type": "communications.channel_history_deleted.v1",
-            "payload": payload,
-            "created_at": purged_at,
-            "status": "pending",
-            "available_at": datetime.now(UTC),
-            "lease_id": None,
-            "attempt_count": 0,
-            "published_at": None,
-            "failed_at": None,
-            "last_error_code": None,
-            "purge_after": None,
-        }
+    _build_history_deleted_outbox_document = staticmethod(build_history_deleted_outbox_document)

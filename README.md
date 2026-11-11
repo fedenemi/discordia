@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0013_notification_history` and every owned collection.
+ordered history through `0014_message_attachments` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -682,3 +682,12 @@ See [the direct-message contract](docs/direct-messages.md#recent-received-metada
 cursors, readiness, coordinated replacement and rollback. New migrations here: exactly 1(0013);
 new environment variables/dependencies: None. The isolated direct-flow runner checks the new
 recipient-only route through real Gateway and both Communications processes.
+
+### Private message attachments
+
+Channel and DM sends accept up to five JPEG/PNG/WebP/PDF files, each at most 10 MiB.
+The [attachment contract](docs/message-attachments.md) defines reservation/upload,
+authorized downloads, retries, cleanup, client examples and verification. Reconcile
+Infra's runtime role and run **one migration**, `0014_message_attachments`, with old
+writers stopped before replacing both instances. Compose supplies private local
+storage; production uses the complete Communications Cloudinary credential group.
