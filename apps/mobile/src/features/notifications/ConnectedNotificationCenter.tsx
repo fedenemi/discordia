@@ -8,6 +8,7 @@ import {
   type NotificationHistoryItem,
 } from '@discordia/shared';
 import { loadMobileConfig } from '../../core/config';
+import { MobilePushSettings } from './MobilePushSettings';
 import { NotificationCenter } from './NotificationCenter';
 import { openDirect } from '../directMessages/DirectSession';
 
@@ -92,5 +93,12 @@ export function ConnectedNotificationCenter({
       openDirect();
     }
   };
-  return <NotificationCenter model={model} onOpen={open} topInset={topInset} />;
+  return (
+    <NotificationCenter
+      model={model}
+      onOpen={open}
+      topInset={topInset}
+      settings={<MobilePushSettings />}
+    />
+  );
 }

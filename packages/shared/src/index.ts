@@ -196,6 +196,8 @@ export * from './notifications/notificationPreferences';
 export * from './notifications/notificationHistory';
 export * from './notifications/useNotificationHistory';
 export * from './notifications/gatewayNotificationHistory';
+export * from './notifications/pushNotifications';
+export * from './notifications/usePushSettings';
 export { createGatewayPublicProfileAdapter } from './profile/gatewayPublicProfile';
 export { PublicProfileError } from './profile/publicProfile';
 export type {

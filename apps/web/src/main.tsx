@@ -24,6 +24,8 @@ import {
   createGatewayLogin,
   createGatewayGoogleLogin,
   createGatewayLogout,
+  createGatewayPushNotificationsAdapter,
+  deletePushDeviceBeforeLogout,
   createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
@@ -48,7 +50,12 @@ import { App } from './App';
 import { createWebGoogleProof } from './core/webGoogleProof';
 import { RegistrationEnergyProvider } from './features/auth/RegistrationEnergy';
 import { consumeInvitationToken } from './features/auth/routing';
-import { loadWebConfig } from './core/config';
+import { loadWebConfig, loadWebPushConfig } from './core/config';
+import {
+  readWebPushInstallationId,
+  startWebPushOpenBridge,
+} from './core/webPush';
+import { WebPushNotifications } from './features/notifications/WebPushNotifications';
 import { createWebProfileUpdater } from './core/webProfileUpdater';
 import { createWebSessionIdentityResolver } from './core/webSessionIdentity';
 import { createWebServersAdapter } from './core/webServersAdapter';
@@ -70,6 +77,8 @@ if (!root) {
 
 // Strip the secret before session restoration makes any network request.
 const initialInviteToken = consumeInvitationToken();
+// A window opened from a notification receives its target during startup.
+startWebPushOpenBridge();
 
 const { apiBaseUrl } = loadWebConfig();
 const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
@@ -110,6 +119,8 @@ const gatewayUserBlocksAdapter = createGatewayUserBlocksAdapter({ apiBaseUrl });
 const gatewayTwoFactorAdapter = createGatewayTwoFactorAdapter({ apiBaseUrl });
 const webUnreadLiveAdapter = createWebUnreadLiveAdapter(apiBaseUrl);
 const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
+const pushAdapter = createGatewayPushNotificationsAdapter({ apiBaseUrl });
+const pushConfig = loadWebPushConfig();
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as
   string | undefined;
@@ -143,6 +154,8 @@ const register: RegisterHandler = async (input) => {
 };
 
 const logout: LogoutHandler = async () => {
+  // Unbind this browser while the session can still authorize the request.
+  await deletePushDeviceBeforeLogout(pushAdapter, readWebPushInstallationId());
   await gatewayLogout();
   forgetSessionUser();
 };
@@ -184,6 +197,10 @@ async function start(rootElement: HTMLElement) {
                   names={gatewayProfileSummariesReader}
                   bindLifecycle={bindWebDirectLifecycle}
                 >
+                  <WebPushNotifications
+                    adapter={pushAdapter}
+                    config={pushConfig}
+                  />
                   <RegistrationEnergyProvider>
                     <WebPrivateCalls
                       base={apiBaseUrl}

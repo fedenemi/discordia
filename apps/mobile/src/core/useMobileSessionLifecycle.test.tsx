@@ -39,6 +39,11 @@ vi.mock('./mobileGatewaySession', () => ({
   },
 }));
 
+const push = vi.hoisted(() => ({ unregister: vi.fn(async () => undefined) }));
+vi.mock('./mobilePushDevice', () => ({
+  unregisterMobilePushDevice: push.unregister,
+}));
+
 vi.mock('./nativeInvitation', async importOriginal => {
   const original = await importOriginal<typeof import('./nativeInvitation')>();
   return {
@@ -463,5 +468,23 @@ describe('Mobile session lifecycle', () => {
     expect(router.replace).not.toHaveBeenCalled();
     expect(lifecycles[0]?.logoutBusy).toBe(false);
     expect(lifecycles[0]?.logoutError).toBe('');
+  });
+
+  it('unregisters this push installation before revoking the session', async () => {
+    const { session } = prepareSession();
+    const order: string[] = [];
+    push.unregister.mockImplementationOnce(async () => {
+      order.push('push');
+    });
+    vi.spyOn(session, 'logout').mockImplementation(async () => {
+      order.push('logout');
+      clearActiveSession();
+    });
+    await mount();
+    await act(async () => {
+      await lifecycles[0]!.logout();
+    });
+    expect(order).toEqual(['push', 'logout']);
+    expect(router.replace).toHaveBeenCalledExactlyOnceWith('/');
   });
 });

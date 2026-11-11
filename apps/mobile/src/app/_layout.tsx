@@ -43,6 +43,7 @@ import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
 import { ServerDeletionWorkspace } from '../features/servers/ServerDeletion';
 import { mobileServersAdapter } from '../core/mobileServersAdapter';
 import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifecycle';
+import { MobilePushNotifications } from '../features/notifications/MobilePushNotifications';
 import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
 
 const { apiBaseUrl } = loadMobileConfig();
@@ -108,6 +109,8 @@ export default function RootLayout() {
                             <RegistrationNavigation />
                           </MobilePrivateCalls>
                         </RegistrationEnergyProvider>
+                        {/* After navigation so a cold-start tap replaces the initial redirect. */}
+                        <MobilePushNotifications />
                       </DirectMessagesProvider>
                     </ServerDeletionWorkspace>
                   </UserBlocksProvider>

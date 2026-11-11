@@ -20,6 +20,11 @@ $env:PATH = '<Node 22.22.3 directory>;' + $env:JAVA_HOME + '\bin;' + $env:PATH
 npx expo prebuild --platform android --no-install
 ```
 
+For push notifications, set `GOOGLE_SERVICES_JSON` to the path of the Firebase
+`google-services.json` for `com.anonymous.discordiamobile` before prebuild and the
+Gradle build. Keep that file outside the repository; without it the APK builds but
+hides push. See [push notifications](../../../docs/push-notifications.md).
+
 Build through the generated Gradle wrapper. Release builds include JavaScript;
 the normal debug development client requires Expo's development server. Set the
 existing public `EXPO_PUBLIC_API_BASE_URL` to the appropriate Gateway origin

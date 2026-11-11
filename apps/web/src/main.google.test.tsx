@@ -16,6 +16,7 @@ vi.mock('react-dom/client', () => ({
 }));
 vi.mock('./core/config', () => ({
   loadWebConfig: () => ({ apiBaseUrl: 'https://gateway.example.test' }),
+  loadWebPushConfig: () => undefined,
 }));
 vi.mock('./core/webGoogleProof', () => ({
   createWebGoogleProof: () => composition.proof,

@@ -11,6 +11,7 @@
       "supportsTablet": true
     },
     "android": {
+      "package": "com.anonymous.discordiamobile",
       "permissions": ["android.permission.CAMERA"],
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
@@ -48,7 +49,14 @@
           "photosPermission": "Discordia necesita acceso a tus fotos para actualizar tu avatar."
         }
       ],
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#ABA8FF"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

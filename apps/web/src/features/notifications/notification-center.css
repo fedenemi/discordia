@@ -82,3 +82,26 @@
     width: 100%;
   }
 }
+.push-settings {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+}
+.push-settings__switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.push-settings__switch input {
+  width: 20px;
+  height: 20px;
+  accent-color: #a78bfa;
+}
+.push-settings__switch input:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 3px;
+}

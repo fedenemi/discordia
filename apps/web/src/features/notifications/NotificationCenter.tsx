@@ -4,6 +4,7 @@ import {
   type NotificationHistoryItem,
   type NotificationHistoryModel,
 } from '@discordia/shared';
+import type { ReactNode } from 'react';
 import './notification-center.css';
 
 function Feedback({ model }: { model: NotificationHistoryModel }) {
@@ -66,9 +67,12 @@ function Entry({
 export function NotificationCenter({
   model,
   onOpen,
+  settings,
 }: {
   model: NotificationHistoryModel;
   onOpen: (item: NotificationHistoryItem) => void;
+  /** Account notification settings rendered above the history. */
+  settings?: ReactNode;
 }) {
   return (
     <section
@@ -84,6 +88,7 @@ export function NotificationCenter({
           Actualizar
         </button>
       </header>
+      {settings}
       <Feedback model={model} />
       <ul>
         {model.items.map((item) => (
