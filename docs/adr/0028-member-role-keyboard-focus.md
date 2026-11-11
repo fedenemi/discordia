@@ -1,0 +1,29 @@
+# Keyboard focus during member-role changes
+
+Status: accepted.
+
+## Decision
+
+Keep the current inline Members directory. Before assigning or removing a role,
+focus its stable **Roles del miembro** section. A disabled button can lose browser
+focus, and a removed role can delete its button entirely. Escape collapses the
+settled member and focuses their name; while the write or its follow-up read is
+pending, it does neither. An open role picker consumes Escape first.
+
+The retained standalone modal restores focus to its surface when a pending-state
+transition leaves focus outside it or on a disabled control. Usable focus already
+inside stays put. Escape closes only when settled and the entry restores focus.
+
+## Why and consequences
+
+Keeping disabled controls preserves the existing mutation guards. Replacing them
+with `aria-disabled` alone would require rebuilding activation protection. A
+stable focus target handles both disabled and removed buttons directly.
+
+Inline content keeps ordinary Tab navigation; only the modal traps Tab/Shift+Tab.
+No completion callback focuses an old member after navigation. Focus never sends
+requests, retries a write, or changes Shared's login and membership lifecycle.
+No dependency, backend contract, environment variable or migration changes.
+
+The [role guide](../roles-ui.md#member-role-keyboard-verification) describes the
+real-browser regression and its limits.
