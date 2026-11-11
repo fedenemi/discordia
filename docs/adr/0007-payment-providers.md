@@ -35,11 +35,12 @@ its terms, so it is excluded rather than ranked. Merchants of record charge abou
 
 Use two providers, selected per purchase:
 
-- **Mercado Pago** for users billed in Argentina, in ARS: Checkout Pro preferences
-  (`POST /checkout/preferences`, `GET /v1/payments/{id}`) for points and
-  subscriptions without a plan (`POST /preapproval`, `GET`/`PUT /preapproval/{id}`)
-  for Premium. Webhooks carry an HMAC-SHA256 `x-signature` over
-  `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`.
+- **Mercado Pago** for users billed in Argentina, in ARS: Checkout Pro through the
+  Orders API (`POST /v1/orders` with `X-Idempotency-Key`, `GET /v1/orders/{id}`) for
+  points and subscriptions without a plan (`POST /preapproval`,
+  `GET`/`PUT /preapproval/{id}`) for Premium. Mercado Pago marks the older Checkout Pro
+  Preferences API as soon to be discontinued, so it is not used. Webhooks carry an
+  HMAC-SHA256 `x-signature` over `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`.
 - **PayPal** for users billed outside Argentina, in USD: Orders v2 with `CAPTURE`
   intent for points and Subscriptions v1 (product, plan, subscription, cancel) for
   Premium. Webhooks are verified through `POST /v1/notifications/verify-webhook-signature`
