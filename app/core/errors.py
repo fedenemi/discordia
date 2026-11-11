@@ -11,6 +11,8 @@ strict bodies, and trusted identity failures.
 Self-membership reads, departures and expulsion also keep identity and validation failures private.
 Settings routes use the same no-store policy, with one safe validation body for
 their staged strict input rather than framework errors that echo rejected values.
+Moderation-report routes apply that safe policy so rejected reasons are never
+reflected by framework validation details.
 """
 
 from fastapi import FastAPI, Request
@@ -49,11 +51,13 @@ def _is_administrative_path(request: Request) -> bool:
     segments = path.split("/")
     return (
         (len(segments) == 5 and bool(segments[4]) and request.scope.get("method") == "GET")
+        or _is_mention_options_path(request)
         or (len(segments) == 6 and segments[5] == "deletion")
         or (len(segments) == 6 and segments[5] == "bans")
         or (len(segments) == 6 and segments[5] in {"settings", "metrics"})
         or (len(segments) == 9 and segments[5] == "channels" and segments[7] == "role-overrides")
         or (len(segments) == 7 and segments[5] == "bans")
+        or (len(segments) in {7, 8} and segments[5:7] == ["moderation", "reports"])
         or (len(segments) == 8 and segments[5] == "bans" and segments[7] == "current")
         or (len(segments) in {6, 7} and segments[5] == "ownership-transfers")
         or (len(segments) in {6, 7} and segments[5] == "membership")
@@ -114,7 +118,19 @@ async def _validation_error(request: Request, error: RequestValidationError):
     stable safe errors for path, body, and identity validation. Other scoped
     routes retain their established validation representation.
     """
+    if request.url.path.startswith("/api/v1/servers/mutual/"):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid mutual servers request"},
+            headers={"Cache-Control": "no-store"},
+        )
     segments = request.url.path.split("/")
+    if _is_mention_options_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid mention options query"},
+            headers={"Cache-Control": "no-store"},
+        )
     if (
         segments[1:4] == ["api", "v1", "servers"]
         and len(segments) == 6
@@ -136,16 +152,43 @@ async def _validation_error(request: Request, error: RequestValidationError):
             content={"detail": "Invalid channel permission request"},
             headers={"Cache-Control": "no-store"},
         )
+    if (
+        len(segments) == 6
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5] == "forbidden-words"
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid forbidden words request"},
+            headers={"Cache-Control": "no-store"},
+        )
     if _is_settings_path(request):
         return JSONResponse(
             status_code=422,
             content={"detail": "Invalid server settings request"},
             headers={"Cache-Control": "no-store"},
         )
+    if _is_reports_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid moderation report request"},
+            headers={"Cache-Control": "no-store"},
+        )
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _is_mention_options_path(request: Request) -> bool:
+    """Recognize the selector even when its UUIDs fail transport validation."""
+    parts = request.url.path.split("/")
+    return (
+        len(parts) == 8
+        and parts[1:4] == ["api", "v1", "servers"]
+        and parts[5] == "channels"
+        and parts[7] == "mention-options"
+    )
 
 
 def _is_settings_path(request: Request) -> bool:
@@ -160,6 +203,16 @@ def _is_settings_path(request: Request) -> bool:
         len(segments) == 6
         and segments[1:4] == ["api", "v1", "servers"]
         and segments[5] == "settings"
+    )
+
+
+def _is_reports_path(request: Request) -> bool:
+    """Identify report routes without parsing an untrusted server or report UUID."""
+    segments = request.url.path.split("/")
+    return (
+        len(segments) in {7, 8}
+        and segments[1:4] == ["api", "v1", "servers"]
+        and segments[5:7] == ["moderation", "reports"]
     )
 
 

@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI
 
 from app.core.config import GatewayIngressSettings, Settings
@@ -12,6 +13,7 @@ from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.db.session import create_database_engine, create_session_factory
+from app.integrations.communications import HttpMessageReportTargetReader
 from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage import build_server_icon_storage
 from app.integrations.rabbitmq import RabbitMqCommunityTransport
@@ -21,16 +23,20 @@ from app.modules.community.community_events import (
     CommunityOutboxPublisherWorker,
     DeletionAcknowledgementHandler,
 )
+from app.modules.community.forbidden_words_router import router as forbidden_words_router
 from app.modules.community.internal_router import router as internal_community_router
 from app.modules.community.kicks_router import router as kicks_router
 from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.membership_router import router as membership_router
+from app.modules.community.mention_options_router import router as mention_options_router
 from app.modules.community.metrics import ServerMetricRepository
 from app.modules.community.metrics_router import router as metrics_router
+from app.modules.community.mutual_servers_router import router as mutual_servers_router
 from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
     router as ownership_transfers_router,
 )
+from app.modules.community.reports_router import router as reports_router
 from app.modules.community.router import router as community_router
 from app.modules.community.schemas import DeleteRoleRequest
 from app.modules.community.server_deletion_router import router as server_deletion_router
@@ -103,6 +109,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         transport = None
         worker = None
         task = None
+        communications_client = None
+        application.state.message_report_target_reader = None
+
+        if resolved_settings.communications is not None:
+            assert resolved_settings.internal is not None
+            communications_client = httpx.AsyncClient(
+                base_url=str(resolved_settings.communications.base_url).rstrip("/"),
+                timeout=resolved_settings.communications.timeout_seconds,
+                follow_redirects=False,
+                trust_env=False,
+            )
+            application.state.message_report_target_reader = HttpMessageReportTargetReader(
+                communications_client,
+                resolved_settings.internal.service_auth_header,
+                resolved_settings.internal.service_credential.get_secret_value(),
+            )
 
         try:
             if resolved_settings.rabbitmq is not None:
@@ -131,6 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await task
             if transport is not None:
                 await transport.close()
+            if communications_client is not None:
+                await communications_client.aclose()
             await engine.dispose()
 
     application = FastAPI(
@@ -141,9 +165,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def private_metric_responses(request, call_next):
-        """Prevent scoped metric responses, identity failures and validation from caching."""
+        """Keep scoped metrics and public-profile intersection responses non-cacheable."""
         response = await call_next(request)
-        if request.url.path.endswith(("/metrics", "/activity", "/server-metrics-access-decisions")):
+        if request.url.path.startswith("/api/v1/servers/mutual/") or request.url.path.endswith(
+            ("/metrics", "/activity", "/server-metrics-access-decisions")
+        ):
             response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -153,12 +179,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings=settings.gateway if settings is not None else GatewayIngressSettings(),
         protected_prefixes=("/api/v1/servers",),
     )
+
+    @application.middleware("http")
+    async def private_forbidden_words(request, call_next):
+        response = await call_next(request)
+        if request.url.path.endswith("/forbidden-words"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    application.include_router(forbidden_words_router)
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
+    application.include_router(mutual_servers_router)
     application.include_router(
         channel_permissions_router, prefix="/api/v1/servers", tags=["servers"]
     )
+    application.include_router(mention_options_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(settings_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         server_deletion_router,
@@ -182,6 +219,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(internal_community_router, tags=["internal"])
     application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
+    application.include_router(reports_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(kicks_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(membership_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(

@@ -51,6 +51,30 @@ summaries. It uses the existing `(user_id, joined_at, id)` index for keyset page
 the cursor is a position, not permission. Each page rechecks membership, so a
 removed member cannot keep discovering a server from an earlier list response.
 
+### Public-profile communities in common (DIS-24)
+
+`GET /api/v1/servers/mutual/{target_user_id}?limit=25&cursor=<membership UUID>`
+intersects the authenticated viewer's current memberships with the explicit
+target's current memberships. Limits are1–50; results contain only
+`{servers:[{id,name,icon_url}],next_cursor}`. Suspended/deleted communities are
+excluded. Zero-role memberships remain eligible. An unknown target and no
+shared communities both yield an empty page; this does not disclose global
+account state. Users separately owns active-target public-profile admission.
+
+Pages order by the viewer's descending `(joined_at,id)` and use one lookahead
+row. The optional cursor must still belong to this exact eligible pair;
+foreign/departed/unqualified anchors return safe422. Leaving and rejoining
+cannot revive the old membership UUID. Each page rechecks current rows; it is
+not a persistent authority grant or a distributed lease. All controlled responses
+are no-store, dependency failure is503, and extra query fields are rejected.
+
+The dedicated `mutual_servers` application/SQL/router modules use existing
+membership indexes and a two-second operation-local SQL statement budget inside
+a short read transaction. They do not read Users, enumerate rosters, copy private
+membership/owner data, mutate state or emit events. See the
+[canonical public-profile contract](../../discordia-infra/docs/contracts/public-profile-v1.md).
+This change adds zero migrations, environment variables and dependencies.
+
 ### Platform staff discovery
 
 `GET /api/v1/servers/admin` is a separate global read capability, not a broader
@@ -404,6 +428,64 @@ audit remain private. The page also identifies its `server_id` and current
 `access_version`, while its UUID keyset cursor is only a position and never an
 authorization lease. Every continuation rechecks current authority and target
 eligibility, and clients must still let each mutation reauthorize independently.
+
+## Moderation reports
+
+`community/reports.py` owns report creation, retry identity, pending-target
+deduplication, moderator reads, and terminal review policy. The strict HTTP models
+live in `community/report_schemas.py`; `community/report_repository.py` owns
+PostgreSQL locks and keyset reads. Reports retain user IDs and content-free message
+metadata independently of memberships and messages so later removal does not rewrite
+review evidence. Terminal server deletion still purges this server-owned aggregate.
+
+Creation requires a current active membership. User reports resolve another current
+same-server member under the server mutation fence. Message reports have a two-phase
+boundary: Servers first proves current membership and text-channel visibility in a
+read-only transaction, rolls it back, then asks Communications for the exact
+message's author and creation time. Servers subsequently locks the server and repeats
+every local check before inserting. It never holds a PostgreSQL transaction over the
+network, and Communications never receives the reason, reporter identity, or a
+client-provided permission claim. A provider failure creates no partial report.
+
+The external message decision is a current snapshot, not a lease. A message can be
+deleted after confirmation while its stable IDs remain in the report. A committed
+`request_id` retry is recovered before another provider call, even after the target
+disappears, but the reporter must still be a current member. Different input under
+that identity conflicts. Partial unique indexes enforce one pending report for each
+`(server, reporter, exact target)` under concurrent or noncooperating writers.
+
+List pages are newest-first by `(created_at, id)` and contain pending reports only.
+The retained report UUID cursor is server-scoped and positional, not a snapshot or
+authority lease; current owner, administrator, or `ban_members` capability is
+rechecked on every page and mutation. A resolution stores the first reviewer,
+timestamp, and `reviewed` or `dismissed` outcome. It does not perform another
+moderation action or advance access state. Public records exclude content,
+attachments, profiles, emails, account state, and internal credentials. The exact
+[public and internal contract](contracts/moderation-reports-v1.md) defines shapes,
+safe failures, and rollout.
+
+```mermaid
+sequenceDiagram
+    actor Member
+    actor Moderator
+    participant Gateway
+    participant Servers
+    participant DB as PostgreSQL
+    participant Communications
+    Member->>Gateway: POST report with request ID, target, and reason
+    Gateway->>Servers: Trusted current user identity
+    Servers->>DB: Read-only membership and channel preflight
+    Servers->>DB: Roll back before remote I/O
+    Servers->>Communications: Exact server/channel/message metadata decision
+    Communications-->>Servers: Stable author and message time, or neutral denial
+    Servers->>DB: Lock server; recheck actor, scope, retry, and pending duplicate
+    Servers->>DB: Commit one content-free report
+    Servers-->>Member: 201 new report or 200 exact retry
+    Moderator->>Gateway: GET pending page / PATCH terminal state
+    Gateway->>Servers: Trusted current moderator identity
+    Servers->>DB: Recheck owner/admin/ban_members and read or resolve
+    Servers-->>Moderator: Non-cacheable retained report state
+```
 
 ## Member expulsion
 
@@ -1027,6 +1109,19 @@ text page gates on ordinary server visibility or a genuinely visible channel,
 independently of the cursor, while filtering each row before the limit.
 Current members still use membership-only navigation watches to learn restoration.
 
+## Channel mention discovery
+
+`community/mention_options_router.py` exposes the bodyless selector below the
+existing protected Gateway prefix. `mention_options.py` owns scoped cursor and
+paging policy; `access_repository.py` reuses DIS-366's current author authorization
+and recipient visibility predicates. Authorization and the bounded page share one
+read-only repeatable-read transaction, with rollback on every exit. User references
+are enriched by App through Users; Servers returns no profile or privileged roster
+data. Role discovery and the everyone hint require the server-level mass grant or
+owner/administrator bypass. The existing administrative directory remains privileged.
+The [selector contract](contracts/channel-mention-options-v1.md) owns schemas,
+pagination limits, lifecycle and the real Gateway/provider verification path.
+
 ## Internal channel-access provider
 
 `POST /internal/v1/channel-access-decisions` is mounted separately from the
@@ -1072,6 +1167,24 @@ grants or bootstrap defaults. Its downgrade refuses remaining reaction grants
 without deleting data. Readiness verifies its exact revision and validated permission
 vocabulary. See the [migration guide](../README.md#migrations) for image sequencing
 and the DIS-322 App compatibility prerequisite before assigning new grants.
+
+Migration `0017_mention_everyone` widens the permission CHECK to include `mention_everyone`.
+This single server-level permission authorizes both `@role` and `@everyone` mentions.
+Its downgrade refuses remaining grants transactorially. Readiness verifies the
+exact revision and validated permission check.
+
+`POST /internal/v1/channel-mention-decisions` tells Communications which mentions
+the author may use and which channel members may receive them (DIS-366).
+Author sending authority is checked against active membership, text channel kind,
+channel role overrides, and mutes; failure yields `404 {"allowed": false}`.
+Recipient visibility is evaluated in the same read-only snapshot, where recipient
+mutes do not restrict visibility. Mentions are subject to a 1,000 distinct user
+quota per message: individual mentions are prioritized, mass mentions are evaluated
+in order of appearance, and any mass mention exceeding the quota degrades entirely
+to `plain_text`. Candidate expansion is capped at 1,001 in PostgreSQL using a lateral
+join to detect excess without unbounded row loading. Transient operational errors
+from Servers must be distinguished by Communications from `plain_text` decisions.
+See the [v1 mention decisions contract](contracts/channel-mention-decisions-v1.md).
 
 Communications uses the `manage_messages` decision only for deleting another
 author's message; it owns author checks, message state, and deletion. Servers
@@ -1137,9 +1250,11 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0012_channel_role_overrides`, scoped channel-rule
-foreign keys/checks/indexes, the independent typed channel revision, and the
-existing required tables/indexes and category/channel position constraints, and
+with a bounded timeout. Readiness requires exactly `0016_merge_reports_words`,
+preserving both independent migration histories, plus scoped channel-rule
+foreign keys/checks/indexes, the forbidden-word schema, moderation-report schema,
+the independent typed channel revision, the existing required tables/indexes and
+category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
 validated outbox vocabulary, plus the exact validated eleven-name role-permission
 CHECK. A forged revision stamp or same-named weaker check
@@ -1311,3 +1426,11 @@ row; reads carry unchanged days forward without scanning all retained history.
 Coverage is independent of first joins and cannot be rewritten by runtime.
 Terminal purge removes snapshots; they contain no user identifiers. The canonical
 contract defines end-date stock semantics, unknown coverage and ordered rollout.
+
+## Forbidden words
+
+Servers owns a versioned list per server. Current owners and administrators read
+and replace it through Gateway; the active-server fence serializes replacement
+with authority and lifecycle changes. Communications reads committed snapshots
+through a separately authenticated internal endpoint. The [contract](forbidden-words.md)
+describes validation, concurrency and deployment.

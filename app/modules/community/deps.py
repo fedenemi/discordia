@@ -40,6 +40,18 @@ from app.modules.community.ownership_transfers import (
     OwnershipTransferTargetError,
     OwnershipTransferUnavailableError,
 )
+from app.modules.community.report_repository import SqlAlchemyModerationReportRepository
+from app.modules.community.reports import (
+    InvalidModerationReportCursorError,
+    InvalidModerationReportTargetError,
+    MessageReportValidationUnavailableError,
+    ModerationReportAlreadyResolvedError,
+    ModerationReportDuplicateError,
+    ModerationReportPermissionDeniedError,
+    ModerationReportRequestConflictError,
+    ModerationReportService,
+    ModerationReportUnavailableError,
+)
 from app.modules.community.repository import SqlAlchemyInvitationRepository
 
 
@@ -219,6 +231,42 @@ async def get_ban_service(
         raise _moderation_error(409, "Server ban command conflict") from exc
     except InvalidBanListCursorError as exc:
         raise _moderation_error(422, "Invalid server ban list cursor") from exc
+
+
+async def get_moderation_report_service(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncIterator[ModerationReportService]:
+    """Compose report policy with its optional Communications metadata reader.
+
+    Missing provider configuration disables only new message reports. The service
+    can still create user reports, recover an exact committed message-report retry,
+    list pending work, and resolve it. This boundary exposes stable neutral errors
+    without returning upstream bodies, report reasons, or persistence details.
+    """
+    reader = getattr(request.app.state, "message_report_target_reader", None)
+    service = ModerationReportService(
+        SqlAlchemyModerationReportRepository(session),
+        reader,
+    )
+    try:
+        yield service
+    except ModerationReportPermissionDeniedError as exc:
+        raise _moderation_error(403, "Missing required permission") from exc
+    except ModerationReportUnavailableError as exc:
+        raise _moderation_error(404, "moderation_report_unavailable") from exc
+    except ModerationReportDuplicateError as exc:
+        raise _moderation_error(409, "report_already_pending") from exc
+    except ModerationReportRequestConflictError as exc:
+        raise _moderation_error(409, "report_request_conflict") from exc
+    except ModerationReportAlreadyResolvedError as exc:
+        raise _moderation_error(409, "report_already_resolved") from exc
+    except InvalidModerationReportTargetError as exc:
+        raise _moderation_error(422, "invalid_report_target") from exc
+    except InvalidModerationReportCursorError as exc:
+        raise _moderation_error(422, "invalid_moderation_report_cursor") from exc
+    except MessageReportValidationUnavailableError as exc:
+        raise _moderation_error(503, "message_report_validation_unavailable") from exc
 
 
 async def get_ownership_transfer_service(

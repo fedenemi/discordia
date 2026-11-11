@@ -13,6 +13,30 @@ platform integration remain pending. See the [settings implementation guide](doc
 for supported requests, rollout limits and isolated Gateway/provider verification.
 Migration `0010_server_settings` supplies banner/revision storage and projections.
 
+## Public-profile communities in common (DIS-24)
+
+`GET /api/v1/servers/mutual/{target_user_id}?limit=25&cursor=<membership UUID>`
+intersects the authenticated viewer's current memberships with the explicit
+target's current memberships. Limits are1–50; results contain only
+`{servers:[{id,name,icon_url}],next_cursor}`. Suspended/deleted communities are
+excluded. Zero-role memberships remain eligible. An unknown target and no
+shared communities both yield an empty page; this does not disclose global
+account state. Users separately owns active-target public-profile admission.
+
+Pages order by the viewer's descending `(joined_at,id)` and use one lookahead
+row. The optional cursor must still belong to this exact eligible pair;
+foreign/departed/unqualified anchors return safe422. Leaving and rejoining
+cannot revive the old membership UUID. Each page rechecks current rows; it is
+not a persistent authority grant or a distributed lease. All controlled responses
+are no-store, dependency failure is503, and extra query fields are rejected.
+
+The dedicated `mutual_servers` application/SQL/router modules use existing
+membership indexes and a two-second operation-local SQL statement budget inside
+a short read transaction. They do not read Users, enumerate rosters, copy private
+membership/owner data, mutate state or emit events. See the
+[canonical public-profile contract](../discordia-infra/docs/contracts/public-profile-v1.md).
+This change adds zero migrations, environment variables and dependencies.
+
 ## Requirements
 
 - Python 3.13
@@ -70,6 +94,40 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Channel mention decisions
+
+`POST /internal/v1/channel-mention-decisions` provides authoritative mention
+authorization and recipient audience resolution for Communications (DIS-366).
+See the [v1 API and policy](docs/contracts/channel-mention-decisions-v1.md).
+It receives the author's `user_id`, `server_id`, `channel_id`, and between 1 and 20
+mention targets (`user`, `role`, or `everyone`). Targets are deduplicated
+preserving their first appearance.
+
+The author must be a current member capable of sending in the text channel
+(accounting for channel overrides and mutes). The server-level `mention_everyone`
+permission authorizes both `@role` and `@everyone` mentions; owners and administrators
+bypass this check. Recipient users and their source membership IDs are resolved in the same read-only snapshot based
+on channel visibility (`view_channels`), where a recipient mute does not remove visibility.
+Mentions are subject to a 1,000 distinct recipient ceiling: individual mentions take priority,
+mass mentions are evaluated in order of appearance, and any mass mention that would
+cause the union to exceed 1,000 distinct users degrades to `plain_text` in its entirety.
+PostgreSQL expansion is capped at 1,001 candidates per mass target to detect excess
+without unbounded row loading.
+
+Migration `0017_mention_everyone` widens the `role_permissions` check constraint
+and updates the catalog and `/readyz`. Downgrade transactorially refuses to proceed
+if any `mention_everyone` grant remains.
+
+## Channel mention selector
+
+`GET /api/v1/servers/{server_id}/channels/{channel_id}/mention-options` gives
+current channel writers minimal visible user references or permitted role IDs
+and names. Each bounded page reuses the mention sending/visibility policy; this
+read does not open the administrative directory or authorize a later message.
+See the [selector contract](docs/contracts/channel-mention-options-v1.md) for
+schemas, lifecycle, client fixtures and the isolated real Gateway runner.
+No new migrations, environment variables or dependencies are required.
+
 ## Channel role overrides
 
 Per-role exceptions can allow or deny access in one channel without changing the
@@ -86,6 +144,24 @@ dependency is required. Downgrade refuses retained rules or any advanced channel
 revision, including after clearing rules: prefer forward repair after use.
 The independent metrics migration history on dev must be reconciled at integration
 before deployment; do not erase either history or treat this work branch as that merge.
+
+## Moderation reports
+
+Current members create user or accessible server-message reports at
+`POST /api/v1/servers/{server_id}/moderation/reports`. Current owners, explicit
+administrators, and members with `ban_members` list pending reports and mark them
+`reviewed` or `dismissed` through the same route family. Every response is
+non-cacheable. The [v1 report contract](docs/contracts/moderation-reports-v1.md)
+defines strict public shapes, retry identity, pending-target uniqueness, cursor
+ordering, safe errors, retained identifiers, and the internal Communications
+metadata decision.
+
+Set `COMMUNICATIONS_BASE_URL` to the compatible internal Communications origin to
+enable new message reports. Servers uses `COMMUNICATIONS_TIMEOUT_SECONDS` and the
+existing `INTERNAL_SERVICE_AUTH_HEADER`/`INTERNAL_SERVICE_CREDENTIAL`; it sends no
+reason, reporter identity, content, or permission claim. If the origin is absent or
+unavailable, user reports and moderator review remain operational while new message
+reports fail closed. Nonlocal origins require HTTPS.
 
 ## Migrations
 
@@ -173,6 +249,23 @@ To roll back, stop writers and explicitly remove every `add_reactions` grant thr
 the existing role-permission API before downgrading to `0010_server_settings` and
 starting the old image. Downgrade refuses remaining reaction grants transactionally,
 without deleting them or changing the revision. Prefer forward repair after use.
+
+Migration `0015_moderation_reports` follows the merged metrics/channel-override
+head `0014_merge_channel_overrides`. It adds empty report storage, retained retry
+identity, validated target/review invariants, newest-first lookup, and concurrent
+pending-target uniqueness. `/readyz` requires the table, all three indexes, and all
+five validated checks. Apply it before starting this image; deploy the compatible
+Communications metadata decision before enabling message-report clients.
+
+The migration does not invent historical reports or copy message content. Its
+downgrade is allowed only before the first report is retained. After use, preserve
+the evidence and schema, roll back client exposure if necessary, and use forward
+repair rather than a destructive downgrade. The new Communications settings are
+runtime-only and do not change migration identity or expose the internal credential.
+
+Integration revision `0016_merge_reports_words` preserves both independent
+`0015_moderation_reports` and `0015_forbidden_words` histories. Deploy and verify
+this single merged head; do not rewrite either applied migration to linearize them.
 
 Generate a revision after adding or changing models:
 
@@ -1545,3 +1638,10 @@ not revoke login. See the [canonical lifecycle](docs/architecture.md#member-expu
 New environment variables: None. New migrations: 0. Deploy this additive Servers
 endpoint before its App controls. Rolling back the image does not restore removed
 memberships; users must explicitly rejoin through invitations.
+
+## Forbidden words
+
+Owners and administrators can manage a versioned per-server list; approved
+services can read it using the internal credential. See the [contract and
+migration instructions](docs/forbidden-words.md). Applying the filter to messages
+and client controls are separate integrations.

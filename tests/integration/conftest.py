@@ -17,9 +17,11 @@ from app.modules.community.models import (
     Channel,
     ChannelDeletion,
     CommunityOutbox,
+    ForbiddenWord,
     Invitation,
     Membership,
     MembershipRole,
+    ModerationReport,
     OwnershipTransfer,
     Role,
     RolePermission,
@@ -76,11 +78,13 @@ async def _remove_fixture_community(factory, server_id):
     async with factory.begin() as session:
         await session.scalar(select(Server.id).where(Server.id == server_id).with_for_update())
         for model in (
+            ForbiddenWord,
             CommunityOutbox,
             ServerFirstJoin,
             ServerMembershipDay,
             ServerDeletion,
             ChannelDeletion,
+            ModerationReport,
             OwnershipTransfer,
             ServerBan,
             Invitation,

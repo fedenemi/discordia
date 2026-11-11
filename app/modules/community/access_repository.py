@@ -6,6 +6,7 @@ or allow resolved by assigned-role hierarchy. A statement result is a snapshot, 
 against a later save; mute and channel-kind checks remain independent of grants.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
@@ -14,6 +15,7 @@ from sqlalchemy import and_, case, exists, false, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.modules.community.channel_mention_schemas import ChannelMentionRecipient
 from app.modules.community.models import (
     Category,
     Channel,
@@ -45,6 +47,15 @@ class VisibleTextChannelsResult:
     membership_id: UUID
     access_version: int
     channels: list[tuple[UUID, datetime]]
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelMentionAuthorAccessResult:
+    """Author identity and evaluated authority for mention resolution."""
+
+    server_id: UUID
+    membership_id: UUID
+    can_mention_everyone: bool
 
 
 def _permission_grant_exists(membership_id, server_id, permission: str):
@@ -410,3 +421,279 @@ async def find_visible_navigation_channels(
         .order_by(Category.position.asc().nulls_first(), Channel.position, Channel.id)
     )
     return list((await session.scalars(statement)).all())
+
+
+async def find_channel_mention_author_access(
+    session: AsyncSession,
+    *,
+    user_id: UUID,
+    server_id: UUID,
+    channel_id: UUID,
+) -> ChannelMentionAuthorAccessResult | None:
+    """Read author sending permission and mass mention authority in one statement.
+
+    Author sending authorization requires an active server, text channel kind,
+    current server membership, effective send_messages authority (with owner/admin
+    bypass and channel role overrides), and absence of an active mute. If any of
+    these conditions is violated, this function returns None so transport responds
+    with the standard 404 {"allowed": false}.
+
+    Mass mention authority (can_mention_everyone) evaluates whether the author is
+    the server owner, holds the administrator role grant, or holds the explicit
+    mention_everyone role grant on the server.
+    """
+    statement = (
+        select(
+            Server.id.label("server_id"),
+            Membership.id.label("membership_id"),
+            (Membership.id == Server.owner_membership_id).label("is_owner"),
+            _permission_grant_exists(Membership.id, Server.id, "administrator").label("is_admin"),
+            _permission_grant_exists(Membership.id, Server.id, "mention_everyone").label(
+                "has_mention_everyone"
+            ),
+        )
+        .join(
+            Membership,
+            and_(Membership.server_id == Server.id, Membership.user_id == user_id),
+        )
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Channel.kind == "text",
+            _channel_access_filter("send_messages"),
+            ~_active_mute_exists(),
+        )
+    )
+    result = await session.execute(statement)
+    row = result.one_or_none()
+    if row is None:
+        return None
+    can_mention_everyone = bool(row.is_owner or row.is_admin or row.has_mention_everyone)
+    return ChannelMentionAuthorAccessResult(
+        server_id=row.server_id,
+        membership_id=row.membership_id,
+        can_mention_everyone=can_mention_everyone,
+    )
+
+
+async def find_visible_member_user_ids(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    user_ids: Sequence[UUID],
+) -> set[UUID]:
+    """Find which of the requested user IDs are current members with channel visibility.
+
+    Visibility requires that the member is the server owner, holds the administrator
+    grant, or holds an effective view_channels grant in the channel considering
+    channel role overrides. Note that an active mute does not restrict visibility.
+    """
+    if not user_ids:
+        return set()
+    statement = (
+        select(Membership.user_id)
+        .join(Server, Server.id == Membership.server_id)
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Channel.kind == "text",
+            Membership.user_id.in_(user_ids),
+            _channel_access_filter("view_channels"),
+        )
+    )
+    result = await session.execute(statement)
+    return set(result.scalars().all())
+
+
+async def find_server_role_ids(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    role_ids: Sequence[UUID],
+) -> set[UUID]:
+    """Return the subset of requested role IDs that belong to the server."""
+    if not role_ids:
+        return set()
+    statement = select(Role.id).where(Role.server_id == server_id, Role.id.in_(role_ids))
+    result = await session.execute(statement)
+    return set(result.scalars().all())
+
+
+async def find_role_mention_candidate_user_ids(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    role_ids: Sequence[UUID],
+    limit_per_role: int = 1001,
+) -> dict[UUID, list[UUID]]:
+    """Expand role targets to at most limit_per_role candidates per role in one statement.
+
+    Uses a lateral join to bound PostgreSQL candidate expansion to 1,001 rows
+    per role. If a role has >= 1,001 members with channel visibility, the caller
+    can detect the excess immediately without loading the entire audience.
+    """
+    if not role_ids:
+        return {}
+    role_alias = aliased(Role)
+    candidates_subq = (
+        select(Membership.user_id.label("user_id"))
+        .join(
+            MembershipRole,
+            and_(
+                MembershipRole.membership_id == Membership.id,
+                MembershipRole.server_id == Membership.server_id,
+            ),
+        )
+        .join(Server, Server.id == Membership.server_id)
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Channel.kind == "text",
+            MembershipRole.role_id == role_alias.id,
+            _channel_access_filter("view_channels"),
+        )
+        .limit(limit_per_role)
+        .subquery()
+        .lateral()
+    )
+    statement = (
+        select(role_alias.id, candidates_subq.c.user_id)
+        .select_from(role_alias)
+        .join(candidates_subq, true())
+        .where(role_alias.server_id == server_id, role_alias.id.in_(role_ids))
+    )
+    result = await session.execute(statement)
+    grouped: dict[UUID, list[UUID]] = {role_id: [] for role_id in role_ids}
+    for role_id, user_id in result.all():
+        grouped[role_id].append(user_id)
+    return grouped
+
+
+async def find_everyone_mention_candidate_user_ids(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    limit: int = 1001,
+) -> list[UUID]:
+    """Expand everyone target to at most limit candidates in the channel.
+
+    Bounds candidate selection to 1,001 rows. If the channel audience has >= 1,001
+    visible members, caller detects excess immediately without unbounded loading.
+    """
+    statement = (
+        select(Membership.user_id)
+        .join(Server, Server.id == Membership.server_id)
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Channel.kind == "text",
+            _channel_access_filter("view_channels"),
+        )
+        .limit(limit)
+    )
+    result = await session.execute(statement)
+    return list(result.scalars().all())
+
+
+async def find_mention_recipient_memberships(
+    session: AsyncSession, *, server_id: UUID, user_ids: Sequence[UUID]
+) -> list[ChannelMentionRecipient]:
+    """Bind the already authorized bounded audience to its source membership in one query.
+
+    The caller keeps the same repeatable-read snapshot used for permissions and
+    channel visibility. No later HTTP lookup may replace these IDs after a rejoin.
+    """
+    if not user_ids:
+        return []
+    if len(user_ids) > 1000:
+        raise ValueError("Mention audience exceeds the bounded membership lookup")
+    rows = await session.execute(
+        select(Membership.user_id, Membership.id)
+        .where(Membership.server_id == server_id, Membership.user_id.in_(user_ids))
+        .order_by(Membership.user_id)
+    )
+    return [
+        ChannelMentionRecipient(user_id=user_id, membership_id=membership_id)
+        for user_id, membership_id in rows.all()
+    ]
+
+
+async def find_visible_mention_option_users(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    channel_id: UUID,
+    limit: int,
+    after: tuple[datetime, UUID] | None = None,
+):
+    """Read only visible user references using the existing membership keyset index.
+
+    Visibility is evaluated before LIMIT with the same predicate as DIS-366.
+    EXISTS checks avoid role-join duplication and per-member queries. Recipient
+    mutes do not affect visibility; profile data belongs to Users, not this read.
+    The caller owns author authorization and the repeatable-read transaction.
+    """
+    statement = (
+        select(Membership.id, Membership.user_id, Membership.joined_at)
+        .join(Server, Server.id == Membership.server_id)
+        .join(Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id))
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Channel.kind == "text",
+            _channel_access_filter("view_channels"),
+        )
+        .order_by(Membership.joined_at, Membership.id)
+        .limit(limit)
+    )
+    if after is not None:
+        joined_at, membership_id = after
+        statement = statement.where(
+            or_(
+                Membership.joined_at > joined_at,
+                and_(Membership.joined_at == joined_at, Membership.id > membership_id),
+            )
+        )
+    return (await session.execute(statement)).all()
+
+
+async def find_mention_option_roles(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    limit: int,
+    after: tuple[int, UUID] | None = None,
+):
+    """Page same-server role identities without loading permissions or assignments.
+
+    Existing server/hierarchy uniqueness supports the ordering. An empty role is
+    still a valid mention target under DIS-366, so audience expansion is neither
+    necessary nor appropriate for discovery. The caller checks mass authority.
+    """
+    statement = (
+        select(Role.id, Role.name, Role.hierarchy_position)
+        .where(Role.server_id == server_id)
+        .order_by(Role.hierarchy_position, Role.id)
+        .limit(limit)
+    )
+    if after is not None:
+        hierarchy_position, role_id = after
+        statement = statement.where(
+            or_(
+                Role.hierarchy_position > hierarchy_position,
+                and_(Role.hierarchy_position == hierarchy_position, Role.id > role_id),
+            )
+        )
+    return (await session.execute(statement)).all()

@@ -10,13 +10,36 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0014_merge_channel_overrides"
+EXPECTED_DATABASE_REVISION = "0017_mention_everyone"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
         (SELECT count(*) = 1 AND min(version_num) = $1
          FROM alembic_version) AS revision_ready,
-        to_regclass('public.servers') IS NOT NULL
+        to_regclass('public.forbidden_words') IS NOT NULL
+        AND EXISTS (SELECT 1 FROM pg_attribute a
+            JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass('public.servers')
+            AND a.attname = 'forbidden_words_version' AND a.atttypid = 'bigint'::regtype
+            AND a.attnotnull AND NOT a.attisdropped
+            AND pg_get_expr(d.adbin, d.adrelid) IN ('1', '''1''::bigint'))
+        AND EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('public.servers')
+            AND conname = 'ck_servers_forbidden_words_version' AND convalidated
+            AND pg_get_constraintdef(oid) = 'CHECK ((forbidden_words_version > 0))')
+        AND EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.forbidden_words')
+            AND contype = 'p' AND convalidated
+            AND pg_get_constraintdef(oid) = 'PRIMARY KEY (server_id, word)')
+        AND (SELECT count(*) = 2 FROM pg_attribute
+            WHERE attrelid = to_regclass('public.forbidden_words') AND NOT attisdropped
+            AND attnotnull AND ((attname = 'server_id' AND atttypid = 'uuid'::regtype)
+            OR (attname = 'word' AND atttypid = 'varchar'::regtype AND atttypmod = 68)))
+        AND EXISTS (SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.forbidden_words')
+            AND contype = 'f' AND convalidated
+            AND pg_get_constraintdef(oid) =
+                'FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE RESTRICT')
+        AND to_regclass('public.servers') IS NOT NULL
         AND to_regclass('public.memberships') IS NOT NULL
         AND to_regclass('public.invitations') IS NOT NULL
         AND to_regclass('public.categories') IS NOT NULL
@@ -33,6 +56,7 @@ SCHEMA_READINESS_QUERY = r"""
         AND to_regclass('public.server_first_joins') IS NOT NULL
         AND to_regclass('public.server_metrics_state') IS NOT NULL
         AND to_regclass('public.server_membership_days') IS NOT NULL
+        AND to_regclass('public.moderation_reports') IS NOT NULL
         AND (SELECT count(*) = 3 FROM pg_attribute
              WHERE attrelid = to_regclass('public.server_membership_days')
                AND NOT attisdropped AND attnotnull AND (
@@ -149,7 +173,8 @@ SCHEMA_READINESS_QUERY = r"""
                       'ban_members'::character varying,
                       'manage_messages'::character varying,
                       'administrator'::character varying,
-                      'add_reactions'::character varying
+                      'add_reactions'::character varying,
+                      'mention_everyone'::character varying
                   ])::text[]))$$, '\s', '', 'g')
         ) AS role_permissions_ready,
         true
@@ -210,7 +235,22 @@ SCHEMA_READINESS_QUERY = r"""
             WHERE indexrelid = to_regclass('public.ix_channel_role_overrides_server_role_channel')
               AND indisvalid AND indrelid = to_regclass('public.channel_role_overrides')
               AND pg_get_indexdef(indexrelid) LIKE '%(server_id, role_id, channel_id)'
-        ) AS channel_overrides_ready
+        ) AS channel_overrides_ready,
+        (SELECT count(*) = 3 FROM pg_index
+         WHERE indexrelid IN (
+             to_regclass('public.uq_moderation_reports_pending_user'),
+             to_regclass('public.uq_moderation_reports_pending_message'),
+             to_regclass('public.ix_moderation_reports_server_status_created_at_id')
+         ) AND indisvalid) AS moderation_report_indexes_ready,
+        (SELECT count(*) = 5 FROM pg_constraint
+         WHERE conrelid = to_regclass('public.moderation_reports')
+           AND conname IN (
+               'ck_moderation_reports_different_users',
+               'ck_moderation_reports_reason_normalized',
+               'ck_moderation_reports_target_shape',
+               'ck_moderation_reports_resolution_state',
+               'ck_moderation_reports_resolution_time'
+           ) AND contype = 'c' AND convalidated) AS moderation_report_checks_ready
     """
 
 
