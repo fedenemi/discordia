@@ -20,6 +20,7 @@ from app.db.migrations.versions.v0009_direct_messages import INDEXES as DIRECT_I
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 from app.db.migrations.versions.v0013_notification_history import INDEX as ACTIVITY_INDEX
+from app.db.migrations.versions.v0014_message_attachments import INDEXES as ATTACHMENT_INDEXES
 
 
 @pytest.mark.parametrize("failure", ["missing", "not_unique", "wrong_filter", "no_ttl", "hidden"])
@@ -180,6 +181,8 @@ class StubDatabase:
         return sorted(self.collection_names)
 
     def __getitem__(self, name: str) -> StubMigrationCollection:
+        if name == "message_attachments":
+            return StubAttachmentIndexes()
         if name == "presence_connections":
             return StubPresenceIndexes()
         if name in {
@@ -203,6 +206,14 @@ class StubDatabase:
 
     def find(self, *_args):
         return StubSearchCursor(self.search_indexes)
+
+
+class StubAttachmentIndexes:
+    async def index_information(self):
+        return {
+            index["name"]: {"key": index["keys"], "unique": index.get("unique", False)}
+            for index in ATTACHMENT_INDEXES
+        }
 
 
 class StubPresenceIndexes:

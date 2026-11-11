@@ -54,12 +54,21 @@ from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEX
 from app.db.migrations.versions.v0011_message_mentions import (
     MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
 )
-from app.db.migrations.versions.v0011_message_mentions import (
-    MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
-)
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import VALIDATOR as PRESENCE_VALIDATOR
 from app.db.migrations.versions.v0013_notification_history import INDEX as DIRECT_ACTIVITY_INDEX
+from app.db.migrations.versions.v0014_message_attachments import (
+    DIRECT_MESSAGES_VALIDATOR,
+)
+from app.db.migrations.versions.v0014_message_attachments import (
+    INDEXES as ATTACHMENT_INDEXES,
+)
+from app.db.migrations.versions.v0014_message_attachments import (
+    MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
+)
+from app.db.migrations.versions.v0014_message_attachments import (
+    VALIDATOR as ATTACHMENT_VALIDATOR,
+)
 from app.modules.messages import MessageRepository, SendMessageCommand
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import (
@@ -246,6 +255,8 @@ async def test_migration_is_repeatable_and_definitions_match(
         **SERVER_METRIC_VALIDATORS,
         **DIRECT_VALIDATORS,
         "messages": CURRENT_MESSAGES_VALIDATOR,
+        "direct_messages": DIRECT_MESSAGES_VALIDATOR,
+        "message_attachments": ATTACHMENT_VALIDATOR,
         "message_reactions": REACTIONS_VALIDATOR,
         "message_outbox": AUDITED_OUTBOX_VALIDATOR,
         "server_streams": SERVER_STREAMS_VALIDATOR,
@@ -275,6 +286,7 @@ async def test_migration_is_repeatable_and_definitions_match(
         *expected_index_sets["direct_messages"],
         DIRECT_ACTIVITY_INDEX,
     )
+    expected_index_sets["message_attachments"] = ATTACHMENT_INDEXES
     for collection_name, expected_indexes in expected_index_sets.items():
         current = await database[collection_name].index_information()
         assert set(current) == {"_id_", *(str(index["name"]) for index in expected_indexes)}

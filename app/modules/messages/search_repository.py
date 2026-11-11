@@ -32,6 +32,7 @@ SEARCH_PROJECTION = {
     "channel_id": 1,
     "author_id": 1,
     "content": 1,
+    "attachments": 1,
     "created_at": 1,
     "edited_at": 1,
     "revision": 1,

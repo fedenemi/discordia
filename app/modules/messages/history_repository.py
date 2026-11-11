@@ -36,21 +36,26 @@ class HistoryRepository:
         self._client = client
         self._server_deletions = ServerDeletionRepository(database, client)
 
-    async def find_send_retry(self, command: SendMessageCommand) -> MessageResult | None:
+    async def find_send_retry(
+        self, command: SendMessageCommand, session=None
+    ) -> MessageResult | None:
         """Read a committed idempotency key before applying a newer policy snapshot.
 
         A reused key with different content or scope is never a valid retry. The
         transactional unique index still resolves concurrent first attempts.
         """
         message = await self._database.messages.find_one(
-            {"author_id": command.author_id, "client_message_id": command.client_message_id}
+            {"author_id": command.author_id, "client_message_id": command.client_message_id},
+            **({"session": session} if session is not None else {}),
         )
         if message is None:
             return None
-        if any(
+        if message.get("attachment_ids", []) != command.attachment_ids or any(
             message[key] != getattr(command, key) for key in ("server_id", "channel_id", "content")
         ):
             raise MessageValidationError("Client message already exists with differing payload")
+        if session is not None:
+            await self._assert_active(command.channel_id, session)
         return MessageResult.model_validate(message)
 
     async def read(

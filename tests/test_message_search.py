@@ -90,6 +90,7 @@ async def test_filter_modes_are_authorized_before_read_and_return_minimal_contra
         "edited_at",
         "revision",
         "sequence",
+        "attachments",
     }
     assert body["has_more"] is False and body["next_cursor"] is None
     call = reader.search.await_args.args
