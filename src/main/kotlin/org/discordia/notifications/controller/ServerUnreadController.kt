@@ -33,6 +33,8 @@ data class ServerUnreadResponse(
     val hasUnread: Boolean,
     val unreadChannelIds: List<UUID>,
     @get:JsonInclude(JsonInclude.Include.NON_NULL) val alertState: NotificationAlertState? = null,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL)
+    val mentionState: org.discordia.notifications.application.MentionState? = null,
 )
 
 /** HTTP boundary for the per-server unread snapshot operation. */
@@ -57,14 +59,21 @@ class ServerUnreadController(
         @PathVariable("server_id") rawServerId: String,
         @RequestParam(name = "include_alert_state", defaultValue = "false")
         includeAlertState: Boolean = false,
+        @RequestParam(name = "include_mentions", defaultValue = "false")
+        includeMentions: Boolean = false,
         @RequestHeader(name = TRUSTED_USER_ID_HEADER, required = false) rawTrustedUserId: String?,
     ): ResponseEntity<ByteArray> {
         val serverId = parseCanonicalServerId(rawServerId)
         val userId = parseTrustedUserId(rawTrustedUserId)
         val snapshot =
-            handler.getUnread(GetServerUnreadRequest(userId, serverId, includeAlertState))
+            handler.getUnread(
+                GetServerUnreadRequest(userId, serverId, includeAlertState, includeMentions)
+            )
 
-        if (snapshot.unreadChannelIds.size > MAX_UNREAD_CHANNEL_IDS) {
+        if (
+            snapshot.unreadChannelIds.size > MAX_UNREAD_CHANNEL_IDS ||
+                (snapshot.mentionState?.channelSequences?.size ?: 0) > MAX_UNREAD_CHANNEL_IDS
+        ) {
             throw SnapshotScopeTooLargeException()
         }
         val response =
@@ -73,6 +82,7 @@ class ServerUnreadController(
                 hasUnread = snapshot.hasUnread,
                 unreadChannelIds = snapshot.unreadChannelIds,
                 alertState = snapshot.alertState,
+                mentionState = snapshot.mentionState,
             )
         val body = objectMapper.writeValueAsBytes(response)
         if (body.size > MAX_SNAPSHOT_BYTES) {
@@ -109,7 +119,12 @@ class ServerUnreadController(
 
 /** Maps unread failures to sanitized Problem Details. */
 @RestControllerAdvice(
-    assignableTypes = [ServerUnreadController::class, NotificationMuteController::class]
+    assignableTypes =
+        [
+            ServerUnreadController::class,
+            NotificationMuteController::class,
+            NotificationHistoryController::class,
+        ]
 )
 @Profile("!migration")
 class ServerUnreadErrorHandling {

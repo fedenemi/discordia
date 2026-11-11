@@ -19,11 +19,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 @Timeout(60)
 class UnreadMigrationIntegrationTests {
     @Test
-    fun cleanInstallCreatesNineTablesThroughV4AndRequiredIndexes() {
+    fun cleanInstallCreatesTwelveTablesThroughV7AndRequiredIndexes() {
         UnreadPublicationDatabase().use { database ->
             database.start()
             assertEquals(
-                setOf("1", "2", "3", "4"),
+                setOf("1", "2", "3", "4", "5", "6", "7"),
                 database.jdbc
                     .queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL",
@@ -126,7 +126,10 @@ class UnreadMigrationIntegrationTests {
                 TABLES.filterNot {
                         it == "unread_publication_outbox" ||
                             it == "server_deletions" ||
-                            it == "notification_mutes"
+                            it == "notification_mutes" ||
+                            it == "channel_mentions" ||
+                            it == "notification_preferences" ||
+                            it == "notification_history"
                     }
                     .associateWith {
                         database.jdbc.queryForList(
@@ -138,7 +141,7 @@ class UnreadMigrationIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(database.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(3, database.migrate())
+            assertEquals(6, database.migrate())
             assertEquals(0, database.migrate())
             originals.forEach { (table, rows) ->
                 assertEquals(
@@ -321,6 +324,9 @@ class UnreadMigrationIntegrationTests {
                 "unread_publication_outbox",
                 "server_deletions",
                 "notification_mutes",
+                "channel_mentions",
+                "notification_preferences",
+                "notification_history",
             )
         val REQUIRED_INDEXES =
             listOf("ix_unread_publication_pending", "ix_unread_publication_retention")

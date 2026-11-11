@@ -109,6 +109,12 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
                 .singleOrNull() == true
         if (!cleaning) return
 
+        jdbc.update(DELETE_HISTORY_SQL, parameters)
+        if (rowsRemain("notification_history", parameters)) return
+
+        jdbc.update(DELETE_MENTIONS_SQL, parameters)
+        if (rowsRemain("channel_mentions", parameters)) return
+
         jdbc.update(DELETE_READS_SQL, parameters)
         if (rowsRemain("channel_reads", parameters)) return
 
@@ -117,6 +123,13 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
 
         jdbc.update(DELETE_ACTIVITY_SQL, parameters)
         if (rowsRemain("channel_activity", parameters)) return
+
+        jdbc.update(
+            """DELETE FROM notification_preferences WHERE ctid IN (
+            SELECT ctid FROM notification_preferences WHERE server_id=:serverId LIMIT :limit)""",
+            parameters,
+        )
+        if (rowsRemain("notification_preferences", parameters)) return
 
         jdbc.update(DELETE_MEMBERSHIPS_SQL, parameters)
         if (rowsRemain("membership_read_scopes", parameters)) return
@@ -249,6 +262,13 @@ open class PostgresServerDeletionStore(private val jdbc: NamedParameterJdbcTempl
             """
                 .trimIndent()
 
+        private val DELETE_HISTORY_SQL =
+            boundedDelete(
+                "notification_history",
+                "candidate.channel_id, candidate.membership_id, candidate.message_id",
+            )
+        private val DELETE_MENTIONS_SQL =
+            boundedDelete("channel_mentions", "candidate.membership_id, candidate.channel_id")
         private val DELETE_READS_SQL =
             boundedDelete("channel_reads", "candidate.membership_id, candidate.channel_id")
         private val DELETE_CHANNEL_ACKS_SQL =

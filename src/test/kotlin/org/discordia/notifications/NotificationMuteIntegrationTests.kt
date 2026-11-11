@@ -51,7 +51,7 @@ class NotificationMuteIntegrationTests {
                 PostgresServerUnreadStore(db.namedJdbc)
                     .findUnread(USER, SERVER, MEMBERSHIP, listOf(CHANNEL))
             }
-            assertEquals(listOf(CHANNEL), unread)
+            assertEquals(listOf(CHANNEL), unread.unreadChannelIds)
             assertEquals("7", read().channelSequences[CHANNEL.toString()])
             set(null, false)
             assertFalse(
@@ -110,7 +110,7 @@ class NotificationMuteIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(1, db.migrate())
+            assertEquals(4, db.migrate())
             assertEquals(
                 Status.UP,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,

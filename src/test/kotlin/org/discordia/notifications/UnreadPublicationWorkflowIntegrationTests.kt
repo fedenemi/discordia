@@ -62,6 +62,7 @@ import tools.jackson.databind.ObjectMapper
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @Timeout(30)
 class UnreadPublicationWorkflowIntegrationTests {
+    @Autowired private lateinit var mentions: MessageMentions
     @Autowired private lateinit var activity: ChannelActivityStore
     @Autowired private lateinit var reads: ChannelReadStore
     @Autowired private lateinit var memberships: MembershipStore
@@ -279,7 +280,7 @@ class UnreadPublicationWorkflowIntegrationTests {
             arrival.get(10, TimeUnit.SECONDS)
             assertEquals(
                 listOf(CHANNEL),
-                unread.findUnread(USER, SERVER, MEMBERSHIP, listOf(CHANNEL)),
+                unread.findUnread(USER, SERVER, MEMBERSHIP, listOf(CHANNEL)).unreadChannelIds,
             )
             assertEquals(
                 setOf(activityScope(), readScope()),
@@ -319,7 +320,7 @@ class UnreadPublicationWorkflowIntegrationTests {
             arrival.get(10, TimeUnit.SECONDS)
             assertEquals(
                 listOf(CHANNEL),
-                unread.findUnread(USER, SERVER, MEMBERSHIP, listOf(CHANNEL)),
+                unread.findUnread(USER, SERVER, MEMBERSHIP, listOf(CHANNEL)).unreadChannelIds,
             )
             assertEquals(
                 7L,
@@ -343,7 +344,10 @@ class UnreadPublicationWorkflowIntegrationTests {
         memberships.apply(SERVER, USER, rejoined, true, 3, TIME.plusSeconds(3))
         assertFails { reads.advance(USER, SERVER, MEMBERSHIP, CHANNEL, 7) }
         assertFails { reads.advance(UUID.randomUUID(), SERVER, rejoined, CHANNEL, 7) }
-        assertEquals(listOf(CHANNEL), unread.findUnread(USER, SERVER, rejoined, listOf(CHANNEL)))
+        assertEquals(
+            listOf(CHANNEL),
+            unread.findUnread(USER, SERVER, rejoined, listOf(CHANNEL)).unreadChannelIds,
+        )
         val before = publications().associateBy { it.scope }
         memberships.apply(SERVER, USER, MEMBERSHIP, true, 1, TIME)
         assertEquals(before, publications().associateBy { it.scope })
@@ -356,7 +360,9 @@ class UnreadPublicationWorkflowIntegrationTests {
         deletion.cleanDeletedChannel(CHANNEL)
         deletion.cleanDeletedChannel(CHANNEL)
         assertEquals(fenced, publications().single { it.scope.change == "channel_fenced" })
-        assertTrue(unread.findUnread(USER, SERVER, rejoined, listOf(CHANNEL)).isEmpty())
+        assertTrue(
+            unread.findUnread(USER, SERVER, rejoined, listOf(CHANNEL)).unreadChannelIds.isEmpty()
+        )
     }
 
     @Test
@@ -537,6 +543,60 @@ class UnreadPublicationWorkflowIntegrationTests {
             0L,
             jdbc.queryForObject("SELECT count(*) FROM channel_reads", Long::class.java),
         )
+    }
+
+    @Test
+    fun optInMentionSnapshotUsesTrustedUserVisibilityAndExistingReadInvalidation() {
+        mentions.handle(
+            org.discordia.notifications.contract.EventEnvelope(
+                UUID.randomUUID(),
+                org.discordia.notifications.contract.EventTypes.MESSAGE_MENTIONS_CREATED,
+                TIME,
+                org.discordia.notifications.contract.MessageMentionsCreatedPayload(
+                    SERVER,
+                    CHANNEL,
+                    UUID.randomUUID(),
+                    7,
+                    listOf(org.discordia.notifications.contract.MentionRecipient(USER, MEMBERSHIP)),
+                ),
+            )
+        )
+        fun request(query: String = "") =
+            mvc.perform(
+                    get("/api/v1/notifications/servers/$SERVER/unread$query")
+                        .header("X-Discordia-User-Id", USER)
+                )
+                .andReturn()
+                .response
+        assertFalse(mapper.readTree(request().contentAsByteArray).has("mention_state"))
+        val combined = request("?include_mentions=true&include_alert_state=true")
+        assertEquals(200, combined.status)
+        val body = mapper.readTree(combined.contentAsByteArray)
+        assertEquals(
+            "7",
+            body["mention_state"]["channel_sequences"][CHANNEL.toString()].stringValue(),
+        )
+        assertEquals(MEMBERSHIP.toString(), body["mention_state"]["membership_id"].stringValue())
+        assertTrue(body.has("alert_state"))
+        visibleChannels = emptyList()
+        assertEquals(
+            0,
+            mapper
+                .readTree(request("?include_mentions=true").contentAsByteArray)["mention_state"][
+                    "channel_sequences"]
+                .size(),
+        )
+        visibleChannels = listOf(CHANNEL)
+        reads.advance(USER, SERVER, MEMBERSHIP, CHANNEL, 7)
+        assertEquals(
+            0,
+            mapper
+                .readTree(request("?include_mentions=true").contentAsByteArray)["mention_state"][
+                    "channel_sequences"]
+                .size(),
+        )
+        denied = true
+        assertEquals(404, request("?include_mentions=true").status)
     }
 
     @TestConfiguration(proxyBeanMethods = false)

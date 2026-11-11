@@ -71,13 +71,24 @@ class UnreadSnapshotContractTests {
         val visibility = ServerUnreadVisibilityPort {
             ServerUnreadVisibilityDecision.Allowed(SERVER, MEMBERSHIP, 1, visible)
         }
-        val store = ServerUnreadStore { user, server, membership, channels ->
-            assertEquals(USER, user)
-            assertEquals(SERVER, server)
-            assertEquals(MEMBERSHIP, membership)
-            inspected = channels
-            listOf(visible.last())
-        }
+        val store =
+            object : ServerUnreadStore {
+                override fun findUnread(
+                    userId: UUID,
+                    serverId: UUID,
+                    membershipId: UUID,
+                    visibleTextChannelIds: List<UUID>,
+                    includeMentions: Boolean,
+                ): org.discordia.notifications.application.LocalUnreadSnapshot {
+                    assertEquals(USER, userId)
+                    assertEquals(SERVER, serverId)
+                    assertEquals(MEMBERSHIP, membershipId)
+                    inspected = visibleTextChannelIds
+                    return org.discordia.notifications.application.LocalUnreadSnapshot(
+                        listOf(visible.last())
+                    )
+                }
+            }
         val handler = GetServerUnread(visibility, store)
         val response = mvc(handler, mapper()).perform(validRequest()).andReturn().response
         assertEquals(200, response.status)
@@ -114,6 +125,31 @@ class UnreadSnapshotContractTests {
                 .status,
         )
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun mentionEntriesRespectBothCountAndCombinedSerializedByteBounds() {
+        val channels = List(10_000) { UUID(0, it.toLong() + 1) }
+        fun requestMentions(ids: List<UUID>) =
+            mvc(
+                    ServerUnreadHandler {
+                        ServerUnreadSnapshot(
+                            SERVER,
+                            channels,
+                            mentionState =
+                                org.discordia.notifications.application.MentionState(
+                                    MEMBERSHIP,
+                                    ids.associate { it.toString() to "7" },
+                                ),
+                        )
+                    },
+                    mapper(),
+                )
+                .perform(validRequest().param("include_mentions", "true"))
+                .andReturn()
+                .response
+        assertSafeTooLarge(requestMentions(channels)) // Combined lists exceed 512 KiB.
+        assertSafeTooLarge(requestMentions(channels + UUID(0, 10_001)))
     }
 
     private fun request(channels: List<UUID>, byteSize: Int? = null) =

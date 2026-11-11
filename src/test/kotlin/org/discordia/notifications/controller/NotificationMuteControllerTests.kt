@@ -35,6 +35,15 @@ class NotificationMuteControllerTests {
                 override fun read(userId: UUID, access: ServerUnreadVisibilityDecision.Allowed) =
                     state
 
+                override fun setPreference(
+                    userId: UUID,
+                    access: ServerUnreadVisibilityDecision.Allowed,
+                    channelId: UUID?,
+                    mode: String?,
+                ) {
+                    error("Preference write is not part of this mute fixture")
+                }
+
                 override fun set(
                     userId: UUID,
                     access: ServerUnreadVisibilityDecision.Allowed,

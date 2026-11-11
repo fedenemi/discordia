@@ -29,6 +29,7 @@ data class EventEnvelope<T>(
     init {
         val expectedType =
             when (payload) {
+                is MessageMentionsCreatedPayload -> EventTypes.MESSAGE_MENTIONS_CREATED
                 is MessageCreatedPayload -> EventTypes.MESSAGE_CREATED
                 is MembershipChangedPayload -> EventTypes.MEMBERSHIP_CHANGED
                 is ChannelDeletedPayload -> EventTypes.CHANNEL_DELETED
@@ -46,6 +47,8 @@ data class EventEnvelope<T>(
 
 /** Canonical, versioned type names used by notification event envelopes and routing keys. */
 object EventTypes {
+    const val MESSAGE_MENTIONS_CREATED = "communications.message_mentions_created.v1"
+
     /** A message was created by the communications service. */
     const val MESSAGE_CREATED = "communications.message_created.v1"
 
