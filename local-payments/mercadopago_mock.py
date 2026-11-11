@@ -4,9 +4,11 @@ Discordia bills Argentine users through Mercado Pago (see ADR 0007). Testing aga
 the real sandbox needs internet access, a developer account and a public HTTPS
 webhook URL, so this process stands in for the provider during local development:
 
-* Checkout Pro: ``POST /checkout/preferences`` returns an ``init_point`` that opens a
-  local checkout page where a developer approves, leaves pending or rejects the
-  payment. ``GET /v1/payments/{id}`` returns the result.
+* Checkout Pro via the Orders API: ``POST /v1/orders`` (with ``X-Idempotency-Key``)
+  returns a ``checkout_url`` that opens a local checkout page where a developer
+  approves, leaves pending or rejects the payment. ``GET /v1/orders/{id}`` returns
+  the result. Mercado Pago marks the older Preferences API as soon to be
+  discontinued, so it is not imitated.
 * Subscriptions without a plan: ``POST /preapproval`` returns an ``init_point`` where
   the payer authorizes it. ``GET`` and ``PUT /preapproval/{id}`` read and cancel it.
 * Webhooks: each state change is POSTed to the notification URL with the documented
@@ -16,9 +18,9 @@ webhook URL, so this process stands in for the provider during local development
 State lives in memory on purpose: a restart forgets every record, which suits a
 disposable development double and avoids pretending to be a durable ledger. The mock
 never contacts Mercado Pago and accepts any bearer token; real credentials must never
-be configured here. It does not simulate recurring renewal charges, refunds,
-chargebacks, card tokenization, plans or provider outages. Field names follow the
-public API reference; IDs are synthetic.
+be configured here. It does not simulate order cancellation, refunds, chargebacks,
+renewal charges, card tokenization, plans or provider outages. Field names follow the
+public documentation; IDs are synthetic.
 """
 
 import hashlib
@@ -26,10 +28,12 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from urllib.parse import parse_qs
 from uuid import uuid4
 
@@ -48,19 +52,25 @@ from mock_common import (
 COLLECTOR_ID = 100200300
 APPLICATION_ID = 1234567812345678
 ARGENTINA = timezone(timedelta(hours=-3))
-# Outcomes mirror the documented test cardholder names APRO, CONT and OTHE.
-PAYMENT_OUTCOMES = {
-    "approved": ("approved", "accredited", "success"),
-    "pending": ("in_process", "pending_contingency", "pending"),
-    "rejected": ("rejected", "cc_rejected_other_reason", "failure"),
+ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+MONEY_VALUE = re.compile(r"\A\d{1,10}(\.\d{1,2})?\Z")
+# Outcomes mirror the documented test cardholder names APRO, CONT and OTHE:
+# order status, status detail, redirect status and the matching config.online URL.
+ORDER_OUTCOMES = {
+    "approved": ("processed", "accredited", "approved", "success_url"),
+    "pending": ("processing", "in_process", "pending", "pending_url"),
+    "rejected": ("failed", "processing_error", "rejected", "failure_url"),
+}
+# Properties the Orders API accepts on creation; anything else is refused like the API.
+ORDER_PROPERTIES = {
+    "type", "external_reference", "transactions", "payer", "total_amount", "capture_mode",
+    "processing_mode", "description", "marketplace", "marketplace_fee", "items", "config",
+    "checkout_available_at", "expiration_time", "currency", "additional_info", "shipment",
+    "integration_data",
 }
 # Billing periods are approximate: a month is 30 days in this mock.
 FREQUENCY_DAYS = {"days": 1, "months": 30}
-RESOURCES = {
-    "/checkout/preferences/": "preference",
-    "/v1/payments/": "payment",
-    "/preapproval/": "preapproval",
-}
+RESOURCES = {"/v1/orders/": "order", "/preapproval/": "preapproval"}
 ERROR_NAMES = {400: "bad_request", 401: "unauthorized", 404: "not_found", 413: "payload_too_large"}
 
 
@@ -69,14 +79,34 @@ def now() -> str:
     return datetime.now(ARGENTINA).isoformat(timespec="milliseconds")
 
 
+def utc_now() -> str:
+    """Return the UTC timestamps the Orders API uses."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def ulid_id(prefix: str) -> str:
+    """Generate a test-environment ID shaped like the Orders API's ULID identifiers."""
+    return prefix + "".join(secrets.choice(ULID_ALPHABET) for _ in range(24))
+
+
+def amount(value: object, field: str) -> Decimal:
+    """Parse an Orders API decimal string, which must be positive."""
+    if not isinstance(value, str) or not MONEY_VALUE.fullmatch(value):
+        raise MockError(400, f"expected decimal string for {field}", code="property_type")
+    parsed = Decimal(value)
+    if parsed <= 0:
+        raise MockError(400, f"{field} cannot be zero", code="invalid_total_amount")
+    return parsed
+
+
 def sign(secret: str, data_id: str, request_id: str, timestamp: str) -> str:
     """Compute the documented ``x-signature`` ``v1`` value for one notification.
 
     Mercado Pago signs ``id:<data.id>;request-id:<x-request-id>;ts:<ts>;`` with
     HMAC-SHA256 and the application's webhook secret, lowercasing alphanumeric
-    ``data.id`` values. A matching signature proves only that the sender knows the
-    secret; it does not prove the body is current, so consumers must still fetch the
-    resource by ID before granting anything.
+    ``data.id`` values such as order IDs. A matching signature proves only that the
+    sender knows the secret; it does not prove the body is current, so consumers must
+    still fetch the resource by ID before granting anything.
     """
     manifest = f"id:{data_id.lower()};request-id:{request_id};ts:{timestamp};"
     return hmac.new(secret.encode(), manifest.encode(), hashlib.sha256).hexdigest()
@@ -93,20 +123,22 @@ class Notifier:
         self.secret = secret
         self.sender = sender or WebhookSender()
 
-    def send(self, url: str | None, topic: str, resource_id: str, action: str) -> None:
+    def send(self, url: str | None, topic: str, data: dict, action: str) -> None:
         """Queue one notification when an application or resource URL is configured."""
         if url is None:
             return
+        resource_id = data["id"]
         body = json.dumps(
             {
                 "id": secrets.randbelow(10**12),
                 "live_mode": False,
                 "type": topic,
-                "date_created": now(),
-                "user_id": COLLECTOR_ID,
+                "date_created": utc_now(),
+                "user_id": str(COLLECTOR_ID),
+                "application_id": str(APPLICATION_ID),
                 "api_version": "v1",
                 "action": action,
-                "data": {"id": resource_id},
+                "data": data,
             }
         ).encode()
         target = with_query(url, {"data.id": resource_id, "type": topic})
@@ -119,13 +151,22 @@ class Notifier:
         return {"x-request-id": request_id, "x-signature": f"ts={timestamp},v1={signature}"}
 
 
+def order_summary(order: dict) -> dict:
+    """Return the order fields Mercado Pago includes in an order webhook's ``data``."""
+    keys = ("id", "type", "status", "status_detail", "external_reference", "total_amount",
+            "total_paid_amount", "transactions", "items")
+    summary = {key: order[key] for key in keys if key in order}
+    summary.update(currency_id=order["currency"], version=order["version"])
+    return json.loads(json.dumps(summary))
+
+
 class MercadoPagoMock:
     """Own the in-memory provider records and every state transition.
 
-    One lock serializes transitions so concurrent checkout clicks cannot reuse a
-    payment ID and a subscription cannot be authorized and cancelled at once. Readers
-    receive copies taken under the lock. Webhooks are queued after the transition is
-    stored, so a consumer that reacts immediately reads the new state.
+    One lock serializes transitions and the idempotency table, so a retried order
+    creation cannot create two orders and a buyer cannot pay one order twice. Readers
+    receive deep copies taken under the lock. Webhooks are queued after the transition
+    is stored, so a consumer that reacts immediately reads the new state.
     """
 
     def __init__(self, public_url: str, notifier: Notifier, notification_url: str | None) -> None:
@@ -134,130 +175,197 @@ class MercadoPagoMock:
         self.notification_url = notification_url
         self.lock = threading.Lock()
         self.records: dict[str, dict[str, dict]] = {kind: {} for kind in RESOURCES.values()}
-        # Webhook targets stay outside payment records so reads match the provider shape.
-        self.payment_targets: dict[str, str | None] = {}
-        self.next_payment_id = 1_000_000_001
+        # Idempotency keys map to the request body fingerprint and the order created.
+        self.idempotency: dict[str, tuple[str, str]] = {}
+        self.next_reference = 1_000_000_001
 
     def get(self, kind: str, resource_id: str | None) -> dict:
-        """Return a copy of one stored record or a provider-style 404."""
+        """Return a deep copy of one stored record or a provider-style 404."""
         with self.lock:
-            return dict(self._find(kind, resource_id))
+            return json.loads(json.dumps(self._find(kind, resource_id)))
 
     def _find(self, kind: str, resource_id: str | None) -> dict:
         record = self.records[kind].get(resource_id or "")
         if record is None:
-            raise MockError(404, f"{kind} not found")
+            raise MockError(404, f"{kind} not found", code=f"{kind}_not_found")
         return record
 
-    def create_preference(self, body: dict) -> dict:
-        """Store a Checkout Pro preference whose init_point opens the local checkout."""
-        back_urls = body.get("back_urls") or {}
-        if not isinstance(back_urls, dict):
-            raise MockError(400, "back_urls must be an object")
-        preference_id = f"{COLLECTOR_ID}-{uuid4()}"
-        init_point = f"{self.public_url}/checkout/v1/redirect?pref_id={preference_id}"
-        preference = {
-            "id": preference_id,
-            "collector_id": COLLECTOR_ID,
-            "client_id": str(APPLICATION_ID),
-            "items": self._items(body.get("items")),
-            "external_reference": text(body.get("external_reference"), "external_reference"),
-            "notification_url": http_url(body.get("notification_url"), "notification_url"),
-            "back_urls": {
-                key: http_url(back_urls.get(key), f"back_urls.{key}") or ""
-                for key in ("success", "pending", "failure")
-            },
-            "auto_return": text(body.get("auto_return"), "auto_return"),
-            "date_created": now(),
-            "init_point": init_point,
-            "sandbox_init_point": init_point,
-        }
+    def create_order(self, body: dict, idempotency_key: str | None) -> tuple[int, dict]:
+        """Create a Checkout Pro order once per ``X-Idempotency-Key``.
+
+        Mercado Pago tells integrators to send a unique key per attempt. Repeating a key
+        with the identical body returns the original order with ``200``, so a timed-out
+        create is safe to retry; reusing a key for a different body is a ``409``.
+        """
+        if not idempotency_key:
+            raise MockError(400, "Missing HTTP header: X-Idempotency-Key", code="empty_required_header")
+        if len(idempotency_key) > 128:
+            raise MockError(400, "X-Idempotency-Key length exceeds 128 characters",
+                            code="invalid_idempotency_key_length")
+        fingerprint = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
         with self.lock:
-            self.records["preference"][preference_id] = preference
-        return dict(preference)
+            previous = self.idempotency.get(idempotency_key)
+            if previous and previous[0] == fingerprint:
+                return 200, json.loads(json.dumps(self.records["order"][previous[1]]))
+            if previous:
+                raise MockError(409, "X-Idempotency-Key already used", code="idempotency_key_already_used")
+            order = self._new_order(body)
+            self.records["order"][order["id"]] = order
+            self.idempotency[idempotency_key] = (fingerprint, order["id"])
+            return 201, json.loads(json.dumps(order))
+
+    def _new_order(self, body: dict) -> dict:
+        unsupported = sorted(set(body) - ORDER_PROPERTIES)
+        if unsupported:
+            raise MockError(400, f"unsupported properties: {', '.join(unsupported)}", code="unsupported_properties")
+        if body.get("type") != "online":
+            raise MockError(400, f"invalid value '{body.get('type')}', expected one of: online", code="property_value")
+        if body.get("processing_mode") != "manual":
+            raise MockError(400, "processing_mode must be manual for Checkout Pro", code="property_value")
+        if body.get("capture_mode", "automatic_async") not in ("automatic", "automatic_async"):
+            raise MockError(400, "capture_mode must be automatic or automatic_async", code="property_value")
+        total = amount(body.get("total_amount"), "total_amount")
+        items = self._items(body.get("items"), total)
+        payer = body.get("payer")
+        if payer is not None and (not isinstance(payer, dict) or not payer.get("email")):
+            raise MockError(400, "required property 'email' is missing", code="required_properties")
+        order_id = ulid_id("ORDTST01")
+        created = utc_now()
+        order = {
+            "id": order_id,
+            "type": "online",
+            "processing_mode": "manual",
+            "status": "created",
+            "status_detail": "created",
+            "capture_mode": body.get("capture_mode", "automatic_async"),
+            "external_reference": text(body.get("external_reference"), "external_reference"),
+            "description": text(body.get("description"), "description") or (items[0]["title"] if items else ""),
+            "total_amount": body["total_amount"],
+            "total_paid_amount": "0.00",
+            "checkout_url": f"{self.public_url}/checkout/v1/redirect?order_id={order_id}",
+            "expiration_time": text(body.get("expiration_time"), "expiration_time") or "P1D",
+            "country_code": "ARG",
+            "user_id": str(COLLECTOR_ID),
+            "currency": "ARS",
+            "created_date": created,
+            "last_updated_date": created,
+            "integration_data": {"application_id": str(APPLICATION_ID)},
+            "config": {"online": self._online_config(body.get("config")), "payment_method": {}},
+            "items": items,
+            "version": 1,
+        }
+        if payer is not None:
+            order["payer"] = {"email": text(payer["email"], "payer.email")}
+        return order
 
     @staticmethod
-    def _items(value: object) -> list[dict]:
+    def _items(value: object, total: Decimal) -> list[dict]:
+        if value is None:
+            return []
         if not isinstance(value, list) or not value:
-            raise MockError(400, "items must be a non-empty array")
-        items = []
+            raise MockError(400, "items must be a non-empty array", code="minimum_properties")
+        items, item_sum = [], Decimal(0)
         for index, item in enumerate(value):
             if not isinstance(item, dict):
-                raise MockError(400, f"items[{index}] must be an object")
-            items.append(
-                {
-                    "id": text(item.get("id"), f"items[{index}].id"),
-                    "title": text(item.get("title"), f"items[{index}].title", required=True),
-                    "quantity": positive_integer(item.get("quantity"), f"items[{index}].quantity"),
-                    "unit_price": positive_number(
-                        item.get("unit_price"), f"items[{index}].unit_price"
-                    ),
-                    "currency_id": text(item.get("currency_id"), "currency_id") or "ARS",
-                }
-            )
+                raise MockError(400, f"items[{index}] must be an object", code="property_type")
+            quantity = positive_integer(item.get("quantity"), f"items[{index}].quantity")
+            item_sum += amount(item.get("unit_price"), f"items[{index}].unit_price") * quantity
+            items.append({
+                "title": text(item.get("title"), f"items[{index}].title", required=True),
+                "unit_price": item["unit_price"],
+                "quantity": quantity,
+                "external_code": text(item.get("external_code"), "external_code"),
+            })
+        if item_sum != total:
+            raise MockError(400, "Order items total amount sum does not match order total amount",
+                            code="order_items_total_amount_mismatch")
         return items
 
-    def pay_preference(self, preference_id: str, outcome: str) -> tuple[dict, str | None]:
-        """Record one checkout attempt; return the payment and the payer's back URL.
+    @staticmethod
+    def _online_config(config: object) -> dict:
+        online = (config or {}).get("online") if isinstance(config, dict) else None
+        if online is None:
+            return {"retries": {"allowed": False}}
+        if not isinstance(online, dict):
+            raise MockError(400, "config.online must be an object", code="property_type")
+        if online.get("auto_return") not in (None, "approved", "all"):
+            raise MockError(400, "config.online.auto_return must be approved or all", code="property_value")
+        if online.get("auto_return") and not online.get("success_url"):
+            raise MockError(400, "auto_return requires config.online.success_url", code="required_properties")
+        result = {"retries": {"allowed": False}}
+        for key in ("success_url", "pending_url", "failure_url", "callback_url"):
+            url = http_url(online.get(key), f"config.online.{key}")
+            if url:
+                result[key] = url
+        if online.get("auto_return"):
+            result["auto_return"] = online["auto_return"]
+        return result
 
-        Each submission creates a new payment, as a payer may retry a preference after
-        a rejection. Owners must therefore correlate by ``external_reference`` and
-        grant an order at most once, whatever the number of approved payments.
+    def pay_order(self, order_id: str, outcome: str) -> tuple[dict, str | None]:
+        """Record the buyer's single checkout attempt; return the order and back URL.
+
+        Orders allow no retries here (``config.online.retries.allowed`` is false), so a
+        processed, processing or failed order cannot be paid again. Owners still grant
+        an order at most once, keyed by its ID, whatever the number of webhooks.
         """
-        if outcome not in PAYMENT_OUTCOMES:
+        if outcome not in ORDER_OUTCOMES:
             raise MockError(400, "outcome must be approved, pending or rejected")
+        status, _, redirect_status, url_key = ORDER_OUTCOMES[outcome]
         with self.lock:
-            preference = self._find("preference", preference_id)
-            payment = self._new_payment(preference, outcome)
-            payment_id = str(payment["id"])
-            target = preference["notification_url"] or self.notification_url
-            self.records["payment"][payment_id] = payment
-            self.payment_targets[payment_id] = target
-        self.notifier.send(target, "payment", payment_id, "payment.created")
-        back_url = preference["back_urls"][PAYMENT_OUTCOMES[outcome][2]]
+            order = self._find("order", order_id)
+            if order["status"] != "created":
+                raise MockError(400, "the order is no longer waiting for the buyer")
+            reference = self._settle(order, outcome)
+            summary = order_summary(order)
+            online = order["config"]["online"]
+        target = online.get("callback_url") or self.notification_url
+        self.notifier.send(target, "order", summary, f"order.{status}")
+        back_url = online.get(url_key)
         if not back_url:
-            return dict(payment), None
+            return summary, None
         redirect = {
-            "collection_id": payment_id,
-            "collection_status": payment["status"],
-            "payment_id": payment_id,
-            "status": payment["status"],
-            "external_reference": preference["external_reference"],
+            "collection_id": reference,
+            "collection_status": redirect_status,
+            "payment_id": reference,
+            "status": redirect_status,
+            "external_reference": order["external_reference"],
             "payment_type": "credit_card",
-            "preference_id": preference_id,
+            "order_id": order_id,
             "site_id": "MLA",
         }
-        return dict(payment), with_query(back_url, redirect)
+        return summary, with_query(back_url, redirect)
 
-    def _new_payment(self, preference: dict, outcome: str) -> dict:
-        status, detail, _ = PAYMENT_OUTCOMES[outcome]
-        payment_id = self.next_payment_id
-        self.next_payment_id += 1
-        created = now()
-        items = preference["items"]
-        return {
-            "id": payment_id,
-            "date_created": created,
-            "date_approved": created if status == "approved" else None,
-            "date_last_updated": created,
+    def _settle(self, order: dict, outcome: str) -> str:
+        """Attach the single payment attempt to a locked order; return its reference."""
+        status, detail, _, _ = ORDER_OUTCOMES[outcome]
+        reference = str(self.next_reference)
+        self.next_reference += 1
+        payment = {
+            "id": ulid_id("PAY01"),
+            "reference": {"id": reference},
             "status": status,
             "status_detail": detail,
-            "currency_id": items[0]["currency_id"],
-            "transaction_amount": round(sum(i["quantity"] * i["unit_price"] for i in items), 2),
-            "description": items[0]["title"],
-            "external_reference": preference["external_reference"],
-            "payment_type_id": "credit_card",
-            "collector_id": COLLECTOR_ID,
-            "live_mode": False,
-            "metadata": {},
+            "amount": order["total_amount"],
+            "paid_amount": order["total_amount"] if status == "processed" else "0.00",
+            "attempt_number": 1,
+            "payment_method": {"id": "master", "type": "credit_card", "installments": 1},
         }
+        order.update(
+            status=status,
+            status_detail=detail,
+            total_paid_amount=payment["paid_amount"],
+            transactions={"payments": [payment]},
+            last_updated_date=utc_now(),
+            version=order["version"] + 1,
+        )
+        return reference
 
     def create_preapproval(self, body: dict) -> dict:
         """Store a pending subscription without plan whose init_point asks for consent.
 
         Card-token creation (``status: authorized`` with ``card_token_id``) belongs to
-        Checkout API card capture and is not simulated, so only pending creation is
-        accepted and the payer authorizes on the local checkout page.
+        card capture and is not simulated, so only pending creation is accepted and the
+        payer authorizes on the local checkout page.
         """
         recurring = body.get("auto_recurring")
         if not isinstance(recurring, dict):
@@ -317,7 +425,7 @@ class MercadoPagoMock:
                 last_modified=now(),
                 next_payment_date=next_payment.isoformat(timespec="milliseconds"),
             )
-        self.notifier.send(self.notification_url, "subscription_preapproval", preapproval_id, "updated")
+        self.notifier.send(self.notification_url, "subscription_preapproval", {"id": preapproval_id}, "updated")
         return with_query(preapproval["back_url"], {"preapproval_id": preapproval_id})
 
     def update_preapproval(self, preapproval_id: str, body: dict) -> dict:
@@ -341,28 +449,29 @@ class MercadoPagoMock:
                 next_payment_date=None,
             )
             snapshot = dict(preapproval)
-        self.notifier.send(self.notification_url, "subscription_preapproval", preapproval_id, "updated")
+        self.notifier.send(self.notification_url, "subscription_preapproval", {"id": preapproval_id}, "updated")
         return snapshot
 
     def replay(self, kind: str, resource_id: str) -> None:
         """Redeliver a notification for an existing record to test duplicate handling."""
         with self.lock:
-            self._find(kind, resource_id)
-            target = self.payment_targets.get(resource_id) if kind == "payment" else None
-        if kind == "payment":
-            self.notifier.send(target, "payment", resource_id, "payment.updated")
+            record = self._find(kind, resource_id)
+            if kind == "order":
+                target = record["config"]["online"].get("callback_url") or self.notification_url
+                summary = order_summary(record)
+        if kind == "order":
+            self.notifier.send(target, "order", summary, f"order.{summary['status']}")
         else:
-            self.notifier.send(self.notification_url, "subscription_preapproval", resource_id, "updated")
+            self.notifier.send(self.notification_url, "subscription_preapproval", {"id": resource_id}, "updated")
 
 
-def checkout_page(preference: dict) -> str:
-    """Render the payer's Checkout Pro stand-in with one button per test outcome."""
+def checkout_page(order: dict) -> str:
+    """Render the buyer's Checkout Pro stand-in with one button per test outcome."""
     rows = "".join(
-        f"<li>{html.escape(item['title'])} × {item['quantity']} — "
-        f"{html.escape(item['currency_id'])} {item['unit_price']}</li>"
-        for item in preference["items"]
-    )
-    action = f"/mock/checkout/{html.escape(preference['id'])}"
+        f"<li>{html.escape(item['title'])} × {item['quantity']} — ARS {html.escape(item['unit_price'])}</li>"
+        for item in order["items"]
+    ) or f"<li>{html.escape(order['description'] or '-')}</li>"
+    action = f"/mock/checkout/{html.escape(order['id'])}"
     buttons = "".join(
         f'<button name="outcome" value="{outcome}">{label}</button> '
         for outcome, label in (
@@ -371,10 +480,12 @@ def checkout_page(preference: dict) -> str:
             ("rejected", "Reject (OTHE)"),
         )
     )
+    form = f'<form method="post" action="{action}">{buttons}</form>' if order["status"] == "created" else ""
     return (
         "<h1>Mercado Pago local mock — checkout</h1>"
-        f"<p>Reference: {html.escape(preference['external_reference'] or '-')}</p>"
-        f"<ul>{rows}</ul><form method=\"post\" action=\"{action}\">{buttons}</form>"
+        f"<p>Reference: {html.escape(order['external_reference'] or '-')}</p>"
+        f"<ul>{rows}</ul><p>Total: ARS {html.escape(order['total_amount'])}</p>"
+        f"<p>Status: {order['status']}</p>{form}"
     )
 
 
@@ -410,12 +521,16 @@ class Handler(MockHandler):
 
     Provider routes require a bearer token like the real API; the value is not checked
     because the mock owns no account. Browser pages and ``/mock/`` controls need none,
-    since they stand in for the payer and for test tooling.
+    since they stand in for the payer and for test tooling. Orders API routes answer
+    errors as ``{"errors": [...]}``; the older subscription routes keep the v1 shape.
     """
 
-    server_version = "DiscordiaMercadoPagoMock/1"
+    server_version = "DiscordiaMercadoPagoMock/2"
 
     def error_payload(self, error: MockError) -> dict:
+        if self.path.startswith("/v1/orders"):
+            code = error.code or ERROR_NAMES.get(error.status, "error")
+            return {"errors": [{"code": code, "message": error.message, "details": []}]}
         return {
             "message": error.message,
             "error": error.code or ERROR_NAMES.get(error.status, "error"),
@@ -429,7 +544,7 @@ class Handler(MockHandler):
         if url.path == "/healthz":
             self.send_json(200, {"status": "ok"})
         elif url.path == "/checkout/v1/redirect":
-            self.send_page(200, checkout_page(mock.get("preference", query.get("pref_id"))))
+            self.send_page(200, checkout_page(mock.get("order", query.get("order_id"))))
         elif url.path == "/subscriptions/checkout":
             preapproval = mock.get("preapproval", query.get("preapproval_id"))
             self.send_page(200, subscription_page(preapproval))
@@ -441,9 +556,10 @@ class Handler(MockHandler):
         mock = self.server.mock
         if url.path.startswith("/mock/"):
             self._control(url.path)
-        elif url.path == "/checkout/preferences":
+        elif url.path == "/v1/orders":
             self._authorize()
-            self.send_json(201, mock.create_preference(self.json_body()))
+            key = self.headers.get("X-Idempotency-Key")
+            self.send_json(*mock.create_order(self.json_body(), key))
         elif url.path == "/preapproval":
             self._authorize()
             self.send_json(201, mock.create_preapproval(self.json_body()))
@@ -462,15 +578,15 @@ class Handler(MockHandler):
         mock = self.server.mock
         parts = path.removeprefix("/mock/").split("/")
         if len(parts) == 2 and parts[0] == "checkout":
-            payment, redirect = mock.pay_preference(parts[1], self.form_value("outcome"))
+            order, redirect = mock.pay_order(parts[1], self.form_value("outcome"))
             if redirect:
                 self.send_redirect(redirect)
             else:
-                self.send_page(200, f"<p>Payment {payment['id']}: {payment['status']}</p>")
+                self.send_page(200, f"<p>Order {html.escape(order['id'])}: {order['status']}</p>")
         elif len(parts) == 3 and parts[0] == "subscriptions" and parts[2] == "authorize":
             self.send_redirect(mock.authorize_preapproval(parts[1]))
-        elif len(parts) == 3 and parts[0] in ("payments", "preapproval") and parts[2] == "notifications":
-            mock.replay("payment" if parts[0] == "payments" else "preapproval", parts[1])
+        elif len(parts) == 3 and parts[0] in ("orders", "preapproval") and parts[2] == "notifications":
+            mock.replay("order" if parts[0] == "orders" else "preapproval", parts[1])
             self.send_json(202, {"status": "queued"})
         else:
             raise MockError(404, "resource not found")
@@ -478,7 +594,7 @@ class Handler(MockHandler):
     def _authorize(self) -> None:
         scheme, _, token = self.headers.get("Authorization", "").partition(" ")
         if scheme != "Bearer" or not token.strip():
-            raise MockError(401, "invalid access token")
+            raise MockError(401, "invalid access token", code="unauthorized")
 
 
 def configure(environment: dict) -> MercadoPagoMock:

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "local-payments"))
 mercadopago = importlib.import_module("mercadopago_mock")
 common = importlib.import_module("mock_common")
 
+PUBLIC = "http://127.0.0.1:18011"
 SECRET = "s" * 40
 TOKEN = {"Authorization": "Bearer TEST-local-mock"}
 JSON = {**TOKEN, "Content-Type": "application/json"}
@@ -54,12 +55,11 @@ class MercadoPagoMockTests(unittest.TestCase):
         self.receiver = self.serve(Receiver)
         self.receiver.received = queue.Queue()
         self.receiver.failures = 0
-        hook = "http://%s:%s/webhooks/mercado-pago?source=test" % self.receiver.server_address
-        self.hook = hook
+        self.hook = "http://%s:%s/webhooks/mercado-pago?source=test" % self.receiver.server_address
         self.http = self.serve(mercadopago.Handler)
         sender = common.WebhookSender(timeout_seconds=2, retry_seconds=0.01)
         notifier = mercadopago.Notifier(SECRET, sender)
-        self.http.mock = mercadopago.MercadoPagoMock("http://127.0.0.1:18011", notifier, hook)
+        self.http.mock = mercadopago.MercadoPagoMock(PUBLIC, notifier, self.hook)
 
     def serve(self, handler):
         http_server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -75,7 +75,7 @@ class MercadoPagoMockTests(unittest.TestCase):
         try:
             if isinstance(body, dict):
                 body = json.dumps(body)
-            connection.request(method, path, body, headers or {})
+            connection.request(method, path.removeprefix(PUBLIC), body, headers or {})
             response = connection.getresponse()
             payload = response.read()
             content_type = response.getheader("Content-Type", "")
@@ -87,105 +87,124 @@ class MercadoPagoMockTests(unittest.TestCase):
     def webhook(self):
         return self.receiver.received.get(timeout=3)
 
-    def preference(self, **overrides):
+    def order_body(self, **overrides):
         body = {
-            "items": [{"id": "points-500", "title": "500 points", "quantity": 2, "unit_price": 750}],
+            "type": "online",
+            "processing_mode": "manual",
+            "total_amount": "1500.00",
             "external_reference": "order-42",
-            "back_urls": {
-                "success": "http://localhost:18008/billing/success?tab=points",
-                "pending": "http://localhost:18008/billing/pending",
-                "failure": "http://localhost:18008/billing/failure",
-            },
+            "payer": {"email": "buyer@example.com"},
+            "items": [{"title": "500 points", "quantity": 2, "unit_price": "750.00"}],
+            "config": {"online": {
+                "success_url": "http://localhost:18008/billing/success?tab=points",
+                "pending_url": "http://localhost:18008/billing/pending",
+                "failure_url": "http://localhost:18008/billing/failure",
+                "auto_return": "approved",
+            }},
         }
-        status, _, preference = self.request(
-            "POST", "/checkout/preferences", {**body, **overrides}, JSON
-        )
-        self.assertEqual(status, 201)
-        return preference
+        return {**body, **overrides}
 
-    def pay(self, preference_id, outcome):
+    def order(self, key="order-42-attempt-1", **overrides):
+        headers = {**JSON, "X-Idempotency-Key": key}
+        return self.request("POST", "/v1/orders", self.order_body(**overrides), headers)
+
+    def pay(self, order_id, outcome):
         form = {"Content-Type": "application/x-www-form-urlencoded"}
-        return self.request("POST", f"/mock/checkout/{preference_id}", urlencode({"outcome": outcome}), form)
+        return self.request("POST", f"/mock/checkout/{order_id}", urlencode({"outcome": outcome}), form)
 
     def test_approved_checkout_redirects_notifies_and_reads_back(self):
-        preference = self.preference()
-        self.assertEqual(
-            preference["init_point"],
-            f"http://127.0.0.1:18011/checkout/v1/redirect?pref_id={preference['id']}",
-        )
-        status, _, page = self.request(
-            "GET", preference["init_point"].removeprefix("http://127.0.0.1:18011")
-        )
+        status, _, order = self.order()
+        self.assertEqual((status, order["status"], order["status_detail"]), (201, "created", "created"))
+        self.assertRegex(order["id"], r"\AORDTST01[0-9A-Z]{24}\Z")
+        self.assertEqual(order["checkout_url"], f"{PUBLIC}/checkout/v1/redirect?order_id={order['id']}")
+        self.assertEqual((order["total_paid_amount"], order["currency"]), ("0.00", "ARS"))
+        status, _, page = self.request("GET", order["checkout_url"])
         self.assertEqual(status, 200)
         self.assertIn("500 points", page)
 
-        status, headers, _ = self.pay(preference["id"], "approved")
-        self.assertEqual(status, 303)
+        status, headers, _ = self.pay(order["id"], "approved")
         location = urlsplit(headers["Location"])
-        self.assertEqual(location.path, "/billing/success")
+        self.assertEqual((status, location.path), (303, "/billing/success"))
         query = parse_qs(location.query)
-        self.assertEqual(query["tab"], ["points"])
-        self.assertEqual(query["status"], ["approved"])
+        self.assertEqual((query["tab"], query["status"], query["order_id"]), (["points"], ["approved"], [order["id"]]))
         self.assertEqual(query["external_reference"], ["order-42"])
-        payment_id = query["payment_id"][0]
 
         path, webhook_headers, body, _ = self.webhook()
         self.assertTrue(path.startswith("/webhooks/mercado-pago?source=test&"))
-        self.assertEqual(parse_qs(urlsplit(path).query)["type"], ["payment"])
-        self.assertEqual(body["type"], "payment")
-        self.assertEqual(body["action"], "payment.created")
-        self.assertEqual(body["data"], {"id": payment_id})
+        self.assertEqual(parse_qs(urlsplit(path).query)["type"], ["order"])
+        self.assertEqual((body["type"], body["action"], body["data"]["id"]), ("order", "order.processed", order["id"]))
+        self.assertEqual(body["data"]["status_detail"], "accredited")
         self.assertFalse(body["live_mode"])
         self.assertTrue(documented_signature_is_valid(path, webhook_headers))
 
-        status, _, payment = self.request("GET", f"/v1/payments/{payment_id}", headers=TOKEN)
-        self.assertEqual(status, 200)
-        self.assertEqual(payment["id"], int(payment_id))
-        self.assertEqual((payment["status"], payment["status_detail"]), ("approved", "accredited"))
-        self.assertEqual(payment["transaction_amount"], 1500)
-        self.assertEqual(payment["currency_id"], "ARS")
-        self.assertEqual(payment["external_reference"], "order-42")
-        self.assertIsNotNone(payment["date_approved"])
+        status, _, paid = self.request("GET", f"/v1/orders/{order['id']}", headers=TOKEN)
+        payment = paid["transactions"]["payments"][0]
+        self.assertEqual((status, paid["status"], paid["status_detail"]), (200, "processed", "accredited"))
+        self.assertEqual((paid["total_paid_amount"], payment["status"]), ("1500.00", "processed"))
+        self.assertEqual(payment["reference"]["id"], query["payment_id"][0])
 
-    def test_pending_and_rejected_outcomes_use_their_back_urls(self):
-        preference = self.preference()
-        for outcome, path, status in (
-            ("pending", "/billing/pending", "in_process"),
-            ("rejected", "/billing/failure", "rejected"),
+    def test_pending_and_rejected_outcomes_use_their_urls_and_cannot_pay_twice(self):
+        for key, outcome, path, redirect_status, order_status in (
+            ("k-pending", "pending", "/billing/pending", "pending", "processing"),
+            ("k-rejected", "rejected", "/billing/failure", "rejected", "failed"),
         ):
-            code, headers, _ = self.pay(preference["id"], outcome)
-            self.assertEqual(code, 303)
+            _, _, order = self.order(key=key)
+            status, headers, _ = self.pay(order["id"], outcome)
             location = urlsplit(headers["Location"])
-            self.assertEqual(location.path, path)
-            self.assertEqual(parse_qs(location.query)["status"], [status])
-            self.webhook()
+            self.assertEqual((status, location.path), (303, path))
+            self.assertEqual(parse_qs(location.query)["status"], [redirect_status])
+            self.assertEqual(self.webhook()[2]["data"]["status"], order_status)
+            status, _, _ = self.pay(order["id"], "approved")
+            self.assertEqual(status, 400)
 
-    def test_preference_notification_url_overrides_application_url(self):
-        override = self.hook.replace("/webhooks/mercado-pago?source=test", "/override")
-        preference = self.preference(notification_url=override, back_urls={})
-        status, _, page = self.pay(preference["id"], "approved")
+    def test_idempotency_key_is_required_and_scoped_to_one_body(self):
+        status, _, error = self.request("POST", "/v1/orders", self.order_body(), JSON)
+        self.assertEqual((status, error["errors"][0]["code"]), (400, "empty_required_header"))
+        _, _, first = self.order(key="same-key")
+        status, _, repeated = self.order(key="same-key")
+        self.assertEqual((status, repeated["id"]), (200, first["id"]))
+        status, _, error = self.order(key="same-key", external_reference="other")
+        self.assertEqual((status, error["errors"][0]["code"]), (409, "idempotency_key_already_used"))
+
+    def test_order_validation_matches_documented_errors(self):
+        cases = (
+            ({"total_amount": "1000.00"}, "order_items_total_amount_mismatch"),
+            ({"type": "point"}, "property_value"),
+            ({"processing_mode": "automatic"}, "property_value"),
+            ({"payer": {"first_name": "x"}}, "required_properties"),
+            ({"unknown_field": True}, "unsupported_properties"),
+            ({"total_amount": 1500}, "property_type"),
+        )
+        for index, (override, code) in enumerate(cases):
+            status, _, error = self.order(key=f"invalid-{index}", **override)
+            self.assertEqual((status, error["errors"][0]["code"]), (400, code), override)
+        status, _, error = self.request("POST", "/v1/orders", self.order_body(), {"X-Idempotency-Key": "x"})
+        self.assertEqual((status, error["errors"][0]["code"]), (401, "unauthorized"))
+        status, _, error = self.request("GET", "/v1/orders/ORDTST01MISSING", headers=TOKEN)
+        self.assertEqual((status, error["errors"][0]["code"]), (404, "order_not_found"))
+
+    def test_callback_url_overrides_application_url_and_no_back_url_shows_result(self):
+        callback = self.hook.replace("/webhooks/mercado-pago?source=test", "/override")
+        _, _, order = self.order(config={"online": {"callback_url": callback}})
+        status, _, page = self.pay(order["id"], "approved")
         self.assertEqual(status, 200)
-        self.assertIn("approved", page)
-        path, _, _, _ = self.webhook()
-        self.assertTrue(path.startswith("/override?"))
+        self.assertIn("processed", page)
+        self.assertTrue(self.webhook()[0].startswith("/override?"))
 
     def test_webhook_retries_with_fresh_signatures_and_can_be_replayed(self):
         self.receiver.failures = 1
-        payment_id = parse_qs(
-            urlsplit(self.pay(self.preference()["id"], "approved")[1]["Location"]).query
-        )["payment_id"][0]
-        first = self.webhook()
-        second = self.webhook()
+        _, _, order = self.order()
+        self.pay(order["id"], "approved")
+        first, second = self.webhook(), self.webhook()
         self.assertTrue(first[3])
         self.assertFalse(second[3])
         self.assertNotEqual(first[1]["x-request-id"], second[1]["x-request-id"])
         self.assertTrue(documented_signature_is_valid(second[0], second[1]))
 
-        status, _, _ = self.request("POST", f"/mock/payments/{payment_id}/notifications")
+        status, _, _ = self.request("POST", f"/mock/orders/{order['id']}/notifications")
         self.assertEqual(status, 202)
         path, headers, body, _ = self.webhook()
-        self.assertEqual(body["action"], "payment.updated")
-        self.assertEqual(body["data"], {"id": payment_id})
+        self.assertEqual((body["action"], body["data"]["id"]), ("order.processed", order["id"]))
         self.assertTrue(documented_signature_is_valid(path, headers))
 
     def test_subscription_authorize_and_idempotent_cancel(self):
@@ -202,8 +221,7 @@ class MercadoPagoMockTests(unittest.TestCase):
             },
         }
         status, _, preapproval = self.request("POST", "/preapproval", body, JSON)
-        self.assertEqual(status, 201)
-        self.assertEqual(preapproval["status"], "pending")
+        self.assertEqual((status, preapproval["status"]), (201, "pending"))
         self.assertRegex(preapproval["id"], r"\A[0-9a-f]{32}\Z")
         self.assertTrue(preapproval["init_point"].endswith(f"preapproval_id={preapproval['id']}"))
 
@@ -235,36 +253,16 @@ class MercadoPagoMockTests(unittest.TestCase):
         status, _, _ = self.request("POST", f"/mock/subscriptions/{preapproval['id']}/authorize")
         self.assertEqual(status, 400)
 
-    def test_api_requires_bearer_token_and_valid_bodies(self):
-        status, _, error = self.request("POST", "/checkout/preferences", {"items": []})
-        self.assertEqual((status, error["error"]), (401, "unauthorized"))
-        status, _, error = self.request("POST", "/checkout/preferences", {"items": []}, JSON)
-        self.assertEqual((status, error["status"]), (400, 400))
-        bad_redirect = {"success": "http://localhost:18008/ok\r\nSet-Cookie: x=1"}
-        status, _, _ = self.request(
-            "POST",
-            "/checkout/preferences",
-            {"items": [{"title": "x", "quantity": 1, "unit_price": 1}], "back_urls": bad_redirect},
-            JSON,
-        )
-        self.assertEqual(status, 400)
-        status, _, _ = self.request("GET", "/v1/payments/999", headers=TOKEN)
-        self.assertEqual(status, 404)
-        status, _, _ = self.request("GET", "/checkout/v1/redirect?pref_id=missing")
-        self.assertEqual(status, 404)
-
     def test_checkout_page_escapes_caller_text(self):
-        preference = self.preference(
-            items=[{"title": "<script>alert(1)</script>", "quantity": 1, "unit_price": 10}]
-        )
-        _, headers, page = self.request("GET", f"/checkout/v1/redirect?pref_id={preference['id']}")
+        _, _, order = self.order(items=[{"title": "<script>alert(1)</script>", "quantity": 1, "unit_price": "1500.00"}])
+        _, headers, page = self.request("GET", order["checkout_url"])
         self.assertNotIn("<script>", page)
         self.assertIn("&lt;script&gt;", page)
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
 
     def test_configuration_rejects_placeholder_or_short_secrets(self):
-        base = {"MERCADOPAGO_MOCK_PUBLIC_URL": "http://127.0.0.1:18011"}
-        for secret in ("", "short", "replace-with-a-local-payments-webhook-secret"):
+        base = {"MERCADOPAGO_MOCK_PUBLIC_URL": PUBLIC}
+        for secret in ("", "short", "replace-with-a-local-mercadopago-webhook-secret"):
             with self.assertRaises(SystemExit):
                 mercadopago.configure({**base, "MERCADOPAGO_MOCK_WEBHOOK_SECRET": secret})
         with self.assertRaises(SystemExit):

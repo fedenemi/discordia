@@ -4,7 +4,7 @@ Discordia uses two payment providers ([ADR 0007](adr/0007-payment-providers.md))
 
 | Users | Provider | Currency | Points (one-time) | Premium (recurring) |
 | --- | --- | --- | --- | --- |
-| Billed in Argentina | Mercado Pago | ARS | Checkout Pro preference | Subscription without plan (preapproval) |
+| Billed in Argentina | Mercado Pago | ARS | Checkout Pro via the Orders API | Subscription without plan (preapproval) |
 | Billed outside Argentina | PayPal | USD | Orders v2, `CAPTURE` intent | Subscriptions v1 (product, plan, subscription) |
 
 This guide covers the provider accounts and the opt-in local mocks. No Discordia
@@ -32,8 +32,10 @@ or test-account passwords into Git, Linear, pull requests or logs.
    [mercadopago.com.ar](https://www.mercadopago.com.ar/). A real account is required to
    use the Developers panel.
 2. Open [Your integrations](https://www.mercadopago.com.ar/developers/panel/app) and
-   create an application named `Discordia` for online payments with Checkout Pro and
-   subscriptions.
+   create a Checkout Pro application with API type **API de Orders**. The Preferences
+   API is marked as soon to be discontinued. Application names are unique across
+   Mercado Pago, so the team's application is `Discordia IS2`. Its credentials also
+   call the Subscriptions (preapproval) API.
 3. In **Test credentials**, the test access token (`TEST-…`) is a server secret: store
    it only in an ignored `.env` or as a deployment secret. Only the public key may
    reach a client.
@@ -43,9 +45,9 @@ or test-account passwords into Git, Linear, pull requests or logs.
 5. Pay with the documented [test cards](https://www.mercadopago.com.ar/developers/en/docs/your-integrations/test/cards).
    The cardholder name selects the outcome: `APRO` approves, `CONT` leaves the payment
    pending and `OTHE` rejects it.
-6. Once a public HTTPS Gateway route exists, configure **Webhooks > Configure
-   notifications** for the `payment` and `subscription_preapproval` topics and store
-   the revealed secret signature like the access token.
+6. Once a public HTTPS Gateway route exists, configure **Webhooks** for the
+   **Order (Mercado Pago)** and subscription events and store the revealed secret
+   signature like the access token.
 
 ### PayPal
 
@@ -88,9 +90,9 @@ docker compose --profile payments stop mercadopago-mock paypal-mock
 | Variable | Purpose |
 | --- | --- |
 | `MERCADOPAGO_MOCK_HOST_PORT` | Loopback host port, default `18011`. |
-| `MERCADOPAGO_MOCK_PUBLIC_URL` | Browser-reachable base in `init_point` links, default `http://127.0.0.1:18011`. Keep its port in sync. |
+| `MERCADOPAGO_MOCK_PUBLIC_URL` | Browser-reachable base in `checkout_url` and `init_point` links, default `http://127.0.0.1:18011`. Keep its port in sync. |
 | `MERCADOPAGO_MOCK_WEBHOOK_SECRET` | Stand-in for the application's secret signature, 32+ characters; placeholders are refused. The owner verifies webhooks with it. |
-| `MERCADOPAGO_MOCK_NOTIFICATION_URL` | Optional application-level webhook URL using Compose DNS, for example `http://users:8000/...`. |
+| `MERCADOPAGO_MOCK_NOTIFICATION_URL` | Optional application-level webhook URL using Compose DNS, for example `http://users:8000/...`; an order's `config.online.callback_url` takes precedence. |
 | `PAYPAL_MOCK_HOST_PORT` | Loopback host port, default `18012`. |
 | `PAYPAL_MOCK_PUBLIC_URL` | Browser-reachable base in approval links, default `http://127.0.0.1:18012`. Keep its port in sync. |
 | `PAYPAL_MOCK_CLIENT_ID` / `PAYPAL_MOCK_CLIENT_SECRET` | Local REST app credentials for `/v1/oauth2/token`. The secret needs 32+ characters; placeholders are refused. |
@@ -110,30 +112,33 @@ anything.
 ### Mercado Pago contract
 
 Provider routes require `Authorization: Bearer <token>`. The mock accepts any value,
-so use a placeholder such as `TEST-local-mock`, never a real token. Errors use
-`{"message", "error", "status", "cause"}`.
+so use a placeholder such as `TEST-local-mock`, never a real token. Orders routes
+answer errors as `{"errors": [{"code", "message", "details"}]}` with the documented
+codes; subscription routes use `{"message", "error", "status", "cause"}`.
 
 | Route | Behavior |
 | --- | --- |
-| `POST /checkout/preferences` | Requires `items[]` with `title`, positive integer `quantity` and positive `unit_price`. Optional `currency_id` (default `ARS`), `external_reference`, `notification_url` and `back_urls.{success,pending,failure}`. Returns `201` with `id` (`<collector>-<uuid>`) and `init_point`/`sandbox_init_point`. |
-| `GET /checkout/preferences/{id}` | Returns the stored preference. |
-| `GET /checkout/v1/redirect?pref_id=…` | Buyer page with **Approve (APRO)**, **Leave pending (CONT)** and **Reject (OTHE)**. Each click creates a new payment and redirects with `303` to the matching back URL plus `payment_id`, `status`, `external_reference`, `preference_id`, `collection_id`, `collection_status`, `payment_type` and `site_id`. |
-| `GET /v1/payments/{id}` | Returns `id` (number), `status`, `status_detail`, `transaction_amount`, `currency_id`, `external_reference`, `date_approved` and related fields. Outcomes map to `approved/accredited`, `in_process/pending_contingency` and `rejected/cc_rejected_other_reason`. |
+| `POST /v1/orders` | Checkout Pro via the Orders API. Requires `X-Idempotency-Key` (≤128 characters), `type: online`, `processing_mode: manual` and a decimal-string `total_amount`. Optional `items[]` (`title`, `quantity`, decimal-string `unit_price`; their sum must equal `total_amount`), `external_reference`, `description`, `payer.email`, `capture_mode` and `config.online.{success_url,pending_url,failure_url,auto_return,callback_url}`. Returns `201` with an `ORDTST01…` `id`, `status: created` and a `checkout_url`. Repeating a key with the same body returns the same order with `200`; reusing it for another body is `409` `idempotency_key_already_used`. Unknown properties, mismatched totals and a payer without email fail with the documented `400` codes. |
+| `GET /checkout/v1/redirect?order_id=…` | Buyer page with **Approve (APRO)**, **Leave pending (CONT)** and **Reject (OTHE)**. The single attempt sets the order to `processed/accredited`, `processing/in_process` or `failed/processing_error`, adds `transactions.payments[0]`, and redirects with `303` to `success_url`, `pending_url` or `failure_url` plus `order_id`, `status` (`approved`, `pending`, `rejected`), `payment_id`, `collection_id`, `collection_status`, `external_reference`, `payment_type` and `site_id`. A settled order cannot be paid again. |
+| `GET /v1/orders/{id}` | Returns the order, including `status`, `status_detail`, `total_paid_amount` and `transactions.payments[]`; `404` `order_not_found` otherwise. |
 | `POST /preapproval` | Requires `reason`, `payer_email`, `back_url` and `auto_recurring` (`frequency`, `frequency_type` `days` or `months`, `transaction_amount`). Creates a `pending` subscription with a 32-hex `id` and an `init_point`. Card-token creation is not simulated. |
 | `GET /subscriptions/checkout?preapproval_id=…` | Consent page; **Authorize** sets `authorized`, increments `version`, sets `next_payment_date` and redirects to `back_url?preapproval_id=…`. |
 | `GET /preapproval/{id}` | Returns the stored subscription. |
 | `PUT /preapproval/{id}` | Accepts only `{"status": "cancelled"}`. Repeating it returns the same record without a new version or webhook. |
-| `POST /mock/payments/{id}/notifications`, `POST /mock/preapproval/{id}/notifications` | Mock-only redelivery. |
+| `POST /mock/orders/{id}/notifications`, `POST /mock/preapproval/{id}/notifications` | Mock-only redelivery. |
 
-Webhooks go to the preference's `notification_url`, or else to
-`MERCADOPAGO_MOCK_NOTIFICATION_URL`; subscriptions use only the latter, as in Mercado
-Pago. The target receives `?data.id=<id>&type=<topic>` and a body such as
-`{"type": "payment", "action": "payment.created", "data": {"id": "1000000001"}, …}`.
-Each attempt carries a new `x-request-id` and `x-signature: ts=<ms>,v1=<hex>`, the
-HMAC-SHA256 of `id:<data.id lowercased>;request-id:<x-request-id>;ts:<ts>;` keyed with
-the webhook secret. Mercado Pago's guide describes `ts` in milliseconds while its
-example shows seconds, so confirm the unit against the sandbox before enforcing
-freshness. Subscription `action` values are not documented; the mock sends `updated`.
+Order webhooks go to the order's `config.online.callback_url`, or else to
+`MERCADOPAGO_MOCK_NOTIFICATION_URL`; subscriptions use only the latter. The target
+receives `?data.id=<id>&type=<topic>` and a body such as
+`{"type": "order", "action": "order.processed", "data": {"id": "ORDTST01…", "status": "processed", "transactions": {…}, …}, …}`.
+Mercado Pago documents `order.processed`; the mock sends `order.<status>` for the other
+outcomes too. Each attempt carries a new `x-request-id` and
+`x-signature: ts=<ms>,v1=<hex>`, the HMAC-SHA256 of
+`id:<data.id lowercased>;request-id:<x-request-id>;ts:<ts>;` keyed with the webhook
+secret; order IDs are uppercase, so lowercase them before verifying. Mercado Pago's
+guide describes `ts` in milliseconds while its example shows seconds, so confirm the
+unit against the sandbox before enforcing freshness. Subscription `action` values are
+not documented; the mock sends `updated`.
 
 ### PayPal contract
 
@@ -172,12 +177,12 @@ keeps.
 ```bash
 mp=http://127.0.0.1:18011
 curl -s -H 'Authorization: Bearer TEST-local-mock' -H 'Content-Type: application/json' \
-  "$mp/checkout/preferences" \
-  -d '{"items":[{"title":"500 points","quantity":1,"unit_price":1500}],"external_reference":"order-1"}'
+  -H "X-Idempotency-Key: $(python3 -c 'import uuid; print(uuid.uuid4())')" "$mp/v1/orders" \
+  -d '{"type":"online","processing_mode":"manual","total_amount":"1500.00","external_reference":"order-1","items":[{"title":"500 points","quantity":1,"unit_price":"1500.00"}]}'
 ```
 
-Open the returned `init_point` and click **Approve (APRO)**, then read the payment
-named by the redirect's `payment_id` with `GET $mp/v1/payments/<id>`.
+Open the returned `checkout_url` and click **Approve (APRO)**, then read the order with
+`GET $mp/v1/orders/<id>`.
 
 ```bash
 pp=http://127.0.0.1:18012
