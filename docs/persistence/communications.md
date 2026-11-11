@@ -20,7 +20,7 @@ observed by the next current access check rather than by a Communications timer.
 | `server_streams` | `_id = server_id`; write guard, terminal deletion fence, purge completion and acknowledgement ID |
 | `channel_streams` | `_id = channel_id`; server ID, sequence counter, last-message time, terminal deletion fence and purge acknowledgement ID |
 | `messages` | Message UUID, external server/channel/author IDs, client request ID, sequence, content and time |
-| `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline. Community events carry `server_id`; the content-free direct-message push event (migration 0014) carries neither server nor channel and is never touched by purges |
+| `message_outbox` | Stable event UUID, metadata payload, retry lease, publication/failure state and retention deadline. Community events carry `server_id`; the content-free direct-message push event (migration 0015) carries neither server nor channel and is never touched by purges |
 | `server_metric_days` | Unique `(server_id, day)`; sent-message total in the message transaction |
 | `server_activity_days` | Unique `(server_id, day, user_id)`; distinct participation/foreground observations |
 | `server_metrics_state` | Read-only singleton server metrics rollout boundary |

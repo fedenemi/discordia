@@ -168,7 +168,7 @@ tables, their indexes and the direct-message and session-revocation listeners.
 | Android build | `GOOGLE_SERVICES_JSON` | Build-time path to the Firebase Android `google-services.json` |
 
 Rollout: apply Notifications V8, deploy Notifications (it declares the direct-message queue), then
-apply Communications MongoDB migration `0014_direct_message_events` (it relaxes the `message_outbox`
+apply Communications MongoDB migration `0015_direct_message_events` (it relaxes the `message_outbox`
 validator for the scope-free event) and deploy Communications so its mandatory-routed event always
 has a queue, then the clients, then set `PUSH_NOTIFICATIONS_ENABLED=true`. While the queue is missing,
 Communications keeps the event pending with durable retry; Notifications drops it once stale. Rollback: turn the flag off (pending work stops, registrations
