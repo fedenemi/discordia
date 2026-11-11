@@ -1,3 +1,10 @@
+import { mobileAttachmentId } from '../../core/mobileMessageAttachments';
+import { loadMobileConfig } from '../../core/config';
+import {
+  AttachmentDraftPreview,
+  AttachmentPicker,
+  MessageAttachments,
+} from '../messages/Attachments';
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
@@ -9,7 +16,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { DirectMessage, DirectMessagesViewModel } from '@discordia/shared';
+import {
+  useAttachmentDraft,
+  type DirectMessage,
+  type DirectMessagesViewModel,
+} from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { Avatar } from '../../components/ui/Avatar';
 import { ChannelHeader } from '../../components/ui/ChannelHeader';
@@ -39,6 +50,16 @@ export function DirectMessages({
   topInset?: number;
   ownAvatarUrl?: string | null;
 }) {
+  const attachments = useAttachmentDraft(
+    model.selected?.userId ?? '',
+    { recipient_id: model.selected?.userId ?? '' },
+    () => loadMobileConfig().apiBaseUrl,
+    mobileAttachmentId,
+  );
+  const send = () =>
+    attachments.files.length && model.sendAttachments
+      ? void attachments.send(model.draft, model.sendAttachments)
+      : model.send();
   const [actionMessage, setActionMessage] = useState<DirectMessage | null>(null);
   const [deletingMessage, setDeletingMessage] = useState<DirectMessage | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
@@ -127,7 +148,8 @@ export function DirectMessages({
   }
 
   const canSend =
-    Boolean(model.draft.trim()) &&
+    (Boolean(model.draft.trim()) || attachments.files.length > 0) &&
+    !attachments.busy &&
     !model.pending &&
     !model.uncertain &&
     model.connection === 'connected';
@@ -246,7 +268,9 @@ export function DirectMessages({
                       <IconButton
                         icon="check"
                         label="Guardar mensaje"
-                        disabled={!editDraft.trim() || !canAct}
+                        disabled={
+                          (!editDraft.trim() && !message.attachments?.length) || !canAct
+                        }
                         onPress={() => {
                           model.edit(message.id, editDraft);
                           setEditingMessageId(null);
@@ -260,7 +284,10 @@ export function DirectMessages({
                     </View>
                   </View>
                 ) : (
-                  <Text style={styles.messageContent}>{message.content}</Text>
+                  <View>
+                    <Text style={styles.messageContent}>{message.content}</Text>
+                    <MessageAttachments files={message.attachments} />
+                  </View>
                 )}
 
                 {message.edited && <Text style={styles.hint}>editado</Text>}
@@ -294,10 +321,16 @@ export function DirectMessages({
       )}
 
       <View accessibilityLabel="Compositor de mensajes" style={styles.messageComposer}>
+        <AttachmentDraftPreview draft={attachments} />
         <View style={styles.messageComposerRow}>
+          <AttachmentPicker
+            draft={attachments}
+            disabled={model.pending || model.uncertain}
+          />
           <TextInput
             accessibilityLabel={`Mensaje para ${model.selected.name}`}
             multiline
+            readOnly={attachments.busy || attachments.locked}
             value={model.draft}
             onChangeText={model.setDraft}
             placeholder={`Escribí a ${model.selected.name}`}
@@ -309,7 +342,7 @@ export function DirectMessages({
             accessibilityLabel="Enviar mensaje"
             disabled={!canSend}
             style={[styles.messageSend, !canSend && { opacity: 0.4 }]}
-            onPress={model.send}>
+            onPress={send}>
             <Icon name="send" color="#FFF" size={20} />
           </Pressable>
         </View>
