@@ -557,20 +557,21 @@ services:
       start_period: 5s
     restart: unless-stopped
 
-  # Opt-in Mercado Pago stand-in (docs/payments-mercado-pago.md). No service calls it
-  # yet; the future payments owner maps its base URL and webhook secret explicitly.
-  payments-mock:
+  # Opt-in payment-provider stand-ins (docs/payments.md). No service calls them yet;
+  # the future payments owner maps each base URL and credential explicitly.
+  mercadopago-mock:
     profiles: [payments]
     image: discordia-local-payments:local
-    build:
+    build: &payments-mock-build
       context: ./local-payments
+    command: ["python", "/app/mercadopago_mock.py"]
     environment:
-      PAYMENTS_MOCK_WEBHOOK_SECRET: ${PAYMENTS_MOCK_WEBHOOK_SECRET:-}
-      PAYMENTS_MOCK_PUBLIC_URL: ${PAYMENTS_MOCK_PUBLIC_URL:-http://127.0.0.1:18011}
-      PAYMENTS_MOCK_NOTIFICATION_URL: ${PAYMENTS_MOCK_NOTIFICATION_URL:-}
+      MERCADOPAGO_MOCK_WEBHOOK_SECRET: ${MERCADOPAGO_MOCK_WEBHOOK_SECRET:-}
+      MERCADOPAGO_MOCK_PUBLIC_URL: ${MERCADOPAGO_MOCK_PUBLIC_URL:-http://127.0.0.1:18011}
+      MERCADOPAGO_MOCK_NOTIFICATION_URL: ${MERCADOPAGO_MOCK_NOTIFICATION_URL:-}
     ports:
-      - "${API_BIND_ADDRESS:-127.0.0.1}:${PAYMENTS_MOCK_HOST_PORT:-18011}:8000"
-    healthcheck:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${MERCADOPAGO_MOCK_HOST_PORT:-18011}:8000"
+    healthcheck: &payments-mock-healthcheck
       test:
         - CMD
         - python
@@ -582,6 +583,22 @@ services:
       timeout: 3s
       retries: 5
       start_period: 5s
+    restart: unless-stopped
+
+  paypal-mock:
+    profiles: [payments]
+    image: discordia-local-payments:local
+    build: *payments-mock-build
+    command: ["python", "/app/paypal_mock.py"]
+    environment:
+      PAYPAL_MOCK_CLIENT_ID: ${PAYPAL_MOCK_CLIENT_ID:-discordia-local-paypal-client}
+      PAYPAL_MOCK_CLIENT_SECRET: ${PAYPAL_MOCK_CLIENT_SECRET:-}
+      PAYPAL_MOCK_WEBHOOK_ID: ${PAYPAL_MOCK_WEBHOOK_ID:-WH-DISCORDIA-LOCAL}
+      PAYPAL_MOCK_PUBLIC_URL: ${PAYPAL_MOCK_PUBLIC_URL:-http://127.0.0.1:18012}
+      PAYPAL_MOCK_WEBHOOK_URL: ${PAYPAL_MOCK_WEBHOOK_URL:-}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${PAYPAL_MOCK_HOST_PORT:-18012}:8000"
+    healthcheck: *payments-mock-healthcheck
     restart: unless-stopped
 
   notifications:

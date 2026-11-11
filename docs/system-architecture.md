@@ -78,7 +78,7 @@ flowchart TB
     observability["Datadog<br/>Optional daily usage gauges implemented;<br/>operational logs/traces pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
-    payments["Mercado Pago payments<br/>Selected provider; owner integration pending;<br/>opt-in local Compose mock"]
+    payments["Mercado Pago (ARS) and PayPal (USD)<br/>Selected providers; owner integration pending;<br/>opt-in local Compose mocks"]
   end
   notifications -->|Local recovery email delivery| smtp
   fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
@@ -282,13 +282,13 @@ upload/download/delete access to Cloudinary or the private local origin. Only Ga
 serves attachment downloads to clients; provider URLs remain inside Communications.
 See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
 
-Mercado Pago is the selected payment provider for point purchases and Premium
-subscriptions ([ADR 0007](adr/0007-mercado-pago-payment-provider.md)). No service
-integrates it yet; the owning service, its entitlement data and a public Gateway
-webhook route are decided with the Monetization stories. Local Compose offers an
-opt-in, in-memory stand-in behind the `payments` profile that signs webhooks like the
-provider; owners must still re-read the payment or subscription after each webhook.
-See the [Mercado Pago guide](payments-mercado-pago.md).
+Point purchases and Premium subscriptions use Mercado Pago in ARS for users billed in
+Argentina and PayPal in USD for other users ([ADR 0007](adr/0007-payment-providers.md)).
+No service integrates them yet; the owning service, its provider selection,
+entitlement data and public Gateway webhook routes are decided with the Monetization
+stories. Local Compose offers opt-in, in-memory stand-ins for both providers behind the
+`payments` profile that deliver signed webhooks; owners must still read the payment,
+order or subscription back after each webhook. See the [payments guide](payments.md).
 
 Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
 session creation. Infra maps the dedicated TOTP encryption key only to Users after

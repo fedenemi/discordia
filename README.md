@@ -223,22 +223,22 @@ existing object. A database failure after upload may leave an unreferenced
 object, and this local origin has no deletion policy. Production credentials,
 provider retention, and asset cleanup must be managed separately.
 
-## Payments mock
+## Payment mocks
 
-Mercado Pago is the selected payment provider
-([ADR 0007](docs/adr/0007-mercado-pago-payment-provider.md)). The opt-in
-`payments-mock` service imitates its Checkout Pro, payment lookup and subscription
-endpoints with local checkout pages and signed webhooks. It is behind the `payments`
-profile, so the normal stack is unchanged:
+Discordia bills Argentine users through Mercado Pago in ARS and other users through
+PayPal in USD ([ADR 0007](docs/adr/0007-payment-providers.md)). The opt-in
+`mercadopago-mock` and `paypal-mock` services imitate the checkout, subscription and
+webhook endpoints those flows need, with local buyer pages. They are behind the
+`payments` profile, so the normal stack is unchanged:
 
 ```bash
-docker compose --profile payments up -d --build --wait payments-mock
+docker compose --profile payments up -d --build --wait mercadopago-mock paypal-mock
 ```
 
-It needs `PAYMENTS_MOCK_WEBHOOK_SECRET`, which new `.env` files from
-`scripts/local-up.sh` already contain. No service is wired to it yet. The
-[Mercado Pago guide](docs/payments-mercado-pago.md) covers the provider account, the
-mock's variables and contract, webhook verification and its limits.
+They need `MERCADOPAGO_MOCK_WEBHOOK_SECRET` and `PAYPAL_MOCK_CLIENT_SECRET`, which new
+`.env` files from `scripts/local-up.sh` already contain. No service is wired to them
+yet. The [payments guide](docs/payments.md) covers the provider accounts, the mocks'
+variables and contracts, webhook verification and their limits.
 
 ## Start
 
@@ -269,7 +269,8 @@ docker compose up -d --build gateway web
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
 | Web client | `http://localhost:18008` | Gateway public URL |
 | Local image origin | `http://127.0.0.1:18009` | `cdn:8000` |
-| Payments mock (`payments` profile) | `http://127.0.0.1:18011` | `payments-mock:8000` |
+| Mercado Pago mock (`payments` profile) | `http://127.0.0.1:18011` | `mercadopago-mock:8000` |
+| PayPal mock (`payments` profile) | `http://127.0.0.1:18012` | `paypal-mock:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.
