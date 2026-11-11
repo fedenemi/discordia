@@ -17,6 +17,7 @@ const root = vi.hoisted(() => ({ render: vi.fn() }));
 vi.mock('react-dom/client', () => ({ createRoot: vi.fn(() => root) }));
 vi.mock('./core/config', () => ({
   loadWebConfig: () => ({ apiBaseUrl: 'https://gateway.example.test' }),
+  loadWebPushConfig: () => undefined,
 }));
 vi.mock('./core/sessionUserStorage', () => ({
   restoreSessionUser: vi.fn().mockResolvedValue(undefined),

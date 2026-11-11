@@ -8,6 +8,11 @@ vi.mock('expo-router', () => ({
 
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }));
 
+// Native modules reached through the notification center's push settings. Build-time
+// Expo config leaves push unconfigured unless a suite opts in; suites may still override.
+vi.mock('expo-constants', () => ({ default: { expoConfig: { extra: {} } } }));
+vi.mock('expo-crypto', () => ({ randomUUID: () => globalThis.crypto.randomUUID() }));
+
 vi.mock('expo-secure-store', () => ({
   getItemAsync: vi.fn(async () => null),
   setItemAsync: vi.fn(async () => {}),
