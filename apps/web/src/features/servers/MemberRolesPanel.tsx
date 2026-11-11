@@ -19,7 +19,7 @@ import {
 
 import {
   useCallback,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -231,13 +231,22 @@ function MemberRolesSurface({
   return <MemberRolesDialog {...props}>{children}</MemberRolesDialog>;
 }
 
+/** Disabled buttons can drop browser focus onto BODY. Recover it on each pending
+ * transition so keyboard events still reach this modal, including after failures
+ * and the authoritative reread. Keep any usable focus already inside the dialog.
+ */
 function MemberRolesDialog({
   closeDisabled,
   onClose,
   children,
 }: MemberRolesSurfaceProps): ReactElement {
   const dialog = useRef<HTMLElement>(null);
-  useEffect(() => dialog.current?.focus(), []);
+  useLayoutEffect(() => {
+    const surface = dialog.current;
+    const active = document.activeElement;
+    if (surface && (!surface.contains(active) || active?.matches(':disabled')))
+      surface.focus();
+  }, [closeDisabled]);
   return (
     <div className="roles-panel__backdrop">
       <section
