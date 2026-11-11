@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { GatewaySessionError } from '@discordia/shared';
 import {
   forgetSessionUser,
   readSessionUser,
@@ -61,7 +62,13 @@ describe('Web session user storage', () => {
     sessionStorage.setItem('discordia.session-user', JSON.stringify(user));
 
     await expect(
-      restoreSessionUser(vi.fn().mockRejectedValue(new Error('expired'))),
+      restoreSessionUser(
+        vi
+          .fn()
+          .mockRejectedValue(
+            new GatewaySessionError('invalid_credentials', 'expired'),
+          ),
+      ),
     ).resolves.toBeUndefined();
     expect(localStorage.getItem('discordia.session-user')).toBeNull();
     expect(sessionStorage.getItem('discordia.session-user')).toBeNull();
@@ -78,7 +85,13 @@ describe('Web session user storage', () => {
   it('removes stale or malformed presentation identity', async () => {
     rememberSessionUser(user);
     await expect(
-      restoreSessionUser(vi.fn().mockRejectedValue(new Error('expired'))),
+      restoreSessionUser(
+        vi
+          .fn()
+          .mockRejectedValue(
+            new GatewaySessionError('invalid_credentials', 'expired'),
+          ),
+      ),
     ).resolves.toBeUndefined();
     expect(readSessionUser()).toBeUndefined();
 

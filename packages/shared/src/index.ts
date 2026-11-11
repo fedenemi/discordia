@@ -10,6 +10,7 @@ export * from './auth/gatewayRegistration';
 export * from './auth/gatewayPasswordRecovery';
 export * from './auth/recoveryLink';
 export * from './auth/hooks';
+export * from './auth/sessionRestoration';
 export * from './auth/googleLogin';
 export * from './auth/useGoogleLogin';
 export * from './auth/pin';

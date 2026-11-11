@@ -19,11 +19,18 @@ import {
 } from '../features/auth/RegistrationEnergy';
 import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { useEffect } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 import {
-  clearActiveSession,
+  useSessionRestoration,
   createGatewayPlatformStatusReader,
   PresenceProvider,
   createGatewayPresenceAdapter,
@@ -53,27 +60,28 @@ const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
 const directNames = createGatewayProfileSummariesReader(apiBaseUrl);
 
 export default function RootLayout() {
-  const [sessionReady, setSessionReady] = useState(false);
+  const { status, retry } = useSessionRestoration(mobileGatewaySession.restore);
   const routeKey = usePathname();
 
-  useEffect(() => {
-    let mounted = true;
-    void mobileGatewaySession
-      .restore()
-      .catch(() => clearActiveSession())
-      .finally(() => {
-        if (mounted) setSessionReady(true);
-      });
-    return () => {
-      mounted = false;
-    };
-  }, []);
-
-  if (!sessionReady) {
+  if (status !== 'ready') {
     return (
       <View accessibilityLiveRegion="polite" style={styles.loading}>
-        <ActivityIndicator color="#ABA8FF" size="large" />
-        <Text style={styles.loadingText}>Restaurando sesión…</Text>
+        {status === 'restoring' ? (
+          <>
+            <ActivityIndicator color="#ABA8FF" size="large" />
+            <Text style={styles.loadingText}>Restaurando sesión…</Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.loadingText}>No pudimos comprobar tu sesión</Text>
+            <Text style={styles.loadingText}>
+              Revisá tu conexión e intentá nuevamente.
+            </Text>
+            <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}>
+              <Text style={styles.loadingText}>Reintentar</Text>
+            </Pressable>
+          </>
+        )}
         <StatusBar style="light" />
       </View>
     );
@@ -143,10 +151,18 @@ const styles = StyleSheet.create({
     backgroundColor: '#101018',
     flex: 1,
     gap: 14,
+    padding: 24,
     justifyContent: 'center',
+  },
+  retry: {
+    backgroundColor: '#51487A',
+    borderRadius: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
   },
   loadingText: {
     color: '#E9E8F2',
     fontSize: 16,
+    textAlign: 'center',
   },
 });

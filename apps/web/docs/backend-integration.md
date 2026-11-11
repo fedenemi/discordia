@@ -34,7 +34,11 @@ before restoring presentation identity on reload or in a new same-origin tab,
 and remotely revokes the session on logout. Only the email and display name are
 shared through localStorage; credentials and pending invitation tokens remain
 outside that storage. Existing sessionStorage labels migrate after a successful
-refresh, and logout or refresh failure clears both presentation caches.
+refresh. Logout and rejected startup credentials clear both presentation caches.
+An unavailable startup check keeps the labels and shows an explicit retry while
+both login and protected routes remain unmounted. No credentials are accepted
+without a successful refresh. Ordinary in-session refresh failure still ends the
+local session. See [the startup decision](../../../docs/adr/0029-session-restoration-after-outages.md).
 Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
 navigation before use. The same page can explicitly hand the proof to the Android

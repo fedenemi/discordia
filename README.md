@@ -123,6 +123,11 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Reload/startup waits for session validation. If the check is unavailable, Web and
+Android retain their saved restoration data and offer **Reintentar** without opening
+protected screens. Rejected credentials still require login. See the
+[short session-restoration decision](docs/adr/0029-session-restoration-after-outages.md).
+
 Android can enroll a device-bound PIN from the authenticated profile and later create
 the ordinary Mobile session without sending email or password. The opaque device
 credential is stored under a SecureStore key separate from the refresh session; the

@@ -61,6 +61,11 @@ Discordia has persistence models, migrations, health checks, local Compose
 wiring, gateway routing infrastructure, and approved Users session and recovery
 contracts. Mobile registration, login, refresh, restoration, logout, recovery
 request, and password reset now use those contracts through the Gateway. Mobile
+startup keeps its SecureStore record when a network, service or storage failure
+prevents validation. It shows an explicit retry with routes unmounted; rejected
+credentials clear the record and allow login. The Shared startup hook prevents
+duplicate refreshes from effect replay. See [the startup decision](../../../docs/adr/0029-session-restoration-after-outages.md).
+Mobile
 server creation, navigation, and the
 paginated membership list use the versioned Servers contracts through the Gateway.
 Creation keeps the existing JSON request when no image is selected and uses

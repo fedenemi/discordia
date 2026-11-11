@@ -53,6 +53,7 @@ let fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
 let exchange: () => Promise<Response>;
 let readProfile: () => Promise<Response>;
 let readBlocks: (init?: RequestInit) => Promise<Response>;
+let refresh: () => Promise<Response>;
 
 // Importing the complete production graph can be slow on mounted worktrees.
 // Observable interaction waits retain Testing Library's normal timeouts.
@@ -61,6 +62,7 @@ beforeEach(async () => {
   shared = await import('@discordia/shared');
   shared.clearActiveSession();
   sessionStorage.clear();
+  localStorage.clear();
   composition.render.mockClear();
   composition.proof.mockReset().mockResolvedValue('test-only-google-proof');
   vi.stubEnv('VITE_GOOGLE_CLIENT_ID', 'test-only-client');
@@ -69,6 +71,7 @@ beforeEach(async () => {
   exchange = async () => json(wireSession(), 201);
   readProfile = async () => json(profile);
   readBlocks = async () => json({ blocks: [], next_cursor: null });
+  refresh = async () => json(wireSession());
   fetcher = vi.fn(async (input, init) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith('/federated/google/challenges'))
@@ -79,6 +82,7 @@ beforeEach(async () => {
     if (path === '/api/v1/servers')
       return json({ servers: [], next_cursor: null });
     if (path === '/api/v1/users/sessions') return json(wireSession(), 201);
+    if (path.endsWith('/sessions/refresh')) return refresh();
     if (path.endsWith('/sessions/current'))
       return new Response(null, { status: 204 });
     throw new Error(`Unexpected test request: ${path}`);
@@ -102,6 +106,7 @@ afterEach(() => {
   cleanup();
   shared.clearActiveSession();
   sessionStorage.clear();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -113,6 +118,9 @@ async function boot() {
   await waitFor(() => expect(composition.render).toHaveBeenCalledOnce());
   // Render the complete production tree, including StrictMode and session providers.
   render(composition.render.mock.calls[0][0] as ReactNode);
+  await waitFor(() =>
+    expect(screen.queryByText('Restaurando sesión…')).not.toBeInTheDocument(),
+  );
 }
 
 function google() {
@@ -356,4 +364,40 @@ it('retires a pending block-list read when the logical session is replaced', asy
     blocks.resolve(json({ blocks: [], next_cursor: null })),
   );
   expect(window.location.pathname).toBe('/profile');
+});
+
+it('restores a reload through production startup before mounting the protected workspace', async () => {
+  localStorage.setItem(
+    'discordia.session-user',
+    JSON.stringify({ email: 'learner@gmail.com', displayName: 'Saved name' }),
+  );
+  window.history.replaceState(null, '', '/home');
+  await boot();
+  await home();
+  expect(shared.getSessionState().user?.displayName).toBe(profile.name);
+  expect(requests('/api/v1/users/sessions/refresh')).toHaveLength(1);
+  expect(requests('/api/v1/users/sessions')).toHaveLength(0);
+});
+
+it('preserves the saved identity through an unavailable startup and retries without login', async () => {
+  const user = { email: 'learner@gmail.com', displayName: 'Saved name' };
+  localStorage.setItem('discordia.session-user', JSON.stringify(user));
+  window.history.replaceState(null, '', '/home');
+  refresh = async () => {
+    throw new TypeError('offline');
+  };
+  await boot();
+  expect(
+    screen.getByRole('button', { name: 'Reintentar' }),
+  ).toBeInTheDocument();
+  expect(shared.getSessionState()).toEqual({});
+  expect(JSON.parse(localStorage.getItem('discordia.session-user')!)).toEqual(
+    user,
+  );
+  expect(requests('/api/v1/users/sessions/refresh')).toHaveLength(1);
+  refresh = async () => json(wireSession());
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await home();
+  expect(requests('/api/v1/users/sessions/refresh')).toHaveLength(2);
+  expect(requests('/api/v1/users/sessions')).toHaveLength(0);
 });
