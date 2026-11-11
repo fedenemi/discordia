@@ -52,14 +52,14 @@ from app.db.migrations.versions.v0009_direct_messages import (
 )
 from app.db.migrations.versions.v0010_private_calls import INDEXES as CALL_INDEXES
 from app.db.migrations.versions.v0011_message_mentions import (
-    MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
-)
-from app.db.migrations.versions.v0011_message_mentions import (
     MESSAGES_VALIDATOR as CURRENT_MESSAGES_VALIDATOR,
 )
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import VALIDATOR as PRESENCE_VALIDATOR
 from app.db.migrations.versions.v0013_notification_history import INDEX as DIRECT_ACTIVITY_INDEX
+from app.db.migrations.versions.v0014_direct_message_events import (
+    MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
+)
 from app.modules.messages import MessageRepository, SendMessageCommand
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import (
@@ -220,6 +220,31 @@ def _message_outbox_document(message: dict[str, Any]) -> dict[str, Any]:
         "created_at": message["created_at"],
         "status": "pending",
         "available_at": message["created_at"],
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
+def _direct_outbox_document() -> dict[str, Any]:
+    now = _utc_now_millis()
+    return {
+        "_id": uuid4(),
+        "event_type": "communications.direct_message_created.v1",
+        "payload": {
+            "conversation_id": uuid4(),
+            "message_id": uuid4(),
+            "author_id": uuid4(),
+            "recipient_id": uuid4(),
+            "sequence": "1",
+            "created_at": now,
+        },
+        "created_at": now,
+        "status": "pending",
+        "available_at": now,
         "lease_id": None,
         "attempt_count": 0,
         "published_at": None,
@@ -428,6 +453,11 @@ async def test_legacy_edited_and_deleted_messages_round_trip(
         "message_mention_everyone_with_target",
         "outbox_mentions_sequence_int",
         "outbox_mentions_recipients_empty",
+        "outbox_community_without_server",
+        "outbox_direct_with_server_scope",
+        "outbox_direct_with_channel_scope",
+        "outbox_direct_payload_with_content",
+        "outbox_direct_sequence_int",
     ],
 )
 async def test_strict_validators_reject_invalid_documents(
@@ -561,6 +591,20 @@ async def test_strict_validators_reject_invalid_documents(
             "recipients": [],
         }
         collection, document = database.message_outbox, outbox
+    elif case == "outbox_community_without_server":
+        del outbox["server_id"]
+        collection, document = database.message_outbox, outbox
+    elif case.startswith("outbox_direct_"):
+        direct = _direct_outbox_document()
+        if case == "outbox_direct_with_server_scope":
+            direct["server_id"] = message["server_id"]
+        elif case == "outbox_direct_with_channel_scope":
+            direct["channel_id"] = message["channel_id"]
+        elif case == "outbox_direct_payload_with_content":
+            direct["payload"]["content"] = "private text must stay in direct_messages"
+        else:
+            direct["payload"]["sequence"] = Int64(1)
+        collection, document = database.message_outbox, direct
     else:
         outbox["last_error_code"] = "e" * 65
         collection, document = database.message_outbox, outbox
@@ -622,10 +666,11 @@ async def test_outbox_accepts_published_failed_and_deletion_event_states(
             "purged_at": now,
         },
     }
-    ids = [published["_id"], failed["_id"], deletion["_id"]]
+    direct = _direct_outbox_document()
+    ids = [published["_id"], failed["_id"], deletion["_id"], direct["_id"]]
 
     try:
-        await database.message_outbox.insert_many([published, failed, deletion])
+        await database.message_outbox.insert_many([published, failed, deletion, direct])
         stored = await database.message_outbox.find({"_id": {"$in": ids}}).to_list()
     finally:
         await database.message_outbox.delete_many({"_id": {"$in": ids}})

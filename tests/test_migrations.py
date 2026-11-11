@@ -35,6 +35,12 @@ from app.db.migrations.versions.v0011_message_mentions import (
 from app.db.migrations.versions.v0011_message_mentions import (
     upgrade as upgrade_message_mentions,
 )
+from app.db.migrations.versions.v0014_direct_message_events import (
+    MESSAGE_OUTBOX_VALIDATOR as V14_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0014_direct_message_events import (
+    upgrade as upgrade_direct_message_events,
+)
 
 
 class FakeCursor:
@@ -138,6 +144,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0010_private_calls",
         "0011_message_mentions",
         "0012_activity_presence",
+        "0013_notification_history",
         EXPECTED_SCHEMA_VERSION,
     ]
 
@@ -309,3 +316,50 @@ async def test_message_mentions_migration_resumes_after_one_validator_changed() 
     await upgrade_message_mentions(database)  # type: ignore[arg-type]
 
     assert database.coll_mod_calls == ["message_outbox"]
+
+
+async def test_direct_message_event_migration_is_additive_and_repeatable() -> None:
+    database = FakeMentionsDatabase()
+    database.validators["message_outbox"] = deepcopy(V11_OUTBOX_VALIDATOR)
+
+    await upgrade_direct_message_events(database)  # type: ignore[arg-type]
+    await upgrade_direct_message_events(database)  # type: ignore[arg-type]
+
+    assert database.validators["message_outbox"] == V14_OUTBOX_VALIDATOR
+    assert database.coll_mod_calls == ["message_outbox"]
+
+
+async def test_direct_message_event_migration_rejects_unknown_validator() -> None:
+    database = FakeMentionsDatabase()
+
+    with pytest.raises(RuntimeError, match="incompatible validator"):
+        await upgrade_direct_message_events(database)  # type: ignore[arg-type]
+
+    assert database.coll_mod_calls == []
+
+
+def test_direct_message_event_keeps_community_scope_and_private_payload_strict() -> None:
+    """Only the private event may omit server scope, and it may never carry one."""
+    schema = V14_OUTBOX_VALIDATOR["$jsonSchema"]
+    *community_rules, direct_rule = schema["allOf"][0]["oneOf"]
+
+    assert "server_id" not in schema["required"]
+    assert len(community_rules) == 5
+    assert all("server_id" in rule["required"] for rule in community_rules)
+    assert direct_rule["properties"]["event_type"] == {
+        "enum": ["communications.direct_message_created.v1"]
+    }
+    assert direct_rule["not"] == {
+        "anyOf": [{"required": ["server_id"]}, {"required": ["channel_id"]}]
+    }
+    payload = direct_rule["properties"]["payload"]
+    assert payload["additionalProperties"] is False
+    assert set(payload["properties"]) == {
+        "conversation_id",
+        "message_id",
+        "author_id",
+        "recipient_id",
+        "sequence",
+        "created_at",
+    }
+    assert V11_OUTBOX_VALIDATOR["$jsonSchema"]["required"].count("server_id") == 1
