@@ -6,7 +6,7 @@ service owner or top-level communication path changes.
 
 | Component | Ownership | Data |
 | --- | --- | --- |
-| Users | Accounts, authentication, sessions, TOTP 2FA, recovery, global staff state and profiles; blocks are optional/deferred | PostgreSQL |
+| Users | Accounts, authentication, sessions, TOTP 2FA, recovery, global staff state, profiles and declared platform incidents; blocks are optional/deferred | PostgreSQL |
 | Servers | Community servers and icon references, membership, invitations, channels, roles, permissions, moderation, and ownership | PostgreSQL |
 | Communications | Message history, realtime connections, presence, and WebRTC signaling | MongoDB |
 | Notifications | Notification state, preferences, email, push delivery, and delivery attempts | PostgreSQL |
@@ -28,7 +28,7 @@ flowchart TB
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
-    usersDb[("Users PostgreSQL<br/>15 tables")]
+    usersDb[("Users PostgreSQL<br/>16 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
     notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
@@ -382,3 +382,11 @@ content-free center. Notifications retains authorized mention creation facts; Co
 provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
 through existing Gateway routes. Private text stays in Communications; no new event, shared
 database or Gateway aggregation is introduced.
+
+## Declared platform status
+
+Users owns a separate incident module; Backoffice publishes/resolves with current staff
+permission, and authenticated Web/Android clients poll through Gateway. The
+[contract](contracts/platform-status-v1.md) owns the cross-client flow and rollout.
+The [decision](adr/0007-platform-status-ownership-and-polling.md) explains ownership,
+polling and the limitation during Users/Gateway outages.

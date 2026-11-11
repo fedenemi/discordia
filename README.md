@@ -509,3 +509,13 @@ Private-call control adds **one further Communications migration**,
 before replacing both Communications instances. This adds no environment variables,
 services or Infra migrations. The [call contract](../discordia-communications/docs/private-calls.md)
 describes the state/negotiation split and the isolated two-instance assertion.
+
+## Declared platform status
+
+The [status contract](docs/contracts/platform-status-v1.md) describes staff notices,
+authenticated polling and rollback. Apply **one Users migration**,
+`0009_platform_incidents`; no environment variables are added.
+Run `bash scripts/assert-platform-status.sh` for the isolated Gateway/session probe.
+
+[Status verification](docs/platform-status-verification.md) records the local checks
+and the remaining native-device/container-build acceptance limits.
