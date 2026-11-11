@@ -530,6 +530,7 @@ async def _handle_send_message(
         author_id=current_user_id,
         client_message_id=cmd.client_message_id,
         content=cmd.content,
+        attachment_ids=cmd.attachment_ids,
     )
     result = await _save_filtered_message(websocket, internal_cmd, message_service, manager)
     if result is None:

@@ -17,6 +17,7 @@ from app.modules.messages.direct_schemas import (
     DirectMessage,
     DirectSend,
 )
+from app.modules.messages.exceptions import MessageValidationError
 
 
 class DirectError(Exception):
@@ -86,7 +87,10 @@ class DirectService:
             author, command.recipient_id
         ) is None and not await self.users.exists(command.recipient_id):
             raise DirectError("not_found")
-        return await self.store.send(author, command)
+        try:
+            return await self.store.send(author, command)
+        except MessageValidationError as exc:
+            raise DirectError("invalid_request") from exc
 
     async def require_participant(self, user: UUID, conversation_id: UUID) -> DirectConversation:
         """Mask unknown and foreign conversations with the same neutral result."""
@@ -112,4 +116,7 @@ class DirectService:
     async def mutate(self, user: UUID, command: DirectEdit | DirectDelete) -> DirectMessage:
         """Require membership and delegate the atomic author/active-state predicate."""
         await self.require_participant(user, command.conversation_id)
-        return await self.store.mutate(user, command)
+        try:
+            return await self.store.mutate(user, command)
+        except MessageValidationError as exc:
+            raise DirectError("invalid_request") from exc

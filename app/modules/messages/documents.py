@@ -1,10 +1,15 @@
 """Typed document shapes for Communications-owned MongoDB collections."""
 
-from datetime import datetime, timedelta
-from typing import Literal, NotRequired, TypedDict
-from uuid import UUID
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
+from uuid import UUID, uuid4
 
 from bson.int64 import Int64
+
+if TYPE_CHECKING:
+    from app.modules.messages.schemas import SendMessageCommand
 
 MessageEventType = Literal["communications.message_created.v1"]
 MessageMentionsCreatedEventType = Literal["communications.message_mentions_created.v1"]
@@ -78,6 +83,8 @@ class MessageDocument(TypedDict):
     deleted_by_user_id: NotRequired[UUID]
     moderation_event_id: NotRequired[UUID]
     mentions: NotRequired[list[MessageMentionDocument]]
+    attachments: NotRequired[list[dict]]
+    attachment_ids: NotRequired[list[UUID]]
 
 
 class MessageCreatedPayload(TypedDict):
@@ -173,3 +180,127 @@ def published_purge_after(published_at: datetime) -> datetime:
     if published_at.tzinfo is None or published_at.utcoffset() is None:
         raise ValueError("published_at must be timezone-aware")
     return published_at + PUBLISHED_OUTBOX_RETENTION
+
+
+def build_moderator_deletion_outbox_document(
+    *,
+    moderation_event_id: UUID,
+    message: MessageDocument,
+    actor_user_id: UUID,
+    deleted_at: datetime,
+) -> MessageOutboxDocument:
+    """Build the one stable, content-free audit fact for a foreign deletion.
+
+    The outbox identifier is also retained on the tombstone. Broker retries can
+    therefore deliver at least once without inventing a second logical action,
+    while the Servers consumer deduplicates this exact identifier.
+    """
+    payload: ModeratorMessageDeletedPayload = {
+        "server_id": message["server_id"],
+        "channel_id": message["channel_id"],
+        "message_id": message["_id"],
+        "actor_user_id": actor_user_id,
+        "target_user_id": message["author_id"],
+        "deleted_at": deleted_at,
+    }
+    return {
+        "_id": moderation_event_id,
+        "server_id": message["server_id"],
+        "channel_id": message["channel_id"],
+        "event_type": "communications.message_deleted_by_moderator.v1",
+        "payload": payload,
+        "created_at": deleted_at,
+        "status": "pending",
+        "available_at": deleted_at,
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
+def build_message_document(
+    message_id: UUID,
+    command: SendMessageCommand,
+    sequence: Int64,
+    now: datetime,
+) -> MessageDocument:
+    return {
+        "_id": message_id,
+        "server_id": command.server_id,
+        "channel_id": command.channel_id,
+        "author_id": command.author_id,
+        "client_message_id": command.client_message_id,
+        "sequence": sequence,
+        "content": command.content,
+        "created_at": now,
+        "revision": 0,
+        "edited_at": None,
+        "deleted_at": None,
+        "mentions": [{"kind": m.kind, "target_id": m.target_id} for m in command.mentions],
+    }
+
+
+def build_outbox_document(
+    message_id: UUID,
+    command: SendMessageCommand,
+    sequence: Int64,
+    now: datetime,
+) -> MessageOutboxDocument:
+    payload: MessageCreatedPayload = {
+        "server_id": command.server_id,
+        "channel_id": command.channel_id,
+        "message_id": message_id,
+        "author_id": command.author_id,
+        "sequence": sequence,
+        "created_at": now,
+    }
+    return {
+        "_id": uuid4(),
+        "server_id": command.server_id,
+        "channel_id": command.channel_id,
+        "event_type": "communications.message_created.v1",
+        "payload": payload,
+        "created_at": now,
+        "status": "pending",
+        "available_at": now,
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
+def build_history_deleted_outbox_document(
+    purge_event_id: UUID,
+    channel_id: UUID,
+    server_id: UUID,
+    deletion_event_id: UUID,
+    purged_at: datetime,
+) -> MessageOutboxDocument:
+    payload: ChannelHistoryDeletedPayload = {
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "deletion_event_id": deletion_event_id,
+        "purged_at": purged_at,
+    }
+    return {
+        "_id": purge_event_id,
+        "server_id": server_id,
+        "channel_id": channel_id,
+        "event_type": "communications.channel_history_deleted.v1",
+        "payload": payload,
+        "created_at": purged_at,
+        "status": "pending",
+        "available_at": datetime.now(UTC),
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }

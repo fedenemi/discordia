@@ -10,22 +10,21 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator, model_validator
 
+from app.modules.messages.attachment_schemas import (
+    AttachmentMessageInput,
+    AttachmentReference,
+    validate_edit_text,
+)
 from app.modules.messages.schemas import validate_message_content
 
 Sequence = Annotated[int, Field(ge=0, le=9223372036854775807), PlainSerializer(str)]
 
 
-class DirectSend(BaseModel):
+class DirectSend(AttachmentMessageInput):
     model_config = ConfigDict(extra="forbid", frozen=True)
     type: Literal["dm.send.v1"]
     recipient_id: UUID
     client_message_id: UUID
-    content: str = Field(strict=True, min_length=1, max_length=2000)
-
-    @field_validator("content")
-    @classmethod
-    def validate_content(cls, value: str) -> str:
-        return validate_message_content(value)
 
 
 class DirectDelete(BaseModel):
@@ -37,12 +36,12 @@ class DirectDelete(BaseModel):
 
 class DirectEdit(DirectDelete):
     type: Literal["dm.edit.v1"]
-    content: str = Field(strict=True, min_length=1, max_length=2000)
+    content: str = Field(strict=True, max_length=2000)
 
     @field_validator("content")
     @classmethod
     def validate_content(cls, value: str) -> str:
-        return validate_message_content(value)
+        return validate_edit_text(value)
 
 
 class DirectMessage(BaseModel):
@@ -58,18 +57,22 @@ class DirectMessage(BaseModel):
     revision: int = Field(ge=0)
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
+    attachments: list[AttachmentReference] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_private_state(self):
         """Reject corrupt/tombstone-restoring broker states before private delivery."""
+        if self.deleted_at is not None and self.attachments:
+            raise ValueError("Deleted messages cannot expose attachments")
         if self.author_id == self.recipient_id:
             raise ValueError("private participants must differ")
         if (self.content is None) != (self.deleted_at is not None):
             raise ValueError("deleted messages must have no content")
         if self.content is not None:
-            if not 1 <= len(self.content) <= 2000:
+            if not 0 <= len(self.content) <= 2000:
                 raise ValueError("invalid private content length")
-            validate_message_content(self.content)
+            if self.content or not self.attachments:
+                validate_message_content(self.content)
         if (self.deleted_at is not None or self.edited_at is not None) and self.revision == 0:
             raise ValueError("mutated messages require a revision")
         return self

@@ -15,6 +15,11 @@ from pydantic import (
     model_validator,
 )
 
+from app.modules.messages.attachment_schemas import (
+    AttachmentMessageInput,
+    AttachmentReference,
+    validate_edit_text,
+)
 from app.modules.messages.mentions import MentionRecipients
 from app.modules.messages.reaction_schemas import ReactionSummary
 
@@ -109,7 +114,7 @@ class MessageMentionResult(BaseModel):
         return self
 
 
-class SendMessageCommand(BaseModel):
+class SendMessageCommand(AttachmentMessageInput):
     """Command payload to validate and persist a channel text message."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -118,15 +123,8 @@ class SendMessageCommand(BaseModel):
     channel_id: UUID
     author_id: UUID
     client_message_id: UUID
-    content: str = Field(min_length=1, max_length=2000)
     mentions: list[MessageMentionResult] = Field(default_factory=list)
     recipients: MentionRecipients = Field(default_factory=list)
-
-    @field_validator("content")
-    @classmethod
-    def validate_content_non_empty(cls, value: str) -> str:
-        """Ensure content contains no null bytes and has at least one non-whitespace character."""
-        return validate_message_content(value)
 
 
 class EditMessageCommand(BaseModel):
@@ -137,13 +135,13 @@ class EditMessageCommand(BaseModel):
     channel_id: UUID
     message_id: UUID
     author_id: UUID
-    content: str = Field(min_length=1, max_length=2000)
+    content: str = Field(max_length=2000)
 
     @field_validator("content")
     @classmethod
     def validate_content_non_empty(cls, value: str) -> str:
         """Keep edited text subject to the original message content rules."""
-        return validate_message_content(value)
+        return validate_edit_text(value)
 
 
 class DeleteMessageCommand(BaseModel):
@@ -179,6 +177,7 @@ class MessageResult(BaseModel):
     edited_at: datetime | None = None
     deleted_at: datetime | None = None
     mentions: list[MessageMentionResult] = Field(default_factory=list)
+    attachments: list[AttachmentReference] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_deletion_state(self) -> "MessageResult":
@@ -189,7 +188,7 @@ class MessageResult(BaseModel):
             raise ValueError("Mutated messages require a positive revision")
         if self.deleted_at is None and self.edited_at is None and self.revision != 0:
             raise ValueError("Unedited messages require revision zero")
-        if self.deleted_at is not None and self.mentions != []:
+        if self.deleted_at is not None and (self.mentions or self.attachments):
             raise ValueError("Deleted messages must have empty mentions")
         return self
 
