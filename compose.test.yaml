@@ -171,6 +171,11 @@ x-notifications-test-migration-environment: &notifications-test-migration-enviro
   DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
 
 x-communications-test-environment: &communications-test-environment
+  CLOUDINARY_CLOUD_NAME: ""
+  CLOUDINARY_API_KEY: ""
+  CLOUDINARY_API_SECRET: ""
+  CDN_UPLOAD_URL: http://cdn:8000
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.test.example to .env}
   DATADOG_LOCAL_EMULATOR_ENABLED: "false"
   DATADOG_SITE: datadoghq.com
   DATADOG_API_KEY: ""
@@ -231,6 +236,8 @@ x-communications-test-service: &communications-test-service
   volumes:
     - ./scripts/support:/test-support:ro
   depends_on:
+    cdn:
+      condition: service_healthy
     communications-migrations-test:
       condition: service_completed_successfully
     rabbitmq-test:

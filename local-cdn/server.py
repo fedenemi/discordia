@@ -1,9 +1,10 @@
-"""Serve immutable local avatar and server icon objects for development.
+"""Serve local avatar, server icon, and private attachment objects.
 
 This small origin stands in for the image delivery part of Cloudinary in Compose.
-It has no resizing, edge caching, replication, or deletion policy. Users and
+It has no resizing, edge caching, replication, or automatic deletion policy. Users and
 Servers validate decoded images before upload; this process independently bounds
-requests, checks their type, and never serves arbitrary filesystem paths.
+requests, checks their type, and never serves arbitrary filesystem paths. Private
+attachment reads and deletion require the service credential.
 """
 
 import hmac
@@ -15,11 +16,14 @@ from uuid import uuid4
 
 DATA_DIRECTORY = Path("/data/avatars")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 IMAGE_NAME = re.compile(rf"(?:user|server)-{UUID}-{UUID}\.(png|jpg|webp)\Z")
 AVATAR_NAME = re.compile(rf"user-{UUID}-{UUID}\.(png|jpg|webp)\Z")
 SERVER_ICON_NAME = re.compile(rf"server-{UUID}-{UUID}\.(png|jpg|webp)\Z")
 CONTENT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+ATTACHMENT_NAME = re.compile(rf"attachment-{UUID}\.(png|jpg|webp|pdf)\Z")
+ATTACHMENT_TYPES = {**CONTENT_TYPES, "pdf": "application/pdf"}
 
 
 def valid_image(content: bytes, extension: str) -> bool:
@@ -41,6 +45,9 @@ class Handler(BaseHTTPRequestHandler):
         """Return health or a bounded image path from the persistent volume."""
         if self.path == "/healthz":
             self._reply(200)
+            return
+        if self.path.startswith("/private/attachments/"):
+            self._read_attachment()
             return
         if self.path.startswith("/avatars/"):
             name = self.path.removeprefix("/avatars/")
@@ -70,6 +77,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         """Write a newly named object only after credential and payload checks."""
+        if self.path.startswith("/private/attachments/"):
+            self._write_attachment()
+            return
         if not self.path.startswith("/upload/"):
             self._reply(404)
             return
@@ -113,6 +123,99 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             temporary.unlink(missing_ok=True)
         self._reply(201)
+
+    def _attachment_name(self) -> tuple[str, str] | None:
+        """Authenticate internal operations and accept only generated object names.
+
+        The shared credential grants access to every attachment in this local origin;
+        Communications must authorize each user before calling this private boundary.
+        """
+        supplied = self.headers.get("X-Discordia-Cdn-Authorization", "")
+        if not hmac.compare_digest(supplied, UPLOAD_CREDENTIAL):
+            self._reply(401)
+            return None
+        name = self.path.removeprefix("/private/attachments/")
+        match = ATTACHMENT_NAME.fullmatch(name)
+        if match is None:
+            self._reply(404)
+            return None
+        return name, match.group(1)
+
+    def _read_attachment(self) -> None:
+        """Stream a private object only to a holder of the internal credential."""
+        item = self._attachment_name()
+        if item is None:
+            return
+        name, extension = item
+        try:
+            with (DATA_DIRECTORY / name).open("rb") as attachment:
+                self.send_response(200)
+                self.send_header("Content-Type", ATTACHMENT_TYPES[extension])
+                self.send_header("Content-Length", str(os.fstat(attachment.fileno()).st_size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                while chunk := attachment.read(64 * 1024):
+                    self.wfile.write(chunk)
+        except FileNotFoundError:
+            self._reply(404)
+
+    def _write_attachment(self) -> None:
+        """Create a bounded immutable private object after basic type checks.
+
+        Communications validates the full file before this call. Atomic linking
+        prevents a retry or competing upload from overwriting an existing object.
+        """
+        item = self._attachment_name()
+        if item is None:
+            return
+        name, extension = item
+        try:
+            size = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self._reply(400)
+            return
+        if (
+            not 0 < size <= MAX_ATTACHMENT_BYTES
+            or self.headers.get("Transfer-Encoding")
+            or self.headers.get("Content-Type") != ATTACHMENT_TYPES[extension]
+        ):
+            self._reply(400)
+            return
+        self.connection.settimeout(5)
+        content = self.rfile.read(size)
+        valid = (
+            content.startswith(b"%PDF-")
+            if extension == "pdf"
+            else valid_image(content, extension)
+        )
+        if len(content) != size or not valid:
+            self._reply(400)
+            return
+        temporary = DATA_DIRECTORY / f".upload-{uuid4()}"
+        try:
+            with temporary.open("xb") as attachment:
+                attachment.write(content)
+                attachment.flush()
+                os.fsync(attachment.fileno())
+            os.link(temporary, DATA_DIRECTORY / name)
+        except FileExistsError:
+            self._reply(409)
+            return
+        finally:
+            temporary.unlink(missing_ok=True)
+        self._reply(201)
+
+    def do_DELETE(self) -> None:
+        """Remove a private object idempotently after authenticating its owner service."""
+        if not self.path.startswith("/private/attachments/"):
+            self._reply(404)
+            return
+        item = self._attachment_name()
+        if item is None:
+            return
+        (DATA_DIRECTORY / item[0]).unlink(missing_ok=True)
+        self._reply(204)
 
     def _reply(self, status: int) -> None:
         self.send_response(status)

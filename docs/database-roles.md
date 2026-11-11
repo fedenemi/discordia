@@ -35,7 +35,8 @@ runtime identity has a custom role with CRUD on `server_streams`,
 `channel_streams`, `messages`, `message_reactions`, `message_outbox`, `server_metric_days`, and
 `server_activity_days`; find/insert/update (without remove) on `usage_metric_days`;
 find/insert/update (without remove) on `direct_conversations` and `direct_messages`;
-find/insert/update and collection-scoped `listIndexes` on `private_calls`;
+find/insert/update and collection-scoped `listIndexes` on `private_calls` and
+`message_attachments`;
 read-only `usage_metrics_state`, `server_metrics_state`, and
 `_schema_migrations`, and database-level
 `listCollections` for the API readiness check. It cannot administer
@@ -56,6 +57,12 @@ the partial filter. Runtime cannot remove call rows or create/drop their indexes
 Terminal-row retention uses MongoDB TTL. Reconcile the exact previous DM role
 before applying Communications migration `0010_private_calls`; unknown privileges
 still fail closed. See the [call contract](../../discordia-communications/docs/private-calls.md).
+
+The attachment bootstrap accepts the exact previous presence-aware role and adds
+only find/insert/update/listIndexes on `message_attachments`. Runtime cannot remove
+reservation metadata or administer its schema. Reconcile this role before applying
+`0014_message_attachments`; unknown privilege sets still fail closed. Verify with
+`node scripts/assert-reactions-bootstrap.cjs`.
 
 Only one Communications migration job may run at a time because the current
 runner does not implement a distributed lock.

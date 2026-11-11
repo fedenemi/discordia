@@ -68,9 +68,9 @@ flowchart TB
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
 
-  subgraph imageStorage["Optional image storage · selected per owning service"]
-    cloudinary["Cloudinary<br/>Immutable avatars and optional server icons"]
-    localCdn["Local image origin<br/>Compose fallback for avatars and server icons"]
+  subgraph imageStorage["Object storage · selected per owning service"]
+    cloudinary["Cloudinary<br/>Public avatars/icons and authenticated message attachments"]
+    localCdn["Local image origin<br/>Compose origin: public avatars/icons and private message attachments"]
   end
   subgraph pending["Other external and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
@@ -88,6 +88,8 @@ flowchart TB
   servers -->|Immutable server icon uploads when configured| cloudinary
   users -->|Authenticated local avatar uploads| localCdn
   servers -->|Authenticated local icon uploads| localCdn
+  communications -->|Authenticated attachment upload/read/delete| cloudinary
+  communications -->|Private credentialed attachment upload/read/delete| localCdn
   web -->|Public image reads| cloudinary
   mobile -->|Public image reads| cloudinary
   web -->|Public local image reads when reachable| localCdn
@@ -159,7 +161,7 @@ Notifications or adding a broker or Gateway route.
   its configured storage adapter; neither imports the other's implementation.
 - Communications contains messaging and voice coordination because both use
   authenticated realtime connections and channel access. It never transports
-  media.
+  peer audio/video media.
 - Servers is the source of truth for community membership, roles, channels, and
   permissions, including membership-scoped temporary mutes. Communications
   requests current channel decisions from Servers before admitting a connection
@@ -268,7 +270,10 @@ pending their exact contracts. Datadog provides
 operational analytics and observability; Discordia does not own an Analytics
 service. Avatar and server-icon bytes belong in configured image storage, while
 Users and Servers retain only their own profile or server metadata and image URLs.
-Other media objects still need a future external object store.
+Communications retains message-attachment metadata in MongoDB and owns authenticated
+upload/download/delete access to Cloudinary or the private local origin. Only Gateway
+serves attachment downloads to clients; provider URLs remain inside Communications.
+See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
 
 Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
 session creation. Infra maps the dedicated TOTP encryption key only to Users after

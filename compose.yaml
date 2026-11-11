@@ -224,6 +224,11 @@ x-notifications-bootstrap-environment: &notifications-bootstrap-environment
   POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
 
 x-communications-environment: &communications-environment
+  CLOUDINARY_CLOUD_NAME: ${COMMUNICATIONS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${COMMUNICATIONS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${COMMUNICATIONS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
   DATADOG_LOCAL_EMULATOR_ENABLED: "false"
   DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
   DATADOG_API_KEY: ${DATADOG_API_KEY:-}
@@ -297,6 +302,8 @@ x-communications-service: &communications-service
   build: *communications-build
   environment: *communications-environment
   depends_on:
+    cdn:
+      condition: service_healthy
     communications-migrations:
       condition: service_completed_successfully
     rabbitmq:

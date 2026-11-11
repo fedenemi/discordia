@@ -166,13 +166,26 @@ test "$(value '.services.notifications.ports[0].host_ip')" = '127.0.0.1'
 test "$(value '.services.notifications.ports[0].published')" = '18005'
 test "$(value '.services.notifications.ports[0].target')" = '8080'
 
-echo 'Compose contract assertions passed.'
-
-# Storage credentials belong only to Users and Servers runtimes.
+# Each owning runtime receives its credentials; migration jobs and other services do not.
+attachment_config=$(COMMUNICATIONS_CLOUDINARY_CLOUD_NAME=attachment-test-cloud \
+  COMMUNICATIONS_CLOUDINARY_API_KEY=attachment-test-key \
+  COMMUNICATIONS_CLOUDINARY_API_SECRET=attachment-test-secret \
+  docker compose --env-file "$env_file" -f "$compose_file" config --format json)
 for variable in CLOUDINARY_CLOUD_NAME CLOUDINARY_API_KEY CLOUDINARY_API_SECRET; do
   test "$(jq -r --arg variable "$variable" '.services.users.environment[$variable]' <<<"$config")" = ''
   test "$(jq -r --arg variable "$variable" '.services.servers.environment[$variable]' <<<"$config")" = ''
+  case "$variable" in
+    CLOUDINARY_CLOUD_NAME) expected=attachment-test-cloud ;;
+    CLOUDINARY_API_KEY) expected=attachment-test-key ;;
+    CLOUDINARY_API_SECRET) expected=attachment-test-secret ;;
+  esac
+  for service in communications communications-replica; do
+    test "$(jq -r --arg service "$service" --arg variable "$variable" \
+      '.services[$service].environment[$variable]' <<<"$attachment_config")" = "$expected"
+  done
   jq -e --arg variable "$variable" \
-    '[.services | to_entries[] | select(.key != "users" and .key != "servers") | .value.environment // {} | has($variable)] | any | not' \
-    <<<"$config" >/dev/null
+    '[.services | to_entries[] | select(.key != "users" and .key != "servers" and .key != "communications" and .key != "communications-replica") | .value.environment // {} | has($variable)] | any | not' \
+    <<<"$attachment_config" >/dev/null
 done
+
+echo 'Compose contract assertions passed.'
