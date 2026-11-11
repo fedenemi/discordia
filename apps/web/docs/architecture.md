@@ -123,6 +123,14 @@ That provider reconciles Users state independently; a neutral Communications sen
 denial retains the DM owner's history and draft without exposing block direction.
 See [the maintained client contract](../../../docs/direct-messages.md).
 
+## Push notifications
+
+`public/push-sw.js` displays FCM data messages only without a visible app window and
+relays clicks to the page; `core/webPush` owns the browser installation ID, lazy
+Firebase token registration and the click bridge. The Notificaciones destination hosts
+the account switch and the explicit browser opt-in. See
+[push notifications](../../../docs/push-notifications.md).
+
 ## Activity presence
 
 The application root mounts Shared's `PresenceProvider` above navigation, with a

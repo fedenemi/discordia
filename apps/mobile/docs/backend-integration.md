@@ -342,7 +342,7 @@ service code.
 | Deliver a live channel message                     | Authenticated WebSocket through the gateway to Communications | Mobile adapter implemented; Android acceptance pending                                                          |
 | Deliver voice-room changes and call signaling      | Authenticated WebSocket through the gateway to Communications | Native voice client implemented; physical acceptance pending                                                    |
 | Send voice audio                                   | Peer-to-peer native WebRTC                                    | No STUN/TURN; physical and cross-client audio pending                                                           |
-| Notify a user away from the app                    | Notification provider owned by Notifications                  | Push registration and delivery contract pending                                                                 |
+| Notify a user away from the app                    | Notification provider owned by Notifications                  | FCM client integrated (see `docs/push-notifications.md`); installed-device acceptance pending                   |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

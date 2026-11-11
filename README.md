@@ -569,6 +569,18 @@ channel inheritance. Shared preserves hard mutes, unread indicators and the exis
 lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
 or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).
 
+## Push notifications
+
+Web and Android receive content-free FCM notices for mentions and direct messages while
+the app is not in the foreground, with an account-wide **Notificaciones push** switch in
+the Notificaciones destination. See [push notifications](docs/push-notifications.md)
+for Firebase setup, registration, logout and the separate device acceptance.
+Web takes optional public build values `VITE_FIREBASE_API_KEY`,
+`VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`,
+`VITE_FIREBASE_APP_ID` and `VITE_FIREBASE_VAPID_KEY`; Android takes the build-time
+`GOOGLE_SERVICES_JSON` path. Missing values hide push. New dependencies: `@firebase/app`
+and `@firebase/messaging` (Web) and `expo-notifications` (Android). App migrations: None.
+
 ## Recent notification center
 
 Web and Android expose an independent Notificaciones rail destination. Shared merges bounded

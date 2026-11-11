@@ -148,7 +148,7 @@ for lifecycle, recovery and separate installed-Android acceptance.
 Private calls use a separate login-owned Shared socket and native audio adapter,
 mounted above Expo navigation. Incoming native dialogs and the current-call footer
 survive route changes. The existing visibility module preserves permission dialogs
-but true activity background/stop ends media. There is no background service or
+but true activity background/stop ends media. Calls have no background service or
 push reception. See [private calls](../../../docs/private-calls.md).
 
 The application root mounts Shared's `DirectMessagesProvider` around the authenticated
@@ -160,6 +160,14 @@ The selected participant header reuses the workspace `UserBlocksProvider` sheet.
 That provider reconciles Users state independently; a neutral Communications send
 denial retains the DM owner's history and draft without exposing block direction.
 See [the maintained client contract](../../../docs/direct-messages.md).
+
+## Push notifications
+
+`MobilePushNotifications`, mounted once above navigation, registers the native FCM
+token after login, suppresses foreground notices and opens tapped mentions or DMs
+through the existing routes. `core/mobilePushDevice` owns the SecureStore installation
+ID and the logout unregistration. Builds without `GOOGLE_SERVICES_JSON` hide push. See
+[push notifications](../../../docs/push-notifications.md).
 
 ## Activity presence
 

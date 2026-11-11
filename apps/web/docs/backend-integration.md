@@ -560,7 +560,7 @@ service code.
 | Deliver a live channel message                | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required                                                       |
 | Deliver voice room changes and call signaling | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                                                                  |
 | Send audio frames                             | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                                                              |
-| Notify a user away from the app               | Notification provider owned by Notifications                  | Push and browser delivery contract pending                                                                      |
+| Notify a user away from the app               | Notification provider owned by Notifications                  | FCM Web push integrated (see `docs/push-notifications.md`); browser acceptance pending                          |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.
