@@ -11,12 +11,14 @@ MessageMentionsCreatedEventType = Literal["communications.message_mentions_creat
 ModeratorMessageDeletedEventType = Literal["communications.message_deleted_by_moderator.v1"]
 HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
 ServerHistoryDeletedEventType = Literal["communications.server_history_deleted.v1"]
+DirectMessageCreatedEventType = Literal["communications.direct_message_created.v1"]
 OutboxEventType = (
     MessageEventType
     | MessageMentionsCreatedEventType
     | ModeratorMessageDeletedEventType
     | HistoryDeletedEventType
     | ServerHistoryDeletedEventType
+    | DirectMessageCreatedEventType
 )
 OutboxStatus = Literal["pending", "published", "failed"]
 PUBLISHED_OUTBOX_RETENTION = timedelta(days=7)
@@ -136,11 +138,33 @@ class ServerHistoryDeletedPayload(TypedDict):
     purged_at: datetime
 
 
+class DirectMessageCreatedPayload(TypedDict):
+    """Identify one newly committed private message without its private content.
+
+    Notifications needs only the recipient for policy and device lookup, plus the
+    conversation, author and message IDs it places in its content-free notice. Text,
+    the retry digest and the client attempt ID stay in ``direct_messages``; the
+    strict outbox validator rejects them here as well.
+    """
+
+    conversation_id: UUID
+    message_id: UUID
+    author_id: UUID
+    recipient_id: UUID
+    sequence: str
+    created_at: datetime
+
+
 class MessageOutboxDocument(TypedDict):
-    """Represent a durable publication attempt and its terminal state."""
+    """Represent a durable publication attempt and its terminal state.
+
+    Community events carry ``server_id`` (and channel events ``channel_id``) so
+    deletion purges can find them. Direct-message events carry neither, which keeps
+    private rows outside every server/channel purge and acknowledgement scope.
+    """
 
     _id: UUID
-    server_id: UUID
+    server_id: NotRequired[UUID]
     channel_id: NotRequired[UUID]
     event_type: OutboxEventType
     payload: (
@@ -149,6 +173,7 @@ class MessageOutboxDocument(TypedDict):
         | ModeratorMessageDeletedPayload
         | ChannelHistoryDeletedPayload
         | ServerHistoryDeletedPayload
+        | DirectMessageCreatedPayload
     )
     created_at: datetime
     status: OutboxStatus

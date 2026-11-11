@@ -48,6 +48,20 @@ def _parse_canonical_uuid(value: object) -> UUID:
     return identifier
 
 
+def _positive_int64_decimal(value: str) -> str:
+    """Require canonical positive decimal text within MongoDB's signed Int64 range.
+
+    Sequences cross service boundaries as strings so Java and Python never lose
+    precision through JSON number conversion; both the Notifications validation
+    request and the direct-message event share this single bound.
+    """
+    if len(value) > 19 or not re.fullmatch(r"[1-9][0-9]*", value):
+        raise ValueError("sequence must be a positive signed 64-bit decimal string")
+    if int(value) > MAX_SIGNED_INT64:
+        raise ValueError("sequence must be a positive signed 64-bit decimal string")
+    return value
+
+
 class CommittedChannelSequenceValidationRequest(BaseModel):
     """Validate the exact identifiers and decimal sequence sent by Notifications.
 
@@ -73,11 +87,7 @@ class CommittedChannelSequenceValidationRequest(BaseModel):
     @classmethod
     def validate_positive_int64_decimal(cls, value: str) -> str:
         """Require canonical positive decimal text within MongoDB's signed Int64 range."""
-        if len(value) > 19 or not re.fullmatch(r"[1-9][0-9]*", value):
-            raise ValueError("sequence must be a positive signed 64-bit decimal string")
-        if int(value) > MAX_SIGNED_INT64:
-            raise ValueError("sequence must be a positive signed 64-bit decimal string")
-        return value
+        return _positive_int64_decimal(value)
 
 
 class CommittedChannelSequenceValidationResponse(BaseModel):
@@ -285,6 +295,42 @@ class ModeratorMessageDeletedNotificationPayload(BaseModel):
         """Require distinct actor and target identities for a moderation fact."""
         if self.actor_user_id == self.target_user_id:
             raise ValueError("Moderator deletion actor and target must differ")
+        return self
+
+
+class DirectMessageCreatedNotificationPayload(BaseModel):
+    """Carry the exact content-free direct-message fact consumed by Notifications push.
+
+    The wire shape is fixed by the cross-service push-notifications v1 contract.
+    It deliberately omits text, the retry digest and the client attempt ID: the
+    event leaves the private-message boundary through the broker, and anyone who
+    can read the queue must not learn what was written or replay a send attempt.
+    Notifications decides delivery from the recipient's current push policy, so
+    this payload grants nothing by itself. Rejecting equal participants and
+    out-of-range sequences turns a corrupt outbox row into a permanent publication
+    failure instead of a malformed event that the consumer would dead-letter.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    conversation_id: UUID
+    message_id: UUID
+    author_id: UUID
+    recipient_id: UUID
+    sequence: str = Field(strict=True)
+    created_at: AwareDatetime
+
+    @field_validator("sequence")
+    @classmethod
+    def validate_positive_int64_decimal(cls, value: str) -> str:
+        """Keep the conversation position exact across JSON consumers."""
+        return _positive_int64_decimal(value)
+
+    @model_validator(mode="after")
+    def validate_distinct_participants(self) -> "DirectMessageCreatedNotificationPayload":
+        """Private conversations always have two different participants."""
+        if self.author_id == self.recipient_id:
+            raise ValueError("Direct message author and recipient must differ")
         return self
 
 
