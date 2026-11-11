@@ -1,9 +1,9 @@
 """Connect Servers' community event outbox and deletion receipts to RabbitMQ.
 
 The exchange carries membership, permission-invalidation, and deletion events, while
-Servers owns one backward-compatible durable queue for channel and server deletion
-acknowledgements. It is a work queue: multiple Servers instances compete for receipts
-because only one needs to update their shared PostgreSQL row.
+Servers owns separate durable work queues for deletion acknowledgements and moderation
+audit events. Multiple Servers instances compete because only one needs to update
+their shared PostgreSQL state.
 """
 
 import asyncio
@@ -18,16 +18,19 @@ from pydantic import ValidationError
 from app.core.config import RabbitMqSettings
 from app.modules.community.community_events import (
     HISTORY_ACK,
+    MODERATOR_MESSAGE_DELETED,
     SERVER_HISTORY_ACK,
     SERVER_STATE_ACK,
     STATE_ACK,
-    DeletionAcknowledgementHandler,
+    InboundCommunityEventHandler,
 )
 
 logger = logging.getLogger(__name__)
 ACK_QUEUE = "discordia.servers.channel-deletion-acks.v1"
 DEAD_LETTER_EXCHANGE = "discordia.servers.dead-letter"
 DEAD_LETTER_QUEUE = f"{ACK_QUEUE}.dlq"
+AUDIT_QUEUE = "discordia.servers.moderation-audit.v1"
+AUDIT_DEAD_LETTER_QUEUE = f"{AUDIT_QUEUE}.dlq"
 
 
 class RabbitMqCommunityTransport:
@@ -40,7 +43,7 @@ class RabbitMqCommunityTransport:
     failures requeue so neither remote owner is falsely marked complete.
     """
 
-    def __init__(self, settings: RabbitMqSettings, handler: DeletionAcknowledgementHandler) -> None:
+    def __init__(self, settings: RabbitMqSettings, handler: InboundCommunityEventHandler) -> None:
         self._settings = settings
         self._handler = handler
         self._connection: AbstractRobustConnection | None = None
@@ -66,17 +69,40 @@ class RabbitMqCommunityTransport:
         dead_exchange = await self._channel.declare_exchange(
             DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True
         )
-        dead_queue = await self._channel.declare_queue(DEAD_LETTER_QUEUE, durable=True)
-        await dead_queue.bind(dead_exchange, routing_key=ACK_QUEUE)
+        await self._declare_work_queue(
+            dead_exchange,
+            queue_name=ACK_QUEUE,
+            dead_queue_name=DEAD_LETTER_QUEUE,
+            routing_keys=(HISTORY_ACK, STATE_ACK, SERVER_HISTORY_ACK, SERVER_STATE_ACK),
+        )
+        await self._declare_work_queue(
+            dead_exchange,
+            queue_name=AUDIT_QUEUE,
+            dead_queue_name=AUDIT_DEAD_LETTER_QUEUE,
+            routing_keys=(MODERATOR_MESSAGE_DELETED,),
+        )
+
+    async def _declare_work_queue(
+        self,
+        dead_exchange: aio_pika.abc.AbstractExchange,
+        *,
+        queue_name: str,
+        dead_queue_name: str,
+        routing_keys: tuple[str, ...],
+    ) -> None:
+        """Declare one durable queue with an isolated dead-letter destination."""
+        assert self._channel is not None and self._exchange is not None
+        dead_queue = await self._channel.declare_queue(dead_queue_name, durable=True)
+        await dead_queue.bind(dead_exchange, routing_key=queue_name)
         queue = await self._channel.declare_queue(
-            ACK_QUEUE,
+            queue_name,
             durable=True,
             arguments={
                 "x-dead-letter-exchange": DEAD_LETTER_EXCHANGE,
-                "x-dead-letter-routing-key": ACK_QUEUE,
+                "x-dead-letter-routing-key": queue_name,
             },
         )
-        for routing_key in (HISTORY_ACK, STATE_ACK, SERVER_HISTORY_ACK, SERVER_STATE_ACK):
+        for routing_key in routing_keys:
             await queue.bind(self._exchange, routing_key=routing_key)
         await queue.consume(self._on_message)
 
@@ -104,14 +130,14 @@ class RabbitMqCommunityTransport:
             raise RuntimeError("RabbitMQ did not confirm community event")
 
     async def _on_message(self, message: AbstractIncomingMessage) -> None:
-        """Commit a valid receipt before ACK; retain transient failures for retry."""
+        """Commit a valid inbound event before ACK; retain transient failures for retry."""
         try:
             await self._handler.handle(message.routing_key, message.body)
         except (ValueError, ValidationError):
-            logger.warning("Invalid deletion acknowledgement dead-lettered")
+            logger.warning("Invalid inbound community event dead-lettered")
             await message.reject(requeue=False)
         except Exception:
-            logger.exception("Deletion acknowledgement remains pending")
+            logger.exception("Inbound community event remains pending")
             await asyncio.sleep(1)
             await message.nack(requeue=True)
         else:

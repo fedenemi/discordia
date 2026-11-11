@@ -21,7 +21,7 @@ from app.modules.community.bans_router import router as bans_router
 from app.modules.community.channel_permissions_router import router as channel_permissions_router
 from app.modules.community.community_events import (
     CommunityOutboxPublisherWorker,
-    DeletionAcknowledgementHandler,
+    InboundCommunityEventHandler,
 )
 from app.modules.community.forbidden_words_router import router as forbidden_words_router
 from app.modules.community.internal_router import router as internal_community_router
@@ -31,6 +31,7 @@ from app.modules.community.membership_router import router as membership_router
 from app.modules.community.mention_options_router import router as mention_options_router
 from app.modules.community.metrics import ServerMetricRepository
 from app.modules.community.metrics_router import router as metrics_router
+from app.modules.community.moderation_audit_router import router as moderation_audit_router
 from app.modules.community.mutual_servers_router import router as mutual_servers_router
 from app.modules.community.ordering_router import router as ordering_router
 from app.modules.community.ownership_transfers_router import (
@@ -128,7 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             if resolved_settings.rabbitmq is not None:
-                handler = DeletionAcknowledgementHandler(session_factory)
+                handler = InboundCommunityEventHandler(session_factory)
                 transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
                 worker = CommunityOutboxPublisherWorker(
@@ -221,6 +222,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(bans_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(reports_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(kicks_router, prefix="/api/v1/servers", tags=["servers"])
+    application.include_router(
+        moderation_audit_router,
+        prefix="/api/v1/servers",
+        tags=["servers"],
+    )
     application.include_router(membership_router, prefix="/api/v1/servers", tags=["servers"])
     application.include_router(
         ownership_transfers_router,

@@ -13,6 +13,11 @@ platform integration remain pending. See the [settings implementation guide](doc
 for supported requests, rollout limits and isolated Gateway/provider verification.
 Migration `0010_server_settings` supplies banner/revision storage and projections.
 
+The [moderation audit v1 contract](docs/contracts/moderation-audit-v1.md) defines
+the protected newest-first catalog and the content-free Communications event used
+to retain committed moderator message deletions. Servers remains the authority for
+catalog access and never exposes reasons, profiles, or deleted message content.
+
 ## Public-profile communities in common (DIS-24)
 
 `GET /api/v1/servers/mutual/{target_user_id}?limit=25&cursor=<membership UUID>`
@@ -267,6 +272,27 @@ Integration revision `0016_merge_reports_words` preserves both independent
 `0015_moderation_reports` and `0015_forbidden_words` histories. Deploy and verify
 this single merged head; do not rewrite either applied migration to linearize them.
 
+Migration `0015_moderation_audit` follows the merged channel-override and metrics
+history at `0014_merge_channel_overrides`. It adds an append-only server-scoped
+audit table, backfills only reconstructable mute and ban actions, and grants the
+runtime role bounded table access. Drain old Servers writers before migrating so
+every later local moderation action and its audit entry commit together. No new
+environment variable or dependency is required.
+
+Readiness requires the exact revision, table shape, source-event uniqueness,
+action/source-shape checks, and newest-first index. Deploy the compatible Servers
+consumer before enabling the Communications message-deletion producer. Once any
+history exists, downgrade refuses to erase it; keep the schema and use forward
+repair. Historical message deletions are intentionally not backfilled.
+
+Integration revision `0018_merge_moderation_audit` preserves the independent
+`0015_moderation_audit` history beside `0017_mention_everyone`. `/readyz`
+requires this single merged head plus every moderation-report and audit object.
+Drain old Servers writers, migrate, then start the compatible image; do not
+rewrite either branch to linearize it. A downgrade below the merge must pass
+both branches' own refusal rules, so retained reports or audit history keep the
+schema in place and require forward repair.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -291,8 +317,9 @@ Local Compose supplies `RABBITMQ_*` settings so the background publisher can
 send `servers.channel_deleted.v1`, `servers.membership_changed.v1`,
 `servers.access_changed.v1`, `servers.permissions_changed.v1`, and
 `servers.server_deleted.v1`, plus `servers.settings_changed.v1`, and Servers can
-consume the channel and server receipts
-from both data owners. Without broker settings the outbox remains
+consume channel/server receipts from both data owners plus the strict
+`communications.message_deleted_by_moderator.v1` audit event on its dedicated
+durable work queue. Without broker settings the outbox remains
 pending. The common worker maps and selects permission-change rows when it starts
 with RabbitMQ settings; an intent can remain pending while the broker is absent
 or unavailable, retry/progress is outstanding, or routing and confirmation have
@@ -1440,6 +1467,28 @@ and data volumes, uses real login/invitation/ban requests and RabbitMQ consumers
 and removes only its own runtime. Failure diagnostics are retained privately.
 The same runner verifies revocation without access effects, invitation rejoin,
 fresh WebSocket subscription, and Notifications' new membership projection.
+
+## Moderation audit log
+
+Current owners, explicit administrators, and members with `ban_members` may read
+`GET /api/v1/servers/{server_id}/moderation/audit` through Gateway. The response
+contains stable actor/target UUIDs, action, timestamp, and nullable channel/message
+references. It never contains profile data, moderation reasons, deleted content,
+account state, source event IDs, credentials, or broker metadata.
+
+`limit` defaults to 50 and accepts 1–100. Results are newest first by timestamp
+and UUID; pass the opaque `next_cursor` unchanged to continue. Every page repeats
+current membership and moderation authorization before resolving the server-scoped
+cursor. Unknown or foreign cursors return a safe `422`. Pages are current
+observations rather than a frozen snapshot, and every response is non-cacheable.
+
+Mute and ban creation/manual revocation entries share the existing moderation
+transaction. Natural mute expiry creates no actor action. Moderator deletion of
+another user's message arrives through the exact content-free Communications
+event and is deduplicated by its stable outbox ID. See the
+[canonical contract](docs/contracts/moderation-audit-v1.md) and
+[decision record](docs/adr/0012-moderation-audit.md) for schemas, privacy, broker
+failure behavior, migration backfill, and rollout order.
 
 ## Leave a server
 

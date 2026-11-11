@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0017_mention_everyone"
+EXPECTED_DATABASE_REVISION = "0018_merge_moderation_audit"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -57,6 +57,40 @@ SCHEMA_READINESS_QUERY = r"""
         AND to_regclass('public.server_metrics_state') IS NOT NULL
         AND to_regclass('public.server_membership_days') IS NOT NULL
         AND to_regclass('public.moderation_reports') IS NOT NULL
+        AND to_regclass('public.moderation_audit_entries') IS NOT NULL
+        AND (SELECT count(*) = 9 FROM pg_attribute
+             WHERE attrelid = to_regclass('public.moderation_audit_entries')
+               AND NOT attisdropped AND (
+                   (attname IN ('id', 'server_id', 'actor_user_id', 'target_user_id')
+                    AND atttypid = 'uuid'::regtype AND attnotnull)
+                   OR (attname = 'action' AND atttypid = 'varchar'::regtype
+                       AND atttypmod = 44 AND attnotnull)
+                   OR (attname = 'occurred_at' AND atttypid = 'timestamptz'::regtype
+                       AND attnotnull)
+                   OR (attname IN ('channel_id', 'message_id', 'source_event_id')
+                       AND atttypid = 'uuid'::regtype AND NOT attnotnull)
+               ))
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass(
+                'public.ix_moderation_audit_entries_server_occurred_at_id'
+            )
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                  '% USING btree (server_id, occurred_at, id)'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.moderation_audit_entries')
+              AND conname = 'ck_moderation_audit_entries_source_shape'
+              AND contype = 'c' AND convalidated
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.moderation_audit_entries')
+              AND conname = 'uq_moderation_audit_entries_source_event_id'
+              AND contype = 'u' AND convalidated
+        )
         AND (SELECT count(*) = 3 FROM pg_attribute
              WHERE attrelid = to_regclass('public.server_membership_days')
                AND NOT attisdropped AND attnotnull AND (
