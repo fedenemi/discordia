@@ -1,17 +1,20 @@
-# ADR 0005: Own microphone state
+# ADR 0005: Own microphone and silence-everyone state
 
 - Status: Accepted
 - Date: 2026-10-06
 
 ## Decision
 
-Keep a strict boolean `muted` on each temporary voice participant. A new
-`voice_join` can declare its initial state; omission means `false` for existing
+Keep strict booleans `muted` and `deafened` on each temporary voice participant.
+`deafened=true` requires `muted=true`; reject contradictory commands and broker
+snapshots. A new `voice_join` can declare its initial pair; omission means `false` for existing
 clients. Repeating a join preserves the current participant and state. After
 reconnecting, the client joins with its actual current state and a new participant
 ID; no account preference or microphone history is stored.
 
-Use `voice_set_microphone` to assign an absolute state. The registered socket
+Extend `voice_set_microphone` to assign both absolute values together. Omitting
+`deafened` means false, so existing mute-only clients keep their behavior. The
+registered socket
 must own the supplied participant ID and retain current `connect_voice` access.
 Never accept a client user/session identity. Recheck identity after permission
 and broker awaits so logout wins concurrent operations.
@@ -25,8 +28,9 @@ lost announcements; old process sequences cannot restore a previous state.
 ## Alternatives and consequences
 
 An account-wide flag would incorrectly couple independent tabs/devices. A toggle
-would undo a change when retried. Separate delta events would require another
-ordering/recovery rule; the existing roster already handles late discovery.
+would undo a change when retried. Two separate commands could announce a deafened
+participant with an active microphone. Extending the existing command also keeps one ACK/retry path.
+Separate delta events would require another ordering/recovery rule; the existing roster already handles late discovery.
 
 The state is the client's declaration, not proof that audio stopped. Web/Android
 own their tracks; Communications never reads or transports audio. An ACK does
@@ -37,10 +41,18 @@ removes only that participant and announces their departure; healthy peers and
 observers keep their admission. The socket route then cleans up the failed sender.
 
 No migration, dependency, environment variable or session-lifecycle change is
-needed. Replace both Communications instances together: older strict broker
-schemas reject the added participant field. Roll back both instances together;
-also revert client command usage: old servers return `unknown_command` for
-`voice_set_microphone` and reject `voice_join.muted` as `invalid_voice_command`. Existing clients tolerate added roster fields,
-but microphone controls and acknowledgement handling require DIS-205.
+needed. Listen-only participants can declare silence while `can_speak=false`;
+unmute remains forbidden.
+
+Replace both Communications instances together: older strict broker
+schemas reject `deafened` in participants and routed signal senders. Drain both old
+instances, replace both with the compatible image, verify readiness, then enable
+the new Web client. Clients rejoin with fresh participant IDs. Old mute-only
+Web/Android clients remain usable and ignore added roster fields.
+
+Rollback first withdraws the new Web client, including already-open tabs, so it
+stops sending `deafened` in joins and commands. Then drain and replace both backend
+instances together. A mixed backend fleet is unsupported; reverting just a server
+while new clients remain active is not a compatible rollback.
 
 See the [voice contract](../voice-protocol.md#own-microphone-state).

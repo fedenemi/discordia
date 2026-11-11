@@ -336,6 +336,7 @@ class VoiceRooms:
                 participant_id=uuid4(),
                 user_id=user_id,
                 muted=command.muted or not can_speak,
+                deafened=command.deafened,
                 can_speak=can_speak,
             ),
             command.server_id,
@@ -549,8 +550,9 @@ class VoiceRooms:
 
         A participant ID is a stale-command fence, not a credential: the registered
         socket must own it and retain current channel access. Tabs remain independent.
-        Absolute assignments make retries safe; repeated commands republish the full
-        sequenced snapshot so a lost announcement can be repaired without history.
+        Muted/deafened are assigned together; retries never toggle either flag.
+        Repeated commands republish the full sequenced snapshot so a lost announcement
+        can be repaired without history.
 
         Publication precedes the acknowledgement, which confirms local acceptance,
         not peer receipt or physical silence. Recheck identity after broker I/O so
@@ -567,7 +569,9 @@ class VoiceRooms:
             if not command.muted and not participant.public.can_speak:
                 await self._send_roster(participant.channel_id)
                 raise VoiceError("invalid_voice_command")
-            participant.public = participant.public.model_copy(update={"muted": command.muted})
+            participant.public = participant.public.model_copy(
+                update={"muted": command.muted, "deafened": command.deafened}
+            )
             try:
                 await self._publish_presence(participant.channel_id)
             except FanoutPublishError:

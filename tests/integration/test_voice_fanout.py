@@ -90,7 +90,8 @@ async def test_observer_on_one_broker_connection_sees_other_instance_and_final_e
         await second.close()
 
 
-async def test_microphone_state_late_join_and_reconnect_across_real_broker():
+@pytest.mark.parametrize("deafened", [False, True])
+async def test_microphone_state_late_join_and_reconnect_across_real_broker(deafened):
     settings, access = _settings(), ObserverAccess()
     first, a = process(RabbitMQFanoutAdapter(settings, topic_prefix="voice"), access)
     second, b = process(RabbitMQFanoutAdapter(settings, topic_prefix="voice"), access)
@@ -103,13 +104,17 @@ async def test_microphone_state_late_join_and_reconnect_across_real_broker():
     try:
         await a.join(alice, join_command(server, channel))
         sender = a.participants[alice]
-        await a.set_microphone(alice, microphone(sender, True))
+        await a.set_microphone(alice, microphone(sender, True, deafened))
         await b.join(bob, join_command(server, channel))
         await b.watch(observer, watch_command(server, channel))
         await eventually(lambda: sender.public.participant_id in b._roster(channel))
         assert b._roster(channel)[sender.public.participant_id].muted
+        assert b._roster(channel)[sender.public.participant_id].deafened is deafened
         await eventually(
-            lambda: any(p["muted"] for p in rosters(observer, channel)[-1]["participants"])
+            lambda: any(
+                p["muted"] and p["deafened"] is deafened
+                for p in rosters(observer, channel)[-1]["participants"]
+            )
         )
         await a.set_microphone(alice, microphone(sender, False))
         await eventually(lambda: not b._roster(channel)[sender.public.participant_id].muted)
@@ -118,11 +123,15 @@ async def test_microphone_state_late_join_and_reconnect_across_real_broker():
         )
         await first.disconnect(alice)
         replacement, _, _ = connect(first)
-        await a.join(replacement, join_command(server, channel).model_copy(update={"muted": True}))
+        await a.join(
+            replacement,
+            join_command(server, channel).model_copy(update={"muted": True, "deafened": deafened}),
+        )
         current = a.participants[replacement]
         await eventually(lambda: current.public.participant_id in b._roster(channel))
         await eventually(lambda: sender.public.participant_id not in b._roster(channel))
         assert b._roster(channel)[current.public.participant_id].muted
+        assert b._roster(channel)[current.public.participant_id].deafened is deafened
         assert current.public.participant_id != sender.public.participant_id
     finally:
         await first.close()

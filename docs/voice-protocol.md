@@ -12,8 +12,8 @@ All commands require a UUID `request_id` and reject unknown fields.
 
 | Type | Additional fields | Result |
 | --- | --- | --- |
-| `voice_join` | `server_id`, `channel_id` (UUIDs), optional `muted` and `supports_listen_only` (strict booleans) | `voice_joined`, then roster updates |
-| `voice_set_microphone` | own `participant_id` (UUID), `muted` (boolean) | `voice_microphone_set`, then roster updates |
+| `voice_join` | `server_id`, `channel_id` (UUIDs), optional `muted`, `deafened` and `supports_listen_only` (strict booleans) | `voice_joined`, then roster updates |
+| `voice_set_microphone` | own `participant_id` (UUID), `muted` (boolean), optional `deafened` (boolean, default false) | `voice_microphone_set`, then roster updates |
 | `voice_leave` | `participant_id` (UUID) | `voice_left`, including when already absent |
 | `voice_signal` | own `participant_id`, peer `target_id` (UUIDs), `signal` | Directed `voice_signal` at the peer; no delivery acknowledgement |
 | `voice_watch` | `server_id`, `channel_id` (UUIDs) | Initial `voice_presence`, then replacement rosters |
@@ -38,13 +38,13 @@ not media; do not store or log them. UUIDs and exact shapes are defined by
 
 | Type | Fields |
 | --- | --- |
-| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id, muted, can_speak}` |
-| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, can_speak}]` |
-| `voice_microphone_set` | `request_id`, `channel_id`, `participant: {participant_id, user_id, muted, can_speak}` |
+| `voice_joined` | `request_id`, `server_id`, `channel_id`, `participant: {participant_id, user_id, muted, deafened, can_speak}` |
+| `voice_participants` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, deafened, can_speak}]` |
+| `voice_microphone_set` | `request_id`, `channel_id`, `participant: {participant_id, user_id, muted, deafened, can_speak}` |
 | `voice_left` | `participant_id`, `reason`; `request_id` only for an explicit leave |
 | `voice_signal` | original `request_id`, `channel_id`, sender `participant_id`, `target_id`, `signal` |
 | `error` | `request_id`, `code`, safe `message` |
-| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, can_speak}]`; `request_id` on initial watch reply |
+| `voice_presence` | `server_id`, `channel_id`, `participants: [{participant_id, user_id, muted, deafened, can_speak}]`; `request_id` on initial watch reply |
 | `voice_unwatched` | `server_id`, `channel_id`, `reason`; `request_id` on explicit unwatch |
 
 Invalid commands have a null `request_id`; errors never echo raw input.
@@ -167,13 +167,16 @@ implementations. See [ADR 0003](adr/0003-transient-voice-rooms.md).
 ## Own microphone state
 
 `voice_join` accepts an optional strict JSON boolean `muted` (default `false`).
-It describes the new participant's initial state. A repeated join to the same
+`deafened` is also optional and defaults to false. It declares that both incoming
+playback and outgoing capture are silenced; `deafened=true, muted=false` is invalid.
+The same strict pair validation applies to broker participants and signal senders.
+These values describe the new participant's initial state. A repeated join to the same
 room preserves both the participant ID and its current state; use the command
 below to change it. A reconnect or successful room switch creates a fresh
 participant initialized from the new join, not an account preference.
 
 ```json
-{"type":"voice_set_microphone","request_id":"<uuid>","participant_id":"<own-current-uuid>","muted":true}
+{"type":"voice_set_microphone","request_id":"<uuid>","participant_id":"<own-current-uuid>","muted":true,"deafened":true}
 ```
 
 Only the socket owning that current participant may update it, with current
@@ -183,11 +186,12 @@ target and channel fields, missing state, strings and numbers receive
 `invalid_voice_command`. The server derives identity and room from the socket.
 
 `voice_microphone_set` acknowledges `request_id`, `channel_id` and the full
-`participant: {participant_id, user_id, muted, can_speak}` after publishing the process
+`participant: {participant_id, user_id, muted, deafened, can_speak}` after publishing the process
 snapshot. It confirms local acceptance, not peer delivery or physical silence.
 Room participants receive full `voice_participants` replacements; authorized
 observers receive full `voice_presence` replacements. `voice_joined` and all
-rosters include `muted`. Assigning the same state again is safe and republishes it.
+rosters include `muted` and `deafened`. Assigning the same pair again is safe and republishes it. Omitting `deafened`
+assigns false for old mute-only clients; it does not preserve a previous true value.
 Existing process sequences reject older snapshots, and periodic snapshots repair
 lost announcements. Late joins discover the latest state eventually, as before.
 
@@ -200,12 +204,39 @@ Communications announces the departure and preserves healthy peers/observers.
 Broker failure still withdraws admission with the existing `voice_unavailable`
 / `voice_left: unavailable` behavior; logout retains its existing enforcement.
 
-Replace or roll back both Communications instances together: old strict broker
-schemas reject the new participant field. Old clients tolerate the extra roster
-field but do not expose controls; DIS-205 consumes the new command and ACK.
-Rollback also requires clients to omit `voice_join.muted` and stop the new command;
-old servers reject those inputs. No new configuration, migration or persistence is introduced. See
-[ADR 0005](adr/0005-own-microphone-state.md).
+The client changes both local controls immediately, then sends their complete
+absolute state. It serializes announcements with one request in flight, retaining
+the newest local pair while waiting. ACKs must match request, room, participant,
+user and both values. A ten-second timeout or command error preserves local audio
+choices; a newer queued pair is announced next, otherwise retry is explicit.
+Old replies cannot settle a newer request or reactivate media. Clearing deafening
+alone keeps mute; explicit unmute clears deafening and still requires `can_speak`.
+Listen-only clients may deafen without acquiring a microphone.
+
+Drain and replace both Communications instances before enabling the new Web client:
+old strict broker schemas reject the additional participant field, including the
+sender inside routed signals. New instances accept old mute-only clients. For
+rollback, withdraw new Web declarations (also from open tabs), then drain and
+replace both backend instances. Rejoining creates fresh participants; mixed backend
+versions are unsupported. No new configuration, migration or persistence is
+introduced. See [ADR 0005](adr/0005-own-microphone-state.md).
+
+For real-session verification, run `scripts/assert-settings-live.sh` with Infra,
+Servers, and `scripts/support/voice-silence-live-probe.py` as its three paths.
+The disposable stack verifies one Gateway socket on each Communications process,
+then checks late observers, pair transitions, legacy commands and ownership fences.
+It uses real Users logins and removes only its own resources. This protocol check
+does not measure audio; Web controller tests cover local media choices.
+Full browser acceptance remains blocked by an intermittent RabbitMQ
+`CHANNEL_ERROR - expected 'channel.open'` during subscription reuse, which
+withdraws voice admission. The cause is not yet isolated; a passing raw-session
+probe must not be presented as successful browser/audio acceptance.
+
+On 2026-11-11, `uv run pytest --cov=app --cov-report=term-missing` exited 0
+(1,028 passed; 160 optional integration cases skipped). Ruff, lock validation and
+the runtime image checks passed. The focused real-broker run passed eight tests;
+the complete CI broker selection plus voice later returned 23 passed / one failed
+at reconnect with the channel error above. That wider gate remains unresolved.
 
 ## Listen-only participation
 
