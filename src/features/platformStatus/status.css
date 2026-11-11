@@ -1,0 +1,44 @@
+.platform-status {
+  max-width: 900px;
+}
+.incident-card {
+  border: 1px solid var(--border, #444);
+  border-radius: 10px;
+  padding: 20px;
+  margin: 20px 0;
+}
+.incident-card fieldset {
+  border: 0;
+  padding: 0;
+  margin: 12px 0;
+  min-width: 0;
+}
+.incident-card label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.incident-card input:not([type='checkbox']),
+.incident-card textarea,
+.incident-card select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid #777;
+  border-radius: 6px;
+  font: inherit;
+}
+.incident-card .service-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.incident-description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.incident-card h3 {
+  overflow-wrap: anywhere;
+}
