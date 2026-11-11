@@ -34,8 +34,9 @@ or test-account passwords into Git, Linear, pull requests or logs.
 2. Open [Your integrations](https://www.mercadopago.com.ar/developers/panel/app) and
    create a Checkout Pro application with API type **API de Orders**. The Preferences
    API is marked as soon to be discontinued. Application names are unique across
-   Mercado Pago, so the team's application is `Discordia IS2`. Its credentials also
-   call the Subscriptions (preapproval) API.
+   Mercado Pago and are only labels: keep the generated `App-Checkout-Pro-…` name or
+   choose any free one, and record it in DIS-379. Its credentials also call the
+   Subscriptions (preapproval) API.
 3. In **Test credentials**, the test access token (`TEST-…`) is a server secret: store
    it only in an ignored `.env` or as a deployment secret. Only the public key may
    reach a client.
