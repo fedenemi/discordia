@@ -60,8 +60,10 @@ if docker exec "$render_container" \
   echo "Render configuration retained a Compose-only Users URL" >&2
   exit 1
 fi
+test "$(docker exec "$render_container" \
+  grep -F -c 'url: https://communications.example.test' /tmp/discordia-kong.yaml)" = '2'
 docker exec "$render_container" \
-  grep -F 'url: https://communications.example.test' /tmp/discordia-kong.yaml >/dev/null
+  grep -F 'name: communications-attachments-api' /tmp/discordia-kong.yaml >/dev/null
 if docker exec "$render_container" \
   grep -E 'communications(-replica)?:8000|http://communications-upstream' \
   /tmp/discordia-kong.yaml >/dev/null; then
