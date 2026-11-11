@@ -163,6 +163,7 @@ open class PostgresChannelDeletionStore(
         if (deleteHistoryBatch(parameters) == READS_PER_TRANSACTION) return
         if (deletePreferenceBatch(parameters) == READS_PER_TRANSACTION) return
         if (deleteMuteBatch(parameters) == READS_PER_TRANSACTION) return
+        if (deletePushDeliveryBatch(parameters) == READS_PER_TRANSACTION) return
         jdbc.update(DELETE_READS_SQL, parameters)
         val readsRemain =
             jdbc.queryForObject(READS_REMAIN_SQL, parameters, Boolean::class.java)
@@ -267,6 +268,19 @@ open class PostgresChannelDeletionStore(
             """DELETE FROM notification_mutes WHERE ctid IN (
             SELECT ctid FROM notification_mutes WHERE server_id=:serverId
               AND scope_type='channel' AND scope_id=:channelId LIMIT :readLimit)""",
+            parameters,
+        )
+
+    /**
+     * Pending mention notices reference the channel only by value, so they are purged explicitly;
+     * the delivery worker also refuses deleted channels if a row is claimed before this batch.
+     */
+    private fun deletePushDeliveryBatch(parameters: MapSqlParameterSource): Int =
+        jdbc.update(
+            """DELETE FROM push_deliveries WHERE (installation_id, message_id) IN (
+            SELECT installation_id, message_id FROM push_deliveries
+            WHERE kind = 'mention' AND server_id = :serverId AND channel_id = :channelId
+            ORDER BY installation_id, message_id LIMIT :readLimit)""",
             parameters,
         )
 

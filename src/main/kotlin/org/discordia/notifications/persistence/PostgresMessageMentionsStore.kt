@@ -5,6 +5,7 @@ import org.discordia.notifications.application.MentionIdentityConflictException
 import org.discordia.notifications.application.MentionProjectionLagException
 import org.discordia.notifications.application.MessageMentionsStore
 import org.discordia.notifications.application.NOTIFICATION_HISTORY_DAYS
+import org.discordia.notifications.application.PushDeliveryRecorder
 import org.discordia.notifications.application.UnreadPublicationScope
 import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.contract.MessageMentionsCreatedEvent
@@ -17,16 +18,18 @@ import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
 
 /**
- * Stores pending high-waters and separate content-free recent creation facts. The shared server
- * fence lock serializes this writer with reads, membership changes and deletion cleanup. Membership
- * rows precede the channel advisory lock. Source lag rolls back the entire audience; departed
- * incarnations and terminal fences are quiet, so replay cannot resurrect their state.
+ * Stores pending high-waters and separate content-free recent creation facts, and queues push
+ * notices for newly recorded facts in the same transaction. The shared server fence lock serializes
+ * this writer with reads, membership changes and deletion cleanup. Membership rows precede the
+ * channel advisory lock. Source lag rolls back the entire audience; departed incarnations and
+ * terminal fences are quiet, so replay cannot resurrect their state.
  */
 @Repository
 @Profile("!migration")
 class PostgresMessageMentionsStore(
     private val jdbc: NamedParameterJdbcTemplate,
     private val publications: UnreadPublicationStore,
+    private val push: PushDeliveryRecorder,
 ) : MessageMentionsStore {
     /**
      * Enlists in the application transaction before any lock or write. Every recipient identity is
@@ -53,7 +56,15 @@ class PostgresMessageMentionsStore(
         jdbc.query(CHANNEL_LOCK, parameters) { _, _ -> Unit }
         if (activity == null || activity.sequence < payload.sequence)
             throw MentionProjectionLagException()
-        recordHistory(parameters)
+        val recorded = recordHistory(parameters)
+        push.recordMentions(
+            payload.serverId,
+            payload.channelId,
+            payload.messageId,
+            payload.sequence,
+            event.occurredAt,
+            recorded,
+        )
         val changed =
             jdbc.query(UPSERT, parameters) { row, _ ->
                 row.getObject("membership_id", UUID::class.java)
@@ -76,11 +87,19 @@ class PostgresMessageMentionsStore(
      * History is independent of read progress and high-water coalescing. The audience is already
      * locked/validated, so creation facts and pending invalidations share one atomic outcome.
      * Existing immutable identities must match; replay never overwrites content or extends expiry.
+     *
+     * Returns the memberships whose fact this delivery inserted. Push notices are queued only for
+     * them, which makes the stored fact the replay guard: a redelivered event inserts no fact and
+     * so queues no second notice.
      */
-    private fun recordHistory(parameters: MapSqlParameterSource) {
-        jdbc.update(INSERT_HISTORY, parameters)
+    private fun recordHistory(parameters: MapSqlParameterSource): List<UUID> {
+        val inserted =
+            jdbc.query(INSERT_HISTORY, parameters) { row, _ ->
+                row.getObject("membership_id", UUID::class.java)
+            }
         if (jdbc.queryForObject(CONFLICTING_HISTORY, parameters, Boolean::class.java) == true)
             throw MentionIdentityConflictException()
+        return inserted
     }
 
     /** Bulk identity validation prevents both cross-user leakage and partial audience intake. */
@@ -135,6 +154,7 @@ class PostgresMessageMentionsStore(
             FROM membership_read_scopes WHERE membership_id IN (:memberships) AND is_active
                 AND CAST(:occurred AS timestamptz)>CURRENT_TIMESTAMP-make_interval(days => :historyDays)
             ON CONFLICT (user_id,message_id) DO NOTHING
+            RETURNING membership_id
             """
                 .trimIndent()
         val CONFLICTING_HISTORY =

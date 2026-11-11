@@ -124,6 +124,7 @@ class ServerUnreadController(
             ServerUnreadController::class,
             NotificationMuteController::class,
             NotificationHistoryController::class,
+            PushController::class,
         ]
 )
 @Profile("!migration")

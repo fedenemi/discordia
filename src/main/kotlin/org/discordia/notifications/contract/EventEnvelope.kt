@@ -30,6 +30,7 @@ data class EventEnvelope<T>(
         val expectedType =
             when (payload) {
                 is MessageMentionsCreatedPayload -> EventTypes.MESSAGE_MENTIONS_CREATED
+                is DirectMessageCreatedPayload -> EventTypes.DIRECT_MESSAGE_CREATED
                 is MessageCreatedPayload -> EventTypes.MESSAGE_CREATED
                 is MembershipChangedPayload -> EventTypes.MEMBERSHIP_CHANGED
                 is ChannelDeletedPayload -> EventTypes.CHANNEL_DELETED
@@ -48,6 +49,12 @@ data class EventEnvelope<T>(
 /** Canonical, versioned type names used by notification event envelopes and routing keys. */
 object EventTypes {
     const val MESSAGE_MENTIONS_CREATED = "communications.message_mentions_created.v1"
+
+    /** A new private message was committed by the communications service. */
+    const val DIRECT_MESSAGE_CREATED = "communications.direct_message_created.v1"
+
+    /** Users revoked one authenticated session (logout, suspension or security action). */
+    const val SESSION_REVOKED = "users.session_revoked.v1"
 
     /** A message was created by the communications service. */
     const val MESSAGE_CREATED = "communications.message_created.v1"
