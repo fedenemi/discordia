@@ -7,15 +7,22 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import InternalServiceIngressSettings
 
 CHANNEL_SEQUENCE_VALIDATION_PATH = "/internal/v1/channel-sequence-validations"
+MESSAGE_REPORT_TARGET_DECISION_PATH = "/internal/v1/message-report-target-decisions"
+INTERNAL_SERVICE_PATHS = frozenset(
+    {
+        CHANNEL_SEQUENCE_VALIDATION_PATH,
+        MESSAGE_REPORT_TARGET_DECISION_PATH,
+    }
+)
 
 
 class InternalServiceAuthMiddleware:
     """Require the configured internal credential before request parsing or database work.
 
-    The sequence-validation endpoint is an internal service boundary, not public Gateway
-    traffic, so it uses the shared service credential and header independently from
-    ``GATEWAY_SERVICE_CREDENTIAL``. Empty configuration fails closed in every environment;
-    the constant-time comparison protects the secret from timing-based value guessing.
+    Exact message metadata endpoints are internal service boundaries, not public
+    Gateway traffic, so they use the shared service credential and header independently
+    from ``GATEWAY_SERVICE_CREDENTIAL``. Empty configuration fails closed in every
+    environment; constant-time comparison protects against value timing guesses.
     """
 
     def __init__(
@@ -23,14 +30,14 @@ class InternalServiceAuthMiddleware:
         app: ASGIApp,
         *,
         settings: InternalServiceIngressSettings | None = None,
-        protected_path: str = CHANNEL_SEQUENCE_VALIDATION_PATH,
+        protected_paths: frozenset[str] = INTERNAL_SERVICE_PATHS,
     ) -> None:
         self._app = app
         self._settings = settings
-        self._protected_path = protected_path
+        self._protected_paths = protected_paths
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] != self._protected_path:
+        if scope["type"] != "http" or scope["path"] not in self._protected_paths:
             await self._app(scope, receive, send)
             return
 

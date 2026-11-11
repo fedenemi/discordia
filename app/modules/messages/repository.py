@@ -39,6 +39,7 @@ from app.modules.messages.schemas import (
     ChannelHistoryResponse,
     DeleteMessageCommand,
     EditMessageCommand,
+    MessageReportTargetDecisionResponse,
     MessageResult,
     SendMessageCommand,
 )
@@ -446,6 +447,64 @@ class MessageRepository:
                 session=session,
             )
             return message is not None
+
+    async def read_message_report_target(
+        self,
+        server_id: UUID,
+        channel_id: UUID,
+        message_id: UUID,
+    ) -> MessageReportTargetDecisionResponse | None:
+        """Read exact active server-message metadata in one primary snapshot.
+
+        The terminal server fence, channel ownership/fence, and message scope are
+        observed in one transaction. The message projection deliberately excludes
+        content and every mutable presentation field. Private messages live in a
+        separate collection and cannot satisfy this server-channel lookup.
+
+        A positive result is a current observation rather than a lease: deletion may
+        commit after this snapshot, while Servers retains any report it already wrote.
+        """
+        async with (
+            self._client.start_session() as session,
+            await session.start_transaction(
+                read_concern=ReadConcern("snapshot"),
+                write_concern=WriteConcern("majority"),
+                read_preference=ReadPreference.PRIMARY,
+                max_commit_time_ms=3000,
+            ),
+        ):
+            if await self._server_deletions.is_deleted(server_id, session=session):
+                return None
+            stream = await self._database.channel_streams.find_one(
+                {
+                    "_id": channel_id,
+                    "server_id": server_id,
+                    "deleted_at": None,
+                },
+                projection={"_id": 1},
+                session=session,
+            )
+            if stream is None:
+                return None
+            message = await self._database.messages.find_one(
+                {
+                    "_id": message_id,
+                    "server_id": server_id,
+                    "channel_id": channel_id,
+                    "deleted_at": None,
+                },
+                projection={"_id": 1, "author_id": 1, "created_at": 1},
+                session=session,
+            )
+            if message is None:
+                return None
+            return MessageReportTargetDecisionResponse(
+                server_id=server_id,
+                channel_id=channel_id,
+                message_id=message["_id"],
+                author_user_id=message["author_id"],
+                message_created_at=message["created_at"],
+            )
 
     async def _execute_send_transaction(self, command: SendMessageCommand) -> MessageResult:
         """Commit the message, outbox, send totals and author activity atomically.
