@@ -223,6 +223,23 @@ existing object. A database failure after upload may leave an unreferenced
 object, and this local origin has no deletion policy. Production credentials,
 provider retention, and asset cleanup must be managed separately.
 
+## Payments mock
+
+Mercado Pago is the selected payment provider
+([ADR 0007](docs/adr/0007-mercado-pago-payment-provider.md)). The opt-in
+`payments-mock` service imitates its Checkout Pro, payment lookup and subscription
+endpoints with local checkout pages and signed webhooks. It is behind the `payments`
+profile, so the normal stack is unchanged:
+
+```bash
+docker compose --profile payments up -d --build --wait payments-mock
+```
+
+It needs `PAYMENTS_MOCK_WEBHOOK_SECRET`, which new `.env` files from
+`scripts/local-up.sh` already contain. No service is wired to it yet. The
+[Mercado Pago guide](docs/payments-mercado-pago.md) covers the provider account, the
+mock's variables and contract, webhook verification and its limits.
+
 ## Start
 
 Compose runs each database, scoped bootstrap job, and migration job before its
@@ -252,6 +269,7 @@ docker compose up -d --build gateway web
 | Gateway | `http://127.0.0.1:18006` | Backend service URLs |
 | Web client | `http://localhost:18008` | Gateway public URL |
 | Local image origin | `http://127.0.0.1:18009` | `cdn:8000` |
+| Payments mock (`payments` profile) | `http://127.0.0.1:18011` | `payments-mock:8000` |
 
 RabbitMQ is published on `127.0.0.1:5672`. Mailpit accepts SMTP on
 `127.0.0.1:1025` and exposes its UI at `http://127.0.0.1:8025`.

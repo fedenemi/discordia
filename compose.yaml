@@ -557,6 +557,33 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Opt-in Mercado Pago stand-in (docs/payments-mercado-pago.md). No service calls it
+  # yet; the future payments owner maps its base URL and webhook secret explicitly.
+  payments-mock:
+    profiles: [payments]
+    image: discordia-local-payments:local
+    build:
+      context: ./local-payments
+    environment:
+      PAYMENTS_MOCK_WEBHOOK_SECRET: ${PAYMENTS_MOCK_WEBHOOK_SECRET:-}
+      PAYMENTS_MOCK_PUBLIC_URL: ${PAYMENTS_MOCK_PUBLIC_URL:-http://127.0.0.1:18011}
+      PAYMENTS_MOCK_NOTIFICATION_URL: ${PAYMENTS_MOCK_NOTIFICATION_URL:-}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${PAYMENTS_MOCK_HOST_PORT:-18011}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
   notifications:
     image: discordia-notifications:local
     build: *notifications-build

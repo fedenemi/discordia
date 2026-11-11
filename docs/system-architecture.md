@@ -78,6 +78,7 @@ flowchart TB
     observability["Datadog<br/>Optional daily usage gauges implemented;<br/>operational logs/traces pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
+    payments["Mercado Pago payments<br/>Selected provider; owner integration pending;<br/>opt-in local Compose mock"]
   end
   notifications -->|Local recovery email delivery| smtp
   fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
@@ -113,6 +114,7 @@ flowchart TB
   web -. "Peer media" .-> voice
   mobile -. "Peer media" .-> voice
   voice -. "Connectivity support" .-> traversal
+  services -. "Checkout, subscriptions and signed webhooks;<br/>owning service TBD" .-> payments
 
   classDef foundation fill:#e6f4ea,stroke:#287a45,color:#153b24;
   classDef database fill:#e7f0ff,stroke:#3465a4,color:#183153;
@@ -121,7 +123,7 @@ flowchart TB
   class gateway,users,servers,communications,notifications,broker,unreadBus foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
   class cloudinary,localCdn imageStorage;
-  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm planned;
+  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm,payments planned;
 ```
 
 Solid edges show implemented integrations; dotted edges mark optional,
@@ -279,6 +281,14 @@ Communications retains message-attachment metadata in MongoDB and owns authentic
 upload/download/delete access to Cloudinary or the private local origin. Only Gateway
 serves attachment downloads to clients; provider URLs remain inside Communications.
 See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
+
+Mercado Pago is the selected payment provider for point purchases and Premium
+subscriptions ([ADR 0007](adr/0007-mercado-pago-payment-provider.md)). No service
+integrates it yet; the owning service, its entitlement data and a public Gateway
+webhook route are decided with the Monetization stories. Local Compose offers an
+opt-in, in-memory stand-in behind the `payments` profile that signs webhooks like the
+provider; owners must still re-read the payment or subscription after each webhook.
+See the [Mercado Pago guide](payments-mercado-pago.md).
 
 Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
 session creation. Infra maps the dedicated TOTP encryption key only to Users after
