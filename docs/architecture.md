@@ -185,3 +185,12 @@ Google challenge/exchange routes share a 10/minute/IP node-local limit and a
 16 KiB body cap. Only those exact POST paths bypass access-token authentication.
 Users still verifies proof, browser Origin and account state; see the
 [Google contract](../../discordia-users/docs/google-login.md).
+
+## Declared platform status
+
+`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
+It is not a public bootstrap route. Users owns staff authorization, incident data
+and aggregation; Gateway adds no status business logic or cache.
+
+The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.
