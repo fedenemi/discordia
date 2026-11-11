@@ -101,11 +101,20 @@ const callRuntimePrivileges = [
   },
 ];
 
-const runtimePrivileges = [
+// Preserve the exact previous lease-aware role for additive attachment upgrades.
+const presenceRuntimePrivileges = [
   ...callRuntimePrivileges,
   {
     resource: { db: databaseName, collection: "presence_connections" },
     actions: ["find", "insert", "remove", "update", "listIndexes"],
+  },
+];
+
+const runtimePrivileges = [
+  ...presenceRuntimePrivileges,
+  {
+    resource: { db: databaseName, collection: "message_attachments" },
+    actions: ["find", "insert", "update", "listIndexes"],
   },
 ];
 
@@ -175,6 +184,7 @@ function ensureRuntimeRole() {
       reactionRuntimePrivileges,
       directRuntimePrivileges,
       callRuntimePrivileges,
+      presenceRuntimePrivileges,
     ].some((knownPrivileges) =>
       sameJson(
         normalizedPrivileges(existingRole.privileges),
