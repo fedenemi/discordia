@@ -179,6 +179,8 @@ async def test_endpoint_accepts_only_active_exact_server_messages(
         assert AUTH_CREDENTIAL not in logged
     finally:
         if direct_message is not None:
+            # A pending push event would otherwise be leased by later outbox tests.
+            await migration.message_outbox.delete_many({"payload.message_id": direct_message.id})
             await migration.direct_messages.delete_one({"_id": direct_message.id})
             await migration.direct_conversations.delete_one({"_id": direct_message.conversation_id})
         await migration.message_reactions.delete_many({"message_id": {"$in": message_ids}})

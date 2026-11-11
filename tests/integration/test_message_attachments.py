@@ -48,6 +48,8 @@ async def attachment_db(migration_database, runtime_database):
         await migration.channel_streams.delete_one({"_id": row["channel_id"]})
         await migration.server_streams.delete_one({"_id": row["server_id"]})
     await migration.messages.delete_many({"author_id": owner})
+    # Pending direct-message push events would otherwise be leased by later outbox tests.
+    await migration.message_outbox.delete_many({"payload.author_id": owner})
     await migration.direct_messages.delete_many({"author_id": owner})
     await migration.direct_conversations.delete_many({"participants": owner})
     await migration.message_attachments.delete_many({"owner_id": owner})
@@ -114,6 +116,10 @@ async def test_concurrent_send_and_retry_attach_once(attachment_db, private):
     assert len({message.id for message in results}) == 1
     assert all(message.sequence == 1 and len(message.attachments) == 1 for message in results)
     assert await messages.count_documents({"author_id": owner}) == 1
+    push_events = await db.message_outbox.count_documents(
+        {"event_type": "communications.direct_message_created.v1", "payload.author_id": owner}
+    )
+    assert push_events == (1 if private else 0)
     assert (await AttachmentRepository(db).owned(row["_id"], owner))["state"] == "attached"
     assert (await send()).id == results[0].id
     command = command.model_copy(update={"attachment_ids": [], "content": "changed"})

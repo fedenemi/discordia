@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0014_message_attachments` and every owned collection.
+ordered history through `0015_direct_message_events` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -110,6 +110,13 @@ its user/expiry index and TTL cleanup index. Grant the runtime identity access t
 new collection and run exactly one migration before starting either new instance.
 Stop older instances first: their exact-history readiness rejects the new version.
 Repair forward instead of rolling back the recorded history or deleting live leases.
+
+Version `0015_direct_message_events` widens only the `message_outbox` validator so
+a new direct message can commit its content-free
+`communications.direct_message_created.v1` push event without server or channel
+scope; community events still require `server_id`. It rewrites no data and needs no
+new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
+for rollout order (Notifications first).
 
 ### Effective presence
 
