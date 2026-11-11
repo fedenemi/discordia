@@ -1,3 +1,7 @@
+import {
+  parseMessageAttachments,
+  type MessageAttachment,
+} from '../messages/attachments';
 import { validateChannelMessage } from '../messages/channelMessages';
 
 export const isDirectId = (value: unknown): value is string =>
@@ -35,6 +39,7 @@ export type DirectRow = {
   client_message_id: string;
   sequence: string;
   content: string | null;
+  attachments?: readonly MessageAttachment[];
   created_at: string;
   revision: number;
   edited_at: string | null;
@@ -50,6 +55,7 @@ export type DirectSummary = {
 export type DirectCommand =
   | {
       type: 'dm.send.v1';
+      attachment_ids?: readonly string[];
       recipient_id: string;
       client_message_id: string;
       content: string;
@@ -63,6 +69,7 @@ export type DirectCommand =
   | { type: 'dm.delete.v1'; conversation_id: string; message_id: string };
 export function parseDirectRow(value: unknown, user: string): DirectRow {
   const row = object(value);
+  const attachments = parseMessageAttachments(row.attachments);
   if (
     ![
       'id',
@@ -78,16 +85,18 @@ export function parseDirectRow(value: unknown, user: string): DirectRow {
     (row.revision as number) < 0 ||
     !(row.edited_at === null || timestamp(row.edited_at)) ||
     !(row.deleted_at === null || timestamp(row.deleted_at)) ||
+    !attachments ||
+    (row.deleted_at !== null && attachments.length !== 0) ||
     (row.content === null) !== (row.deleted_at !== null) ||
     (row.content !== null &&
       (typeof row.content !== 'string' ||
-        validateChannelMessage(row.content))) ||
+        validateChannelMessage(row.content, attachments.length))) ||
     ((row.edited_at !== null || row.deleted_at !== null) &&
       row.revision === 0) ||
     sequence(row.sequence) === '0'
   )
     throw new DirectError('unavailable');
-  return row as DirectRow;
+  return { ...row, attachments } as DirectRow;
 }
 export function parseDirectSummary(
   value: unknown,

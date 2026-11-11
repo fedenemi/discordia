@@ -1,4 +1,10 @@
 import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
+import { loadMobileConfig } from '../../core/config';
+import {
+  AttachmentDraftPreview,
+  AttachmentPicker,
+  MessageAttachments,
+} from '../messages/Attachments';
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -20,6 +26,7 @@ import {
   View,
 } from 'react-native';
 import {
+  useAttachmentDraft,
   CHANNEL_MESSAGE_MAX_LENGTH,
   detectMentionTrigger,
   messageMentionSegments,
@@ -124,6 +131,12 @@ export function ChannelConversation({
     adapter,
     Crypto.randomUUID,
     { canManageMessages, refreshNavigation },
+  );
+  const attachments = useAttachmentDraft(
+    channelId,
+    { channel_id: channelId },
+    () => loadMobileConfig().apiBaseUrl,
+    Crypto.randomUUID,
   );
   const previouslyConnected = useRef(false);
   useEffect(() => {
@@ -440,13 +453,15 @@ export function ChannelConversation({
             )}
           </View>
         )}
+        <AttachmentDraftPreview draft={attachments} />
         <View style={styles.messageComposerRow}>
+          <AttachmentPicker draft={attachments} disabled={conversation.sending} />
           <TextInput
             ref={inputRef}
             accessibilityLabel={`Mensaje para #${channelName}`}
             accessibilityHint={`Hasta ${CHANNEL_MESSAGE_MAX_LENGTH} caracteres`}
             multiline
-            readOnly={conversation.sending}
+            readOnly={conversation.sending || attachments.busy || attachments.locked}
             editable={
               !conversation.forbidden &&
               !conversation.editing?.saving &&
@@ -488,7 +503,8 @@ export function ChannelConversation({
             accessibilityState={{
               disabled:
                 overLimit ||
-                !conversation.draft.trim() ||
+                (!conversation.draft.trim() && !attachments.files.length) ||
+                attachments.busy ||
                 conversation.sending ||
                 conversation.editing?.saving ||
                 conversation.deleting?.pending ||
@@ -498,7 +514,8 @@ export function ChannelConversation({
             }}
             disabled={
               overLimit ||
-              !conversation.draft.trim() ||
+              (!conversation.draft.trim() && !attachments.files.length) ||
+              attachments.busy ||
               conversation.sending ||
               conversation.editing?.saving ||
               conversation.deleting?.pending ||
@@ -506,12 +523,20 @@ export function ChannelConversation({
               conversation.status !== 'connected'
             }
             onPress={() => {
-              void conversation.send().finally(keyboard.afterSend);
+              void (
+                attachments.files.length
+                  ? attachments.send(
+                      conversation.mentionComposer.serialized,
+                      conversation.sendAttachments,
+                    )
+                  : conversation.send()
+              ).finally(keyboard.afterSend);
             }}
             style={({ pressed }) => [
               styles.messageSend,
               (overLimit ||
-                !conversation.draft.trim() ||
+                (!conversation.draft.trim() && !attachments.files.length) ||
+                attachments.busy ||
                 conversation.sending ||
                 conversation.editing?.saving ||
                 conversation.deleting?.pending ||
@@ -544,27 +569,35 @@ function MessageContent({
 }) {
   const segments = messageMentionSegments(message, mentionNames);
   if (!segments.length) {
-    return <Text style={styles.messageContent}>{message.content}</Text>;
+    return (
+      <View>
+        <Text style={styles.messageContent}>{message.content}</Text>
+        <MessageAttachments files={message.attachments} />
+      </View>
+    );
   }
   return (
-    <Text style={styles.messageContent}>
-      {segments.map((segment, index) =>
-        segment.kind === 'mention' ? (
-          <Text
-            key={index}
-            accessibilityRole="text"
-            accessibilityLabel={`Mención a ${segment.text}`}
-            style={[
-              styles.mentionPill,
-              segment.target.kind === 'role' && styles.mentionRole,
-              segment.target.kind === 'everyone' && styles.mentionEveryone,
-            ]}>
-            {segment.text}
-          </Text>
-        ) : (
-          <Text key={index}>{segment.text}</Text>
-        ),
-      )}
-    </Text>
+    <View>
+      <MessageAttachments files={message.attachments} />
+      <Text style={styles.messageContent}>
+        {segments.map((segment, index) =>
+          segment.kind === 'mention' ? (
+            <Text
+              key={index}
+              accessibilityRole="text"
+              accessibilityLabel={`Mención a ${segment.text}`}
+              style={[
+                styles.mentionPill,
+                segment.target.kind === 'role' && styles.mentionRole,
+                segment.target.kind === 'everyone' && styles.mentionEveryone,
+              ]}>
+              {segment.text}
+            </Text>
+          ) : (
+            <Text key={index}>{segment.text}</Text>
+          ),
+        )}
+      </Text>
+    </View>
   );
 }

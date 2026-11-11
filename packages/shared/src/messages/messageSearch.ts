@@ -1,3 +1,4 @@
+import type { MessageAttachment } from './attachments';
 export type MessageSearchCriteria = Readonly<{
   text?: string;
   authorId?: string;
@@ -8,6 +9,7 @@ export type MessageSearchItem = Readonly<{
   channelId: string;
   authorId: string;
   content: string;
+  attachments?: readonly MessageAttachment[];
   createdAt: string;
   editedAt: string | null;
   revision: number;

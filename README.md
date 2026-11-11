@@ -414,6 +414,11 @@ and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, 
 
 ## Direct messages
 
+Web and Android expose message attachments in channel and DM composers,
+with authenticated Gateway upload/download, stable retry IDs and original-byte
+preparation on Web/Android. Images render inline; files can be downloaded on Web or opened/shared on Android.
+See [attachment logic and verification](docs/message-attachments.md).
+
 Web and Android use a Shared session owner for direct-message conversations,
 Gateway live delivery and durable recovery, independent of server navigation.
 See [the maintained client contract](docs/direct-messages.md) for readiness,

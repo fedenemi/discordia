@@ -1,3 +1,4 @@
+import type { MessageAttachmentUpload } from './attachmentUpload';
 import { useMentionComposer } from './useMentionComposer';
 import { validateMentionContent } from './mentionComposer';
 import { useChannelMessageActions } from './useChannelMessageActions';
@@ -36,6 +37,7 @@ type PendingMessage = Readonly<{
   destination: string;
   content: string;
   clientMessageId: string;
+  attachmentIds?: readonly string[];
 }>;
 
 type ConnectionLifecycle = {
@@ -384,7 +386,9 @@ function useSendAttempt() {
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const generationRef = useRef(0);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
   const invalidate = useCallback(() => {
+    controllerRef.current?.abort();
     generationRef.current += 1;
     if (sendingRef.current) {
       sendingRef.current = false;
@@ -393,6 +397,7 @@ function useSendAttempt() {
   }, []);
   const begin = useCallback(() => {
     if (sendingRef.current) return undefined;
+    controllerRef.current = new AbortController();
     sendingRef.current = true;
     setSending(true);
     generationRef.current += 1;
@@ -414,6 +419,7 @@ function useSendAttempt() {
     isCurrent,
     finish,
     isSending: () => sendingRef.current,
+    signal: () => controllerRef.current!.signal,
   };
 }
 
@@ -423,6 +429,7 @@ async function executeChannelSend(args: {
   isCurrent: () => boolean;
   onPersisted: (message: ChannelMessage) => void;
   onCommandFailure: (failure: unknown) => void;
+  onRejected?: () => void;
   failConnection: (failure: unknown) => void;
 }) {
   try {
@@ -431,7 +438,11 @@ async function executeChannelSend(args: {
     if (
       persisted.serverId !== args.command.serverId ||
       persisted.channelId !== args.command.channelId ||
-      persisted.clientMessageId !== args.command.clientMessageId
+      persisted.clientMessageId !== args.command.clientMessageId ||
+      (args.command.attachmentIds !== undefined &&
+        !persisted.deletedAt &&
+        JSON.stringify(persisted.attachments?.map((file) => file.id) ?? []) !==
+          JSON.stringify(args.command.attachmentIds))
     ) {
       args.failConnection(new ChannelMessagesError('', 'unavailable'));
       return;
@@ -439,6 +450,18 @@ async function executeChannelSend(args: {
     args.onPersisted(persisted);
   } catch (failure) {
     if (!args.isCurrent()) return;
+    if (
+      failure instanceof ChannelMessagesError &&
+      [
+        'validation',
+        'forbidden',
+        'not_found',
+        'forbidden_word',
+        'message_filter_unavailable',
+        'mentions_unavailable',
+      ].includes(failure.code)
+    )
+      args.onRejected?.();
     if (
       failure instanceof ChannelMessagesError &&
       (failure.code === 'connection' || failure.code === 'forbidden')
@@ -460,7 +483,8 @@ function createSendCommand(args: {
   const previous = args.draft.pending.current;
   const clientMessageId =
     previous?.destination === args.destination &&
-    previous.content === args.draft.serialized
+    previous.content === args.draft.serialized &&
+    !previous.attachmentIds?.length
       ? previous.clientMessageId
       : args.generateClientMessageId();
   args.draft.pending.current = {
@@ -488,9 +512,23 @@ type ChannelSendContext = {
   channel: ReturnType<typeof useChannelConnection>;
 };
 
-function prepareChannelSend(args: ChannelSendContext) {
+function prepareChannelSend(
+  args: ChannelSendContext,
+  upload?: MessageAttachmentUpload,
+) {
   if (args.attempt.sending || args.channel.forbidden) return;
-  const invalid = validateMentionContent(args.draft.serialized);
+  if (
+    upload &&
+    (upload.destination.channel_id !== args.channelId ||
+      upload.destination.recipient_id !== undefined)
+  ) {
+    args.draft.setDraftError('El adjunto pertenece a otra conversación.');
+    return;
+  }
+  const invalid = validateMentionContent(
+    upload?.content ?? args.draft.serialized,
+    upload?.getSnapshot().files.length,
+  );
   args.draft.setDraftError(invalid ?? '');
   args.channel.clearError();
   if (invalid) return;
@@ -505,38 +543,74 @@ function prepareChannelSend(args: ChannelSendContext) {
   return { connection: opened, generation };
 }
 
-async function sendChannelMessage(args: ChannelSendContext) {
-  const prepared = prepareChannelSend(args);
+/** Bind file reservations to the same immutable command used for retries.
+ * A route/connection change during HTTP upload must never emit a socket command.
+ */
+async function prepareChannelCommand(
+  args: ChannelSendContext,
+  upload: MessageAttachmentUpload,
+  isCurrent: () => boolean,
+): Promise<SendChannelMessage | undefined> {
+  const input = await upload.prepare(args.attempt.signal());
+  if (!isCurrent()) return;
+  args.draft.pending.current = {
+    destination: args.destination,
+    content: input.content,
+    clientMessageId: input.clientMessageId,
+    attachmentIds: input.attachmentIds,
+  };
+  return { serverId: args.serverId, channelId: args.channelId, ...input };
+}
+
+/** Upload before emitting one correlated command; preserve uncertain attempts. */
+async function sendChannelMessage(
+  args: ChannelSendContext,
+  upload?: MessageAttachmentUpload,
+) {
+  if (upload?.getSnapshot().state === 'confirmed') return;
+  if (
+    upload?.getSnapshot().state === 'submitted' &&
+    upload.destination.channel_id === args.channelId &&
+    args.messages
+      .representedMessages()
+      .some(
+        (message) =>
+          message.own && message.clientMessageId === upload.clientMessageId,
+      )
+  ) {
+    upload.confirm();
+    args.draft.completeSend(args.destination, upload.clientMessageId);
+    return;
+  }
+  const prepared = prepareChannelSend(args, upload);
   if (!prepared) return;
-  const { connection, generation } = prepared;
-  const sendDestination = args.destination;
   const isCurrent = () =>
-    args.attempt.isCurrent(generation) &&
-    args.destinationRef.current === sendDestination;
+    args.attempt.isCurrent(prepared.generation) &&
+    args.destinationRef.current === args.destination;
 
   try {
-    const command = createSendCommand({
-      serverId: args.serverId,
-      channelId: args.channelId,
-      destination: sendDestination,
-      draft: args.draft,
-      generateClientMessageId: args.generateClientMessageId,
-    });
+    const command = upload
+      ? await prepareChannelCommand(args, upload, isCurrent)
+      : createSendCommand(args);
+    if (!command) return;
+    upload?.markSubmitted();
     await executeChannelSend({
-      connection,
+      connection: prepared.connection,
       command,
       isCurrent,
       onPersisted(message) {
+        upload?.confirm();
         args.messages.receive(message);
-        args.draft.completeSend(sendDestination, command.clientMessageId);
+        args.draft.completeSend(args.destination, command.clientMessageId);
       },
+      onRejected: () => upload?.markRejected(),
       onCommandFailure: args.channel.reportCommandFailure,
       failConnection: args.channel.failConnection,
     });
   } catch (failure) {
     if (isCurrent()) args.channel.reportCommandFailure(failure);
   } finally {
-    args.attempt.finish(generation);
+    args.attempt.finish(prepared.generation);
   }
 }
 
@@ -552,18 +626,21 @@ function useChannelMessageSender(
 ) {
   const destinationRef = useRef(destination);
   destinationRef.current = destination;
-  return () =>
-    sendChannelMessage({
-      serverId,
-      channelId,
-      destination,
-      generateClientMessageId,
-      destinationRef,
-      messages,
-      draft,
-      attempt,
-      channel,
-    });
+  return (upload?: MessageAttachmentUpload) =>
+    sendChannelMessage(
+      {
+        serverId,
+        channelId,
+        destination,
+        generateClientMessageId,
+        destinationRef,
+        messages,
+        draft,
+        attempt,
+        channel,
+      },
+      upload,
+    );
 }
 
 /** Capture before subscribe replay can introduce rows outside the recovery snapshot. */
@@ -669,6 +746,8 @@ export function useChannelMessages(
     loadPrevious: history.loadPrevious,
     retryHistory: history.retryHistory,
     send: () => (actions.isMutating() ? Promise.resolve() : send()),
+    sendAttachments: (upload: MessageAttachmentUpload) =>
+      actions.isMutating() ? Promise.resolve() : send(upload),
     retry: channel.retry,
   };
 }

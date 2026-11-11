@@ -207,7 +207,10 @@ function prepareEdit(controller: EditController) {
   )
     return;
   if (!message?.own || message.deletedAt || message.content === null) return;
-  const invalid = validateChannelMessage(edit.draft);
+  const invalid = validateChannelMessage(
+    edit.draft,
+    message.attachments?.length,
+  );
   if (invalid) {
     controller.setEditing({ ...edit, error: invalid });
     return;
