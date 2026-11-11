@@ -99,7 +99,9 @@ class InternalServiceAuthMiddleware:
         expected = self._settings.credential.get_secret_value()
         # Recipient discovery has no local unauthenticated mode: Communications
         # must configure the shared service credential before initiating DMs.
-        if not expected and scope["path"].startswith("/internal/v1/account-existence"):
+        if not expected and scope["path"].startswith(
+            ("/internal/v1/account-existence", "/internal/v1/activity-preferences")
+        ):
             await _reject(
                 send, code="invalid_service", message="Internal service authentication required."
             )

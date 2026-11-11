@@ -1,13 +1,18 @@
 """Persisted profile queries."""
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionFactory
-from app.modules.identity.models import Profile, User
+from app.modules.identity.models import IdentityOutbox, Profile, User
+from app.modules.profile.contracts import (
+    ProfileReadUnavailableError,
+    ProfileSummary,
+    PublicProfileCandidate,
+)
 from app.modules.profile.contracts import ProfileRecord as ProfileRecord
-from app.modules.profile.contracts import ProfileSummary
 
 
 class ProfileRepository:
@@ -46,6 +51,8 @@ class ProfileRepository:
                 Profile.avatar_url,
                 Profile.bio,
                 Profile.custom_status,
+                Profile.activity_preference,
+                Profile.activity_preference_version,
                 User.created_at,
             )
             .join(User, User.id == Profile.user_id)
@@ -65,6 +72,49 @@ class ProfileRepository:
             description=row.bio,
             custom_status=row.custom_status,
             registered_at=row.created_at,
+            activity_preference=row.activity_preference,
+            activity_preference_version=row.activity_preference_version,
+        )
+
+    async def find_activity_preferences(self, user_ids: list[UUID]) -> list[tuple[UUID, str, int]]:
+        """Read the bounded batch in one snapshot without other profile data."""
+        statement = select(
+            Profile.user_id, Profile.activity_preference, Profile.activity_preference_version
+        ).where(Profile.user_id.in_(user_ids))
+        async with self._session_factory() as session:
+            rows = (await session.execute(statement)).all()
+        return [
+            (row.user_id, row.activity_preference, row.activity_preference_version) for row in rows
+        ]
+
+    async def find_public_profile(self, user_id: UUID) -> PublicProfileCandidate | None:
+        """Read one account/profile snapshot without loading private account columns.
+
+        The application decides active-only visibility. No connection survives the
+        detached candidate, and a database failure never masquerades as absence.
+        """
+        statement = (
+            select(
+                Profile.user_id,
+                Profile.display_name,
+                Profile.avatar_url,
+                Profile.bio,
+                User.status.label("account_status"),
+            )
+            .join(User, User.id == Profile.user_id)
+            .where(Profile.user_id == user_id)
+        )
+        try:
+            async with self._session_factory() as session:
+                row = (await session.execute(statement)).one_or_none()
+        except SQLAlchemyError as error:
+            raise ProfileReadUnavailableError() from error
+        return (
+            None
+            if row is None
+            else PublicProfileCandidate(
+                row.user_id, row.display_name, row.avatar_url, row.bio, row.account_status
+            )
         )
 
     async def update(
@@ -75,6 +125,7 @@ class ProfileRepository:
         bio: str | None,
         avatar_url: str | None,
         custom_status: str | None = None,
+        activity_preference: str | None = None,
     ) -> ProfileRecord | None:
         """Serialize partial writes and return this transaction's committed snapshot.
 
@@ -98,6 +149,13 @@ class ProfileRepository:
                 profile.avatar_url = avatar_url
             if custom_status is not None:
                 profile.custom_status = custom_status
+            if (
+                activity_preference is not None
+                and activity_preference != profile.activity_preference
+            ):
+                profile.activity_preference = activity_preference
+                profile.activity_preference_version += 1
+                session.add(_preference_event(profile))
             profile.version += 1
             registered_at = await session.scalar(select(User.created_at).where(User.id == user_id))
             result = ProfileRecord(
@@ -107,6 +165,27 @@ class ProfileRepository:
                 avatar=profile.avatar_url,
                 description=profile.bio,
                 registered_at=registered_at,
+                activity_preference=profile.activity_preference,
+                activity_preference_version=profile.activity_preference_version,
             )
 
         return result
+
+
+def _preference_event(profile: Profile) -> IdentityOutbox:
+    """Build the event while the transaction retains the authoritative row lock.
+
+    The stable ID and revision describe the committed transition. The caller must
+    add this row to the same transaction as the profile mutation so rollback cannot
+    leave either change without the other.
+    """
+    return IdentityOutbox(
+        id=uuid4(),
+        user_id=profile.user_id,
+        event_type="users.activity_preference_changed.v1",
+        payload={
+            "user_id": str(profile.user_id),
+            "activity_preference": profile.activity_preference,
+            "activity_preference_version": str(profile.activity_preference_version),
+        },
+    )

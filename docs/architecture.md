@@ -330,6 +330,24 @@ The application owns one reusable engine and disposes it during shutdown.
 with a bounded timeout, checking the expected Alembic revision and required table
 presence. It does not audit every column, constraint, index or grant.
 
+## Authenticated public-profile read
+
+The existing profile capability owns a separate minimal read alongside own-profile
+editing and batched summaries. `ProfileService.get_public_profile` accepts only
+an active account. `find_public_profile` joins the account/profile primary keys
+and selects only public identity fields plus internal account status in one
+operation-scoped SQL snapshot. No account row, email, credentials or own-profile
+DTO is serialized. The detached public result drops status before transport;
+unknown/suspended accounts share404, while SQL dependency failures are safe503.
+
+The read performs no media access, upload, write or cross-service call. Its
+snapshot does not promise a distributed lease against a concurrent suspension.
+Gateway authenticates the observer, Servers independently intersects current
+memberships, and existing Communications presence supplies effective activity.
+See [ADR0014](adr/0014-public-profile-visibility.md) and the
+[canonical contract](../../discordia-infra/docs/contracts/public-profile-v1.md).
+No schema, environment or dependency change is required.
+
 ## Own-profile updates
 
 `POST /api/v1/users/profile-names` reuses the profile module and trusted Gateway
@@ -426,3 +444,19 @@ still exist; session validation and private block decisions retain their indepen
 contracts. The internal middleware rejects missing, duplicate, wrong or unconfigured
 credentials before the existence body is parsed. No database write, migration or
 public Gateway route is involved. See the [contract](../README.md#internal-recipient-existence).
+
+### Activity preference ownership
+
+Users owns the authenticated account's manual activity preference, separately from
+custom status. Profile writes serialize on the existing row lock; a real transition
+increments its dedicated revision and adds an identity outbox row in the same
+transaction. Trusted Communications reads bounded snapshots over the internal service
+credential; `profile-names` intentionally excludes this private choice.
+
+The preference publisher shares the confirmed RabbitMQ adapter but claims only its
+own event type. Its locked, bounded attempts persist retry state, and a confirmation
+followed by a failed database commit can produce duplicates. Events are hints rather
+than a complete snapshot: Communications must requery Users after interruptions and
+ignore older revisions. Presence calculation and socket distribution belong to
+Communications, not Users. See the Infra
+[activity preference contract](../../discordia-infra/docs/contracts/activity-preference-v1.md).

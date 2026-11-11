@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Sequence
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,7 +60,8 @@ def _set_connector(
     error: Exception | None = None,
 ) -> StubConnector:
     connector = StubConnector(connection, error=error)
-    monkeypatch.setattr(health.asyncpg, "connect", connector)
+    # Keep the probe stub local: background publishers use asyncpg independently.
+    monkeypatch.setattr(health, "asyncpg", SimpleNamespace(connect=connector))
     return connector
 
 
@@ -103,7 +105,7 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
 
 def test_readiness_requires_the_integrated_identity_revision_and_tables() -> None:
-    assert health.EXPECTED_DATABASE_REVISION == "0007_custom_status"
+    assert health.EXPECTED_DATABASE_REVISION == "0008_activity_preference"
     assert "to_regclass('public.user_blocks') IS NOT NULL" in health.SCHEMA_READINESS_QUERY
     assert "to_regclass('public.device_pin_credentials') IS NOT NULL" in (
         health.SCHEMA_READINESS_QUERY
