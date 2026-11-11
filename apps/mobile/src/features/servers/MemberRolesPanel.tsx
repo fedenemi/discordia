@@ -1,3 +1,5 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import {
   useActionToastResult,
@@ -5,12 +7,14 @@ import {
   subscribeToSession,
   useMemberRoleAssignments,
   useMemberRoleNames,
+  usePresence,
   useRetainedRoleManagementMembers,
   useRoleCatalog,
   useRoleManagementMembers,
   type MemberPermissionPresentation,
   type MemberRoleName,
   type MemberRolesAdapter,
+  type PresenceStatus,
   type ProfileNamesReader,
   type RolePermission,
   type RolesAdapter,
@@ -18,14 +22,16 @@ import {
 } from '@discordia/shared';
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
+import { PresenceBadge } from './PresenceBadge';
 
 import { ServerButton } from './ServerControls';
 import {
@@ -106,6 +112,11 @@ type Member = MemberModel['members'][number];
 function MemberRolesWorkspace(props: MemberRolesPanelProps): ReactElement {
   const model = useMemberWorkspace(props);
   const { query, setQuery, roster, locked, matches } = model;
+  const [page, setPage] = useState(0);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / 100) - 1));
+  const visible = matches.slice(currentPage * 100, (currentPage + 1) * 100);
+  const userIds = useMemo(() => visible.map(member => member.userId), [visible]);
+  const presence = usePresence(userIds);
   return (
     <View style={admin.workspace}>
       <TextInput
@@ -113,19 +124,44 @@ function MemberRolesWorkspace(props: MemberRolesPanelProps): ReactElement {
         placeholder="Buscar miembros"
         placeholderTextColor="#A6A6B8"
         value={query}
-        onChangeText={setQuery}
+        onChangeText={value => {
+          setQuery(value);
+          setPage(0);
+        }}
         style={admin.input}
         editable={!locked}
       />
       {roster.loading && <PanelStatus>Cargando miembros…</PanelStatus>}
       {roster.error && <PanelError>{roster.error.message}</PanelError>}
-      {matches.map(member => (
-        <MemberCard key={member.membershipId} model={model} member={member} />
+      {visible.map(member => (
+        <MemberCard
+          key={member.membershipId}
+          model={model}
+          member={member}
+          presenceStatus={presence.statuses.get(member.userId)}
+        />
       ))}
       {roster.loaded && !matches.length && (
         <Text style={admin.muted}>
           No hay miembros que coincidan en la lista cargada.
         </Text>
+      )}
+      {matches.length > 100 && (
+        <View>
+          <ServerButton
+            title="Miembros anteriores"
+            disabled={currentPage === 0}
+            onPress={() => setPage(currentPage - 1)}
+          />
+          <Text>
+            Página {currentPage + 1} de {Math.ceil(matches.length / 100)}
+          </Text>
+          <ServerButton
+            title="Miembros siguientes"
+            disabled={(currentPage + 1) * 100 >= matches.length}
+            onPress={() => setPage(currentPage + 1)}
+          />
+        </View>
       )}
       {roster.hasMore && (
         <ServerButton
@@ -145,7 +181,15 @@ function MemberRolesWorkspace(props: MemberRolesPanelProps): ReactElement {
   );
 }
 
-function MemberCard({ model, member }: { model: MemberModel; member: Member }) {
+function MemberCard({
+  model,
+  member,
+  presenceStatus,
+}: {
+  model: MemberModel;
+  member: Member;
+  presenceStatus?: PresenceStatus;
+}) {
   const { names, membership, locked, select } = model;
   const name = names.names.get(member.membershipId);
   const display = memberDisplayName(name);
@@ -161,13 +205,25 @@ function MemberCard({ model, member }: { model: MemberModel; member: Member }) {
         style={[admin.row, { minHeight: 48 }]}>
         <MemberAvatar name={display} />
         <View style={admin.grow}>
-          <Text style={admin.body}>{display}</Text>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}>
+            <Text style={admin.body}>{display}</Text>
+            <PresenceBadge status={presenceStatus} />
+          </View>
           {name?.status === 'resolved' && name.customStatus ? (
             <Text style={admin.muted}>{name.customStatus}</Text>
           ) : null}
         </View>
         <Text style={admin.muted}>{expanded ? '⌃' : '⌄'}</Text>
       </Pressable>
+      <PublicProfileTrigger userId={member.userId} label={`Ver perfil de ${display}`}>
+        Ver perfil
+      </PublicProfileTrigger>
       <DirectMessageAction recipient={{ userId: member.userId, name: display }} />
       {expanded && <MemberDetails model={model} member={member} name={name} />}
     </View>
@@ -437,7 +493,7 @@ function PanelError({ children }: { children: ReactNode }) {
   );
 }
 
-const permissions = {
+const permissions: Record<RolePermission, string> = {
   administrator: 'Administrador',
   ban_members: 'Banear miembros',
   connect_voice: 'Conectarse a voz',
@@ -446,10 +502,11 @@ const permissions = {
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Gestionar mensajes',
   manage_roles: 'Gestionar roles',
+  mention_everyone: 'Mencionar roles y a todos',
   send_messages: 'Enviar mensajes',
   speak: 'Hablar',
   view_channels: 'Ver canales',
-} satisfies Record<RolePermission, string>;
+};
 const eligibilityKeys = [
   'ban_members',
   'connect_voice',

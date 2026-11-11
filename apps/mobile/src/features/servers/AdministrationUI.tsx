@@ -1,13 +1,6 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { useState } from 'react';
-import {
-  Image,
-  Keyboard,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Image, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
 

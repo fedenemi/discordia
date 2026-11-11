@@ -1,6 +1,7 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useServerModeration, type NamedServerBan } from '@discordia/shared';
 import { admin, MemberAvatar } from './AdministrationUI';

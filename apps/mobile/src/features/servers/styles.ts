@@ -324,6 +324,15 @@ export const styles = StyleSheet.create({
     backgroundColor: '#302E62',
   },
   unreadBadgeText: { color: '#EFEFFF', fontSize: 12, fontWeight: '700' },
+  mentionBadge: {
+    borderColor: '#7C5CFC',
+    backgroundColor: '#7C5CFC',
+    paddingHorizontal: 8,
+    minWidth: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentionBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   unreadFeedback: { gap: 10 },
   modalBackdrop: {
     flex: 1,
@@ -511,6 +520,21 @@ export const styles = StyleSheet.create({
   messageCopy: { flex: 1, minWidth: 0, gap: 3, paddingRight: 28 },
   messageAuthor: { color: '#D7D5FF', fontSize: 14, fontWeight: '700' },
   messageContent: { color: theme.colors.text, fontSize: 16, lineHeight: 23 },
+  mentionPill: {
+    backgroundColor: 'rgba(124, 92, 252, 0.35)',
+    color: '#DCD8FF',
+    fontWeight: '700',
+    borderRadius: 4,
+    paddingHorizontal: 5,
+  },
+  mentionRole: {
+    backgroundColor: 'rgba(168, 85, 247, 0.35)',
+    color: '#F3E8FF',
+  },
+  mentionEveryone: {
+    backgroundColor: 'rgba(245, 158, 11, 0.3)',
+    color: '#FEF08A',
+  },
   messageComposer: {
     gap: 8,
     marginHorizontal: 12,

@@ -3,7 +3,9 @@ import { ActionToast } from '../../components/ui/ActionToast';
 import { useEffect, useRef, useState } from 'react';
 import {
   getActiveSession,
+  useModerationAudit,
   useServerModeration,
+  useModerationReports,
   type ModerationAdapter,
 } from '@discordia/shared';
 import './moderation.css';
@@ -14,6 +16,8 @@ import {
   matchesAdministrationSearch,
 } from './AdministrationItem';
 import { MessageAvatar } from '../messages/MessageAvatar';
+import { ModerationAudit } from './ModerationAudit';
+import { ModerationReports } from './ModerationReports';
 
 type Props = {
   serverId: string;
@@ -26,6 +30,8 @@ type Props = {
   ownAvatarUrl?: string | null;
 };
 type State = ReturnType<typeof useServerModeration>;
+type AuditState = ReturnType<typeof useModerationAudit>;
+type ModerationSection = 'members' | 'bans' | 'audit' | 'reports';
 
 export function ModerationPanel(props: Props) {
   const [opened, setOpened] = useState(false);
@@ -79,7 +85,7 @@ function ModerationWorkspace({
   close,
   ...props
 }: Props & { open: boolean; close: () => void }) {
-  const [section, setSection] = useState<'members' | 'bans'>('members');
+  const [section, setSection] = useState<ModerationSection>('members');
   const state = useServerModeration(
     props.serverId,
     props.adapter,
@@ -87,9 +93,23 @@ function ModerationWorkspace({
     props.refreshNavigation,
     open && section === 'bans',
   );
+  const audit = useModerationAudit(
+    props.serverId,
+    props.adapter,
+    props.enabled && state.available,
+    open && section === 'audit',
+    props.refreshNavigation,
+  );
   useBanCatalogFocus(
     open && section === 'bans' && state.available && !state.revoke.selected,
     state.bans.refresh,
+  );
+  const reports = useModerationReports(
+    props.serverId,
+    props.adapter,
+    props.enabled,
+    open && section === 'reports',
+    props.refreshNavigation,
   );
   return (
     <section
@@ -105,9 +125,11 @@ function ModerationWorkspace({
       ) : (
         <ModerationSections
           state={state}
+          audit={audit}
           section={section}
           setSection={setSection}
           ownAvatarUrl={props.ownAvatarUrl}
+          reports={reports}
         />
       )}
       {[state.ban.notice, state.mute.notice, state.kick.notice].map(
@@ -147,27 +169,33 @@ function ModerationConfirmations({
 
 function ModerationSections({
   state,
+  audit,
   section,
   setSection,
   ownAvatarUrl,
+  reports,
 }: {
   state: State;
-  section: 'members' | 'bans';
-  setSection: (section: 'members' | 'bans') => void;
+  audit: AuditState;
+  section: ModerationSection;
+  setSection: (section: ModerationSection) => void;
   ownAvatarUrl?: string | null;
+  reports: ReturnType<typeof useModerationReports>;
 }) {
+  const locked = Boolean(
+    state.ban.selected ||
+    state.revoke.selected ||
+    state.mute.selected ||
+    state.kick.selected ||
+    reports.resolution.selected,
+  );
   return (
     <>
       <div className="moderation-actions" aria-label="Secciones de moderación">
         <button
           type="button"
           aria-pressed={section === 'members'}
-          disabled={Boolean(
-            state.ban.selected ||
-            state.revoke.selected ||
-            state.mute.selected ||
-            state.kick.selected,
-          )}
+          disabled={locked}
           onClick={() => setSection('members')}
         >
           Miembros
@@ -175,21 +203,38 @@ function ModerationSections({
         <button
           type="button"
           aria-pressed={section === 'bans'}
-          disabled={Boolean(
-            state.ban.selected ||
-            state.revoke.selected ||
-            state.mute.selected ||
-            state.kick.selected,
-          )}
+          disabled={locked}
           onClick={() => setSection('bans')}
         >
           Baneos activos
         </button>
+        <button
+          type="button"
+          aria-pressed={section === 'audit'}
+          disabled={locked}
+          onClick={() => setSection('audit')}
+        >
+          Registro de auditoría
+        </button>
+        {reports.available && (
+          <button
+            type="button"
+            aria-pressed={section === 'reports'}
+            disabled={locked}
+            onClick={() => setSection('reports')}
+          >
+            Reportes
+          </button>
+        )}
       </div>
       {section === 'members' ? (
         <ModerationMembers state={state} ownAvatarUrl={ownAvatarUrl} />
-      ) : (
+      ) : section === 'bans' ? (
         <BanCatalog state={state} />
+      ) : section === 'audit' ? (
+        <ModerationAudit state={audit} />
+      ) : (
+        <ModerationReports state={reports} />
       )}
     </>
   );

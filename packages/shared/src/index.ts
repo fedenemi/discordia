@@ -110,8 +110,13 @@ export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
 export * from './profile/profileRefresh';
 export * from './moderation/moderation';
+export * from './moderation/moderationAudit';
+export * from './moderation/moderationReports';
+export * from './moderation/useModerationReportSubmission';
+export * from './moderation/useModerationReports';
 export * from './moderation/gatewayModerationAdapter';
 export * from './moderation/useServerModeration';
+export * from './moderation/useModerationAudit';
 export * from './userBlocks/userBlocks';
 export * from './userBlocks/gatewayUserBlocksAdapter';
 export * from './userBlocks/userBlocksState';
@@ -126,6 +131,9 @@ export * from './servers/settingsLive';
 export * from './servers/serverMetadataCoordinator';
 export * from './servers/serverMetadataSession';
 export * from './servers/useServerSettings';
+export * from './servers/forbiddenWords';
+export * from './servers/gatewayForbiddenWordsAdapter';
+export * from './servers/useForbiddenWords';
 export * from './messages/messageSearch';
 export * from './messages/gatewayMessageSearch';
 export * from './messages/useServerMessageSearch';
@@ -160,3 +168,44 @@ export type {
 export * from './directMessages/gateway';
 export * from './directMessages/provider';
 export type { DirectSession } from './directMessages/session';
+export * from './privateCalls/protocol';
+export * from './privateCalls/audio';
+export * from './privateCalls/socket';
+export * from './privateCalls/session';
+export * from './privateCalls/provider';
+export { claimConversationAudio } from './voice/audioOwnership';
+export * from './privateCalls/presentation';
+
+export * from './messages/mentions';
+export * from './messages/mentionComposer';
+export * from './messages/useMentionComposer';
+export * from './messages/mentionOptions';
+export * from './messages/gatewayMentionOptions';
+export * from './messages/useMentionOptions';
+export * from './notifications/notificationMentions';
+export * from './messages/useMessageMentionNames';
+
+export * from './presence/protocol';
+export * from './presence/gateway';
+export * from './presence/session';
+export * from './presence/provider';
+export * from './presence/useActivityPreference';
+export * from './presence/presentation';
+export * from './presence/presentation.fixtures';
+export * from './notifications/notificationPreferences';
+export * from './notifications/notificationHistory';
+export * from './notifications/useNotificationHistory';
+export * from './notifications/gatewayNotificationHistory';
+export { createGatewayPublicProfileAdapter } from './profile/gatewayPublicProfile';
+export { PublicProfileError } from './profile/publicProfile';
+export type {
+  PublicProfileData,
+  PublicProfileAdapter,
+  MutualServer,
+  MutualServersPage,
+} from './profile/publicProfile';
+export {
+  usePublicProfile,
+  isMutualServersEmpty,
+} from './profile/usePublicProfile';
+export type { PublicProfileModel } from './profile/publicProfileView';

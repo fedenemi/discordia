@@ -76,6 +76,20 @@ editing is not blindly repeated. Failed composer and inline-edit drafts remain
 available. Own-message actions are presentation hints; Communications reauthorizes
 every command. Deleted rows retain their position and expose no mutation actions.
 
+## User blocking
+
+The selected participant's header opens the existing Users-owned block/unblock
+confirmation on Web and Android. The block provider remains independent from the
+direct-message session: it rereads Users after mutations, while Communications alone
+decides whether each new direct send is accepted.
+
+The client therefore does not disable its composer from the current user's own block
+state. A block is directional, and local state cannot reveal whether the other
+participant blocked the caller. When a send receives neutral `not_found`, Shared
+shows only that private contact is unavailable, keeps the confirmed history and exact
+draft, and permits a later explicit send. It neither hides old rows nor claims the
+reason for the denial.
+
 ## Verification
 
 From the App repository root:
@@ -99,12 +113,15 @@ cd packages/shared
 
 The explicit probe is excluded from ordinary tests. It creates two disposable
 accounts, checks personal live delivery, first-send creation, idempotent resend,
-author edits/deletes and recipient recovery through the actual Shared Gateway
-adapter, then revokes both sessions. Test accounts and their private tombstones
-remain in the development database. The probe prints no credentials or message
-content. It exercises browser credential subprotocols through Node's WebSocket;
-it does not prove browser layout, native handshake, native rendering or device
-lifecycle. It passed against the local stack on 2026-11-03.
+author edits/deletes, recipient recovery, blocking from an established conversation,
+neutral denial, preserved history, reverse-direction contact, unblock, and restored
+sending through the actual Shared Gateway adapters, then revokes both sessions. Test
+accounts and their private tombstones remain in the development database. The probe
+prints no credentials or message content. It exercises browser credential
+subprotocols through Node's WebSocket; it does not prove browser layout, native
+handshake, native rendering or device lifecycle. The original DIS-360 cases passed
+against the local stack on 2026-11-03; the DIS-365 extension requires compatible
+Users DIS-314 and Communications DIS-315 revisions.
 
 Real visual acceptance remains separate: two accounts must exchange Web ↔ Android
 messages from the rebuilt APK; receive while another screen is open; background
@@ -115,5 +132,6 @@ Android keyboard. No Android runtime evidence is recorded by this implementation
 Environment variable additions/changes: **None**. Existing `VITE_API_BASE_URL` and
 `EXPO_PUBLIC_API_BASE_URL` retain their Gateway meaning. Dependencies: **None**.
 App migrations: **None**. Compatible Communications/Users deployment and backend
-migration readiness remain prerequisites owned by DIS-360. Contact-block enforcement
-belongs to DIS-315 and is not implemented in the client.
+migration readiness remain prerequisites owned by DIS-360. Users DIS-314 owns block
+state, Communications DIS-315 owns contact enforcement, and DIS-365 only integrates
+their confirmed outcomes into the existing client flow.

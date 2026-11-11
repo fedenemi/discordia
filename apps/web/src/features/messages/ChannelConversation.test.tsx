@@ -17,8 +17,49 @@ import {
   type SendChannelMessage,
 } from '@discordia/shared';
 import { ChannelConversation } from './ChannelConversation';
+import { PublicProfileProvider } from '../profile/ConnectedPublicProfile';
+import {
+  publicReaderFixture,
+  publicTarget,
+} from '../../../../../packages/shared/src/profile/publicProfile.test-support';
+import { session as profileSession } from '../../../../../scripts/memberRolesPanel.fixtures';
 
 afterEach(cleanup);
+
+it('opens the message author public account without confusing message/channel identifiers', async () => {
+  setActiveSession(profileSession);
+  const publicReader = publicReaderFixture();
+  const adapter: ChannelMessagesWithHistoryAdapter = {
+    loadHistory: async () => ({
+      messages: [
+        { ...confirmed('Other author'), authorId: publicTarget, own: false },
+      ],
+    }),
+    connect: async (_context, listener) => {
+      listener.onStatus('connected');
+      return { send: vi.fn(), close: vi.fn() };
+    },
+  };
+  render(
+    <PublicProfileProvider adapter={publicReader}>
+      <ChannelConversation
+        serverName="Community"
+        serverId={context.serverId}
+        channelName="general"
+        channelId={context.channelId}
+        adapter={adapter}
+        back={vi.fn()}
+      />
+    </PublicProfileProvider>,
+  );
+  const triggers = await screen.findAllByRole('button', {
+    name: /^Ver perfil/,
+  });
+  fireEvent.click(triggers[0]);
+  await screen.findByText('Public biography');
+  expect(publicReader.readProfile.mock.calls[0][0]).toBe(publicTarget);
+  clearActiveSession();
+});
 
 const context = { serverId: 'server-1', channelId: 'channel-1' };
 

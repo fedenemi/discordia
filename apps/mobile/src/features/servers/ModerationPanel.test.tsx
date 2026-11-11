@@ -2,8 +2,10 @@ import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession, ModerationError } from '@discordia/shared';
+import { AccessibilityInfo } from 'react-native';
 import {
   adapterFixture,
+  auditEntry,
   page,
   banResult,
   userId,
@@ -103,6 +105,7 @@ async function show(adapter = adapterFixture(), enabled = true) {
 beforeEach(() => {
   setActiveSession(session);
   refresh.mockReset();
+  vi.mocked(AccessibilityInfo.announceForAccessibility).mockClear();
 });
 afterEach(async () => {
   await act(async () => {
@@ -197,6 +200,40 @@ describe('Inline Android moderation', () => {
     await press(root, 'Cancelar');
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
+  it('shows the audit log with TalkBack context and explicit refresh', async () => {
+    const { root, adapter } = await show();
+    expect(adapter.listAudit).not.toHaveBeenCalled();
+    await press(root, 'Registro de auditoría');
+    expect(texts(root).some(node => node.children.join('') === 'Usuario baneado')).toBe(
+      true,
+    );
+    const entry = root
+      .queryAll(node => node.type === 'View')
+      .find(node =>
+        String(node.props.accessibilityLabel).includes(auditEntry.actorUserId),
+      );
+    expect(entry?.props.accessibilityLabel).toContain(auditEntry.targetUserId);
+    expect(button(root, 'Actualizar registro').props.accessibilityRole).toBe('button');
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      '1 acciones de moderación visibles.',
+    );
+  });
+  it('clears Android audit rows when Servers denies a refreshed read', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.listAudit)
+      .mockResolvedValueOnce({ serverId, entries: [auditEntry], nextCursor: null })
+      .mockRejectedValueOnce(new ModerationError('forbidden'));
+    const { root } = await show(adapter);
+    await press(root, 'Registro de auditoría');
+    await press(root, 'Actualizar registro');
+    expect(texts(root).some(node => node.children.join('') === 'Usuario baneado')).toBe(
+      false,
+    );
+    expect(refresh).toHaveBeenCalled();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
+      new ModerationError('forbidden').message,
+    );
+  });
   it('revokes the retained ban ID including a UUID-only target', async () => {
     const adapter = adapterFixture();
     vi.mocked(adapter.names).mockResolvedValue(new Map());
@@ -216,6 +253,43 @@ describe('Inline Android moderation', () => {
     await act(async () => nativeEvents.foreground?.('active'));
     expect(vi.mocked(adapter.listBans).mock.calls.length).toBeGreaterThan(initial);
     expect(adapter.revokeBan).not.toHaveBeenCalled();
+  });
+});
+
+describe('Android moderation reports', () => {
+  it('renders stable identities and confirms review without another moderation action', async () => {
+    const { root, adapter } = await show();
+    expect(adapter.listReports).not.toHaveBeenCalled();
+    await press(root, 'Reportes');
+    expect(
+      texts(root).some(node => node.children.join('').includes('Repeated harassment')),
+    ).toBe(true);
+    expect(
+      texts(root).some(node => node.children.join('').includes(session.identity.userId)),
+    ).toBe(true);
+    await press(root, 'Marcar como revisado');
+    await press(root, 'Confirmar revisado');
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
+    expect(adapter.ban).not.toHaveBeenCalled();
+    expect(adapter.applyMute).not.toHaveBeenCalled();
+    expect(
+      texts(root).some(node =>
+        node.children.join('').includes('Reporte marcado como revisado'),
+      ),
+    ).toBe(true);
+  });
+
+  it('retains an uncertain dismissal for an explicit TalkBack-sized retry', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.resolveReport!).mockRejectedValueOnce(
+      new ModerationError('uncertain'),
+    );
+    const { root } = await show(adapter);
+    await press(root, 'Reportes');
+    await press(root, 'Descartar reporte');
+    await press(root, 'Confirmar descartado');
+    expect(button(root, 'Reintentar la misma resolución')).toBeDefined();
+    expect(adapter.resolveReport).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -13,6 +13,9 @@ import {
   setActiveSession,
 } from '@discordia/shared';
 import { MemberRolesPanel } from './MemberRolesPanel';
+import { PublicProfileProvider } from '../profile/ConnectedPublicProfile';
+import { publicReaderFixture } from '../../../../../packages/shared/src/profile/publicProfile.test-support';
+import { secondMember } from '../../../../../scripts/memberRolesPanel.fixtures';
 import {
   memberRolesPanelContract,
   type MemberRolesPanelView,
@@ -26,6 +29,26 @@ import {
 } from '../../../../../scripts/memberRolesPanel.fixtures';
 
 const button = (label: string) => screen.getByRole('button', { name: label });
+
+it('opens a directory account ID without using its separate membership incarnation or changing roles', async () => {
+  setActiveSession(session);
+  const fixture = panelFixture(),
+    publicReader = publicReaderFixture();
+  renderBase(
+    <ToastProvider>
+      <PublicProfileProvider adapter={publicReader}>
+        <MemberRolesPanel {...fixture} serverId={serverId} inline />
+      </PublicProfileProvider>
+    </ToastProvider>,
+  );
+  const entries = await screen.findAllByRole('button', { name: /^Ver perfil/ });
+  expect(entries).toHaveLength(2);
+  fireEvent.click(entries[1]);
+  await screen.findByText('Public biography');
+  expect(publicReader.readProfile.mock.calls[0][0]).toBe(secondMember.userId);
+  expect(fixture.adapter.assignRole).not.toHaveBeenCalled();
+  expect(fixture.adapter.removeRole).not.toHaveBeenCalled();
+});
 const member = (id: string) =>
   screen.getByRole('radio', { name: new RegExp(id) });
 const role = (position: number) =>

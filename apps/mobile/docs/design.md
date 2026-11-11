@@ -25,7 +25,7 @@ using labeled bottom navigation only when its available width is below 600 dp.
 Profile is a centered card in portrait and retains bottom navigation in landscape.
 Bottom navigation hides while the keyboard is open.
 Text keeps its keyboard-safe composer and visibility-based mark-read behavior.
-Voice participants use tiles; calls still retire on route blur/background.
+Voice participants use tiles; calls retire on route blur; only active screen sharing survives background.
 Unread badges have passive freshness feedback and no manual refresh/retry action;
 backend events and the existing foreground/reconnect lifecycle recover them.
 
@@ -179,9 +179,10 @@ Voice shares the chat header and presents a centered welcome or bordered
 participant tiles, with microphone and hang-up controls anchored below. An
 overflow sheet owns each remote participant's local mute control. Existing
 presence supplies the pre-join roster and names without capturing audio. The
-native call still ends on route blur or backgrounding; its short footer explains
-this Android lifecycle difference. The visual redesign does not extend call lifetime
-or add Web-only media capabilities.
+native call ends on route blur or locking. Active screen sharing keeps audio
+while showing another app and turns camera off. Share/Stop is explicit, controls
+wrap on narrow screens, and a separate unmirrored screen tile preserves readable
+content. The footer explains the background exception.
 
 Portrait orientation comes from native screen dimensions, independently of the
 keyboard's reduced window height. Rotation updates navigation and dialog placement

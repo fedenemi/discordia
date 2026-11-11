@@ -1,9 +1,11 @@
 # User blocking on Web and Android
 
 DIS-316 adds one shared, Users-authoritative block client and platform-native
-controls. A signed-in user can open a server message author's contact controls,
-confirm a block or unblock, and later find every own block in the profile screen.
-The server message remains visible because blocking changes private contact only.
+controls. DIS-365 reuses those controls from an existing direct conversation. A
+signed-in user can open a server message author's or direct participant's contact
+controls, confirm a block or unblock, and later find every own block in the profile
+screen. Confirmed server and direct messages remain visible because blocking changes
+new private contact only.
 
 ## Ownership and contract
 
@@ -34,8 +36,8 @@ profile-name lookup is optional; the authoritative user UUID remains visible so
 an entry can always be found and unblocked.
 
 The public contract is additive. Deployment order is Users DIS-314, the existing
-Gateway Users route, and then App. Communications DIS-315 is separately required
-to enforce this decision for direct messages and private calls.
+Gateway Users route, Communications DIS-315 for direct-message enforcement, and
+then App DIS-365. Private-call enforcement remains separate from this App slice.
 
 ## Web interaction
 
@@ -73,6 +75,27 @@ flow. Status and error text use live-region/alert semantics; headers, buttons,
 modal containment, selectable UUIDs, wrapping rows, and scrollable sheet content
 remain available to assistive technologies and enlarged text.
 
+## Direct conversation integration
+
+Web exposes **Bloquear o desbloquear** in the selected direct participant's header.
+The button opens the existing native dialog, moves focus into the confirmation, and
+returns focus to the header action after cancellation or completion.
+
+Android exposes the equivalent 48 dp participant action in the direct header and
+opens the existing native sheet. Native Back, the scrim, cancellation, pending
+locking, enlarged text, and TalkBack semantics remain owned by that reusable sheet.
+
+Neither platform disables the composer merely because the current user blocked the
+participant. Users stores a directed relation: that choice prevents the participant
+from initiating new private contact toward the blocker, but does not authorize App
+to predict Communications' decision in the reverse direction.
+
+When Communications returns neutral `not_found` for a new direct send, Shared keeps
+the last confirmed history and the exact draft, clears only the failed attempt, and
+shows contact-unavailable feedback. It never says that the recipient blocked the
+sender. A later explicit send is permitted, so an authoritative unblock can restore
+contact without remounting the conversation.
+
 ## Scope and failure behavior
 
 - Blocking does not hide, delete, or prevent server-channel messages or server
@@ -84,10 +107,10 @@ remain available to assistive technologies and enlarged text.
 - Neutral errors do not expose provider details. A definite validation/session
   failure can be retried after correction; an uncertain write must be reconciled
   by a read before another command.
-- Direct-message and private-call screens are not present in the current App
-  base. Communications also lacks their prerequisite flows, so DIS-315 and the
-  final end-to-end proof that blocked private contact is rejected remain pending.
-  This App change does not simulate that enforcement.
+- Direct-message enforcement consumes Communications' neutral decision. App does
+  not inspect Users state to predict whether an outgoing send will be accepted.
+- Private calls remain outside DIS-365 even though the Users confirmation describes
+  the broader block consequence.
 
 ## Verification
 
@@ -112,12 +135,15 @@ checks state, idempotent block/unblock, private listing, directionality, invalid
 targets, and missing-session behavior, and then removes its containers and
 volumes.
 
-On 2026-10-20 this real-contract runner exited 0 against Users feature tip
+On 2026-10-20 the Users-only runner exited 0 against Users feature tip
 `595c1ad2f94e7d25d2f9080e5f326d70dec91bc7`, merged into `origin/dev` by
-`20551dbbb9d00138a984d3c1127a98c13121e6c6`. The App branch is based on main
-`c677b907e7705fb62ea9080ebf1249cf491b074c`. Automated Shared, Web, and Android
+`20551dbbb9d00138a984d3c1127a98c13121e6c6`. The original DIS-316 App branch was
+based on main `c677b907e7705fb62ea9080ebf1249cf491b074c`. DIS-365 instead starts from
+the `dev` revision containing DIS-316 and DIS-360. Automated Shared, Web, and Android
 interaction tests cover confirmation, cancellation, duplicates, neutral errors,
-session replacement, reload/remount, pagination, and uncertain reconciliation.
-Physical Android, spoken TalkBack, browser screen-reader, and the unavailable
-Communications private-contact enforcement remain manual or dependency-blocked
-acceptance items.
+session replacement, reload/remount, pagination, uncertain reconciliation, direct
+history retention, and rejected-draft retention. The explicit direct-message probe
+also covers an established conversation, directed denial, reverse-direction contact,
+unblock, and restored sending through compatible Gateway, Users, and Communications
+services. Physical Android, spoken TalkBack, and browser screen-reader acceptance
+remain separate manual checks.

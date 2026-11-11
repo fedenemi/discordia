@@ -1,5 +1,26 @@
 # Discordia
 
+Web and Android expose authenticated public profiles from channel authors,
+member actions and the selected direct-message header. Shared coordinates
+minimal owner reads and login/view cancellation; effective activity reuses the
+existing presence observer. See [public profiles](docs/public-profile.md).
+
+Web and Android mount a login-owned effective-presence connection and activity
+bindings. Both clients expose preference editing and member presence using Shared
+observation hooks. See [activity and presence](docs/activity-presence.md)
+for lifecycle, unavailable states and the isolated Gateway verification command.
+
+Web and Android private calls start from existing DMs and receive incoming calls
+across navigation. Shared owns lifecycle/signaling; each platform owns microphone
+and WebRTC playback. See the [call flow](docs/private-calls.md) and
+[short client decision](docs/adr/0025-private-call-clients.md) for device selection,
+foreground-only Android, cancellation and the remaining audible-device acceptance.
+
+Shared exposes versioned forbidden-word management and correlated channel-message
+refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
+for the adapter, editor lifecycle, recovery actions and isolated Gateway checks.
+Web and Android expose the editor under Administration → Moderation.
+
 Shared channel permission exceptions provide one Gateway adapter and editor owner
 for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
 inherit/allow/deny, versioned saves, recovery and the provider integration check.
@@ -18,10 +39,17 @@ Shared's minimal search parser and cancellable pagination owner. See the
 [search guide](docs/message-search.md) for author selection, roster permission
 limits, session cleanup and isolated integration acceptance.
 
-Member expulsion, banning and retained-ban revocation share their Gateway adapter and
-recovery state across Web and Android. The moderation workspace lists active bans,
-enriches names through Users, and retains UUID identity when names are unavailable. See the [moderation guide](docs/moderation-ui.md) for contracts,
-uncertain-request recovery, access-loss limits, and runtime evidence.
+Member expulsion, banning, retained-ban revocation, and moderation reports share
+their Gateway adapter and recovery boundaries across Web and Android. Members can
+report a server message or its author without persisting drafts, while moderators
+can review the Servers-owned pending inbox. Names are enriched through Users and
+stable UUID identity remains visible when a profile is unavailable. See the
+[moderation guide](docs/moderation-ui.md) for contracts, uncertain-request
+recovery, access-loss limits, and runtime evidence.
+The same workspace exposes the Servers-owned moderation audit log with explicit
+refresh and pagination. Audit entries remain memory-only, keep stable UUID
+fallbacks when profiles are unavailable, and are cleared on authorization or
+session loss.
 
 | Directory         | Responsibility                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------ |
@@ -278,12 +306,14 @@ reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
 
 Web and Android let a user confirm a Users-owned block or unblock from an existing
-server-message author and reverse it from the own-block list in the profile. Shared
-uses Gateway, rereads every mutation, retires state on session changes, and never
-stores a divergent block list. Server messages remain visible because the policy
-applies only to private contact. See [user blocking](docs/user-blocking.md) for the
-contract, accessible interaction, real-service runner, and the pending
-Communications enforcement dependency.
+server-message author or direct-conversation participant and reverse it from the
+own-block list in the profile. Shared uses Gateway, rereads every mutation, retires
+state on session changes, and never stores a divergent block list. Confirmed message
+history remains visible because the policy applies only to new private contact.
+Communications supplies a neutral contact-unavailable denial without revealing who
+blocked whom, and rejected direct sends retain their draft. See
+[user blocking](docs/user-blocking.md) for the contract, accessible interaction,
+and real-service verification.
 
 Web voice channels offer an explicit join. The browser uses its in-memory
 access token for Gateway `/ws`, waits for Communications room admission, and
@@ -316,8 +346,8 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
-Expo Go cannot run voice. Leaving the route or backgrounding closes the call,
-and returning requires explicit join. An arm64 local-testing APK build passed;
+Expo Go cannot run voice. Leaving the route closes the call. Backgrounding also closes it unless a screen
+presentation is active; returning after closure requires explicit join. An arm64 local-testing APK build passed;
 audible Android–Android / Web–Android acceptance remains pending. See
 [Android setup](apps/mobile/docs/voice.md) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
@@ -326,10 +356,16 @@ The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
 audio and adds no backend command. Web provides explicit camera controls, silent
 local preview and remote video in participant cards while retaining existing
-audio. Camera capture belongs to the call across navigation and stops on disable
-or teardown. See the [Web camera decision](docs/adr/0023-web-camera.md).
-Android implements explicit camera capture, controls and native video views using
-that contract. Reserving lanes alone never requests camera permission;
+audio. Camera and screen capture belong to the call across navigation and stop on disable
+or teardown. Web screen sharing opens the browser picker explicitly, keeps camera
+visible alongside an uncropped screen tile, and stops from the footer, sidebars
+or browser controls without losing audio. See the
+[screen decision](docs/adr/0026-web-screen-sharing.md) and
+[Web camera decision](docs/adr/0023-web-camera.md).
+Android implements camera and whole-screen capture with separate native video
+views. While sharing another app, audio and screen continue and camera stops;
+locking or leaving closes the call. Rebuild the APK for the native services and
+permissions. See [the Android screen decision](docs/adr/0027-android-screen-sharing.md). Reserving lanes alone never requests camera permission;
 cross-platform video acceptance remains pending. See the
 [Android decision](docs/adr/0012-android-voice-client.md) and
 [ADR 0022](docs/adr/0022-independent-video-sources.md).
@@ -381,7 +417,8 @@ and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, 
 Web and Android use a Shared session owner for direct-message conversations,
 Gateway live delivery and durable recovery, independent of server navigation.
 See [the maintained client contract](docs/direct-messages.md) for readiness,
-fixed-through pagination, stable uncertain sends, lifecycle and verification.
+fixed-through pagination, stable uncertain sends, user-block integration,
+lifecycle and verification.
 No new environment variable, dependency or App migration is required.
 
 ## Shared logic and platform UI
@@ -524,3 +561,20 @@ Older Servers responses without `total_members` show feature-unavailable feedbac
 Shared owns validated reads and request/session cleanup; Web uses SVG and Android
 uses native views, with no new dependency or environment variable. Deploy only
 after Servers migration `0013_member_growth` and the compatible service.
+
+## Personal notification preferences
+
+Web and Android offer server/text-channel activity modes in Notificaciones, including explicit
+channel inheritance. Shared preserves hard mutes, unread indicators and the existing session
+lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
+or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).
+
+## Recent notification center
+
+Web and Android expose an independent Notificaciones rail destination. Shared merges bounded
+recent mention and received-DM metadata through Gateway, with direct conversation actions and
+distinct loading/error/empty states. History does not change unread or alert preferences.
+See [the client history guide](docs/notification-history.md) for source coverage, finite paging,
+login/background retirement, deployment and separate runtime/device acceptance.
+App migrations, new environment variables and dependencies: None. Compatible Notifications V7
+and Communications 0013 are prerequisites.

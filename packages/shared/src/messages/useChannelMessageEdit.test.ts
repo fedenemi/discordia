@@ -259,3 +259,35 @@ describe('mutation history recovery', () => {
     expect(result.current.messages).toEqual([]);
   });
 });
+
+it.each(['forbidden_word', 'message_filter_unavailable'] as const)(
+  'retains separate edit and composer drafts on %s and permits correction',
+  async (code) => {
+    const h = fixture();
+    h.edit.mockRejectedValueOnce(
+      new ChannelMessagesError('private detail', code),
+    );
+    const { result } = show(h.service);
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    act(() => {
+      result.current.setDraft('Composer draft');
+      result.current.startEdit(original);
+    });
+    act(() => result.current.setEditDraft('Rejected edit'));
+    await act(() => result.current.saveEdit());
+    expect(result.current.editing).toMatchObject({
+      draft: 'Rejected edit',
+      uncertain: false,
+      saving: false,
+    });
+    expect(result.current.editing?.error).not.toContain('private detail');
+    expect(result.current.messages[0].content).toBe('Original');
+    expect(result.current.draft).toBe('Composer draft');
+    expect(result.current.status).toBe('connected');
+    act(() => result.current.setEditDraft('Corrected edit'));
+    await act(() => result.current.saveEdit());
+    expect(result.current.messages[0].content).toBe('Corrected edit');
+    expect(result.current.editing).toBeUndefined();
+    expect(result.current.draft).toBe('Composer draft');
+  },
+);

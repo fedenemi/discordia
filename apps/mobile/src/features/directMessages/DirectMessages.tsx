@@ -1,3 +1,6 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
+import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -5,7 +8,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import type { DirectMessage, DirectMessagesViewModel } from '@discordia/shared';
@@ -17,6 +19,7 @@ import { Sheet } from '../../components/ui/Sheet';
 import { theme } from '../../components/ui/theme';
 import { ServerButton } from '../servers/ServerControls';
 import { styles } from '../servers/styles';
+import { UserBlockSheet } from '../userBlocks/UserBlockSheet';
 
 const labels = {
   connecting: 'Conectando…',
@@ -41,6 +44,7 @@ export function DirectMessages({
   const [deletingMessage, setDeletingMessage] = useState<DirectMessage | null>(null);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
+  const [managingContact, setManagingContact] = useState(false);
 
   if (!model.selected) {
     return (
@@ -144,6 +148,24 @@ export function DirectMessages({
         status={labels[model.connection]}
         connected={model.connection === 'connected'}
         back={model.back}
+        action={
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            <PublicProfileTrigger
+              userId={model.selected.userId}
+              label={`Ver perfil de ${model.selected.name}`}>
+              Ver perfil
+            </PublicProfileTrigger>
+            <PrivateCallButton
+              conversationId={model.conversationId}
+              name={model.selected.name}
+            />
+            <IconButton
+              icon="user"
+              label={`Administrar contacto privado con ${model.selected.name}`}
+              onPress={() => setManagingContact(true)}
+            />
+          </View>
+        }
       />
 
       <ScrollView
@@ -359,6 +381,10 @@ export function DirectMessages({
             />
           </View>
         </Sheet>
+      )}
+
+      {managingContact && (
+        <UserBlockSheet target={model.selected} close={() => setManagingContact(false)} />
       )}
     </KeyboardAvoidingView>
   );

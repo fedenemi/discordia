@@ -5,6 +5,17 @@ working reference, not an API specification: routes, payloads, authentication,
 and realtime events are implemented only after their owning backend service
 publishes an approved, versioned contract.
 
+## Public profiles (DIS-24)
+
+The public-profile reader combines Users' authenticated minimal target read and
+Servers' current pair-qualified community page through Gateway. It reuses
+Communications effective presence, clears retired view/login data and separates
+unavailable targets from retryable dependency failure. Entry points, bounded
+reads and lifecycle are described in the [shared guide](../../../docs/public-profile.md);
+the [canonical contract](../../../../discordia-infra/docs/contracts/public-profile-v1.md)
+defines ownership. No production configuration, dependency or migration is added.
+Installed-device and full integrated UI acceptance remain separate from builds.
+
 ## Current readiness
 
 The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
@@ -377,6 +388,18 @@ authorization. Voice uses the existing explicit join/retry flow for the same
 reason. The UI must describe a denial as current permissions rather than assume
 that every denial is a mute.
 
+### Moderation reports
+
+Server-message actions submit user or message reports through the Shared
+moderation adapter. The Web client sends a required normalized reason and a
+memory-only request UUID, keeps the confirmed message and composer draft visible,
+and never copies message content into the request. Unknown results are not
+replayed automatically. The moderation workspace's **Reportes** section lists
+Servers-owned pending rows, enriches names through Users, retains UUID fallbacks,
+and offers explicit refresh, pagination, review, and dismissal confirmations.
+Servers authorizes every operation; a `401` or `403` clears the protected inbox.
+See the [maintained moderation contract](../../../docs/moderation-ui.md#moderation-reports-dis-372).
+
 ## Voice
 
 Voice uses the browser handshake now. A person explicitly joins from the voice
@@ -397,6 +420,12 @@ requests no audio. Camera errors/stop preserve microphone, playback and login.
 New peers receive the current source after negotiation and state-channel readiness.
 Logout/workspace teardown stops capture, and late permission results are released.
 See [ADR 0023](../../../docs/adr/0023-web-camera.md).
+
+Web screen sharing reuses the reserved screen lane and the same peer state channel.
+Explicit browser consent acquires video only. Stop, browser capture ending and
+call teardown release the source; remote display requires both on-state and a
+live screen receiver. Camera and microphone remain independent. No backend field,
+route or permission is added. See [ADR 0026](../../../docs/adr/0026-web-screen-sharing.md).
 
 ## Invitation management
 
@@ -709,3 +738,32 @@ independent of channels. Shared serializes `dm.*.v1` mutations, validates all
 responses and reconciles fixed-through history before uncertain retries. See
 [the maintained client contract](../../../docs/direct-messages.md) for session
 lifecycle, error semantics, the explicit Gateway probe and separate native acceptance.
+
+## Activity notification preferences
+
+Notificaciones adds **Todos los mensajes**, **Solo menciones**, and **Ninguno** for the server
+and each text channel. Channels also offer **Usar opción del servidor**; selecting an explicit
+channel mode replaces the server choice. The independent mute switches remain a pause that
+suppresses all alerts, including mentions, without losing the selected modes or unread badges.
+Shared owns precedence, validated snapshots, Gateway writes, serialization and authoritative
+rereads; the platform owns accessible controls and feedback. Another session refreshes through
+the existing recipient invalidation feed. Changed policies establish a quiet comparison baseline.
+
+The API must expose both new alert-state fields before controls become available. Older APIs
+retain unread/mute support. Deploy Notifications **V6 (one migration)** before the clients;
+App migrations and new environment variables: **None**. No push permission/dependency is added.
+See [the owning API contract](../../../../discordia-notifications/docs/contracts/notification-preferences-v1.md).
+Verify actual foreground regular/mention suppression, channel inheritance/reset, reload, another
+session, uncertain writes, permission withdrawal and long-name/accessibility behavior. Browser
+checks and bundle exports do not establish physical Android or production delivery acceptance.
+
+## Recent notification center
+
+The Notificaciones rail entry opens the independent notifications hash destination.
+ConnectedNotificationCenter binds document visibility and the existing channel/direct navigation
+owners to Shared's bounded history reader. It never uses a history row as an access grant or puts
+private conversation IDs in a URL. The [client history guide](../../../docs/notification-history.md)
+and [canonical contract](../../../../discordia-infra/docs/contracts/notification-history-v1.md)
+define the two owner reads, 30-day coverage, filtered continuation and empty/error behavior.
+No new App migration, dependency or environment variable is added. Test real Gateway/owners and
+browser navigation separately from the synthetic component layout fixture.

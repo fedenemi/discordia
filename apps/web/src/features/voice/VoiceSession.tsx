@@ -109,6 +109,10 @@ class WorkspaceVoiceCall {
     this.publish(this.snapshot);
   }
 
+  setScreen(value: boolean) {
+    this.room?.setScreen(value);
+  }
+
   setCamera(value: boolean) {
     this.room?.setCamera(value);
   }
@@ -166,6 +170,7 @@ function useWorkspaceVoice(refreshSession: RefreshSessionHandler) {
     join: (target: VoiceChannelTarget) => owner.join(target),
     leave: () => owner.leave(),
     setMuted: (value: boolean) => owner.setMuted(value),
+    setScreen: (value: boolean) => owner.setScreen(value),
     setCamera: (value: boolean) => owner.setCamera(value),
     setParticipantMuted: (id: string, value: boolean) =>
       owner.setParticipantMuted(id, value),

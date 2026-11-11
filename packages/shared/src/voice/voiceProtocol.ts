@@ -85,7 +85,7 @@ function participant(value: unknown): value is VoiceParticipant {
   );
 }
 
-function signal(value: unknown): value is VoiceSignal {
+export function isVoiceSignal(value: unknown): value is VoiceSignal {
   if (!record(value)) return false;
   if (value.type === 'offer' || value.type === 'answer') {
     return (
@@ -165,7 +165,7 @@ function parseRecord(value: Record<string, unknown>): VoiceEvent | undefined {
       !id(value.channel_id) ||
       !id(value.participant_id) ||
       !id(value.target_id) ||
-      !signal(value.signal)
+      !isVoiceSignal(value.signal)
     )
       return;
     return value as VoiceEvent;

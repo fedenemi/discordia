@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import {
   useActionToastResult,
   invitationExpiryOptions,
@@ -12,7 +13,7 @@ import {
 import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { Share, Text, TextInput, View } from 'react-native';
+import { Share, Text, View } from 'react-native';
 
 import { mobileInvitationsAdapter } from '../../core/mobileInvitationsAdapter';
 import { admin, AdminIconButton, AdminSearchSelect } from './AdministrationUI';

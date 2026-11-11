@@ -161,7 +161,7 @@ it('withdraws chat, navigation and unread scopes, keeps login, and does not rest
     ),
   );
   await leave();
-  expect(h.close).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(h.close).toHaveBeenCalledTimes(1));
   expect(h.signals.length).toBeGreaterThan(0);
   expect(h.signals.every((signal) => signal.aborted)).toBe(true);
   expect(h.live.attempts[0].connection.setScopes).toHaveBeenLastCalledWith(

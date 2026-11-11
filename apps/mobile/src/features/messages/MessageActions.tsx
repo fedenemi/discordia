@@ -1,11 +1,13 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { DirectMessageAction } from '../directMessages/DirectSession';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ReactionChoices } from './MessageReactions';
 import { ActionToast } from '../../components/ui/ActionToast';
-import { StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import {
   type ChannelMessage,
   type ProfileSummary,
+  type useModerationReportSubmission,
   useChannelMessages,
 } from '@discordia/shared';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
@@ -20,10 +22,12 @@ export function MessageActions({
   message,
   conversation,
   contactAvailable = false,
+  reportAvailable = false,
 }: {
   message: ChannelMessage;
   conversation: Conversation;
   contactAvailable?: boolean;
+  reportAvailable?: boolean;
 }) {
   const editable = message.own && conversation.canEdit;
   const removable =
@@ -32,7 +36,7 @@ export function MessageActions({
   const react = conversation.canReact;
   if (
     conversation.editing ||
-    (!editable && !removable && !contact && !react && message.own)
+    (!editable && !removable && !contact && !react && !reportAvailable && message.own)
   )
     return null;
   return (
@@ -44,7 +48,10 @@ export function MessageActions({
           conversation.sending || Boolean(conversation.editing || conversation.deleting)
         }
         onPress={() =>
-          conversation.openMessageActions(message, contact || react || !message.own)
+          conversation.openMessageActions(
+            message,
+            contact || react || reportAvailable || !message.own,
+          )
         }
       />
     </View>
@@ -55,10 +62,12 @@ function MessageOptions({
   conversation,
   manageContact,
   authorProfiles,
+  report,
 }: {
   conversation: Conversation;
   manageContact?: (message: ChannelMessage) => void;
   authorProfiles?: ReadonlyMap<string, ProfileSummary>;
+  report?: ReturnType<typeof useModerationReportSubmission>;
 }) {
   const [choosing, setChoosing] = useState(false);
   const message = conversation.messages.find(
@@ -124,6 +133,36 @@ function MessageOptions({
           }}
         />
       )}
+      {!message.own && report?.available && (
+        <>
+          <MenuItem
+            icon="warning"
+            label="Reportar mensaje"
+            onPress={() => {
+              conversation.closeMessageActions();
+              report.select(
+                {
+                  type: 'message',
+                  channelId: message.channelId,
+                  messageId: message.id,
+                },
+                `el mensaje de ${authorProfiles?.get(message.authorId)?.displayName ?? 'este usuario'}`,
+              );
+            }}
+          />
+          <MenuItem
+            icon="user"
+            label="Reportar usuario"
+            onPress={() => {
+              conversation.closeMessageActions();
+              report.select(
+                { type: 'user', userId: message.authorId },
+                `al usuario ${authorProfiles?.get(message.authorId)?.displayName ?? message.authorId}`,
+              );
+            }}
+          />
+        </>
+      )}
     </Sheet>
   );
 }
@@ -154,18 +193,22 @@ export function MessageDialogs({
   conversation,
   manageContact,
   authorProfiles,
+  report,
 }: {
   conversation: Conversation;
   manageContact?: (message: ChannelMessage) => void;
   authorProfiles?: ReadonlyMap<string, ProfileSummary>;
+  report?: ReturnType<typeof useModerationReportSubmission>;
 }) {
   const selected = conversation.deleting;
+  if (report?.selected) return <MessageReportSheet state={report} />;
   if (!selected)
     return (
       <MessageOptions
         conversation={conversation}
         manageContact={manageContact}
         authorProfiles={authorProfiles}
+        report={report}
       />
     );
   return (
@@ -186,6 +229,64 @@ export function MessageDialogs({
           destructive
           disabled={!conversation.canConfirmDelete}
           onPress={() => void conversation.confirmDelete()}
+        />
+      </View>
+    </Sheet>
+  );
+}
+
+function MessageReportSheet({
+  state,
+}: {
+  state: ReturnType<typeof useModerationReportSubmission>;
+}) {
+  const selected = state.selected!;
+  useEffect(() => {
+    const message = state.busy
+      ? 'Enviando reporte.'
+      : (state.error?.message ?? state.notice);
+    if (message) AccessibilityInfo.announceForAccessibility(message);
+  }, [state.busy, state.error, state.notice]);
+  return (
+    <Sheet title="Confirmar reporte" close={state.cancel} locked={state.busy}>
+      <Text style={styles.copy}>
+        Reportarás {selected.label}. Los moderadores recibirán identificadores confirmados
+        por el servidor, no una copia local del contenido.
+      </Text>
+      <TextInput
+        accessibilityLabel="Motivo del reporte"
+        accessibilityHint="Obligatorio, hasta 500 caracteres"
+        multiline
+        editable={!state.busy && !state.uncertain}
+        value={state.reason}
+        onChangeText={state.setReason}
+        style={styles.reason}
+        placeholder="Describí el comportamiento inapropiado"
+        placeholderTextColor={theme.colors.muted}
+      />
+      {Boolean(state.validationError || state.error) && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {state.validationError ?? state.error?.message}
+        </Text>
+      )}
+      {state.uncertain && (
+        <Text accessibilityLiveRegion="polite" style={styles.copy}>
+          El resultado es incierto. No se enviará otra solicitud salvo que elijas
+          reintentar este mismo reporte.
+        </Text>
+      )}
+      <View style={styles.actions}>
+        <ServerButton title="Cerrar" disabled={state.busy} onPress={state.cancel} />
+        <ServerButton
+          title={
+            state.busy
+              ? 'Enviando…'
+              : state.uncertain
+                ? 'Reintentar el mismo reporte'
+                : 'Enviar reporte'
+          }
+          disabled={state.busy || (!state.uncertain && Boolean(state.validationError))}
+          onPress={() => void (state.uncertain ? state.retry() : state.submit())}
         />
       </View>
     </Sheet>
@@ -214,5 +315,17 @@ const styles = StyleSheet.create({
   itemText: { color: theme.colors.text, fontSize: 15, fontWeight: '600' },
   copy: { color: theme.colors.muted, fontSize: 15, lineHeight: 22 },
   error: { color: theme.colors.danger, fontSize: 14 },
+  reason: {
+    minHeight: 120,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: 10,
+    backgroundColor: theme.colors.input,
+    color: theme.colors.text,
+    fontSize: 16,
+    lineHeight: 23,
+    textAlignVertical: 'top',
+  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
 });

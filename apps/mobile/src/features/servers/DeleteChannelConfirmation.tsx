@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import {
   useActionToasts,
   useDeleteChannel,
@@ -6,7 +7,7 @@ import {
 } from '@discordia/shared';
 import { useEffect } from 'react';
 import { admin } from './AdministrationUI';
-import { Text, TextInput, View } from 'react-native';
+import { Text, View } from 'react-native';
 
 import { ServerButton } from './ServerControls';
 import { styles } from './styles';

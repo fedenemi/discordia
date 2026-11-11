@@ -14,6 +14,7 @@ export function MobileChannelEntry({
   disabled,
   channel,
   unread,
+  hasMention = false,
   canManageChannels,
   managementDisabled,
   openChannel,
@@ -26,6 +27,7 @@ export function MobileChannelEntry({
   disabled?: boolean;
   channel: ServerChannel;
   unread: boolean;
+  hasMention?: boolean;
   canManageChannels: boolean;
   managementDisabled: boolean;
   openChannel: (channelId: string) => void;
@@ -45,13 +47,19 @@ export function MobileChannelEntry({
           disabled={disabled}
           accessibilityState={{ disabled }}
           accessibilityLabel={`Abrir canal ${channel.name}${
-            kind === 'text' && unread ? ', actividad sin leer' : ''
+            kind === 'text' && hasMention
+              ? ', menciones pendientes'
+              : kind === 'text' && unread
+                ? ', actividad sin leer'
+                : ''
           }`}
           onPress={() => openChannel(channel.id)}
           style={({ pressed }) => [styles.channelButton, pressed && styles.pressed]}>
           <Icon name={kind === 'text' ? 'channels' : 'headphones'} size={19} />
           <Text style={[styles.channelText, styles.channelName]}>{channel.name}</Text>
-          {kind === 'text' && unread ? (
+          {kind === 'text' && hasMention ? (
+            <UnreadBadge label="@" accessibilityLabel="Menciones pendientes" mention />
+          ) : kind === 'text' && unread ? (
             <UnreadBadge label="Sin leer" accessible={false} />
           ) : null}
         </Pressable>
@@ -90,17 +98,21 @@ export function UnreadBadge({
   label,
   accessibilityLabel,
   accessible = true,
+  mention = false,
 }: {
   label: string;
   accessibilityLabel?: string;
   accessible?: boolean;
+  mention?: boolean;
 }) {
   return (
     <View
       accessible={accessible}
       accessibilityLabel={accessibilityLabel}
-      style={styles.unreadBadge}>
-      <Text accessible={false} style={styles.unreadBadgeText}>
+      style={[styles.unreadBadge, mention && styles.mentionBadge]}>
+      <Text
+        accessible={false}
+        style={[styles.unreadBadgeText, mention && styles.mentionBadgeText]}>
         {label}
       </Text>
     </View>

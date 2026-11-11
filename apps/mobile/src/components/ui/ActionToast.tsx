@@ -116,17 +116,20 @@ function ToastCard({ item, dismiss }: { item: Notice; dismiss: () => void }) {
     'No se pudo copiar. Mantené presionado el mensaje para copiarlo.',
   );
   const error = item.tone === 'error';
+  const isMention = item.source === 'notification-mention';
   return (
-    <View style={[s.card, error && s.error]}>
-      <Text accessible={false} style={[s.icon, error && s.errorText]}>
-        {error ? '!' : '✓'}
+    <View style={[s.card, error && s.error, isMention && s.mentionCard]}>
+      <Text
+        accessible={false}
+        style={[s.icon, error && s.errorText, isMention && s.mentionIcon]}>
+        {isMention ? '@' : error ? '!' : '✓'}
       </Text>
       <View style={s.content}>
         <Text
           selectable
           accessibilityRole={error ? 'alert' : undefined}
           accessibilityLiveRegion="polite"
-          style={[s.text, error && s.errorText]}>
+          style={[s.text, error && s.errorText, isMention && s.mentionText]}>
           {item.message}
         </Text>
         {!!copy && (
@@ -172,8 +175,11 @@ const s = StyleSheet.create({
     backgroundColor: '#14251F',
   },
   error: { borderColor: '#A85060', backgroundColor: '#24161E' },
+  mentionCard: { borderColor: '#7C5CFC', backgroundColor: '#1C192E' },
   icon: { color: '#8FE0B7', fontSize: 18, fontWeight: '700' },
+  mentionIcon: { color: '#B69EFF', fontSize: 18, fontWeight: '700' },
   text: { color: '#8FE0B7', fontSize: 14, lineHeight: 20 },
+  mentionText: { color: '#E0D8FF' },
   errorText: { color: '#FFB0B5' },
   content: { flexShrink: 1 },
   button: {

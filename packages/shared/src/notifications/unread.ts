@@ -1,4 +1,10 @@
+import type {
+  NotificationMode,
+  NotificationPreferences,
+} from './notificationPreferences';
+import type { NotificationMentionState } from './notificationMentions';
 export type NotificationAlertState = Readonly<{
+  preferences?: NotificationPreferences;
   membershipId: string;
   serverMuted: boolean;
   mutedChannelIds: readonly string[];
@@ -8,6 +14,7 @@ export type ServerUnreadSnapshot = Readonly<{
   serverId: string;
   hasUnread: boolean;
   alertState?: NotificationAlertState;
+  mentionState?: NotificationMentionState;
   unreadChannelIds: readonly string[];
 }>;
 
@@ -22,6 +29,12 @@ export type UnreadAdapter = Readonly<{
     sequence: number,
     signal: AbortSignal,
   ): Promise<number>;
+  setPreference?(
+    serverId: string,
+    channelId: string | undefined,
+    mode: NotificationMode | null,
+    signal: AbortSignal,
+  ): Promise<void>;
   setMute?(
     serverId: string,
     channelId: string | undefined,

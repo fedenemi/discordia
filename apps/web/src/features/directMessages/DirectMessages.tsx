@@ -1,7 +1,14 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
+import { PrivateCallButton } from '../privateCalls/PrivateCalls';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { DirectMessage, DirectMessagesViewModel } from '@discordia/shared';
+import type {
+  DirectMessage,
+  DirectMessagesViewModel,
+  DirectRecipient,
+} from '@discordia/shared';
 import { MessageAvatar } from '../messages/MessageAvatar';
+import { UserBlockDialog } from '../userBlocks/UserBlockDialog';
 import '../messages/messages.css';
 import './direct-messages.css';
 
@@ -36,6 +43,8 @@ export function DirectMessages({
   ownAvatarUrl?: string | null;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const contactAction = useRef<HTMLButtonElement>(null);
+  const [blockTarget, setBlockTarget] = useState<DirectRecipient | null>(null);
   useEffect(() => {
     if (model.selected) heading.current?.focus();
   }, [model.selected?.userId]);
@@ -107,12 +116,30 @@ export function DirectMessages({
                 Volver a conversaciones
               </button>
               <div className="dm-heading-person">
-                <MessageAvatar src={model.selected.avatarUrl} />
-                <h2 ref={heading} tabIndex={-1}>
-                  {model.selected.name}
-                </h2>
+                <PublicProfileTrigger
+                  userId={model.selected.userId}
+                  label={`Ver perfil de ${model.selected.name}`}
+                >
+                  <MessageAvatar src={model.selected.avatarUrl} />
+                  <h2 ref={heading} tabIndex={-1}>
+                    {model.selected.name}
+                  </h2>
+                </PublicProfileTrigger>
               </div>
+              <button
+                ref={contactAction}
+                type="button"
+                className="dm-contact-management"
+                aria-label={`Administrar contacto privado con ${model.selected.name}`}
+                onClick={() => setBlockTarget(model.selected)}
+              >
+                Bloquear o desbloquear
+              </button>
               <span role="status">{connectionLabel[model.connection]}</span>
+              <PrivateCallButton
+                conversationId={model.conversationId}
+                name={model.selected.name}
+              />
             </header>
             <div className="dm-history" aria-label="Historial de mensajes">
               {model.loadingHistory && <p role="status">Cargando historial…</p>}
@@ -198,6 +225,13 @@ export function DirectMessages({
           </p>
         )}
       </div>
+      {blockTarget && (
+        <UserBlockDialog
+          target={blockTarget}
+          close={() => setBlockTarget(null)}
+          restoreFocus={() => contactAction.current?.focus()}
+        />
+      )}
     </section>
   );
 }

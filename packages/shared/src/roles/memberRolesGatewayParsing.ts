@@ -128,9 +128,11 @@ function parseEligibility(
     if (typeof value[permission] !== 'boolean') return invalidResponse();
     eligibility[permission] = value[permission] as boolean;
   }
-  if ('add_reactions' in value) {
-    if (typeof value.add_reactions !== 'boolean') return invalidResponse();
-    eligibility.add_reactions = value.add_reactions;
+  for (const permission of ['add_reactions', 'mention_everyone'] as const) {
+    if (permission in value) {
+      if (typeof value[permission] !== 'boolean') return invalidResponse();
+      eligibility[permission] = value[permission];
+    }
   }
   return eligibility;
 }

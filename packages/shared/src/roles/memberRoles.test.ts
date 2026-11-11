@@ -29,9 +29,12 @@ it('exports the minimal member capability alongside unchanged catalog/create req
   expectTypeOf<MemberPermissionPresentation['eligibility']>().toEqualTypeOf<
     Readonly<
       Record<
-        Exclude<RolePermission, 'administrator' | 'add_reactions'>,
+        Exclude<
+          RolePermission,
+          'administrator' | 'add_reactions' | 'mention_everyone'
+        >,
         boolean
-      > & { add_reactions?: boolean }
+      > & { add_reactions?: boolean; mention_everyone?: boolean }
     >
   >();
   expectTypeOf<Parameters<typeof useMemberRoleAssignments>>().toEqualTypeOf<

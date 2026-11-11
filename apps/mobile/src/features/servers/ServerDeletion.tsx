@@ -1,3 +1,4 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import {
   createContext,
   useContext,
@@ -6,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { AppState, ScrollView, Text, TextInput, View } from 'react-native';
+import { AppState, ScrollView, Text, View } from 'react-native';
 import { router, useGlobalSearchParams, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Sheet } from '../../components/ui/Sheet';

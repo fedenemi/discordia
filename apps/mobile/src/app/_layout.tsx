@@ -1,3 +1,9 @@
+import { PublicProfileProvider } from '../features/profile/ConnectedPublicProfile';
+import {
+  bindMobilePresenceLifecycle,
+  MobilePresenceActivity,
+} from '../core/MobilePresence';
+import { MobilePrivateCalls } from '../features/privateCalls/PrivateCalls';
 import { randomUUID } from 'expo-crypto';
 import { bindMobileDirectLifecycle } from '../features/directMessages/DirectSession';
 import { openNativeSocket } from '../core/mobileChannelMessagesAdapter';
@@ -17,6 +23,9 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 
 import {
   clearActiveSession,
+  PresenceProvider,
+  createGatewayPresenceAdapter,
+  createGatewayPublicProfileAdapter,
   createGatewayDirectAdapter,
   createGatewayProfileSummariesReader,
   DirectMessagesProvider,
@@ -35,11 +44,14 @@ import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifec
 import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
 
 const { apiBaseUrl } = loadMobileConfig();
+const presenceAdapter = createGatewayPresenceAdapter(apiBaseUrl, openNativeSocket);
 const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openNativeSocket);
+const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
 const directNames = createGatewayProfileSummariesReader(apiBaseUrl);
 
 export default function RootLayout() {
   const [sessionReady, setSessionReady] = useState(false);
+  const routeKey = usePathname();
 
   useEffect(() => {
     let mounted = true;
@@ -67,30 +79,41 @@ export default function RootLayout() {
   return (
     <MotionPreference>
       <ToastProvider>
-        <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
-          <MobileServerMetadataLifecycle />
-          <MobileProfileLifecycle />
-          <NotificationSessionProvider
-            adapter={mobileUnreadAdapter}
-            canAlert={() => AppState.currentState === 'active'}
-            liveAdapter={mobileUnreadLiveAdapter}>
-            <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
-              <MobileUnreadLifecycle />
-              <ServerDeletionWorkspace>
-                <DirectMessagesProvider
-                  adapter={directAdapter}
-                  names={directNames}
-                  createId={randomUUID}
-                  bindLifecycle={bindMobileDirectLifecycle}>
-                  <RegistrationEnergyProvider>
-                    <RegistrationNavigation />
-                  </RegistrationEnergyProvider>
-                </DirectMessagesProvider>
-              </ServerDeletionWorkspace>
-            </UserBlocksProvider>
-            <StatusBar style="light" />
-          </NotificationSessionProvider>
-        </ServerMetadataSessionProvider>
+        <PresenceProvider
+          adapter={presenceAdapter}
+          createId={randomUUID}
+          bindLifecycle={bindMobilePresenceLifecycle}>
+          <PublicProfileProvider adapter={publicProfileAdapter} routeKey={routeKey}>
+            <MobilePresenceActivity>
+              <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
+                <MobileServerMetadataLifecycle />
+                <MobileProfileLifecycle />
+                <NotificationSessionProvider
+                  adapter={mobileUnreadAdapter}
+                  canAlert={() => AppState.currentState === 'active'}
+                  liveAdapter={mobileUnreadLiveAdapter}>
+                  <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
+                    <MobileUnreadLifecycle />
+                    <ServerDeletionWorkspace>
+                      <DirectMessagesProvider
+                        adapter={directAdapter}
+                        names={directNames}
+                        createId={randomUUID}
+                        bindLifecycle={bindMobileDirectLifecycle}>
+                        <RegistrationEnergyProvider>
+                          <MobilePrivateCalls base={apiBaseUrl} names={directNames}>
+                            <RegistrationNavigation />
+                          </MobilePrivateCalls>
+                        </RegistrationEnergyProvider>
+                      </DirectMessagesProvider>
+                    </ServerDeletionWorkspace>
+                  </UserBlocksProvider>
+                  <StatusBar style="light" />
+                </NotificationSessionProvider>
+              </ServerMetadataSessionProvider>
+            </MobilePresenceActivity>
+          </PublicProfileProvider>
+        </PresenceProvider>
       </ToastProvider>
     </MotionPreference>
   );

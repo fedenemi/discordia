@@ -22,10 +22,15 @@ type History = {
 };
 type Attempt = { command: DirectCommand; recipient: string };
 const freshHistory = (): History => ({ rows: [], cursor: '0', more: false });
-const safeError = (error: unknown) =>
-  error instanceof DirectError && error.code === 'delivery_unavailable'
-    ? 'El mensaje está guardado, pero se interrumpió la entrega en vivo.'
-    : 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+const safeError = (error: unknown, command?: DirectCommand) => {
+  if (!(error instanceof DirectError))
+    return 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+  if (error.code === 'delivery_unavailable')
+    return 'El mensaje está guardado, pero se interrumpió la entrega en vivo.';
+  if (error.code === 'not_found' && command?.type === 'dm.send.v1')
+    return 'El contacto privado no está disponible. Tu borrador y el historial se conservaron.';
+  return 'No pudimos completar la operación. Reintentá para recuperar los mensajes.';
+};
 
 /** Private in-memory state belongs to one immutable login. Navigation never owns
  * the socket. Recovery buffers events, rereads loaded positions for mutations,
@@ -109,6 +114,7 @@ export class DirectSession {
     const conversation = this.conversation();
     const history = conversation && this.histories.get(conversation.id);
     return {
+      conversationId: conversation?.id,
       conversations: this.order.flatMap((id) => {
         const row = this.summaries.get(id);
         return row
@@ -282,8 +288,18 @@ export class DirectSession {
       recipient.userId === this.identity?.userId
     )
       return;
-    this.recipients.set(recipient.userId, recipient);
-    this.selected = recipient;
+    const existing = this.recipients.get(recipient.userId);
+    const merged: DirectRecipient = {
+      ...existing,
+      ...recipient,
+      avatarUrl:
+        recipient.avatarUrl !== undefined
+          ? recipient.avatarUrl
+          : (existing?.avatarUrl ?? null),
+      name: recipient.name || existing?.name || 'Nombre no disponible',
+    };
+    this.recipients.set(recipient.userId, merged);
+    this.selected = merged;
     this.error = null;
     this.emit();
     if (this.ready) void this.readSelected();
@@ -302,6 +318,7 @@ export class DirectSession {
         this.summaries.set(row.id, row);
         if (!this.histories.has(row.id)) await this.readPage(row.id, signal);
       }
+      await this.resolveNames(signal);
     } catch (error) {
       if (this.current(signal)) this.error = safeError(error);
     } finally {
@@ -474,22 +491,29 @@ export class DirectSession {
   }
   private async resolveNames(signal: AbortSignal) {
     const ids = [
-      ...new Set(
-        [...this.summaries.values()]
+      ...new Set([
+        ...[...this.summaries.values()]
           .flatMap((row) => row.participants)
           .filter((id) => id !== this.identity?.userId),
-      ),
+        ...(this.selected?.userId ? [this.selected.userId] : []),
+      ]),
     ];
+    if (!ids.length) return;
     try {
       const result = await this.names(ids, signal);
       if (!this.current(signal)) return;
-      result.forEach((profile, id) =>
+      result.forEach((profile, id) => {
+        const existing = this.recipients.get(id);
         this.recipients.set(id, {
           userId: id,
-          name: profile.displayName,
-          avatarUrl: profile.avatarUrl,
-        }),
-      );
+          name: profile.displayName || existing?.name || 'Nombre no disponible',
+          avatarUrl:
+            profile.avatarUrl !== undefined
+              ? profile.avatarUrl
+              : (existing?.avatarUrl ?? null),
+        });
+      });
+      this.emit();
     } catch {
       /* Name enrichment never gates message delivery. */
     }
@@ -639,7 +663,7 @@ export class DirectSession {
         if (this.uncertain) this.needsReconciliation = true;
         else this.attempt = undefined;
       }
-      this.error = safeError(error);
+      this.error = safeError(error, attempt.command);
     } finally {
       if (this.current()) {
         this.pending = false;

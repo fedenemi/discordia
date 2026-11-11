@@ -935,3 +935,37 @@ describe('useChannelMessages', () => {
     ]);
   });
 });
+
+it.each(['forbidden_word', 'message_filter_unavailable'] as const)(
+  'retains send draft on %s and permits a corrected send without reconnect',
+  async (code) => {
+    const send = vi.fn(async (command: SendChannelMessage) =>
+      persistedFor(command, 'corrected'),
+    );
+    send.mockRejectedValueOnce(
+      new ChannelMessagesError('private detail', code),
+    );
+    const h = adapter(send);
+    const { result } = renderHook(() =>
+      useChannelMessages('server-1', 'channel-1', h.service),
+    );
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    act(() => result.current.setDraft('Rejected text'));
+    await act(() => result.current.send());
+    expect(result.current.draft).toBe('Rejected text');
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.status).toBe('connected');
+    expect(result.current.error).not.toContain('private detail');
+    expect(result.current.error).toContain(
+      code === 'forbidden_word' ? 'palabra prohibida' : 'verificar el filtro',
+    );
+    act(() => result.current.setDraft('Corrected text'));
+    await act(() => result.current.send());
+    expect(result.current.draft).toBe('');
+    expect(result.current.messages).toHaveLength(1);
+    expect(send.mock.calls[1][0].clientMessageId).not.toBe(
+      send.mock.calls[0][0].clientMessageId,
+    );
+    expect(h.connect).toHaveBeenCalledOnce();
+  },
+);

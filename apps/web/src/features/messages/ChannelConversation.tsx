@@ -1,3 +1,4 @@
+import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { DirectMessageAction } from '../directMessages/DirectSession';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { MessageEditor } from './MessageEditor';
@@ -5,19 +6,31 @@ import { MessageReactions } from './MessageReactions';
 import { MessageAvatar } from './MessageAvatar';
 import { EditingMessageNotice } from './EditingMessageNotice';
 import { MessageActions, restoreMessageFocus } from './MessageActions';
+import { MessageReportDialog } from './MessageReportDialog';
 import { DeleteMessageConfirmation } from './DeleteMessageConfirmation';
 import {
   CHANNEL_MESSAGE_MAX_LENGTH,
-  useChannelMessages,
+  detectMentionTrigger,
+  messageMentionSegments,
+  refreshProfileSummaries,
   useChannelAuthorNames,
   useChannelAuthorSummaries,
-  refreshProfileSummaries,
+  useChannelMessages,
+  useMessageMentionNames,
   useOptionalUserBlocks,
+  useModerationReportSubmission,
+  type ChannelMessage,
   type ChannelMessagesWithHistoryAdapter,
+  type MentionOption,
+  type MentionOptionsReader,
+  type MentionTarget,
   type ProfileNamesReader,
   type ProfileSummariesReader,
   type UnreadAdapter,
+  type ModerationAdapter,
 } from '@discordia/shared';
+import { getWebMentionOptionsReader } from '../../core/webMentionOptionsReader';
+import { MentionSelector, type MentionSelectorHandle } from './MentionSelector';
 import { useViewedReadProgress } from './useViewedReadProgress';
 import './messages.css';
 import {
@@ -36,7 +49,10 @@ type Props = Readonly<{
   ownAvatarUrl?: string | null;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  mentionOptionsReader?: MentionOptionsReader;
+  roles?: readonly MentionOption[];
   unreadAdapter?: UnreadAdapter;
+  moderationAdapter?: ModerationAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
   back?: () => void;
@@ -60,7 +76,10 @@ export function ChannelConversation({
   ownAvatarUrl,
   profileNamesReader,
   profileSummariesReader,
+  mentionOptionsReader,
+  roles,
   unreadAdapter,
+  moderationAdapter,
   canManageMessages = false,
   refreshNavigation,
   back,
@@ -97,14 +116,68 @@ export function ChannelConversation({
     conversation.messages,
     profileSummariesReader,
   );
+  const mentionNames = useMessageMentionNames(
+    serverId,
+    channelId,
+    conversation.messages,
+    profileNamesReader,
+    roles,
+    profileSummariesReader,
+  );
+  const effectiveMentionReader =
+    mentionOptionsReader ?? getWebMentionOptionsReader();
+
+  const [cursor, setCursor] = useState(conversation.draft.length);
+  const [dismissedTriggerStart, setDismissedTriggerStart] = useState<
+    number | null
+  >(null);
+  const trigger = detectMentionTrigger(conversation.draft, cursor);
+  const selectorOpen =
+    trigger !== null && trigger.start !== dismissedTriggerStart;
+  const selectorRef = useRef<MentionSelectorHandle>(null);
+
   const ownFallback = profileSummariesReader ? null : ownAvatarUrl;
   const userBlocks = useOptionalUserBlocks();
   const [blockTarget, setBlockTarget] = useState<
     (UserBlockTarget & { messageId: string; sequence: number }) | null
   >(null);
   const [contactNotice, setContactNotice] = useState('');
+  const report = useModerationReportSubmission(
+    serverId,
+    moderationAdapter,
+    createReportRequestId,
+    refreshNavigation,
+  );
+  const reportFocus = useRef<{
+    messageId: string;
+    sequence: number;
+    action: 'report-message' | 'report-user';
+  } | null>(null);
   const overLimit = [...conversation.draft].length > CHANNEL_MESSAGE_MAX_LENGTH;
   const composer = useRef<HTMLInputElement>(null);
+
+  const handleMentionSelect = (target: MentionTarget, label: string) => {
+    if (!trigger) return;
+    conversation.mentionComposer.select(
+      target,
+      label,
+      trigger.start,
+      trigger.end,
+    );
+    setDismissedTriggerStart(null);
+    requestAnimationFrame(() => {
+      if (composer.current) {
+        composer.current.focus();
+        const visible =
+          target.kind === 'everyone'
+            ? '@everyone'
+            : `@${label || target.targetId}`;
+        const newPos = trigger.start + visible.length;
+        setCursor(newPos);
+        composer.current.setSelectionRange(newPos, newPos);
+      }
+    });
+  };
 
   return (
     <section
@@ -242,18 +315,32 @@ export function ChannelConversation({
                   tabIndex={-1}
                 >
                   {!continuation && (
-                    <MessageAvatar
-                      src={
-                        authorProfiles.get(message.authorId)?.avatarUrl ??
-                        (message.own ? ownFallback : null)
-                      }
-                    />
+                    <PublicProfileTrigger
+                      userId={message.authorId}
+                      label={`Ver perfil de ${authorName}`}
+                    >
+                      <MessageAvatar
+                        src={
+                          authorProfiles.get(message.authorId)?.avatarUrl ??
+                          (message.own ? ownFallback : null)
+                        }
+                      />
+                    </PublicProfileTrigger>
                   )}
                   <div className="message-body">
                     <strong
                       className={continuation ? 'visually-hidden' : undefined}
                     >
-                      {authorName}
+                      {continuation ? (
+                        authorName
+                      ) : (
+                        <PublicProfileTrigger
+                          userId={message.authorId}
+                          label={`Ver perfil de ${authorName}`}
+                        >
+                          {authorName}
+                        </PublicProfileTrigger>
+                      )}
                     </strong>
                     {!message.own && !continuation && (
                       <DirectMessageAction
@@ -269,7 +356,10 @@ export function ChannelConversation({
                     {conversation.editing?.messageId === message.id ? (
                       <MessageEditor conversation={conversation} />
                     ) : (
-                      <p>{message.content}</p>
+                      <MessageContent
+                        message={message}
+                        mentionNames={mentionNames}
+                      />
                     )}
                     <MessageReactions
                       message={message}
@@ -296,6 +386,41 @@ export function ChannelConversation({
                             }
                           : undefined
                       }
+                      reportPending={Boolean(report.selected)}
+                      reportMessage={
+                        report.available && !message.own
+                          ? () => {
+                              reportFocus.current = {
+                                messageId: message.id,
+                                sequence: message.sequence,
+                                action: 'report-message',
+                              };
+                              report.select(
+                                {
+                                  type: 'message',
+                                  channelId,
+                                  messageId: message.id,
+                                },
+                                `el mensaje de ${authorName}`,
+                              );
+                            }
+                          : undefined
+                      }
+                      reportUser={
+                        report.available && !message.own
+                          ? () => {
+                              reportFocus.current = {
+                                messageId: message.id,
+                                sequence: message.sequence,
+                                action: 'report-user',
+                              };
+                              report.select(
+                                { type: 'user', userId: message.authorId },
+                                `al usuario ${authorName}`,
+                              );
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </article>
@@ -316,6 +441,7 @@ export function ChannelConversation({
         </p>
       )}
       {contactNotice && <p role="status">{contactNotice}</p>}
+      {report.notice && <p role="status">{report.notice}</p>}
       {conversation.deleting && (
         <DeleteMessageConfirmation conversation={conversation} />
       )}
@@ -339,6 +465,21 @@ export function ChannelConversation({
           }}
         />
       )}
+      {report.selected && (
+        <MessageReportDialog
+          state={report}
+          restoreFocus={() => {
+            const target = reportFocus.current;
+            if (target)
+              restoreMessageFocus(
+                target.messageId,
+                target.sequence,
+                target.action,
+              );
+            reportFocus.current = null;
+          }}
+        />
+      )}
       <form
         className="message-composer"
         noValidate
@@ -352,10 +493,35 @@ export function ChannelConversation({
           Mensaje para #{channelName}
         </label>
         <div className="message-input-bar">
+          {selectorOpen && (
+            <MentionSelector
+              ref={selectorRef}
+              serverId={serverId}
+              channelId={channelId}
+              query={trigger.query}
+              reader={effectiveMentionReader}
+              profileNamesReader={profileNamesReader}
+              profileSummariesReader={profileSummariesReader}
+              roles={roles}
+              onSelect={handleMentionSelect}
+              onClose={() => {
+                if (trigger) setDismissedTriggerStart(trigger.start);
+                composer.current?.focus();
+              }}
+            />
+          )}
           <input
             ref={composer}
             type="text"
             id="channel-message"
+            role={selectorOpen ? 'combobox' : undefined}
+            aria-autocomplete={selectorOpen ? 'list' : undefined}
+            aria-expanded={selectorOpen}
+            aria-haspopup={selectorOpen ? 'listbox' : undefined}
+            aria-controls={selectorOpen ? 'mention-options-list' : undefined}
+            aria-activedescendant={
+              selectorOpen ? selectorRef.current?.activeId : undefined
+            }
             placeholder={`Escribí en #${channelName}`}
             value={conversation.draft}
             readOnly={conversation.sending}
@@ -365,7 +531,64 @@ export function ChannelConversation({
             }
             aria-invalid={overLimit || Boolean(conversation.draftError)}
             aria-describedby="channel-message-error"
-            onChange={(event) => conversation.setDraft(event.target.value)}
+            onSelect={(event) => {
+              const pos =
+                event.currentTarget.selectionStart ??
+                event.currentTarget.value.length;
+              setCursor(pos);
+              if (dismissedTriggerStart !== null) {
+                const nextTrigger = detectMentionTrigger(
+                  conversation.draft,
+                  pos,
+                );
+                if (
+                  !nextTrigger ||
+                  nextTrigger.start !== dismissedTriggerStart
+                ) {
+                  setDismissedTriggerStart(null);
+                }
+              }
+            }}
+            onKeyDown={(event) => {
+              if (selectorOpen) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  selectorRef.current?.moveDown();
+                  return;
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  selectorRef.current?.moveUp();
+                  return;
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  if (selectorRef.current?.selectActive()) {
+                    event.preventDefault();
+                    return;
+                  }
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setDismissedTriggerStart(trigger.start);
+                  return;
+                }
+              }
+            }}
+            onChange={(event) => {
+              const text = event.target.value;
+              const pos = event.target.selectionStart ?? text.length;
+              setCursor(pos);
+              conversation.setDraft(text, pos);
+              if (dismissedTriggerStart !== null) {
+                const nextTrigger = detectMentionTrigger(text, pos);
+                if (
+                  !nextTrigger ||
+                  nextTrigger.start !== dismissedTriggerStart
+                ) {
+                  setDismissedTriggerStart(null);
+                }
+              }
+            }}
           />
           <button
             type="submit"
@@ -416,5 +639,36 @@ export function ChannelConversation({
         </p>
       </form>
     </section>
+  );
+}
+
+const createReportRequestId = () => globalThis.crypto.randomUUID();
+
+function MessageContent({
+  message,
+  mentionNames,
+}: {
+  message: ChannelMessage;
+  mentionNames: ReadonlyMap<string, string>;
+}) {
+  const segments = messageMentionSegments(message, mentionNames);
+  if (!segments.length) {
+    return <p>{message.content}</p>;
+  }
+  return (
+    <p>
+      {segments.map((segment, index) =>
+        segment.kind === 'mention' ? (
+          <span
+            key={index}
+            className={`mention-pill mention-pill--${segment.target.kind}`}
+          >
+            {segment.text}
+          </span>
+        ) : (
+          <span key={index}>{segment.text}</span>
+        ),
+      )}
+    </p>
   );
 }

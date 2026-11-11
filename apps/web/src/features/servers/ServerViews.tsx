@@ -1,3 +1,4 @@
+import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { ServerMetricsPanel } from './ServerMetricsPanel';
@@ -595,6 +596,16 @@ export function ServerDetails({
               }
               moderation={
                 <>
+                  <ForbiddenWordsPanel
+                    serverId={state.data.id}
+                    adapter={adapter}
+                    allowed={
+                      (state.data.canManageForbiddenWords ??
+                        state.data.canManageServerSettings) === true &&
+                      !state.error
+                    }
+                    active={managementSection === 'moderation'}
+                  />
                   {moderationAdapter && (
                     <ModerationPanel
                       inline
@@ -626,11 +637,13 @@ export function ServerDetails({
             channelId={selectedChannelId}
             state={state}
             messagesAdapter={messagesAdapter}
+            rolesAdapter={rolesAdapter}
             ownAvatarUrl={ownAvatarUrl}
             profileNamesReader={profileNamesReader}
             profileSummariesReader={profileSummariesReader}
             voicePresence={voicePresence.channels[selectedChannelId]}
             unreadAdapter={unreadAdapter}
+            moderationAdapter={moderationAdapter}
             refreshSession={refreshSession!}
             hidden={Boolean(managementSection)}
           />

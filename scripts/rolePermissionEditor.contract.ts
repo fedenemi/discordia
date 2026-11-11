@@ -50,6 +50,7 @@ export const permissionLabels: Record<EditableRolePermission, RegExp> = {
   manage_channels: /(?:administrar|gestionar|manejar).*canales/i,
   manage_messages: /(?:administrar|gestionar|manejar).*mensajes/i,
   manage_roles: /(?:administrar|gestionar|manejar).*roles/i,
+  mention_everyone: /mencionar.*roles.*todos/i,
   send_messages: /enviar.*mensajes/i,
   speak: /hablar/i,
   view_channels: /ver.*canales/i,

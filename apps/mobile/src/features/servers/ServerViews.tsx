@@ -1,12 +1,16 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
+import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
+  useRoleCatalog,
   useServerActivity,
   useCreateServer,
   useServerList,
   useServerDetail,
   useServerUnreadSnapshots,
   useVoicePresence,
+  type MentionOption,
   type VoicePresenceAdapter,
   type RefreshSessionHandler,
   type RolesAdapter,
@@ -16,6 +20,7 @@ import {
   type ProfileSummariesReader,
   serverInitials,
   type ChannelMessagesAdapter,
+  hasPendingChannelMention,
   type ServerDetail,
   type ServerSummary,
   type ServerUnreadSnapshot,
@@ -32,7 +37,14 @@ import { ServerManagement, type ManagementSection } from './ServerManagement';
 import { ServerDeletionAction } from './ServerDeletion';
 import { ServerSettingsPanel } from './ServerSettingsPanel';
 import { ServerBanner } from './ServerBanner';
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
@@ -43,7 +55,6 @@ import {
   Image,
   ScrollView,
   Text,
-  TextInput,
   View,
   type StyleProp,
   type TextStyle,
@@ -71,6 +82,7 @@ import { ReadFeedback, ServerButton } from './ServerControls';
 import { styles } from './styles';
 import { mobileRolesAdapter } from '../../core/mobileRolesAdapter';
 import { getMobileProfileNamesReader } from '../../core/mobileProfileNamesReader';
+import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 function CommunityWelcome({ create }: { create: () => void }) {
@@ -499,11 +511,22 @@ function ServerAdministration({
       }
       invitations={<InvitationsPanel serverId={props.id} />}
       moderation={
-        <ModerationPanel
-          serverId={props.id}
-          enabled={server.canBanMembers === true && !state.error}
-          refreshNavigation={state.retry}
-        />
+        <>
+          <ForbiddenWordsPanel
+            serverId={server.id}
+            adapter={mobileServersAdapter}
+            allowed={
+              (server.canManageForbiddenWords ?? server.canManageServerSettings) ===
+                true && !state.error
+            }
+            active={section === 'moderation'}
+          />
+          <ModerationPanel
+            serverId={props.id}
+            enabled={server.canBanMembers === true && !state.error}
+            refreshNavigation={state.retry}
+          />
+        </>
       }
     />
   );
@@ -610,6 +633,9 @@ function ServerChannelNavigation({
                   channel.kind === 'text' &&
                   unread?.unreadChannelIds.includes(channel.id),
                 )}
+                hasMention={Boolean(
+                  channel.kind === 'text' && hasPendingChannelMention(unread, channel.id),
+                )}
                 canManageChannels={false}
                 managementDisabled={stale}
                 openChannel={open}
@@ -635,9 +661,11 @@ export function ChannelRoute({
   unreadAdapter,
   back,
   messageSearchReader,
+  rolesAdapter,
   memberRolesAdapter,
   profileNamesReader,
   profileSummariesReader,
+  roles,
   ownAvatarUrl,
   refreshSession,
 }: {
@@ -649,14 +677,27 @@ export function ChannelRoute({
   unreadAdapter?: UnreadAdapter;
   back: () => void;
   messageSearchReader?: MessageSearchReader;
+  rolesAdapter?: RolesAdapter;
   memberRolesAdapter?: MemberRolesAdapter;
   profileNamesReader?: ProfileNamesReader;
   profileSummariesReader?: ProfileSummariesReader;
+  roles?: readonly MentionOption[];
   ownAvatarUrl?: string | null;
   refreshSession?: RefreshSessionHandler;
 }) {
   const active = useVoicePresenceVisibility(Boolean(mobileServersAdapter.navigationLive));
   const state = useServerDetail(serverId, mobileServersAdapter, { active });
+  const roleCatalog = useRoleCatalog(serverId, rolesAdapter ?? mobileRolesAdapter);
+  const resolvedRoles: readonly MentionOption[] = useMemo(
+    () =>
+      roles ??
+      roleCatalog.roles.map(role => ({
+        kind: 'role' as const,
+        targetId: role.id,
+        name: role.name,
+      })),
+    [roles, roleCatalog.roles],
+  );
   // Use the latest callback without treating parent refreshes as a new denial.
   const withdraw = useEffectEvent((reason?: string) => unavailable?.(serverId, reason));
   useEffect(() => {
@@ -721,6 +762,8 @@ export function ChannelRoute({
           unreadAdapter={unreadAdapter}
           profileNamesReader={profileNamesReader}
           profileSummariesReader={profileSummariesReader}
+          moderationAdapter={getMobileModerationAdapter()}
+          roles={resolvedRoles}
           ownAvatarUrl={ownAvatarUrl}
           back={back}
         />

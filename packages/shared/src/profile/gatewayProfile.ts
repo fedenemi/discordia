@@ -1,4 +1,5 @@
 import { isValidProfileStatus } from './profile';
+import { isActivityPreference } from '../presence/protocol';
 import { getActiveSession } from '../auth/activeSession';
 import type {
   OwnProfile,
@@ -64,6 +65,8 @@ function parseProfile(value: unknown): OwnProfile {
     typeof value.name !== 'string' ||
     (value.custom_status !== undefined &&
       !isValidProfileStatus(value.custom_status)) ||
+    (value.activity_preference !== undefined &&
+      !isActivityPreference(value.activity_preference)) ||
     (value.avatar !== null && typeof value.avatar !== 'string') ||
     typeof value.description !== 'string' ||
     typeof value.registered_at !== 'string'
@@ -73,6 +76,9 @@ function parseProfile(value: unknown): OwnProfile {
 
   return {
     displayName: value.name,
+    ...(isActivityPreference(value.activity_preference)
+      ? { activityPreference: value.activity_preference }
+      : {}),
     ...(typeof value.custom_status === 'string'
       ? { customStatus: value.custom_status }
       : {}),
@@ -98,36 +104,13 @@ export function createGatewayProfileReader(
       );
     }
 
-    let response: Response;
-    try {
-      response = await fetchImplementation(profileUrl, {
-        method: 'GET',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-      });
-    } catch {
-      throw new GatewayProfileError(
-        'network_error',
-        'No pudimos comunicarnos con el servidor.',
-      );
-    }
-
-    if (response.status === 401) {
-      throw new GatewayProfileError(
-        'unauthorized',
-        'La sesión no permite consultar el perfil.',
-      );
-    }
-    if (response.status !== 200) throw unexpectedResponse();
-
-    try {
-      return parseProfile(await response.json());
-    } catch (error) {
-      if (error instanceof GatewayProfileError) throw error;
-      throw unexpectedResponse();
-    }
+    return requestProfile(fetchImplementation, profileUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
   };
 }
 
@@ -152,32 +135,76 @@ export function createGatewayProfileUpdater(
 
     const form = profileForm(input, appendAvatar);
 
-    let response: Response;
-    try {
-      response = await fetchImplementation(profileUrl, {
-        method: 'PATCH',
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: form,
-      });
-    } catch {
-      throw new GatewayProfileError(
-        'network_error',
-        'No pudimos comunicarnos con el servidor.',
-      );
-    }
-
-    checkUpdateResponse(response);
-
-    try {
-      return parseProfile(await response.json());
-    } catch (error) {
-      if (error instanceof GatewayProfileError) throw error;
-      throw unexpectedResponse();
-    }
+    return requestProfile(fetchImplementation, profileUrl, {
+      method: 'PATCH',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: form,
+    });
   };
+}
+
+/** Bound fetch and body parsing on Web and Android. React Native's installed
+ * AbortSignal lacks the static timeout API. The explicit race also releases a
+ * preference editor when a fetch implementation ignores cancellation; a timed-out
+ * PATCH is uncertain and must be reconciled by reading, never blindly replayed.
+ */
+async function requestProfile(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<OwnProfile> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(profileNetworkError());
+    }, 10_000);
+  });
+  try {
+    return await Promise.race([
+      readProfileRequest(fetcher, url, { ...init, signal: controller.signal }),
+      expired,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function profileNetworkError() {
+  return new GatewayProfileError(
+    'network_error',
+    'No pudimos comunicarnos con el servidor.',
+  );
+}
+async function readProfileRequest(
+  fetcher: typeof fetch,
+  url: string,
+  init: RequestInit,
+): Promise<OwnProfile> {
+  let response: Response;
+  try {
+    response = await fetcher(url, init);
+  } catch {
+    throw profileNetworkError();
+  }
+  if (init.method === 'PATCH') checkUpdateResponse(response);
+  else {
+    if (response.status === 401)
+      throw new GatewayProfileError(
+        'unauthorized',
+        'La sesión no permite consultar el perfil.',
+      );
+    if (response.status !== 200) throw unexpectedResponse();
+  }
+  try {
+    return parseProfile(await response.json());
+  } catch (error) {
+    if (error instanceof GatewayProfileError) throw error;
+    throw unexpectedResponse();
+  }
 }
 
 function checkUpdateResponse(response: Response): void {
@@ -208,6 +235,15 @@ function profileForm(
   appendAvatar: (form: FormData, avatar: ProfileAvatarUpload) => void,
 ): FormData {
   const form = new FormData();
+  if (input.activityPreference !== undefined) {
+    if (!isActivityPreference(input.activityPreference)) {
+      throw new GatewayProfileError(
+        'invalid_profile',
+        'Elegí un estado de actividad válido.',
+      );
+    }
+    form.append('activity_preference', input.activityPreference);
+  }
   if (input.displayName !== undefined) form.append('name', input.displayName);
   if (input.description !== undefined) {
     form.append('description', input.description);

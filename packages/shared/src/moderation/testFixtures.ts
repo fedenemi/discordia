@@ -8,6 +8,15 @@ import type {
   MuteCommand,
   ServerBan,
 } from './moderation';
+import type {
+  ModerationAuditEntry,
+  ModerationAuditPage,
+} from './moderationAudit';
+import type {
+  CreateModerationReportCommand,
+  ModerationReport,
+  ModerationReportPage,
+} from './moderationReports';
 
 export const serverId = '11111111-1111-4111-8111-111111111111';
 export const userId = '22222222-2222-4222-8222-222222222222';
@@ -35,10 +44,60 @@ export const page: ModerationPage = {
   members: [member],
   nextCursor: null,
 };
+export const auditEntry: ModerationAuditEntry = {
+  id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+  action: 'user_banned',
+  actorUserId: session.identity.userId,
+  targetUserId: userId,
+  occurredAt: '2026-10-31T12:00:00Z',
+  channelId: null,
+  messageId: null,
+};
+export const auditPage: ModerationAuditPage = {
+  serverId,
+  entries: [auditEntry],
+  nextCursor: null,
+};
 export const command: BanCommand = {
   userId,
   requestId: '66666666-6666-4666-8666-666666666666',
   reason: 'Repeated harassment',
+};
+export const reportId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+export const reportRequestId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+export const channelId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+export const messageId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+export function reportResult(
+  input: CreateModerationReportCommand = {
+    requestId: reportRequestId,
+    target: { type: 'user', userId },
+    reason: 'Repeated harassment',
+  },
+): ModerationReport {
+  return {
+    id: reportId,
+    serverId,
+    reporterUserId: session.identity.userId,
+    requestId: input.requestId,
+    target:
+      input.target.type === 'user'
+        ? input.target
+        : {
+            ...input.target,
+            authorUserId: userId,
+            messageCreatedAt: '2026-11-07T12:00:00Z',
+          },
+    reason: input.reason,
+    status: 'pending',
+    createdAt: '2026-11-08T12:00:00Z',
+    resolvedAt: null,
+    resolvedByUserId: null,
+  };
+}
+export const reportPage: ModerationReportPage = {
+  serverId,
+  reports: [reportResult()],
+  nextCursor: null,
 };
 export function banResult(input: BanCommand = command): ServerBan {
   return {
@@ -84,6 +143,7 @@ export function wireBan(input: BanCommand = command) {
 export function adapterFixture(): ModerationAdapter {
   return {
     kick: vi.fn().mockResolvedValue(undefined),
+    listAudit: vi.fn().mockResolvedValue(auditPage),
     listBans: vi
       .fn()
       .mockResolvedValue({ serverId, bans: [banResult()], nextCursor: null }),
@@ -114,6 +174,19 @@ export function adapterFixture(): ModerationAdapter {
       }),
     ),
     revokeMute: vi.fn().mockResolvedValue(undefined),
+    createReport: vi
+      .fn()
+      .mockImplementation(
+        async (_server, input: CreateModerationReportCommand) =>
+          reportResult(input),
+      ),
+    listReports: vi.fn().mockResolvedValue(reportPage),
+    resolveReport: vi.fn().mockImplementation(async (_server, _id, status) => ({
+      ...reportResult(),
+      status,
+      resolvedAt: '2026-11-08T13:00:00Z',
+      resolvedByUserId: session.identity.userId,
+    })),
   };
 }
 export function deferred<T>() {

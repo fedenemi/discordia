@@ -1,9 +1,11 @@
+import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ProfileStatusField } from './ProfileStatusField';
+import { ActivityPreferenceSelector } from './ActivityPreferenceSelector';
 import { ActionToast } from '../../components/ui/ActionToast';
 import { MotionView } from '../../components/ui/MotionView';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Platform, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Text, View } from 'react-native';
 import { usePortraitLayout } from '../../components/ui/usePortraitLayout';
 import { Sheet } from '../../components/ui/Sheet';
 import { Icon, IconButton } from '../../components/ui/Icon';
@@ -144,12 +146,14 @@ function ProfileEditForm({
 
 function ProfileDetails({
   profile,
+  reader,
   updater,
   pickAvatar,
   initialEditing = false,
 }: {
   initialEditing?: boolean;
   profile: OwnProfile;
+  reader?: ProfileReader;
   updater?: ProfileUpdater;
   pickAvatar?: () => Promise<ProfileAvatarUpload | undefined>;
 }) {
@@ -169,6 +173,9 @@ function ProfileDetails({
         pointerEvents={editing ? 'none' : 'auto'}
         importantForAccessibility={editing ? 'no-hide-descendants' : 'auto'}>
         <ProfileIdentity profile={visibleProfile} />
+        {reader && updater && (
+          <ActivityPreferenceSelector reader={reader} updater={updater} />
+        )}
         <ProfileInformation
           profile={visibleProfile}
           available={Boolean(updater && pickAvatar)}
@@ -220,6 +227,7 @@ function ProfileContent({
   return (
     <ProfileDetails
       profile={state.profile}
+      reader={reader}
       updater={updater}
       pickAvatar={pickAvatar}
       initialEditing={initialEditing}

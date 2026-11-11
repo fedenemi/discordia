@@ -38,6 +38,17 @@ It is a working reference, not an API specification: routes, payloads,
 authentication, and realtime events are implemented only after their owning
 backend service publishes an approved, versioned contract.
 
+## Public profiles (DIS-24)
+
+The public-profile reader combines Users' authenticated minimal target read and
+Servers' current pair-qualified community page through Gateway. It reuses
+Communications effective presence, clears retired view/login data and separates
+unavailable targets from retryable dependency failure. Entry points, bounded
+reads and lifecycle are described in the [shared guide](../../../docs/public-profile.md);
+the [canonical contract](../../../../discordia-infra/docs/contracts/public-profile-v1.md)
+defines ownership. No production configuration, dependency or migration is added.
+Installed-device and full integrated UI acceptance remain separate from builds.
+
 ## Current readiness
 
 The member moderation panel consumes DIS-278 navigation/roster and DIS-212 ban
@@ -406,6 +417,19 @@ Servers decision after an unmute or expiry; it does not grant access locally.
 Voice keeps its existing explicit join/retry path. Native feedback must refer to
 current permissions and must not claim that every text or voice denial is a mute.
 
+### Moderation reports
+
+Native server-message actions submit user or message reports through the Shared
+moderation adapter. Android sends a required normalized reason and memory-only
+request UUID, keeps confirmed conversation state visible, and never sends or
+stores message content as report evidence. Unknown results require an explicit
+retry of the same command. The moderation workspace's **Reportes** section reads
+Servers-owned pending rows, enriches names through Users, retains UUID fallbacks,
+and offers refresh, pagination, review, and dismissal confirmations using native
+48 dp controls and TalkBack feedback. Servers authorizes every operation; a
+`401` or `403` clears the protected inbox. See the
+[maintained moderation contract](../../../docs/moderation-ui.md#moderation-reports-dis-372).
+
 ## Channel-message UI
 
 DIS-136 keeps the accessible Mobile text-channel route and composer behind the
@@ -590,8 +614,9 @@ Before implementing a mobile WebSocket client, additionally agree on:
 Voice uses Shared's validated room protocol and the existing Mobile session
 boundary. `connected` confirms socket readiness; `voice_joined` confirms admission
 after Servers' `connect_voice` decision. Native permission, capture and WebRTC
-stay in Mobile. Route blur, background, denied admission or lost connection stop
-capture and peers. See [voice setup and acceptance](voice.md).
+stay in Mobile. Route blur, lock, denied admission or lost connection stop
+capture and peers. Backgrounding keeps audio/screen only during an active
+presentation and stops camera; ending a hidden presentation closes the call. See [voice setup and acceptance](voice.md).
 
 `EXPO_PUBLIC_API_BASE_URL` is the public gateway address embedded in the client
 build. A physical device cannot reach the development machine through its own
@@ -738,3 +763,33 @@ independent of channels. Shared serializes `dm.*.v1` mutations, validates all
 responses and reconciles fixed-through history before uncertain retries. See
 [the maintained client contract](../../../docs/direct-messages.md) for session
 lifecycle, error semantics, the explicit Gateway probe and separate native acceptance.
+
+## Activity notification preferences
+
+Notificaciones adds **Todos los mensajes**, **Solo menciones**, and **Ninguno** for the server
+and each text channel. Channels also offer **Usar opción del servidor**; selecting an explicit
+channel mode replaces the server choice. The independent mute switches remain a pause that
+suppresses all alerts, including mentions, without losing the selected modes or unread badges.
+Shared owns precedence, validated snapshots, Gateway writes, serialization and authoritative
+rereads; the platform owns accessible controls and feedback. Another session refreshes through
+the existing recipient invalidation feed. Changed policies establish a quiet comparison baseline.
+
+The API must expose both new alert-state fields before controls become available. Older APIs
+retain unread/mute support. Deploy Notifications **V6 (one migration)** before the clients;
+App migrations and new environment variables: **None**. No push permission/dependency is added.
+See [the owning API contract](../../../../discordia-notifications/docs/contracts/notification-preferences-v1.md).
+Verify actual foreground regular/mention suppression, channel inheritance/reset, reload, another
+session, uncertain writes, permission withdrawal and long-name/accessibility behavior. Browser
+checks and bundle exports do not establish physical Android or production delivery acceptance.
+
+## Recent notification center
+
+The Notificaciones rail entry opens the ordinary home route with view=notifications.
+ConnectedNotificationCenter binds AppState, native Back and safe-area inset; it delegates source
+paging/login retirement to Shared and conversation access to the existing channel/DM owners.
+The [client history guide](../../../docs/notification-history.md) and
+[canonical contract](../../../../discordia-infra/docs/contracts/notification-history-v1.md)
+define finite windows, 30-day source coverage and distinct filtered/error/empty states.
+No App migration, dependency or new environment variable is added. Verify foreground/background,
+Back, enlarged text, safe areas and correct conversation actions on installed Android separately;
+native tests and Android/iOS exports are not physical-device acceptance.

@@ -1,7 +1,8 @@
+import { ActivityTextInput as TextInput } from '../../../components/ui/ActivityTextInput';
 import { MotionPressable as Pressable } from '../../../components/ui/MotionPressable';
 import { theme } from '../../../components/ui/theme';
 import { useState } from 'react';
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { StyleSheet, Text, View, type TextInputProps } from 'react-native';
 
 type AuthFieldProps = Readonly<{
   autoComplete?: TextInputProps['autoComplete'];

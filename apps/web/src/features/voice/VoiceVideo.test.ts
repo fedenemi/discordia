@@ -46,9 +46,22 @@ function peer(video: VoiceVideo, id = 'peer', negotiate = true) {
     receiver: { track: remote },
     sender,
   };
+  const screenSender = {
+    track: null as MediaStreamTrack | null,
+    replaceTrack: vi.fn(async (track: MediaStreamTrack | null) => {
+      screenSender.track = track;
+    }),
+  };
+  const screenRemote = new Track();
+  screenRemote.muted = true;
   const slots = {
     camera: slot,
-    screen: { ...slot, mid: 'screen' },
+    screen: {
+      ...slot,
+      mid: 'screen',
+      receiver: { track: screenRemote },
+      sender: screenSender,
+    },
   } as unknown as Parameters<VoiceVideo['negotiated']>[1];
   const channel = new Channel();
   const connection = {
@@ -57,16 +70,26 @@ function peer(video: VoiceVideo, id = 'peer', negotiate = true) {
   };
   video.addPeer(id, connection as unknown as RTCPeerConnection, true);
   if (negotiate) video.negotiated(id, slots);
-  return { remote, sender, slots, channel, connection };
+  return {
+    remote,
+    sender,
+    screenRemote,
+    screenSender,
+    slots,
+    channel,
+    connection,
+  };
 }
 const local = () => new Stream([new Track()]);
 let capture: ReturnType<typeof vi.fn>;
+let displayCapture: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.stubGlobal('MediaStream', Stream);
   capture = vi.fn(async () => local());
+  displayCapture = vi.fn(async () => local());
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
-    value: { getUserMedia: capture },
+    value: { getUserMedia: capture, getDisplayMedia: displayCapture },
   });
 });
 afterEach(() => {
@@ -333,6 +356,168 @@ it('does not let a late failed newcomer attachment cancel a newer explicit camer
   reject(new Error('old publication failed'));
   await vi.waitFor(() => expect(video.snapshot.camera.status).toBe('on'));
   expect(a.sender.track).toBe(video.snapshot.camera.track);
+  expect(video.snapshot.cameraError).toBeUndefined();
+  video.close();
+});
+
+const shared = async (video: VoiceVideo) => {
+  video.setScreen(true);
+  await vi.waitFor(() => expect(video.snapshot.screen.status).toBe('on'));
+};
+
+it('captures screen only on demand and stops it without changing an active camera', async () => {
+  const video = new VoiceVideo(vi.fn());
+  const a = peer(video);
+  await started(video);
+  const camera = video.snapshot.camera.track;
+  expect(displayCapture).not.toHaveBeenCalled();
+  await shared(video);
+  expect(displayCapture).toHaveBeenCalledExactlyOnceWith({
+    video: true,
+    audio: false,
+  });
+  expect(a.screenSender.track).toBe(video.snapshot.screen.track);
+  expect(a.sender.track).toBe(camera);
+  expect(a.channel.send).toHaveBeenLastCalledWith(
+    '{"camera":true,"screen":true}',
+  );
+  const screen = video.snapshot.screen.track;
+  video.setScreen(false);
+  expect(screen?.readyState).toBe('ended');
+  expect(video.snapshot.localScreen).toBeUndefined();
+  expect(camera?.readyState).toBe('live');
+  expect(a.sender.track).toBe(camera);
+  expect(a.channel.send).toHaveBeenLastCalledWith(
+    '{"camera":true,"screen":false}',
+  );
+  await vi.waitFor(() => expect(a.screenSender.track).toBeNull());
+  await shared(video);
+  video.setCamera(false);
+  expect(video.snapshot.screen.track?.readyState).toBe('live');
+  expect(a.connection.close).not.toHaveBeenCalled();
+  video.close();
+});
+
+it('uses the screen MID and hides only that screen when the browser stops sharing', async () => {
+  const video = new VoiceVideo(vi.fn());
+  const a = peer(video);
+  a.remote.muted = a.screenRemote.muted = false;
+  a.channel.onmessage?.({ data: '{"camera":true,"screen":true}' });
+  expect(video.snapshot.remoteScreens.get('peer')?.getVideoTracks()[0]).toBe(
+    a.screenRemote,
+  );
+  expect(video.snapshot.remoteCameras.get('peer')?.getVideoTracks()[0]).toBe(
+    a.remote,
+  );
+  a.channel.onmessage?.({ data: '{"camera":true,"screen":false}' });
+  expect(video.snapshot.remoteScreens.size).toBe(0);
+  expect(video.snapshot.remoteCameras.size).toBe(1);
+  await started(video);
+  await shared(video);
+  const screen = video.snapshot.screen.track as unknown as Track;
+  screen.readyState = 'ended';
+  screen.dispatchEvent(new Event('ended'));
+  expect(video.snapshot.screen.status).toBe('off');
+  expect(video.snapshot.camera.status).toBe('on');
+  await vi.waitFor(() => expect(a.screenSender.track).toBeNull());
+  await shared(video);
+  screen.dispatchEvent(new Event('ended'));
+  expect(video.snapshot.screen.status).toBe('on');
+  video.close();
+});
+
+it.each(['cancel', 'unsupported'] as const)(
+  'keeps camera and peers alive after screen picker %s',
+  async (reason) => {
+    const video = new VoiceVideo(vi.fn());
+    const a = peer(video);
+    await started(video);
+    if (reason === 'cancel')
+      displayCapture.mockRejectedValueOnce(
+        new DOMException('cancel', 'NotAllowedError'),
+      );
+    else
+      Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', {
+        configurable: true,
+        value: undefined,
+      });
+    video.setScreen(true);
+    await vi.waitFor(() => expect(video.snapshot.screen.status).toBe('error'));
+    expect(video.snapshot.camera.status).toBe('on');
+    expect(video.snapshot.screenError).toContain('No se inició');
+    expect(a.connection.close).not.toHaveBeenCalled();
+    expect(a.screenSender.track).toBeNull();
+    video.close();
+  },
+);
+
+it.each(['stop', 'close'] as const)(
+  'discards a late picker result after %s without opening duplicate pickers',
+  async (action) => {
+    let resolve!: (stream: Stream) => void;
+    displayCapture.mockImplementationOnce(
+      () =>
+        new Promise<Stream>((done) => {
+          resolve = done;
+        }),
+    );
+    const video = new VoiceVideo(vi.fn());
+    const a = peer(video);
+    await started(video);
+    video.setScreen(true);
+    video.setScreen(true);
+    expect(displayCapture).toHaveBeenCalledOnce();
+    if (action === 'close') video.close();
+    else video.setScreen(false);
+    const late = local();
+    resolve(late);
+    await vi.waitFor(() => expect(late.tracks[0].readyState).toBe('ended'));
+    expect(video.snapshot.localScreen).toBeUndefined();
+    expect(
+      a.screenSender.replaceTrack.mock.calls.every(([track]) => track === null),
+    ).toBe(true);
+    video.close();
+  },
+);
+
+it('gives newcomers both active sources and releases both when the state channel is lost', async () => {
+  const video = new VoiceVideo(vi.fn());
+  await started(video);
+  await shared(video);
+  const camera = video.snapshot.camera.track;
+  const screen = video.snapshot.screen.track;
+  const a = peer(video, 'new', false);
+  a.channel.readyState = 'connecting';
+  video.negotiated('new', a.slots);
+  expect(a.screenSender.replaceTrack).not.toHaveBeenCalled();
+  a.channel.readyState = 'open';
+  a.channel.onopen?.(new Event('open'));
+  await vi.waitFor(() => expect(a.screenSender.track).toBe(screen));
+  expect(a.sender.track).toBe(camera);
+  expect(a.channel.send).toHaveBeenLastCalledWith(
+    '{"camera":true,"screen":true}',
+  );
+  a.channel.close();
+  expect(screen?.readyState).toBe('ended');
+  expect(camera?.readyState).toBe('ended');
+  expect(a.connection.close).not.toHaveBeenCalled();
+  video.close();
+});
+
+it('cleans up partially published screen on failure while camera stays on', async () => {
+  const video = new VoiceVideo(vi.fn());
+  const a = peer(video, 'a');
+  const b = peer(video, 'b');
+  await started(video);
+  const camera = video.snapshot.camera.track;
+  b.screenSender.replaceTrack.mockRejectedValueOnce(
+    new Error('codec envelope'),
+  );
+  video.setScreen(true);
+  await vi.waitFor(() => expect(video.snapshot.screen.status).toBe('error'));
+  expect(a.screenSender.track).toBeNull();
+  expect(a.sender.track).toBe(camera);
+  expect(camera?.readyState).toBe('live');
   expect(video.snapshot.cameraError).toBeUndefined();
   video.close();
 });

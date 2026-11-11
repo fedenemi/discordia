@@ -167,6 +167,68 @@ were undone. Both platforms retain loading, empty, partial, stale and safe error
 feedback. These client changes introduce no environment variables, migrations,
 backend contracts or dependencies.
 
+## Moderation audit log
+
+The third **Registro de auditoría** section consumes only:
+
+```text
+GET /api/v1/servers/{server_id}/moderation/audit?limit=50&cursor=<opaque>
+```
+
+Servers supplies the immutable action, actor and target IDs, authoritative time,
+optional channel/message IDs, and newest-first order. Shared accepts only the exact
+page and entry fields, the five published actions, canonical UUIDs, timezone-aware
+timestamps and opaque 22-character cursors. A message-deletion action requires both
+channel and message IDs; other actions cannot invent message context. Unknown fields,
+duplicate rows and incoherent order are rejected.
+
+`useModerationAudit` owns one memory-only observation for the current server and
+logical login. Opening the section reads the first page. **Actualizar registro**
+replaces it with a fresh authoritative page and **Cargar más acciones** follows the
+opaque cursor without polling. Duplicate continuation IDs or cursor cycles discard
+the incoherent catalog. A transient continuation failure retains confirmed rows as
+stale and disables further pagination until refresh succeeds.
+
+Actor and target names reuse the existing bounded Users profile-name reader. Names
+decorate stable IDs but never replace identity or authorization. Missing/deleted
+profiles remain visible by UUID; a temporary name-read failure keeps all audit facts
+and offers **Reintentar nombres** without rereading Servers. No deleted message
+content, ban reason, profile cache or locally reconstructed moderation history is
+displayed.
+
+A `401`, `403`, unavailable membership/server, disabled moderation hint, server
+change or logical-login change clears protected rows and retires pending reads. The
+navigation hint only controls presentation; Servers reauthorizes every page. Audit
+entries are never written to `localStorage`, `sessionStorage`, `AsyncStorage`,
+`SecureStore` or another durable client cache.
+
+Web uses native buttons for keyboard operation and visible focus, wraps controls and
+identifiers at enlarged text, and exposes loading/errors through status and alert
+semantics. Android uses the same Shared state with 48-dp native controls, selectable
+IDs, enlarged-text-safe cards and TalkBack announcements containing the action,
+time, actor, target and optional message context.
+
+The production adapter assertion is:
+
+```sh
+bash scripts/assert-moderation-audit-gateway-contract.sh \
+  ../discordia-infra/.env.test.example \
+  ../discordia-infra/compose.test.yaml \
+  ../discordia-servers
+```
+
+It uses real Users, Gateway, Servers and PostgreSQL and verifies mute creation,
+mute revocation, ban creation, ban revocation, name enrichment, newest-first order
+and ordinary-member denial. The compatible Servers revision is
+`52b06486eed3e4cdc689e60349044d73c4dabf06`.
+
+Moderator message deletion remains asynchronous. The compatible Communications
+revision `7101dea98d838c44c480cacbc05d67309e4765a5` owns the MongoDB tombstone and
+RabbitMQ event; refresh displays its Servers entry only after delivery. Its isolated
+combined-stack assertion remains required before claiming browser/APK end-to-end
+acceptance. App unit/component tests and bundle exports do not prove broker delivery
+or installed-device TalkBack behavior.
+
 ### Ban Gateway assertion
 
 From the App repository root, using Node 22.22.3 and npm 11.19.0:
@@ -198,6 +260,59 @@ and process-local; the UI introduces no new revocation protocol, fixed eviction
 deadline, or guarantee of simultaneous cleanup across processes. Socket closure
 and command denials continue through the existing conversation and voice cleanup
 paths. Invitation redemption checks the active ban at Servers.
+
+## Moderation reports (DIS-372)
+
+Server-message actions now offer **Reportar mensaje** and **Reportar usuario**
+for another member's message. Both open an explicit confirmation with a required
+reason. Shared normalizes the reason with Servers' Python whitespace contract,
+rejects blank text, null bytes, and more than 500 Unicode code points, and creates
+one UUID `request_id` for that exact selection. The message command sends only
+`channel_id` and `message_id`; its displayed content is neither copied into the
+report nor treated as proof that the message remains reportable.
+
+Creation uses
+`POST /api/v1/servers/{server_id}/moderation/reports`. A confirmed `200` or `201`
+must identify the same reporter, request ID, normalized reason, target, and a new
+pending report. `report_already_pending` has dedicated feedback and creates no
+second local row. A lost response, deadline, malformed acknowledgement, or unknown
+write result freezes the exact command in memory. It is never replayed
+automatically; the person may explicitly retry with the same request ID or close
+the confirmation. Message-validation unavailability is presented as an upstream
+availability problem, not as a statement that the message or author is invalid.
+
+The existing moderation workspace adds **Reportes** when navigation presents the
+moderation hint. That hint only controls presentation. Servers rechecks current
+owner, explicit administrator, or `ban_members` authority on every list and
+mutation. The inbox reads pending rows from
+`GET /api/v1/servers/{server_id}/moderation/reports?limit=50&cursor=...` in the
+returned newest-first order. Explicit refresh and load-more controls own paging;
+duplicate rows, reversed boundaries, or cursor cycles fail closed. A transient
+continuation failure retains confirmed rows as stale and disables further paging
+until refresh. A denial or lost session clears every protected row.
+
+Reporter, target-author, and resolver names reuse Users' bounded profile-name
+reader. Each row always retains the stable UUID fallback, including after member
+removal, message deletion, duplicate names, or a failed lookup. Message reports
+show only Servers-retained channel, message, author, and creation identifiers;
+clients never reconstruct deleted content.
+
+**Marcar revisado** and **Descartar** require a second confirmation before
+`PATCH /api/v1/servers/{server_id}/moderation/reports/{report_id}`. Only an exact
+terminal acknowledgement removes the row. A report acknowledged as resolved is
+filtered from a following stale catalog response. Unknown mutation results keep
+the exact report and selected outcome for an explicit retry. Neither action
+deletes a message, mutes, kicks, or bans anyone.
+
+Submission drafts, request IDs, report rows, cursors, and unresolved mutations
+remain in React memory. They are never written to `localStorage`,
+`sessionStorage`, `AsyncStorage`, or `SecureStore`. Logical login, server, adapter,
+or capability retirement aborts local waiting and ignores late results. Web uses
+native buttons/dialog semantics, visible focus, focus restoration, and wrapping
+layouts. Android uses native controls, at least 48 dp actions, enlarged-text
+wrapping, live regions, and TalkBack announcements. Automated accessibility
+checks do not replace a keyboard/screen-reader browser pass or an installed-APK
+TalkBack pass.
 
 ## Verification record
 
