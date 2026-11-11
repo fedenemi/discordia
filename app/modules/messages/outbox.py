@@ -1,4 +1,10 @@
-"""Transactional outbox processor for publishing persisted channel activity."""
+"""Transactional outbox processor for publishing persisted channel and direct-message facts.
+
+Writers insert outbox rows in the same MongoDB transaction as the fact they
+describe; this worker later leases and publishes them to ``discordia.events``.
+Publication is at least once, so consumers must tolerate redelivery of the same
+stable event ID.
+"""
 
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ if TYPE_CHECKING:
     from app.integrations.rabbitmq import EventPublisher
 from app.modules.messages.schemas import (
     ChannelHistoryDeletedNotificationPayload,
+    DirectMessageCreatedNotificationPayload,
     EventEnvelope,
     MessageCreatedNotificationPayload,
     MessageMentionsCreatedNotificationPayload,
@@ -36,11 +43,18 @@ DURABLE_RETRY_EVENT_TYPES = frozenset(
         "communications.server_history_deleted.v1",
         "communications.message_deleted_by_moderator.v1",
         "communications.message_mentions_created.v1",
+        "communications.direct_message_created.v1",
     }
 )
+# Push-producing events are published with mandatory routing: if Notifications'
+# durable queue is not bound yet, RabbitMQ returns the event and the row stays
+# pending (durable retry above) instead of being silently dropped by the exchange.
+# Notifications discards push work older than ten minutes, so a late publication
+# after an outage cannot produce a stale OS notification.
 MANDATORY_EVENT_TYPES = frozenset(
     {
         "communications.message_mentions_created.v1",
+        "communications.direct_message_created.v1",
     }
 )
 
@@ -53,6 +67,7 @@ def _notification_payload(
     | ModeratorMessageDeletedNotificationPayload
     | ChannelHistoryDeletedNotificationPayload
     | ServerHistoryDeletedNotificationPayload
+    | DirectMessageCreatedNotificationPayload
 ):
     """Validate the payload variant selected by the persisted event discriminator."""
     if event_type == "communications.message_created.v1":
@@ -106,7 +121,23 @@ def _notification_payload(
             ),
             purged_at=payload["purged_at"],
         )
+    if event_type == "communications.direct_message_created.v1":
+        return _direct_message_payload(payload)
     raise ValueError(f"Unsupported outbox event type: {event_type}")
+
+
+def _direct_message_payload(payload: dict[str, Any]) -> DirectMessageCreatedNotificationPayload:
+    """Rebuild the private push fact from BSON, requiring standard UUID subtype 4.
+
+    Only the six contract fields are read, so even a corrupt row holding extra
+    private data could not leak it into the published event.
+    """
+    identifiers = ("conversation_id", "message_id", "author_id", "recipient_id")
+    return DirectMessageCreatedNotificationPayload(
+        **{name: require_standard_uuid(payload[name], field=name) for name in identifiers},
+        sequence=payload["sequence"],
+        created_at=payload["created_at"],
+    )
 
 
 def serialize_outbox_event(doc: MessageOutboxDocument) -> bytes:

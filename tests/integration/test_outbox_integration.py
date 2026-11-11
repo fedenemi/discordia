@@ -14,8 +14,11 @@ from dotenv import dotenv_values
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.core.config import RabbitMQSettings
+from app.db.migrations.runner import run_migrations
 from app.integrations.rabbitmq import RabbitMQEventPublisher
 from app.modules.messages import MessageService, SendMessageCommand
+from app.modules.messages.direct_repository import DirectRepository
+from app.modules.messages.direct_schemas import DirectSend
 from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.schemas import DeleteMessageCommand, MessageMentionResult
 from tests.mention_fixtures import recipient
@@ -329,5 +332,77 @@ async def test_outbox_publishes_mentions_event_to_rabbitmq(
         await database.channel_streams.delete_one({"_id": channel_id})
         await database.server_streams.delete_one({"_id": server_id})
         await mentions_queue.delete()
+        await publisher.close()
+        await connection.close()
+
+
+async def test_real_rabbitmq_publishes_exact_content_free_direct_message_event(
+    runtime_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+    migration_database: tuple[Any, AsyncDatabase[dict[str, Any]]],
+) -> None:
+    client, database = runtime_database
+    _, migration = migration_database
+    await run_migrations(migration)
+    store = DirectRepository(database, client)
+    rabbit_settings = _test_rabbitmq_settings()
+    connection = await aio_pika.connect_robust(
+        host=rabbit_settings.host,
+        port=rabbit_settings.port,
+        login=rabbit_settings.user,
+        password=rabbit_settings.password.get_secret_value(),
+        virtualhost=rabbit_settings.virtual_host,
+        timeout=rabbit_settings.connection_timeout_seconds,
+    )
+    channel = await connection.channel()
+    exchange = await channel.declare_exchange(
+        rabbit_settings.events_exchange, type=aio_pika.ExchangeType.TOPIC, durable=True
+    )
+    event_type = "communications.direct_message_created.v1"
+    # Mandatory routing requires a bound queue, as Notifications provides in production.
+    queue = await channel.declare_queue(exclusive=True)
+    await queue.bind(exchange, routing_key=event_type)
+    publisher = RabbitMQEventPublisher(rabbit_settings)
+    processor = OutboxProcessor(database, publisher)
+    author, recipient_id = uuid4(), uuid4()
+    command = DirectSend(
+        type="dm.send.v1",
+        recipient_id=recipient_id,
+        client_message_id=uuid4(),
+        content="must not enter the push event",
+    )
+
+    try:
+        saved = await store.send(author, command)
+        assert await store.send(author, command) == saved
+        row = await database.message_outbox.find_one({"payload.message_id": saved.id})
+        await processor.process_batch(limit=10)
+
+        delivery = await queue.get(timeout=5.0)
+        await delivery.ack()
+        created_at = saved.created_at.isoformat().replace("+00:00", "Z")
+        assert json.loads(delivery.body) == {
+            "id": str(row["_id"]),
+            "type": event_type,
+            "occurred_at": created_at,
+            "payload": {
+                "conversation_id": str(saved.conversation_id),
+                "message_id": str(saved.id),
+                "author_id": str(author),
+                "recipient_id": str(recipient_id),
+                "sequence": "1",
+                "created_at": created_at,
+            },
+        }
+        assert b"must not enter" not in delivery.body
+        assert str(command.client_message_id).encode() not in delivery.body
+        published = await database.message_outbox.find_one({"_id": row["_id"]})
+        assert published["status"] == "published" and published["purge_after"] is not None
+        assert await database.message_outbox.count_documents({"payload.message_id": saved.id}) == 1
+        assert await queue.get(timeout=0.2, fail=False) is None
+    finally:
+        await migration.message_outbox.delete_many({"payload.author_id": author})
+        await migration.direct_messages.delete_many({"author_id": author})
+        await migration.direct_conversations.delete_many({"participants": author})
+        await queue.delete()
         await publisher.close()
         await connection.close()
