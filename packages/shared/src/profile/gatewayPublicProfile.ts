@@ -32,7 +32,9 @@ async function fetchValue(
   token: string,
   signal: AbortSignal,
 ) {
-  const response = await transport.fetcher(`${transport.root}${path}`, {
+  // Call fetch without a transport receiver: native browser fetch rejects that object.
+  const fetcher = transport.fetcher;
+  const response = await fetcher(`${transport.root}${path}`, {
     method: 'GET',
     cache: 'no-store',
     signal,
