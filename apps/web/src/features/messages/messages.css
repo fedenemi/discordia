@@ -768,3 +768,59 @@
   display: block;
   border-radius: 8px;
 }
+.custom-emoji {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+.composer-emoji-picker {
+  position: relative;
+}
+.servers-shell .composer-emoji-trigger {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 20px;
+  cursor: pointer;
+}
+.servers-shell .composer-emoji-trigger:hover {
+  background: var(--color-hover);
+}
+.composer-emoji-list {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(6, 40px);
+  gap: 4px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-raised);
+}
+.composer-emoji-list button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+.composer-emoji-list button:hover,
+.composer-emoji-list button:focus-visible {
+  background: var(--color-hover);
+}

@@ -133,6 +133,23 @@ describe('Expo-native server multipart composition (DIS-265)', () => {
     expect(body).toContain('native-icon-bytes');
     expect(body).not.toContain('file:///');
   });
+  it('serializes a custom emoji as exactly name and image parts', async () => {
+    nativeFormData();
+    const { createMobileCustomEmojiMultipart } = await import('./mobileServersAdapter');
+    const form = createMobileCustomEmojiMultipart('party_cat', {
+      kind: 'native',
+      uri: 'file:///party.gif',
+      fileName: 'party.gif',
+      mimeType: 'image/gif',
+      size: 16,
+    });
+    expect([...form.keys()]).toEqual(['name', 'image']);
+    const body = new TextDecoder().decode((await convertFormData(form)).body);
+    expect(body).toContain('name="name"\r\n\r\nparty_cat');
+    expect(body).toContain('name="image"; filename="party.gif"');
+    expect(body).toContain('content-type: image/gif');
+    expect(body).not.toContain('file:///');
+  });
   it('exposes the installed serializer rejection of the previous URI-object transport', async () => {
     nativeFormData();
     const form = new FormData();

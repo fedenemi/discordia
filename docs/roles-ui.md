@@ -413,7 +413,8 @@ the own-administrator safeguard on every request. Reuse the
 [shared permission-edit sequence](roles-shared.md#permission-editing).
 
 The test contract requires named row actions with role name and hierarchy
-position, ten Spanish-labelled checkboxes for explicit grants, **Guardar
+position, Spanish-labelled checkboxes for every explicit grant (including
+**Gestionar emojis** for `manage_emojis`), **Guardar
 permisos**, and Android's **Usar permisos guardados**. Web keeps only discard and
 save controls and directs fresh-review recovery to a page reload. Android exposes saved metadata in a
 region labelled **Permisos guardados**, including the returned grants and version.

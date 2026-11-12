@@ -48,6 +48,7 @@ export const permissionLabels: Record<EditableRolePermission, RegExp> = {
   connect_voice: /conectar.*voz/i,
   create_invites: /crear.*invitaciones/i,
   manage_channels: /(?:administrar|gestionar|manejar).*canales/i,
+  manage_emojis: /(?:administrar|gestionar|manejar).*emojis/i,
   manage_messages: /(?:administrar|gestionar|manejar).*mensajes/i,
   manage_roles: /(?:administrar|gestionar|manejar).*roles/i,
   mention_everyone: /mencionar.*roles.*todos/i,

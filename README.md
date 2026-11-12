@@ -303,6 +303,11 @@ plus existing message reactions, desired-state commands and history recovery.
 Web and Android provide reaction controls. See the [shared interface and
 platform handoff](docs/message-reactions.md).
 
+Web and Android manage server custom emojis under Administration → Emojis
+(visible controls follow Servers' `can_manage`), render `<:name:uuid>` message
+tokens from the current catalog with a `:name:` fallback, insert tokens from the
+composer and offer custom reactions. See [custom emojis](docs/custom-emojis.md).
+
 Web and Android offer confirmed own-message deletion and foreign-message deletion
 when Servers navigation supplies the moderation hint. Shared uses the existing
 Gateway socket, preserves composer drafts, and reconciles missing historical

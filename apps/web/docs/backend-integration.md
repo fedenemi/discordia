@@ -345,7 +345,9 @@ The existing platform socket constructor now also carries Shared's reaction
 commands, ACKs and events. `useChannelMessages` owns confirmed summaries,
 operation-local errors and retained-range recovery. The conversation provides reaction controls using this shared state. Follow the [shared interface and platform handoff](../../../docs/message-reactions.md)
 for the twelve-emoji palette, existing-emoji selection, retry and remaining
-platform interaction/accessibility acceptance.
+platform interaction/accessibility acceptance. Custom emoji catalog reads,
+uploads, deletions, message tokens and custom reactions use the existing
+servers adapter (`customEmojis`) and socket; see [custom emojis](../../../docs/custom-emojis.md).
 
 ## Own-message editing
 

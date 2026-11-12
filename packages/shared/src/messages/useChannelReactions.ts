@@ -7,13 +7,15 @@ import {
 } from './channelMessages';
 import {
   channelReactionOptions,
+  reactionKey,
   type ChannelReactionUpdate,
-  type UnicodeReaction,
+  type ReactionEmoji,
 } from './channelReactions';
+import { reactionRequestId } from './channelReactionWire';
 
 export type ChannelReactionOperation = Readonly<{
   messageId: string;
-  emoji: UnicodeReaction;
+  emoji: ReactionEmoji;
   reacted: boolean;
   pending: boolean;
   uncertain: boolean;
@@ -88,7 +90,7 @@ function useReactionLifecycle(args: Args, controller: Controller) {
       const own =
         message.reactions?.some(
           (reaction) =>
-            reaction.emoji.value === selected.emoji.value &&
+            reactionKey(reaction.emoji) === reactionKey(selected.emoji) &&
             reaction.reactedByMe,
         ) ?? false;
       if (message.reactions !== undefined && own === selected.reacted)
@@ -108,6 +110,18 @@ function rejectReaction(
 ) {
   const code =
     failure instanceof ChannelMessagesError ? failure.code : 'uncertain';
+  // Communications answers a custom removal with no remaining membership with
+  // `not_found` (it has no name for a zero-count ACK). Own presence is already
+  // absent, so settle silently and let a history read reconcile the chip.
+  if (
+    code === 'not_found' &&
+    selected.emoji.kind === 'custom' &&
+    !selected.reacted
+  ) {
+    controller.update(undefined);
+    args.refreshHistory();
+    return;
+  }
   const uncertain = ['connection', 'uncertain', 'delivery_failed'].includes(
     code,
   );
@@ -165,7 +179,7 @@ async function executeReaction(
       result.channelId !== message.channelId ||
       result.messageId !== selected.messageId ||
       result.sequence !== message.sequence ||
-      result.emoji.value !== selected.emoji.value ||
+      reactionKey(result.emoji) !== reactionKey(selected.emoji) ||
       !result.own ||
       result.reactedByUser !== selected.reacted
     )
@@ -177,10 +191,23 @@ async function executeReaction(
   }
 }
 
+/** Unicode choices come from the palette or the message; custom ids come from
+ * the server catalog or the message. Communications decides availability.
+ */
+function selectable(message: ChannelMessage, emoji: ReactionEmoji) {
+  if (emoji.kind === 'custom')
+    return (
+      reactionRequestId(emoji.id) && /^[A-Za-z0-9_]{2,32}$/.test(emoji.name)
+    );
+  return channelReactionOptions(message.reactions).some(
+    (item) => reactionKey(item) === reactionKey(emoji),
+  );
+}
+
 function selectReaction(
   controller: Controller,
   messageId: string,
-  emoji: UnicodeReaction,
+  emoji: ReactionEmoji,
 ) {
   const args = controller.argsRef.current;
   if (
@@ -191,16 +218,10 @@ function selectReaction(
   )
     return Promise.resolve();
   const message = args.messages.find((row) => row.id === messageId);
-  if (
-    !message ||
-    emoji.kind !== 'unicode' ||
-    !channelReactionOptions(message.reactions).some(
-      (item) => item.value === emoji.value,
-    )
-  )
-    return Promise.resolve();
+  if (!message || !selectable(message, emoji)) return Promise.resolve();
   const reacted = !message.reactions?.some(
-    (item) => item.emoji.value === emoji.value && item.reactedByMe,
+    (item) =>
+      reactionKey(item.emoji) === reactionKey(emoji) && item.reactedByMe,
   );
   return executeReaction(controller, {
     messageId,
@@ -228,7 +249,7 @@ export function useChannelReactions(args: Args) {
       !controller.operation?.pending &&
       !controller.operation?.uncertain &&
       !controller.operation?.recovering,
-    reactToMessage: (messageId: string, emoji: UnicodeReaction) =>
+    reactToMessage: (messageId: string, emoji: ReactionEmoji) =>
       selectReaction(controller, messageId, emoji),
     retryReaction: () => {
       const selected = controller.current.current;

@@ -31,8 +31,11 @@ operation.
 The public package barrel exports these symbols:
 
 - `RolePermission`: one of `administrator`, `add_reactions`, `ban_members`, `connect_voice`,
-  `create_invites`, `manage_channels`, `manage_messages`, `manage_roles`,
-  `send_messages`, `speak`, or `view_channels`.
+  `create_invites`, `manage_channels`, `manage_emojis`, `manage_messages`,
+  `manage_roles`, `mention_everyone`, `send_messages`, `speak`, or
+  `view_channels`. `manage_emojis` is a server-level grant (never a channel
+  override) for [custom emojis](custom-emojis.md); owners and `administrator`
+  bypass it, and member eligibility presentation does not include it.
 - `ServerRole`: `{ id, serverId, name, permissions, hierarchyPosition,
 version, isDefault }`.
 - `RolePage`: `{ roles, accessVersion, nextCursor }`, where `accessVersion` is

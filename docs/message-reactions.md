@@ -4,6 +4,7 @@ The shared implementation consumes the [Communications reaction contract](../../
 through the existing authenticated Gateway socket and history reader. Servers and
 Communications authorize every command. App adds no dependency, generated catalog,
 environment variable, migration or backend restriction on Unicode support.
+Reactions can also use the current server's [custom emojis](custom-emojis.md).
 
 Web and Android expose the shared reaction controls. Real Gateway and device
 acceptance remain pending.
@@ -21,11 +22,16 @@ acceptance remain pending.
 - `ChannelMessagesConnection.setReaction({ requestId, channelId, messageId,
 emoji, reacted })` sends desired own presence and resolves with a
   `ChannelReactionUpdate`. Only the command type, request UUID, channel, message
-  and Unicode emoji go over the wire; the client sends no actor or permissions.
+  and emoji go over the wire; the client sends no actor or permissions. A
+  Unicode emoji is `{ kind: 'unicode', value }`; a custom emoji command sends
+  only `{ kind: 'custom', id }`, while ACKs, events and history carry
+  `{ kind: 'custom', id, name }`. `reactionKey` (`custom:<id>` or the Unicode
+  spelling) is the identity used by clocks, chips and picker options.
   Read/send-only fixtures can omit this optional capability.
 - `ChannelMessagesListener.onReaction` receives validated absolute state from
   ACKs and live events. Runtime readers validate channel/message/actor identity,
-  Unicode sequence shape, safe integer counts/revisions and boolean presence.
+  Unicode sequence shape or canonical custom UUID and name, safe integer
+  counts/revisions and boolean presence.
   Communications' pinned Unicode catalog remains the acceptance authority.
 - `useChannelMessages` exposes `reactToMessage(messageId, emoji)`, `canReact`,
   `reactionOperation` and `retryReaction()`. Selecting a current own reaction
@@ -66,7 +72,7 @@ Paths below are relative to the App repository root.
 | `packages/shared/src/messages/useChannelMessageList.ts`, `useChannelMessages.ts`, `useChannelMessageActions.ts`             | List projection, admission/history integration and command exclusion    |
 | `packages/shared/src/index.ts`                                                                                              | Shared public exports                                                   |
 | `packages/shared/src/messages/channelReactions.test.ts`, `gatewayChannelReactions.test.ts`, `useChannelReactions.test.ts`   | Contract, ordering, transport and lifecycle regressions                 |
-| `packages/shared/src/roles/roleReadCompatibility.test.ts`                                                                   | Existing eleven-permission read compatibility regressions               |
+| `packages/shared/src/roles/roleReadCompatibility.test.ts`                                                                   | Permission-vocabulary read compatibility regressions                    |
 | `README.md`, `docs/message-reactions.md`, `apps/web/docs/backend-integration.md`, `apps/mobile/docs/backend-integration.md` | Maintained interface and platform handoff                               |
 
 ## Confirmation, errors and retry
@@ -88,9 +94,11 @@ If recovered own presence already matches the desired state, the operation is
 resolved. Otherwise `retryReaction` repeats the captured desired state; contrary
 intent and other mutations remain blocked until confirmation. Failed history
 recovery keeps retry blocked. A missing target refreshes history; a confirmed
-removal retires the operation.
+removal retires the operation. A custom-emoji removal answered with `not_found` is
+settled silently as already absent and refreshes history (see
+[custom emojis](custom-emojis.md)).
 
-Role/member reads already accept `add_reactions`, all eleven grant names and
+Role/member reads accept `add_reactions`, all thirteen grant names and
 boolean `eligibility.add_reactions`; unknown and malformed grants remain invalid.
 The role editor exposes `add_reactions` as an explicit grant on Web and Android.
 
