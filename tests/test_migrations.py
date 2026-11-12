@@ -26,6 +26,9 @@ from app.db.migrations.versions.v0007_moderator_deletion_audit import (
 from app.db.migrations.versions.v0008_message_reactions import (
     MESSAGES_VALIDATOR as V8_MESSAGES_VALIDATOR,
 )
+from app.db.migrations.versions.v0008_message_reactions import (
+    REACTIONS_VALIDATOR as V8_REACTIONS_VALIDATOR,
+)
 from app.db.migrations.versions.v0011_message_mentions import (
     MESSAGE_OUTBOX_VALIDATOR as V11_OUTBOX_VALIDATOR,
 )
@@ -40,6 +43,12 @@ from app.db.migrations.versions.v0015_direct_message_events import (
 )
 from app.db.migrations.versions.v0015_direct_message_events import (
     upgrade as upgrade_direct_message_events,
+)
+from app.db.migrations.versions.v0016_custom_emoji_reactions import (
+    REACTIONS_VALIDATOR as V16_REACTIONS_VALIDATOR,
+)
+from app.db.migrations.versions.v0016_custom_emoji_reactions import (
+    upgrade as upgrade_custom_emoji_reactions,
 )
 
 
@@ -146,6 +155,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0012_activity_presence",
         "0013_notification_history",
         "0014_message_attachments",
+        "0015_direct_message_events",
         EXPECTED_SCHEMA_VERSION,
     ]
 
@@ -364,3 +374,31 @@ def test_direct_message_event_keeps_community_scope_and_private_payload_strict()
         "created_at",
     }
     assert V11_OUTBOX_VALIDATOR["$jsonSchema"]["required"].count("server_id") == 1
+
+
+class FakeReactionsDatabase(FakeMentionsDatabase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.validators = {"message_reactions": deepcopy(V8_REACTIONS_VALIDATOR)}
+
+
+async def test_custom_emoji_reactions_migration_is_additive_and_repeatable() -> None:
+    database = FakeReactionsDatabase()
+
+    await upgrade_custom_emoji_reactions(database)  # type: ignore[arg-type]
+    await upgrade_custom_emoji_reactions(database)  # type: ignore[arg-type]
+
+    assert database.validators == {"message_reactions": V16_REACTIONS_VALIDATOR}
+    assert database.coll_mod_calls == ["message_reactions"]
+    schema = V16_REACTIONS_VALIDATOR["$jsonSchema"]
+    assert "emoji_name" in schema["properties"]
+    assert "emoji_name" not in schema["required"]
+    assert V8_REACTIONS_VALIDATOR["$jsonSchema"].get("oneOf") is None
+
+
+async def test_custom_emoji_reactions_migration_rejects_unknown_validator() -> None:
+    database = FakeReactionsDatabase()
+    database.validators["message_reactions"] = {"$jsonSchema": {"bsonType": "object"}}
+
+    with pytest.raises(RuntimeError, match="unknown validator"):
+        await upgrade_custom_emoji_reactions(database)  # type: ignore[arg-type]

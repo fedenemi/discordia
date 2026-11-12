@@ -3,13 +3,17 @@
 Servers is the current permission authority. Removing one's own reaction requires
 current text visibility even after its add grant is lost. Transport identity always
 comes from the handshake; publication happens only after this service commits.
+
+Custom server emojis add one Servers availability decision when adding, scoped to the
+server returned by the add_reactions admission. Removal never asks for it, so a
+member can still remove a reaction whose emoji Servers has since deleted.
 """
 
 from typing import Protocol
 from uuid import UUID
 
 from app.integrations.channel_access import ChannelAccessVerifier
-from app.modules.messages.exceptions import MessageAccessDeniedError
+from app.modules.messages.exceptions import MessageAccessDeniedError, MessageNotFoundError
 from app.modules.messages.reaction_schemas import ReactionCommand, ReactionState
 
 
@@ -38,10 +42,18 @@ class ReactionAccessGuard(Protocol):
 
 
 class ReactionWriter(Protocol):
-    """Persist an authorized desired state atomically with its reaction revision."""
+    """Persist an authorized desired state atomically with its reaction revision.
+
+    ``custom_name`` is the Servers-confirmed name for a custom add and None otherwise;
+    a custom removal resolves its display name from the stored memberships.
+    """
 
     async def mutate(
-        self, command: ReactionCommand, user_id: UUID, server_id: UUID
+        self,
+        command: ReactionCommand,
+        user_id: UUID,
+        server_id: UUID,
+        custom_name: str | None,
     ) -> ReactionState: ...
 
 
@@ -69,6 +81,23 @@ class ReactionService:
         if admission is None or admission.server_id is None or admission.access_version is None:
             raise MessageAccessDeniedError("Access denied to channel")
         await self._guard.observe_server_access_grant(admission.server_id, admission.access_version)
+        custom_name = await self._custom_name(command, admission.server_id)
         if self._guard.server_is_suspended(admission.server_id):
             raise ReactionSuspended(admission.server_id)
-        return await self._writer.mutate(command, user_id, admission.server_id)
+        return await self._writer.mutate(command, user_id, admission.server_id, custom_name)
+
+    async def _custom_name(self, command: ReactionCommand, server_id: UUID) -> str | None:
+        """Confirm a newly used custom emoji belongs to the admitted server.
+
+        Only adds ask: Servers' answer is an availability snapshot for this server, and
+        the actor's authority already came from add_reactions. Asking after the grant
+        keeps the suspension check last, so a suspension observed while waiting still
+        blocks persistence. A missing, deleted or foreign emoji is reported as
+        not_found; an unavailable provider propagates and fails closed.
+        """
+        if command.type != "add_reaction" or command.emoji.kind != "custom":
+            return None
+        name = await self._verifier.resolve_custom_emoji(server_id, command.emoji.id)
+        if name is None:
+            raise MessageNotFoundError("Custom emoji not found")
+        return name
