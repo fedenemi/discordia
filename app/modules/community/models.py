@@ -387,7 +387,8 @@ class RolePermission(Base):
         CheckConstraint(
             "permission IN ('view_channels', 'send_messages', 'connect_voice', 'speak', "
             "'create_invites', 'manage_channels', 'manage_roles', 'ban_members', "
-            "'manage_messages', 'administrator', 'add_reactions', 'mention_everyone')",
+            "'manage_messages', 'administrator', 'add_reactions', 'mention_everyone', "
+            "'manage_emojis')",
             name="permission",
         ),
     )
@@ -929,3 +930,26 @@ class ForbiddenWord(Base):
         ForeignKey("servers.id", ondelete="RESTRICT"), primary_key=True
     )
     word: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class CustomEmoji(Base):
+    """Store one immutable custom emoji uploaded to a server's bounded catalog.
+
+    Message tokens and Communications reactions reference ``id`` and ``name``, so
+    neither is ever updated; deletion removes the row and leaves historical
+    content untouched. The per-server name is unique among current emojis only,
+    and the capacity limit is enforced by the service under the server fence.
+    """
+
+    __tablename__ = "custom_emojis"
+    __table_args__ = (
+        CheckConstraint("name ~ '^[A-Za-z0-9_]{2,32}$'", name="name"),
+        UniqueConstraint("server_id", "name", name="uq_custom_emojis_server_id_name"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    server_id: Mapped[UUID] = mapped_column(ForeignKey("servers.id", ondelete="RESTRICT"))
+    name: Mapped[str] = mapped_column(String(32))
+    image_url: Mapped[str] = mapped_column(Text)
+    created_by: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
