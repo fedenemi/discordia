@@ -78,6 +78,7 @@ flowchart TB
     observability["Datadog<br/>Optional daily usage gauges implemented;<br/>operational logs/traces pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
+    payments["Mercado Pago (ARS) and PayPal (USD)<br/>Selected providers; owner integration pending;<br/>opt-in local Compose mocks"]
   end
   notifications -->|Local recovery email delivery| smtp
   fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
@@ -113,6 +114,7 @@ flowchart TB
   web -. "Peer media" .-> voice
   mobile -. "Peer media" .-> voice
   voice -. "Connectivity support" .-> traversal
+  services -. "Checkout, subscriptions and signed webhooks;<br/>owning service TBD" .-> payments
 
   classDef foundation fill:#e6f4ea,stroke:#287a45,color:#153b24;
   classDef database fill:#e7f0ff,stroke:#3465a4,color:#183153;
@@ -121,7 +123,7 @@ flowchart TB
   class gateway,users,servers,communications,notifications,broker,unreadBus foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
   class cloudinary,localCdn imageStorage;
-  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm planned;
+  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm,payments planned;
 ```
 
 Solid edges show implemented integrations; dotted edges mark optional,
@@ -279,6 +281,14 @@ Communications retains message-attachment metadata in MongoDB and owns authentic
 upload/download/delete access to Cloudinary or the private local origin. Only Gateway
 serves attachment downloads to clients; provider URLs remain inside Communications.
 See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
+
+Point purchases and Premium subscriptions use Mercado Pago in ARS for users billed in
+Argentina and PayPal in USD for other users ([ADR 0007](adr/0007-payment-providers.md)).
+No service integrates them yet; the owning service, its provider selection,
+entitlement data and public Gateway webhook routes are decided with the Monetization
+stories. Local Compose offers opt-in, in-memory stand-ins for both providers behind the
+`payments` profile that deliver signed webhooks; owners must still read the payment,
+order or subscription back after each webhook. See the [payments guide](payments.md).
 
 Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
 session creation. Infra maps the dedicated TOTP encryption key only to Users after
