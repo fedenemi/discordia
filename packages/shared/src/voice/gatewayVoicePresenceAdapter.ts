@@ -99,6 +99,7 @@ class VoicePresenceAttempt {
     if (!this.current()) return;
     const event = parseVoiceEvent(message.data);
     if (!event) {
+      if (isOtherSessionFrame(message.data)) return;
       this.fail();
       return;
     }
@@ -316,6 +317,23 @@ function namedRoster(
       ? { customStatus: names?.get(p.user_id)?.customStatus }
       : {}),
   }));
+}
+
+/** DM/private-call consumers share the authenticated socket. Their ready and
+ * lifecycle envelopes must not retire an unrelated voice watch. Their payloads
+ * are never consumed here; malformed JSON and unknown voice frames still fail. */
+function isOtherSessionFrame(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (!value || typeof value !== 'object' || !('type' in value)) return false;
+    return (
+      typeof value.type === 'string' &&
+      (value.type.startsWith('dm.') || value.type.startsWith('call.'))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Reuse the platform's existing authenticated constructor; no media API is touched. */
