@@ -102,6 +102,8 @@ export class ServerMetadataCoordinator {
   retain = (ids: readonly string[]) => {
     for (const id of new Set(ids)) this.scope(id).users++;
     this.connect();
+    // Invitation recovery can queue while its server screen is unmounted.
+    this.drain();
     return () => {
       for (const id of new Set(ids)) {
         const scope = this.scopes.get(id);

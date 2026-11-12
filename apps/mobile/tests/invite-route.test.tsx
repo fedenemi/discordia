@@ -21,6 +21,14 @@ const mocks = vi.hoisted(() => ({
     mocks.url = null;
   }),
   redeem: vi.fn(),
+  retryMetadata: vi.fn(),
+}));
+
+vi.mock('@discordia/shared', async importOriginal => ({
+  ...(await importOriginal<typeof import('@discordia/shared')>()),
+  useServerMetadataSession: () => ({
+    coordinator: { retry: mocks.retryMetadata },
+  }),
 }));
 
 vi.mock('expo-router', () => ({ router: { replace: mocks.replace, push: mocks.push } }));
@@ -65,6 +73,7 @@ it('strips the native fragment, retains the bearer through login, and opens the 
     params: { server: serverId },
   });
   expect(readNativeInvitation()).toBeUndefined();
+  expect(mocks.retryMetadata).toHaveBeenCalledExactlyOnceWith(serverId);
   await act(async () => remounted.unmount());
 });
 
