@@ -102,6 +102,26 @@ const flush = async () => {
 };
 
 describe('Gateway voice observation', () => {
+  it('keeps voice observation alive across unrelated DM and private-call session frames', () => {
+    const view = watch([id(3)]);
+    const ready = [
+      { type: 'dm.ready.v1' },
+      { type: 'call.ready.v1', endpoint_id: id(9) },
+    ];
+    ready.forEach((event) => view.socket.emit(event));
+    view.roster(id(3), []);
+    expect(view.onChannel).toHaveBeenLastCalledWith(id(3), {
+      status: 'ready',
+      participants: [],
+    });
+    ready.forEach((event) => view.socket.emit(event));
+    expect(view.onDisconnected).not.toHaveBeenCalled();
+    expect(view.socket.close).not.toHaveBeenCalled();
+    expect(view.socket.sent.map((frame) => frame.type)).toEqual([
+      'voice_watch',
+    ]);
+  });
+
   it('watches channels without joining or signaling and resolves user IDs to names', async () => {
     const view = watch();
     expect(view.open).toHaveBeenCalledWith(
