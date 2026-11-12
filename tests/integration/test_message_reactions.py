@@ -12,7 +12,13 @@ from app.db.migrations.runner import run_migrations
 from app.db.migrations.versions.v0007_moderator_deletion_audit import (
     MESSAGES_VALIDATOR as AUDITED_MESSAGES_VALIDATOR,
 )
+from app.db.migrations.versions.v0008_message_reactions import (
+    REACTIONS_VALIDATOR as V8_REACTIONS_VALIDATOR,
+)
 from app.db.migrations.versions.v0008_message_reactions import upgrade
+from app.db.migrations.versions.v0014_custom_emoji_reactions import (
+    REACTIONS_VALIDATOR as CURRENT_REACTIONS_VALIDATOR,
+)
 from app.modules.messages.deletion import ChannelDeletionHandler, ServerDeletionHandler
 from app.modules.messages.exceptions import (
     ChannelStreamFencedError,
@@ -182,6 +188,7 @@ async def test_migration_replay_preserves_documents_and_readiness_requires_uniqu
     await db.messages.insert_one(audit_tombstone)
     try:
         await db.command({"collMod": "messages", "validator": AUDITED_MESSAGES_VALIDATOR})
+        await db.command({"collMod": "message_reactions", "validator": V8_REACTIONS_VALIDATOR})
         before = await db.messages.find_one({"_id": legacy["_id"]})
         await upgrade(db)
         await upgrade(db)
@@ -200,9 +207,11 @@ async def test_migration_replay_preserves_documents_and_readiness_requires_uniqu
             await db.message_reactions.insert_one(bad)
     finally:
         await db.messages.delete_many({"_id": {"$in": [legacy["_id"], audit_tombstone["_id"]]}})
+        await db.command({"collMod": "message_reactions", "validator": V8_REACTIONS_VALIDATOR})
         await upgrade(db)
-        # Restore the initial validator so later tests retain the current schema.
+        # Restore the initial validators so later tests retain the current schema.
         await db.command({"collMod": "messages", "validator": original_validator})
+        await db.command({"collMod": "message_reactions", "validator": CURRENT_REACTIONS_VALIDATOR})
 
 
 async def test_history_snapshot_cannot_mix_old_revision_with_new_reactions(
@@ -312,3 +321,33 @@ async def test_moderator_deletion_rollback_and_replays_preserve_reactions_and_au
         )
         == 1
     )
+
+
+async def test_custom_emoji_keeps_captured_name_through_history_and_removal(reaction_data):
+    """Custom memberships store the Servers name; removal later needs no Servers lookup."""
+    db, repo, writer, cmd, server, user = reaction_data
+    emoji_id = uuid4()
+    custom = ReactionCommand.model_validate(
+        {**cmd.model_dump(), "emoji": {"kind": "custom", "id": emoji_id}}
+    )
+    added = await writer.mutate(custom, user, server, "party_cat")
+    assert added.emoji.name == "party_cat" and added.count == 1
+    row = await db.message_reactions.find_one({"message_id": cmd.message_id})
+    assert row["emoji_key"] == f"custom:{emoji_id}" and row["emoji_name"] == "party_cat"
+    page = await repo.get_channel_history(cmd.channel_id, user_id=user)
+    summary = page.items[0].reactions[0]
+    assert summary.emoji.model_dump(mode="json") == {
+        "kind": "custom",
+        "id": str(emoji_id),
+        "name": "party_cat",
+    }
+    remove = custom.model_copy(update={"type": "remove_reaction"})
+    removed = await writer.mutate(remove, user, server)
+    assert removed.count == 0 and removed.emoji.name == "party_cat"
+    with pytest.raises(MessageNotFoundError):
+        await writer.mutate(remove, user, server)
+    with pytest.raises(OperationFailure):
+        await db.message_reactions.insert_one({**row, "_id": uuid4(), "emoji_name": None})
+    unnamed = {key: value for key, value in row.items() if key != "emoji_name"}
+    with pytest.raises(OperationFailure):
+        await db.message_reactions.insert_one({**unnamed, "_id": uuid4(), "user_id": uuid4()})

@@ -43,7 +43,7 @@ from app.db.migrations.versions.v0006_server_metrics import (
 from app.db.migrations.versions.v0006_server_metrics import (
     INDEXES as SERVER_METRIC_INDEXES,
 )
-from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES, REACTIONS_VALIDATOR
+from app.db.migrations.versions.v0008_message_reactions import REACTION_INDEXES
 from app.db.migrations.versions.v0009_direct_messages import (
     COLLECTION_VALIDATORS as DIRECT_VALIDATORS,
 )
@@ -60,6 +60,7 @@ from app.db.migrations.versions.v0011_message_mentions import (
 from app.db.migrations.versions.v0012_activity_presence import INDEXES as PRESENCE_INDEXES
 from app.db.migrations.versions.v0012_activity_presence import VALIDATOR as PRESENCE_VALIDATOR
 from app.db.migrations.versions.v0013_notification_history import INDEX as DIRECT_ACTIVITY_INDEX
+from app.db.migrations.versions.v0014_custom_emoji_reactions import REACTIONS_VALIDATOR
 from app.modules.messages import MessageRepository, SendMessageCommand
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import (
