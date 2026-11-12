@@ -113,7 +113,9 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0018_merge_moderation_audit"
+    assert health.EXPECTED_DATABASE_REVISION == "0019_custom_emojis"
+    assert "custom_emojis" in health.SCHEMA_READINESS_QUERY
+    assert "manage_emojis" in health.SCHEMA_READINESS_QUERY
     assert "mention_everyone" in health.SCHEMA_READINESS_QUERY
     assert "server_deletions" in health.SCHEMA_READINESS_QUERY
     assert "moderation_audit_entries" in health.SCHEMA_READINESS_QUERY

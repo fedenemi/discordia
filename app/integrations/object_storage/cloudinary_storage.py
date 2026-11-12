@@ -60,7 +60,7 @@ class CloudinaryServerIconStorage:
             public_id=public_id,
             overwrite=False,
             resource_type="image",
-            allowed_formats=["jpg", "png", "webp"],
+            allowed_formats=["jpg", "png", "webp", "gif"],
             timeout=2,
         )
         try:

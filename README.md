@@ -99,6 +99,17 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Custom emojis (DIS-92)
+
+Members read `GET /api/v1/servers/{server_id}/emojis`; the owner, administrators
+and holders of the new `manage_emojis` grant upload (`POST`, multipart `name` +
+PNG/WebP/GIF `image` up to 5 MiB) and delete them, up to 50 per server.
+Communications checks new custom reactions with
+`POST /internal/v1/custom-emoji-decisions`. See the
+[custom emoji contract](docs/contracts/custom-emojis-v1.md). Migration
+`0019_custom_emojis` adds the table and permission; no environment variables or
+dependencies are added.
+
 ## Channel mention decisions
 
 `POST /internal/v1/channel-mention-decisions` provides authoritative mention

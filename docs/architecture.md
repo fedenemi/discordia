@@ -1289,14 +1289,14 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0018_merge_moderation_audit`,
+with a bounded timeout. Readiness requires exactly `0019_custom_emojis`,
 preserving every independent migration history, plus scoped channel-rule
 foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas,
 the independent typed channel revision, the existing required tables/indexes and
 category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
-validated outbox vocabulary, plus the exact validated eleven-name role-permission
-CHECK. A forged revision stamp or same-named weaker check
+validated outbox vocabulary, the custom emoji table constraints and columns,
+plus the exact validated thirteen-name role-permission CHECK. A forged revision stamp or same-named weaker check
 does not establish compatibility. Catalog reads and connection cleanup share the
 existing deadline and safe unavailable response.
 
@@ -1473,3 +1473,20 @@ and replace it through Gateway; the active-server fence serializes replacement
 with authority and lifecycle changes. Communications reads committed snapshots
 through a separately authenticated internal endpoint. The [contract](forbidden-words.md)
 describes validation, concurrency and deployment.
+
+## Custom emojis
+
+`community/custom_emojis.py` owns each server's catalog of at most 50 immutable
+emojis (name `^[A-Za-z0-9_]{2,32}$`, PNG/WebP/GIF up to 5 MiB). Any current member
+reads it; uploads and deletions require the owner, `administrator` or the new
+`manage_emojis` grant. `custom_emojis_router.py` validates the multipart name and
+the fully decoded image before the service locks the server. Uploads reuse the
+settings media sequence: a fenced precheck (authority, then capacity, then name),
+rollback, immutable upload, and a fenced final recheck before the insert. Common
+rejections therefore never upload a file; a lost race can orphan one immutable
+object, which is not compensated.
+
+Deletion removes only the catalog row. Communications keeps message tokens
+`<:name:id>` and stored reactions unchanged; its `POST /internal/v1/custom-emoji-decisions`
+call rejects only new custom reactions. See the
+[custom emoji contract](contracts/custom-emojis-v1.md).
