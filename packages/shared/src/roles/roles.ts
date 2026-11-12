@@ -9,6 +9,7 @@ export const ROLE_PERMISSION_VALUES = [
   'connect_voice',
   'create_invites',
   'manage_channels',
+  'manage_emojis',
   'manage_messages',
   'manage_roles',
   'mention_everyone',

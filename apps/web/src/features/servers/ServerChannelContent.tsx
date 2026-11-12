@@ -11,6 +11,7 @@ import type {
   ModerationAdapter,
   RolesAdapter,
   MentionOption,
+  CustomEmojisAdapter,
 } from '@discordia/shared';
 import { ChannelConversation } from '../messages/ChannelConversation';
 import { VoiceChannel } from '../voice/VoiceChannel';
@@ -44,6 +45,7 @@ type Props = {
   refreshSession: RefreshSessionHandler;
   rolesAdapter?: RolesAdapter;
   roles?: readonly MentionOption[];
+  customEmojisAdapter?: CustomEmojisAdapter;
   hidden?: boolean;
 };
 
@@ -69,6 +71,7 @@ export function ServerChannelContent(props: Props) {
     headerAction,
     rolesAdapter,
     roles,
+    customEmojisAdapter,
   } = props;
   const previouslyHidden = useRef(hidden);
   useEffect(() => {
@@ -135,6 +138,7 @@ export function ServerChannelContent(props: Props) {
         refreshNavigation={state.retry}
         unreadAdapter={unreadAdapter}
         moderationAdapter={moderationAdapter}
+        customEmojisAdapter={customEmojisAdapter}
       />
     </div>
   );

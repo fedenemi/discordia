@@ -9,6 +9,7 @@ export type ManagementSection =
   | 'members'
   | 'invitations'
   | 'moderation'
+  | 'emojis'
   | 'deletion';
 const sections = [
   {
@@ -59,6 +60,13 @@ const sections = [
       'Cuidá las conversaciones y revisá las restricciones de la comunidad.',
   },
   {
+    id: 'emojis',
+    label: 'Emojis',
+    hint: 'Emojis personalizados',
+    description:
+      'Subí y eliminá los emojis que tu comunidad usa en mensajes y reacciones.',
+  },
+  {
     id: 'deletion',
     label: 'Eliminar servidor',
     hint: 'Acción permanente del propietario',
@@ -71,16 +79,17 @@ const navigationGroups = [
   { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
   {
     label: 'Comunidad',
-    ids: ['members', 'invitations', 'moderation', 'metrics'],
+    ids: ['members', 'invitations', 'moderation', 'emojis', 'metrics'],
   },
   { label: 'Zona de peligro', ids: ['deletion'] },
 ] as const;
 
 type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics'>,
+  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics' | 'emojis'>,
   ReactNode
 > & {
   general?: ReactNode;
+  emojis?: ReactNode;
   metrics?: ReactNode;
   canViewMetrics?: boolean;
   deletion?: ReactNode;
@@ -262,6 +271,8 @@ function ManagementIcon({ section }: { section: ManagementSection }) {
     invitations:
       'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
     moderation: 'M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3ZM12 8v5M12 16v.01',
+    emojis:
+      'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01',
   };
   return (
     <svg

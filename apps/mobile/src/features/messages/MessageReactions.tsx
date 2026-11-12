@@ -1,8 +1,11 @@
 import {
   channelReactionOptions,
+  reactionKey,
+  reactionLabel,
   type ChannelMessage,
   useChannelMessages,
 } from '@discordia/shared';
+import { ReactionGlyph, useCustomEmojiCatalog } from './CustomEmojis';
 import { StyleSheet, Text, View } from 'react-native';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { theme } from '../../components/ui/theme';
@@ -19,19 +22,20 @@ export function ReactionChips({
     <View style={styles.row}>
       {message.reactions?.map(reaction => (
         <Pressable
-          key={reaction.emoji.value}
+          key={reactionKey(reaction.emoji)}
           accessibilityRole="button"
           accessibilityState={{
             selected: reaction.reactedByMe,
             disabled: !conversation.canReact,
           }}
-          accessibilityLabel={`${reaction.emoji.value}, ${reaction.count} reacciones${reaction.reactedByMe ? ', tu reacción' : ''}`}
+          accessibilityLabel={`${reactionLabel(reaction.emoji)}, ${reaction.count} reacciones${reaction.reactedByMe ? ', tu reacción' : ''}`}
           disabled={!conversation.canReact}
           style={[styles.chip, reaction.reactedByMe && styles.selected]}
           onPress={() => void conversation.reactToMessage(message.id, reaction.emoji)}>
-          <Text style={styles.text}>
-            {reaction.emoji.value} {reaction.count}
-          </Text>
+          <View style={styles.chipContent}>
+            <ReactionGlyph emoji={reaction.emoji} style={styles.text} />
+            <Text style={styles.text}>{reaction.count}</Text>
+          </View>
         </Pressable>
       ))}
     </View>
@@ -46,20 +50,21 @@ export function ReactionChoices({
   conversation: Conversation;
   close: () => void;
 }) {
+  const catalog = useCustomEmojiCatalog();
   return (
     <View style={styles.row}>
-      {channelReactionOptions(message.reactions).map(emoji => (
+      {channelReactionOptions(message.reactions, [...catalog.values()]).map(emoji => (
         <Pressable
-          key={emoji.value}
+          key={reactionKey(emoji)}
           accessibilityRole="button"
-          accessibilityLabel={`Reaccionar con ${emoji.value}`}
+          accessibilityLabel={`Reaccionar con ${reactionLabel(emoji)}`}
           disabled={!conversation.canReact}
           style={styles.choice}
           onPress={() => {
             close();
             void conversation.reactToMessage(message.id, emoji);
           }}>
-          <Text style={styles.text}>{emoji.value}</Text>
+          <ReactionGlyph emoji={emoji} style={styles.text} />
         </Pressable>
       ))}
     </View>
@@ -75,6 +80,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: theme.colors.raised,
   },
+  chipContent: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   selected: { borderColor: '#a998ff', backgroundColor: '#414068' },
   choice: {
     minWidth: 48,

@@ -3,6 +3,7 @@ import type { MembershipAdapter } from './membership';
 import type { ServerDeletionAdapter } from './serverDeletion';
 import type { ServerSettingsAdapter } from './settings';
 import type { ForbiddenWordsAdapter } from './forbiddenWords';
+import type { CustomEmojisAdapter } from './customEmojis';
 import type { ServerMetricsAdapter } from './serverMetrics';
 import type { SettingsLiveAdapter } from './settingsLive';
 
@@ -141,6 +142,7 @@ export type ServersAdapter = Readonly<{
   navigationLive?: NavigationLiveAdapter;
   settings?: ServerSettingsAdapter;
   forbiddenWords?: ForbiddenWordsAdapter;
+  customEmojis?: CustomEmojisAdapter;
   metrics?: ServerMetricsAdapter;
   settingsLive?: SettingsLiveAdapter;
   list(cursor?: string | null): Promise<ServerPage>;

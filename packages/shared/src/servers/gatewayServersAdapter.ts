@@ -1,6 +1,10 @@
 import { createGatewayServerMetricsAdapter } from './serverMetrics';
 import { createGatewayForbiddenWordsAdapter } from './gatewayForbiddenWordsAdapter';
 import {
+  createGatewayCustomEmojisAdapter,
+  type CustomEmojiMultipartEncoder,
+} from './gatewayCustomEmojisAdapter';
+import {
   ServerError,
   isNavigationOrderVersion,
   normalizeCategoryName,
@@ -45,6 +49,7 @@ type GatewayServersAdapterOptions = Readonly<{
   navigationLive?: NavigationLiveAdapter;
   settingsLive?: SettingsLiveAdapter;
   settingsMultipart?: SettingsMultipartEncoder;
+  customEmojiMultipart?: CustomEmojiMultipartEncoder;
   createMultipartFormData?: (input: CreateServerInput) => FormData;
   fetch?: typeof fetch;
   getAuthorization: () => GatewayAuthorization | undefined;
@@ -646,6 +651,7 @@ export function createGatewayServersAdapter({
   navigationLive,
   settingsLive,
   settingsMultipart,
+  customEmojiMultipart,
   createMultipartFormData = defaultCreateMultipartFormData,
   fetch: fetchImplementation = globalThis.fetch,
   getAuthorization,
@@ -714,6 +720,12 @@ export function createGatewayServersAdapter({
       apiBaseUrl,
       getAuthorization,
       fetch: fetchImplementation,
+    }),
+    customEmojis: createGatewayCustomEmojisAdapter({
+      apiBaseUrl,
+      getAuthorization,
+      fetch: fetchImplementation,
+      multipart: customEmojiMultipart,
     }),
     async list(cursor = null) {
       const url = cursor

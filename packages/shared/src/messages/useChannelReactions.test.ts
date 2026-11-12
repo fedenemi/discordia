@@ -486,3 +486,63 @@ describe('reaction history and live integration', () => {
     expect(result.current.messages[0].reactions).toEqual([]);
   });
 });
+
+describe('custom emoji reactions', () => {
+  const party = {
+    kind: 'custom',
+    id: '71111111-1111-4111-8111-111111111111',
+    name: 'party_cat',
+  } as const;
+
+  it('adds a catalog custom emoji by id', async () => {
+    const test = fixture();
+    const { result } = show(test);
+    await waitFor(() => expect(result.current.canReact).toBe(true));
+    await act(() => result.current.reactToMessage(message.id, party));
+    expect(test.setReaction.mock.calls[0][0]).toMatchObject({
+      emoji: party,
+      reacted: true,
+    });
+    expect(result.current.messages[0].reactions).toEqual([
+      { emoji: party, count: 1, reactedByMe: true },
+    ]);
+  });
+
+  it('settles a custom removal answered with not_found silently and re-reads history', async () => {
+    const test = fixture([
+      {
+        ...message,
+        reactionsRevision: 1,
+        reactions: [{ emoji: party, count: 1, reactedByMe: true }],
+      },
+    ]);
+    const { result } = show(test);
+    await waitFor(() => expect(result.current.canReact).toBe(true));
+    const reads = test.loadHistory.mock.calls.length;
+    test.setRows([{ ...message, reactionsRevision: 2, reactions: [] }]);
+    test.setReaction.mockRejectedValueOnce(
+      new ChannelMessagesError('', 'not_found'),
+    );
+    await act(() => result.current.reactToMessage(message.id, party));
+    expect(test.setReaction.mock.calls[0][0].reacted).toBe(false);
+    expect(result.current.reactionOperation).toBeUndefined();
+    await waitFor(() =>
+      expect(test.loadHistory.mock.calls.length).toBeGreaterThan(reads),
+    );
+    await waitFor(() =>
+      expect(result.current.messages[0].reactions).toEqual([]),
+    );
+    expect(result.current.canReact).toBe(true);
+  });
+
+  it('keeps the error for a unicode not_found', async () => {
+    const test = fixture();
+    const { result } = show(test);
+    await waitFor(() => expect(result.current.canReact).toBe(true));
+    test.setReaction.mockRejectedValueOnce(
+      new ChannelMessagesError('', 'not_found'),
+    );
+    await act(() => result.current.reactToMessage(message.id, emoji));
+    expect(result.current.reactionOperation?.error).toBeTruthy();
+  });
+});

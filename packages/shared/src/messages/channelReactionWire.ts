@@ -1,7 +1,8 @@
-import type {
-  ChannelReaction,
-  ChannelReactionUpdate,
-  UnicodeReaction,
+import {
+  reactionKey,
+  type ChannelReaction,
+  type ChannelReactionUpdate,
+  type ReactionEmoji,
 } from './channelReactions';
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -23,10 +24,20 @@ export function reactionRequestId(value: unknown): value is string {
  * Check the Unicode transport shape without duplicating the provider's versioned
  * catalog. Preserve its canonical spelling, including ZWJ, tones and selectors.
  * This deliberately accepts future Unicode identities supplied by Communications.
+ * Custom results must carry the canonical UUID and the Servers-supplied name;
+ * whether the emoji still exists is irrelevant here (history stays readable).
  */
-export function parseReactionEmoji(
-  value: unknown,
-): UnicodeReaction | undefined {
+export function parseReactionEmoji(value: unknown): ReactionEmoji | undefined {
+  if (record(value) && value.kind === 'custom') {
+    if (
+      !reactionRequestId(value.id) ||
+      value.id !== value.id.toLowerCase() ||
+      typeof value.name !== 'string' ||
+      !/^[A-Za-z0-9_]{2,32}$/.test(value.name)
+    )
+      return;
+    return { kind: 'custom', id: value.id, name: value.name };
+  }
   if (
     !record(value) ||
     value.kind !== 'unicode' ||
@@ -67,10 +78,10 @@ export function parseReactionHistory(
       !nonnegative(raw.count) ||
       raw.count === 0 ||
       typeof raw.reacted_by_me !== 'boolean' ||
-      seen.has(emoji.value)
+      seen.has(reactionKey(emoji))
     )
       return;
-    seen.add(emoji.value);
+    seen.add(reactionKey(emoji));
     reactions.push({ emoji, count: raw.count, reactedByMe: raw.reacted_by_me });
   }
   if (item.reactions_revision === 0 && reactions.length) return;
