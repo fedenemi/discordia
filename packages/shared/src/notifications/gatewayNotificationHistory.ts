@@ -84,7 +84,9 @@ async function fetchPage(
       ? '/api/v1/notifications/history'
       : '/api/v1/messages/direct-conversations/recent-activity';
   const query = `?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-  const response = await transport.fetcher(`${transport.root}${path}${query}`, {
+  // Call fetch without a transport receiver: native browser fetch rejects that object.
+  const fetcher = transport.fetcher;
+  const response = await fetcher(`${transport.root}${path}${query}`, {
     method: 'GET',
     cache: 'no-store',
     signal,
