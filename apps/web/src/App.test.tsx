@@ -13,6 +13,8 @@ import {
 } from '@testing-library/react';
 import {
   AuthError,
+  ServerMetadataSessionProvider,
+  useServerMetadataSession,
   clearActiveSession,
   mockAuthAdapter,
   mockChannelMessagesAdapter,
@@ -26,6 +28,7 @@ import {
   type RoleMembersAdapter,
 } from '@discordia/shared';
 import { vi } from 'vitest';
+import { useEffect } from 'react';
 
 import { App } from './App';
 import {
@@ -72,6 +75,58 @@ function renderApp(login = mockAuthAdapter.login) {
     />,
   );
 }
+
+it('recovers withdrawn server metadata after a confirmed invitation rejoin', async () => {
+  setActiveSession({
+    ...session,
+    accessTokenExpiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    sessionExpiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
+  });
+  setAuthenticatedUser(acceptedLoginUser);
+  window.history.replaceState(null, '', `/invite#token=${'r'.repeat(43)}`);
+  const detail = {
+    id: serverId,
+    name: 'Rejoined community',
+    settingsVersion: '1',
+    ownerMembershipId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    orderVersion: '1',
+    categories: [],
+    channels: [],
+  };
+  const serversAdapter = {
+    ...mockServersAdapter,
+    list: vi.fn().mockResolvedValue({ servers: [detail], nextCursor: null }),
+    open: vi.fn().mockResolvedValue(detail),
+  };
+  function WithdrawBeforeJoin() {
+    const { coordinator } = useServerMetadataSession();
+    useEffect(() => coordinator?.withdraw(serverId), [coordinator]);
+    return null;
+  }
+  render(
+    <ServerMetadataSessionProvider adapter={serversAdapter}>
+      <WithdrawBeforeJoin />
+      <App
+        rolesAdapter={testRolesAdapter}
+        messagesAdapter={mockChannelMessagesAdapter}
+        login={mockAuthAdapter.login}
+        register={mockAuthAdapter.register}
+        logout={() => Promise.resolve()}
+        refreshSession={() => Promise.resolve()}
+        recoveryAdapter={mockAuthAdapter}
+        serversAdapter={serversAdapter}
+        redeemInvitation={vi.fn().mockResolvedValue({ serverId, joined: true })}
+      />
+    </ServerMetadataSessionProvider>,
+  );
+  click('Confirmar ingreso');
+  expect(
+    await screen.findByRole('heading', { name: 'Rejoined community' }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByText('Este servidor no está disponible.'),
+  ).not.toBeInTheDocument();
+});
 
 describe('Web authentication journey', () => {
   it('starts login empty and validates untouched fields without calling login', () => {
