@@ -128,6 +128,25 @@ class ChannelAccessDecisionRequest(BaseModel):
     permission: str | None = None
 
 
+CUSTOM_EMOJI_NAME_PATTERN = r"^[A-Za-z0-9_]{2,32}$"
+
+
+class CustomEmojiDecision(BaseModel):
+    """Accept only Servers' exact positive answer for one custom emoji's availability.
+
+    The decision says the emoji currently exists in the requested server; it grants
+    no actor permission. Unknown fields or a non-canonical ID make the reply invalid,
+    which callers treat as provider unavailability rather than as a usable emoji.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    allowed: Literal[True]
+    emoji_id: UUID
+    name: str = Field(strict=True, pattern=CUSTOM_EMOJI_NAME_PATTERN)
+
+    _canonical_emoji_id = field_validator("emoji_id", mode="before")(_parse_canonical_uuid)
+
+
 class ServerNavigationAccessDecision(BaseModel):
     """Accept compatible Servers admissions without changing navigation authority.
 

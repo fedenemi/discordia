@@ -12,6 +12,7 @@ from app.integrations.schemas import (
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
     ChannelVisibilityResponse,
+    CustomEmojiDecision,
     ServerNavigationAccessDecision,
 )
 
@@ -102,6 +103,10 @@ class ChannelAccessVerifier(Protocol):
         """Require a current text decision, using add_reactions only when adding."""
         ...
 
+    async def resolve_custom_emoji(self, server_id: UUID, emoji_id: UUID) -> str | None:
+        """Return the emoji's canonical name, None when unavailable, or raise on outage."""
+        ...
+
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Return Servers' current decision for deleting another member's message."""
         ...
@@ -184,6 +189,10 @@ class DefaultChannelAccessVerifier:
     ) -> ChannelAccessAdmission | None:
         """Require a current text decision, using add_reactions only when adding."""
         return None
+
+    async def resolve_custom_emoji(self, server_id: UUID, emoji_id: UUID) -> str | None:
+        """Refuse to vouch for a server-owned emoji without the Servers catalog."""
+        raise ChannelAccessUnavailable("current Servers emoji decisions are unavailable")
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Deny foreign-message deletion without an authoritative Servers decision."""
@@ -710,6 +719,34 @@ class HttpServersChannelAccessVerifier:
             server_id=self._required_uuid(body, "server_id"),
             access_version=version,
         )
+
+    async def resolve_custom_emoji(self, server_id: UUID, emoji_id: UUID) -> str | None:
+        """Ask Servers whether a custom emoji can be newly used in this server.
+
+        This is an availability decision, not an actor grant: the caller must already
+        hold a current add_reactions admission whose server scope is passed here, so a
+        user cannot borrow another server's emoji. A 404 means missing, deleted,
+        foreign or suspended scope and returns None. Transport failures, other statuses
+        and any response that does not echo the requested ID with a valid name raise
+        ChannelAccessUnavailable, so an outage never admits an unverified emoji.
+        The existing lifespan client, internal credential and timeout are reused.
+        """
+        endpoint = self._settings.base_url.rstrip("/") + "/internal/v1/custom-emoji-decisions"
+        response = await self._post_access(
+            {"server_id": str(server_id), "emoji_id": str(emoji_id)}, endpoint=endpoint
+        )
+        if response.status_code == 403:
+            raise ChannelAccessUnavailable("Servers emoji decision is unavailable")
+        body = self._allowed_body(response)
+        if body is None:
+            return None
+        try:
+            decision = CustomEmojiDecision.model_validate(body)
+        except ValidationError as exc:
+            raise ChannelAccessUnavailable("Servers emoji decision is invalid") from exc
+        if decision.emoji_id != emoji_id:
+            raise ChannelAccessUnavailable("Servers emoji decision is invalid")
+        return decision.name
 
     async def can_manage_messages(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Ask Servers for the channel-scoped moderation grant, failing closed."""

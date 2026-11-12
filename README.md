@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0015_direct_message_events` and every owned collection.
+ordered history through `0016_custom_emoji_reactions` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -117,6 +117,12 @@ a new direct message can commit its content-free
 scope; community events still require `server_id`. It rewrites no data and needs no
 new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
 for rollout order (Notifications first).
+
+Version `0016_custom_emoji_reactions` widens only the `message_reactions` validator.
+Custom memberships (`emoji_key` `custom:<uuid>`) must carry the captured `emoji_name`;
+Unicode memberships must not, so existing rows stay valid without a backfill. Indexes
+and runtime privileges are unchanged. Apply it before starting writers that accept
+custom emoji reactions, and repair forward: the older validator rejects custom rows.
 
 ### Effective presence
 
@@ -401,12 +407,14 @@ adding real-time behavior.
 
 ## Channel message reactions
 
-Standard Unicode reactions use the existing authenticated `/ws` connection and
-appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
+Standard Unicode and custom server emoji reactions use the existing authenticated `/ws`
+connection and appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
 for commands, errors, revision ordering, recovery, permissions and real-stack verification.
 Apply `0008_message_reactions` after `0007_moderator_deletion_audit`, reconcile Infra's scoped
 MongoDB runtime role, and replace both old instances together. No new environment
 variables are required; old images reject the new migration history.
+Custom emojis additionally require `0016_custom_emoji_reactions` and a Servers
+version that serves `POST /internal/v1/custom-emoji-decisions`.
 
 ## Server message search
 
