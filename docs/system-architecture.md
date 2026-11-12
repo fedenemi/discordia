@@ -193,6 +193,11 @@ adds no migration, production environment variable or dependency in any owner.
   Communications inbound sequence endpoint uses that same credential and header.
   Notifications checks the user's Servers access before asking Communications
   whether the exact message is committed.
+- Before storing a custom-emoji reaction, Communications calls the Servers-owned
+  `POST /internal/v1/custom-emoji-decisions` with the server identified by the
+  preceding `add_reactions` decision. Servers owns the emoji catalog and only
+  answers availability; Communications stores the returned immutable name with
+  the reaction, so deleting an emoji never rewrites history.
 - Servers calls Communications'
   `POST /internal/v1/message-report-target-decisions` only after checking the
   reporter's current membership and channel visibility. Communications returns

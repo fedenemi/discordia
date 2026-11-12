@@ -1,4 +1,4 @@
-"""Serve immutable local avatar and server icon objects for development.
+"""Serve immutable local avatar, server icon and custom emoji objects for development.
 
 This small origin stands in for the image delivery part of Cloudinary in Compose.
 It has no resizing, edge caching, replication, or deletion policy. Users and
@@ -16,10 +16,16 @@ from uuid import uuid4
 DATA_DIRECTORY = Path("/data/avatars")
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
-IMAGE_NAME = re.compile(rf"(?:user|server)-{UUID}-{UUID}\.(png|jpg|webp)\Z")
 AVATAR_NAME = re.compile(rf"user-{UUID}-{UUID}\.(png|jpg|webp)\Z")
-SERVER_ICON_NAME = re.compile(rf"server-{UUID}-{UUID}\.(png|jpg|webp)\Z")
-CONTENT_TYPES = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+# Servers stores icons, banners and custom emojis here; only emojis may be GIF,
+# which Servers enforces before upload because this origin cannot tell them apart.
+SERVER_ICON_NAME = re.compile(rf"server-{UUID}-{UUID}\.(png|jpg|webp|gif)\Z")
+CONTENT_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
 
 
 def valid_image(content: bytes, extension: str) -> bool:
@@ -28,6 +34,7 @@ def valid_image(content: bytes, extension: str) -> bool:
         "png": content.startswith(b"\x89PNG\r\n\x1a\n"),
         "jpg": content.startswith(b"\xff\xd8\xff"),
         "webp": content.startswith(b"RIFF") and content[8:12] == b"WEBP",
+        "gif": content.startswith((b"GIF87a", b"GIF89a")),
     }[extension]
 
 
@@ -74,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(404)
             return
         name = self.path.removeprefix("/upload/")
-        match = IMAGE_NAME.fullmatch(name)
+        match = AVATAR_NAME.fullmatch(name) or SERVER_ICON_NAME.fullmatch(name)
         if match is None:
             self._reply(404)
             return
