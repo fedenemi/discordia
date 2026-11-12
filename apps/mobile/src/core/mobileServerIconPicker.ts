@@ -25,6 +25,8 @@ type Picker = Pick<
 type Options = Readonly<{
   picker?: Picker;
   fetch?: typeof fetch;
+  /** Feature rules for the original file; server icons are the default. */
+  validate?: (image: ServerIconUpload) => string | undefined;
 }>;
 
 type PickerAsset = Readonly<{
@@ -39,6 +41,7 @@ type ImageMetadata = Readonly<{ mimeType: string; size: number }>;
 function defaultFileName(mimeType: string): string {
   if (mimeType === 'image/jpeg') return 'server-icon.jpg';
   if (mimeType === 'image/webp') return 'server-icon.webp';
+  if (mimeType === 'image/gif') return 'image.gif';
   return 'server-icon.png';
 }
 
@@ -65,7 +68,11 @@ async function readAssetMetadata(
   return { mimeType, size };
 }
 
-function createMobileIcon(asset: PickerAsset, metadata: ImageMetadata): ServerIconUpload {
+function createMobileIcon(
+  asset: PickerAsset,
+  metadata: ImageMetadata,
+  validate: NonNullable<Options['validate']>,
+): ServerIconUpload {
   const icon: ServerIconUpload = {
     kind: 'native',
     uri: asset.uri,
@@ -73,7 +80,7 @@ function createMobileIcon(asset: PickerAsset, metadata: ImageMetadata): ServerIc
     mimeType: metadata.mimeType,
     size: metadata.size,
   };
-  const validationError = validateServerIcon(icon);
+  const validationError = validate(icon);
   if (validationError) {
     throw new ServerIconPickerError('invalid_image', validationError);
   }
@@ -83,6 +90,7 @@ function createMobileIcon(asset: PickerAsset, metadata: ImageMetadata): ServerIc
 export async function pickMobileServerIcon({
   picker = ImagePicker,
   fetch: fetchImplementation = globalThis.fetch,
+  validate = validateServerIcon,
 }: Options = {}): Promise<ServerIconUpload | undefined> {
   let permission: Awaited<ReturnType<Picker['requestMediaLibraryPermissionsAsync']>>;
   try {
@@ -111,7 +119,7 @@ export async function pickMobileServerIcon({
   const asset = result.assets[0];
   if (!asset?.uri) throw new ServerIconPickerError('unavailable');
   const metadata = await readAssetMetadata(asset, fetchImplementation);
-  return createMobileIcon(asset, metadata);
+  return createMobileIcon(asset, metadata, validate);
 }
 
 /**

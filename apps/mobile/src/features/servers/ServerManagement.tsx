@@ -15,6 +15,7 @@ export type ManagementSection =
   | 'members'
   | 'invitations'
   | 'moderation'
+  | 'emojis'
   | 'deletion';
 const sections = [
   ['general', 'General'],
@@ -25,6 +26,7 @@ const sections = [
   ['moderation', 'Moderación'],
   ['deletion', 'Eliminar servidor'],
   ['metrics', 'Métricas'],
+  ['emojis', 'Emojis'],
 ] as const;
 
 /** Keep operation owners mounted while switching management presentation.
@@ -32,10 +34,11 @@ const sections = [
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
 type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics'>,
+  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics' | 'emojis'>,
   ReactNode
 > & {
   general?: ReactNode;
+  emojis?: ReactNode;
   metrics?: ReactNode;
   canViewMetrics?: boolean;
   deletion?: ReactNode;
@@ -148,7 +151,7 @@ function ManagementNavigation({
           title="Comunidad"
           choices={sections.filter(
             ([id]) =>
-              ['members', 'invitations', 'moderation'].includes(id) ||
+              ['members', 'invitations', 'moderation', 'emojis'].includes(id) ||
               (id === 'metrics' && canViewMetrics),
           )}
           active={active}

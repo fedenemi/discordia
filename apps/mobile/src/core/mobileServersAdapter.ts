@@ -3,6 +3,7 @@ import {
   createGatewayNavigationLiveAdapter,
   createGatewaySettingsLiveAdapter,
   appendSettingsFields,
+  type CustomEmojiImage,
   type ServerSettingsInput,
   getActiveSession,
   ServerError,
@@ -34,6 +35,7 @@ export const mobileServersAdapter = createGatewayServersAdapter({
   navigationLive: createGatewayNavigationLiveAdapter(apiBaseUrl, openNativeSocket),
   settingsLive: createGatewaySettingsLiveAdapter(apiBaseUrl, openNativeSocket),
   settingsMultipart: createMobileSettingsMultipart,
+  customEmojiMultipart: createMobileCustomEmojiMultipart,
   createMultipartFormData: createMobileServerMultipartFormData,
   getAuthorization() {
     const session = getActiveSession();
@@ -44,6 +46,19 @@ export const mobileServersAdapter = createGatewayServersAdapter({
     };
   },
 });
+
+/** Exactly the two parts Servers accepts: `name`, then the picked file as `image`. */
+export function createMobileCustomEmojiMultipart(
+  name: string,
+  image: CustomEmojiImage,
+): FormData {
+  if (image.kind !== 'native')
+    throw new ServerError('No pudimos preparar la imagen seleccionada.');
+  const form = new FormData();
+  form.append('name', name);
+  form.append('image', new File(image.uri));
+  return form;
+}
 
 /** Expo's File supplies Blob-compatible bytes; local URIs never become JSON image references. */
 export function createMobileSettingsMultipart(input: ServerSettingsInput): FormData {

@@ -1,8 +1,18 @@
 import type { ChannelMessage } from './channelMessages';
+import type { CustomEmoji } from '../servers/customEmojis';
 
 export type UnicodeReaction = Readonly<{ kind: 'unicode'; value: string }>;
+/** A server custom emoji. Commands send only `id`; results carry the immutable
+ * name Communications captured, so deleted emojis still render as `:name:`.
+ */
+export type CustomReaction = Readonly<{
+  kind: 'custom';
+  id: string;
+  name: string;
+}>;
+export type ReactionEmoji = UnicodeReaction | CustomReaction;
 export type ChannelReaction = Readonly<{
-  emoji: UnicodeReaction;
+  emoji: ReactionEmoji;
   count: number;
   reactedByMe: boolean;
 }>;
@@ -11,7 +21,7 @@ export type ChannelReactionUpdate = Readonly<{
   channelId: string;
   messageId: string;
   sequence: number;
-  emoji: UnicodeReaction;
+  emoji: ReactionEmoji;
   count: number;
   userId: string;
   reactedByUser: boolean;
@@ -22,9 +32,23 @@ export type SetChannelReaction = Readonly<{
   requestId: string;
   channelId: string;
   messageId: string;
-  emoji: UnicodeReaction;
+  emoji: ReactionEmoji;
   reacted: boolean;
 }>;
+
+/** Stable identity: a Unicode spelling never starts with `custom:`. */
+export function reactionKey(emoji: ReactionEmoji): string {
+  return emoji.kind === 'unicode' ? emoji.value : `custom:${emoji.id}`;
+}
+
+/** Text used for accessible labels and as the image fallback. */
+export function reactionLabel(emoji: ReactionEmoji): string {
+  return emoji.kind === 'unicode' ? emoji.value : `:${emoji.name}:`;
+}
+
+export function customReaction(emoji: Pick<CustomEmoji, 'id' | 'name'>) {
+  return { kind: 'custom', id: emoji.id, name: emoji.name } as const;
+}
 
 /** Small product palette, not a Unicode allowlist. Communications owns acceptance. */
 export const COMMON_REACTION_EMOJIS: readonly UnicodeReaction[] = [
@@ -42,19 +66,28 @@ export const COMMON_REACTION_EMOJIS: readonly UnicodeReaction[] = [
   '✅',
 ].map((value) => ({ kind: 'unicode', value }));
 
-/** Existing identities stay selectable even when they are outside the common palette. */
+/** Existing identities stay selectable even when they are outside the common
+ * palette or were deleted from the catalog (so own reactions can be removed).
+ * Custom choices come from the current server catalog only.
+ */
 export function channelReactionOptions(
   reactions: readonly ChannelReaction[] = [],
-) {
-  const options = new Map(
+  customEmojis: readonly CustomEmoji[] = [],
+): readonly ReactionEmoji[] {
+  const options = new Map<string, ReactionEmoji>(
     COMMON_REACTION_EMOJIS.map((emoji) => [emoji.value, emoji]),
   );
+  for (const emoji of customEmojis) {
+    const reaction = customReaction(emoji);
+    options.set(reactionKey(reaction), reaction);
+  }
   for (const reaction of reactions)
-    options.set(reaction.emoji.value, reaction.emoji);
+    options.set(reactionKey(reaction.emoji), reaction.emoji);
   return [...options.values()];
 }
 
 type Entry = Readonly<{
+  emoji: ReactionEmoji;
   count: number;
   countRevision: number;
   reactedByMe: boolean;
@@ -69,8 +102,9 @@ export type MessageReactionState = Readonly<{
 function empty(sequence: number): MessageReactionState {
   return { sequence, baseline: -1, entries: new Map() };
 }
-function absent(revision: number): Entry {
+function absent(emoji: ReactionEmoji, revision: number): Entry {
   return {
+    emoji,
     count: 0,
     countRevision: revision,
     reactedByMe: false,
@@ -89,10 +123,12 @@ export function mergeReactionUpdate(
 ): MessageReactionState {
   const current = state ?? empty(update.sequence);
   if (current.sequence !== update.sequence) return current;
+  const key = reactionKey(update.emoji);
   const previous =
-    current.entries.get(update.emoji.value) ?? absent(current.baseline);
+    current.entries.get(key) ?? absent(update.emoji, current.baseline);
   const revision = update.reactionsRevision;
   const entry = {
+    emoji: update.emoji,
     count: revision > previous.countRevision ? update.count : previous.count,
     countRevision: Math.max(revision, previous.countRevision),
     reactedByMe:
@@ -105,7 +141,7 @@ export function mergeReactionUpdate(
   };
   return {
     ...current,
-    entries: new Map(current.entries).set(update.emoji.value, entry),
+    entries: new Map(current.entries).set(key, entry),
   };
 }
 
@@ -128,13 +164,18 @@ export function mergeReactionHistory(
   if (current.sequence !== message.sequence || revision < current.baseline)
     return current;
   const summary = new Map(
-    message.reactions.map((reaction) => [reaction.emoji.value, reaction]),
+    message.reactions.map((reaction) => [
+      reactionKey(reaction.emoji),
+      reaction,
+    ]),
   );
   const entries = new Map(current.entries);
   for (const key of new Set([...entries.keys(), ...summary.keys()])) {
-    const previous = entries.get(key) ?? absent(current.baseline);
     const reaction = summary.get(key);
+    const previous =
+      entries.get(key) ?? absent(reaction!.emoji, current.baseline);
     entries.set(key, {
+      emoji: reaction?.emoji ?? previous.emoji,
       count:
         revision >= previous.countRevision
           ? (reaction?.count ?? 0)
@@ -155,8 +196,8 @@ export function reactionSummary(
 ): readonly ChannelReaction[] {
   return [...state.entries]
     .filter(([, entry]) => entry.count > 0)
-    .map(([value, entry]) => ({
-      emoji: { kind: 'unicode', value },
+    .map(([, entry]) => ({
+      emoji: entry.emoji,
       count: entry.count,
       reactedByMe: entry.reactedByMe,
     }));
