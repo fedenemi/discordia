@@ -44,9 +44,14 @@ export function metricCoverageText(metric: ServerIndicator) {
       : metric.complete
         ? 'Período cubierto.'
         : 'Datos parciales.';
-  const utc = (value: string) =>
-    new Date(value).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
-  return `${coverage} Seguimiento desde ${utc(metric.coverage_started_at)}. Actualizado: ${utc(metric.asOf)}.`;
+  // These are instants, so display them in the device's time zone. The API's
+  // UTC calendar-day buckets and requested period remain unchanged.
+  const formatter = new Intl.DateTimeFormat('es-AR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    hourCycle: 'h23',
+  });
+  return `${coverage} Seguimiento desde ${formatter.format(new Date(metric.coverage_started_at))}. Actualizado: ${formatter.format(new Date(metric.asOf))}. Hora local.`;
 }
 
 export function metricEmptyText(metric: ServerIndicator) {
