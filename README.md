@@ -551,6 +551,18 @@ scoped facts while global aggregates remain retained. See the
 Apply one new migration (`0006_server_metrics`) and reconcile Infra's runtime
 role before starting compatible images. No new environment variable is needed.
 
+### Staff server activity
+
+Global staff read the same response with
+`GET /api/v1/messages/admin/servers/{server_id}/metrics?start_date=...&end_date=...`
+for investigation dossiers. Authority is the Gateway-confirmed `X-Discordia-Is-Staff`
+flag, so no Servers administration decision or membership is needed. Missing or
+noncanonical staff headers return `401`, non-staff `403`, invalid periods `422` and
+database failures `503`, all `Cache-Control: no-store`. Communications does not own
+server existence: an unknown server reads as zero activity, and Backoffice relies on
+the Servers dossier for existence. No migration, environment variable or Gateway
+route is added; the existing `/api/v1/messages` prefix covers it.
+
 ## Channel permission changes on open connections
 
 Servers owns channel role overrides. Each Communications process rechecks local

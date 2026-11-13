@@ -597,6 +597,12 @@ transactional message counts. Its activity observations use the existing termina
 fence; scoped purges preserve global aggregate retention. Clients combine the two
 protected reads through Gateway without a new aggregation service.
 
+Backoffice investigation dossiers read the same counters through
+`/api/v1/messages/admin/servers/{server_id}/metrics`. That route authorizes the
+Gateway-confirmed global staff flag instead of a Servers administration decision,
+because investigators are usually not members. The counters stay content-free, and
+an unknown server reads as zero activity; existence remains a Servers answer.
+
 ## Current channel authority on open connections
 
 `ConnectionManager` uses the existing `ChannelAccessVerifier` for each protected
