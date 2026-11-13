@@ -1,10 +1,10 @@
 # discordia-notifications
 
-Notifications contains the V1–V7 PostgreSQL persistence model, strict versioned
+Notifications contains the V1–V8 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
-password-recovery email delivery, and a transactional outbox for live unread
-invalidations. Channel and server deletion requests fence new activity and reads
+password-recovery email delivery, FCM push notices for mentions and direct messages,
+and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
 before bounded cleanup and durable completion acknowledgements.
 
 ## Requirements
@@ -52,6 +52,8 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `RECOVERY_ENVELOPE_KEY_ID` | empty | Expected version-one dedicated key identifier |
 | `RECOVERY_ENVELOPE_KEY` | empty | Runtime-only 32-byte unpadded-Base64URL AES key |
 | `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for each recovery delivery attempt |
+| `PUSH_NOTIFICATIONS_ENABLED` | `false` | Enables push routes, push intake and the FCM delivery worker |
+| `FCM_SERVICE_ACCOUNT_BASE64` | empty | Runtime-only Base64 Firebase service-account JSON; required while push is enabled |
 
 All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
 when the migration profile is active; the API receives only the runtime database
@@ -406,11 +408,11 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 7 succeeded, all twelve
-application tables, unread-outbox/server-deletion index pairs and mute/mention cleanup indexes are present, PostgreSQL
-responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, server-deletion, membership and mention listeners have active
-consumers, an enabled recovery listener is consuming, and—when recovery email is
+only when the process is live, Flyway versions 1 through 8 succeeded, all fifteen
+application tables, unread-outbox/server-deletion index pairs, mute/mention cleanup and push indexes are
+present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
+channel-activity, channel-deletion, server-deletion, membership, mention, direct-message and
+session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
@@ -422,10 +424,6 @@ the terminal server fence protects every projection writer.
 Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
 shutdown.
-
-## Deferred work
-
-OS push delivery remains separate from the recent metadata history described below.
 
 ## Tests
 
@@ -532,3 +530,34 @@ defines the 30-day retention, cursor/error rules, App's two-owner chronological 
 Communications 0013. Run `./gradlew test --tests '*NotificationHistory*' --tests '*MessageMentions*'
 --no-daemon`, then the full repository checks and runtime image build. Real PostgreSQL/RabbitMQ and
 installed-device acceptance are distinct evidence.
+
+## Push notifications
+
+Apply **one new migration, V8__push_notifications.sql**, outside API startup. It adds
+`push_settings` (account switch, default on), `push_devices` (installation bound to user, Gateway
+session and FCM token) and `push_deliveries` (a short-lived queue, not a delivery history).
+Readiness requires V8, the three tables, their six indexes and the direct-message and
+session-revocation listeners. Runtime receives no DDL or TRUNCATE.
+
+With `PUSH_NOTIFICATIONS_ENABLED=true`, Gateway-authenticated clients use
+`GET|PUT /api/v1/notifications/push/settings` and
+`PUT|DELETE /api/v1/notifications/push/devices/{installation_id}`. A new mention fact or a
+`communications.direct_message_created.v1` event (queue `discordia.notifications.direct-messages.v1`)
+queues one content-free notice per registered device in the intake transaction. Mentions honor
+hard mutes and all/mentions/none modes; every notice requires the account switch and is dropped after
+10 minutes. A scheduled worker leases due rows with `SKIP LOCKED`, re-checks that policy, sends through
+FCM HTTP v1 with an OAuth token minted from `FCM_SERVICE_ACCOUNT_BASE64`, and retries transient
+failures after 5 s, 30 s and 2 min. `UNREGISTERED`, `INVALID_ARGUMENT` and `SENDER_ID_MISMATCH`
+remove the registration. `users.session_revoked.v1` (queue
+`discordia.notifications.session-revocations.v1`) removes devices of the revoked session. Both
+listeners run while push is disabled; intake then records nothing.
+
+The canonical [push contract](../discordia-infra/docs/contracts/push-notifications-v1.md) defines
+routes, payloads, FCM message shapes, policy and rollout. Focused verification uses real
+PostgreSQL/RabbitMQ and a loopback FCM/OAuth stub:
+
+```bash
+./gradlew test --tests '*Push*' --tests '*FcmPushSender*' --no-daemon
+```
+
+Physical Android and browser acceptance with the real Firebase project is separate evidence.

@@ -20,7 +20,11 @@ class MessageMentionsIntegrationTests {
     @Test
     fun maximaDuplicatesReadsVisibilityAndMutingPreserveRecipientIsolation() = database { db ->
         val store =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         fun record(sequence: Long) = db.transaction { store.record(payload(sequence)) }
         assertEquals(1, record(5))
         assertEquals(0, record(5))
@@ -82,6 +86,7 @@ class MessageMentionsIntegrationTests {
                 PostgresMessageMentionsStore(
                     db.namedJdbc,
                     PostgresUnreadPublicationStore(db.namedJdbc),
+                    NO_PUSH,
                 )
             val other = MentionRecipient(UUID.randomUUID(), UUID.randomUUID())
             val event = payload(7, listOf(MentionRecipient(USER, MEMBERSHIP), other))
@@ -120,7 +125,11 @@ class MessageMentionsIntegrationTests {
     @Test
     fun activityLagAndOutboxCapacityNeverCommitPartialState() = database { db ->
         val store =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         assertFailsWith<MentionProjectionLagException> {
             db.transaction { store.record(payload(8)) }
         }
@@ -166,6 +175,7 @@ class MessageMentionsIntegrationTests {
                         PostgresMessageMentionsStore(
                                 db.namedJdbc,
                                 PostgresUnreadPublicationStore(db.namedJdbc),
+                                NO_PUSH,
                             )
                             .record(payload())
                     }
@@ -184,6 +194,7 @@ class MessageMentionsIntegrationTests {
                     PostgresMessageMentionsStore(
                             db.namedJdbc,
                             PostgresUnreadPublicationStore(db.namedJdbc),
+                            NO_PUSH,
                         )
                         .record(payload())
                 },
@@ -194,7 +205,7 @@ class MessageMentionsIntegrationTests {
     @Test
     fun boundedChannelCleanupAcknowledgesOnlyAfterMentionsAndFencesLateEvents() = database { db ->
         val publications = PostgresUnreadPublicationStore(db.namedJdbc)
-        val store = PostgresMessageMentionsStore(db.namedJdbc, publications)
+        val store = PostgresMessageMentionsStore(db.namedJdbc, publications, NO_PUSH)
         val recipients = (1..205).map { MentionRecipient(UUID.randomUUID(), UUID.randomUUID()) }
         recipients.forEach { db.seedMembership(it.membershipId, it.userId) }
         db.transaction { store.record(payload(7, recipients)) }
@@ -212,7 +223,11 @@ class MessageMentionsIntegrationTests {
     @Test
     fun concurrentServerFencePurgesMentionsBeforeReceiptAndCannotBeRepopulated() = database { db ->
         val store =
-            PostgresMessageMentionsStore(db.namedJdbc, PostgresUnreadPublicationStore(db.namedJdbc))
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+            )
         val deletion = PostgresServerDeletionStore(db.namedJdbc)
         val event =
             EventEnvelope(
@@ -241,7 +256,7 @@ class MessageMentionsIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(3, db.migrate())
+            assertEquals(4, db.migrate())
             assertEquals(
                 Status.UP,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
