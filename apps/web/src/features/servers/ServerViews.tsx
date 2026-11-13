@@ -1,3 +1,4 @@
+import { NotificationMutes } from './NotificationMutes';
 import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
 import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
 import { ActionToast } from '../../components/ui/ActionToast';
@@ -384,7 +385,7 @@ export function ServerDetails({
           hidden={Boolean(managementSection)}
           manage={() =>
             selectManagement(
-              state.data?.canManageServerSettings ? 'general' : 'channels',
+              state.data?.canManageServerSettings ? 'general' : 'notifications',
             )
           }
           managementEntry={managementEntry}
@@ -441,6 +442,7 @@ export function ServerDetails({
             tabIndex={-1}
           >
             <ServerManagement
+              notifications={<NotificationMutes server={state.data} />}
               ownershipTransfer={
                 state.data &&
                 ownershipTransfersAdapter &&
@@ -452,7 +454,21 @@ export function ServerDetails({
                     className="servers-quiet"
                     onClick={() => setShowOwnershipTransfer(true)}
                   >
-                    Transferir propiedad
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 24 24"
+                      width="22"
+                      height="22"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      style={{ opacity: 0.7 }}
+                    >
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M16 10h6m-3-3 3 3-3 3" />
+                    </svg>
+                    <span>Transferir propiedad</span>
                   </button>
                 )
               }
