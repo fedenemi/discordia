@@ -172,6 +172,9 @@ it('starts another acknowledged creation only after a fresh plus click and keeps
   roleName(role.name);
   submitRoleName();
   await waitFor(() => expect(roleToggles()).toHaveLength(1));
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Crear rol' })).toBeEnabled(),
+  );
   roleName(role.name);
   submitRoleName();
   await waitFor(() => expect(roleToggles()).toHaveLength(2));
