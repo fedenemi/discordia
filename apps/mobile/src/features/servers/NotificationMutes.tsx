@@ -1,44 +1,46 @@
-import { useState } from 'react';
 import { Switch, Text, View, Pressable } from 'react-native';
 import { useNotificationMutes, type ServerDetail } from '@discordia/shared';
 
 /** Native switches bind the same server-owned policy as Web; no device permission is needed. */
 export function NotificationMutes({ server }: { server: ServerDetail }) {
   const state = useNotificationMutes(server.id);
-  const [expanded, setExpanded] = useState(false);
   if (!state.available) return null;
   const policy = state.alertState!;
   const rows = muteRows(server, policy);
   return (
     <View style={{ paddingVertical: 8 }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => setExpanded(!expanded)}
-        style={{ paddingVertical: 12 }}>
-        <Text style={{ color: '#E9E8F2' }}>Notificaciones {expanded ? '⌃' : '⌄'}</Text>
-      </Pressable>
-      {expanded && (
-        <>
-          {rows.map(row => (
-            <View
-              key={row.id ?? 'server'}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={{ color: '#E9E8F2', flex: 1 }}>{row.label}</Text>
-              <Switch
-                accessibilityLabel={row.label}
-                value={row.muted}
-                disabled={state.pending}
-                onValueChange={value => void state.setMuted(row.id, value)}
-              />
-            </View>
-          ))}
-          {state.preferencesAvailable && (
-            <PreferenceControls server={server} state={state} />
-          )}
-          <NotificationFeedback state={state} />
-        </>
-      )}
+      <Text style={{ color: '#E9E8F2', marginBottom: 12 }}>
+        Activar un silencio pausa los avisos. Los indicadores sin leer se mantienen.
+      </Text>
+      <>
+        {rows.map(row => (
+          <View
+            key={row.id ?? 'server'}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Text style={{ color: '#E9E8F2', flex: 1 }}>
+              {row.label} — {row.muted ? 'Activado' : 'Desactivado'}
+            </Text>
+            <Switch
+              accessibilityLabel={row.label}
+              value={row.muted}
+              disabled={state.pending}
+              onValueChange={value => void state.setMuted(row.id, value)}
+            />
+          </View>
+        ))}
+        {state.preferencesAvailable && (
+          <PreferenceControls server={server} state={state} />
+        )}
+        <NotificationFeedback state={state} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Actualizar preferencias"
+          disabled={state.pending}
+          onPress={state.refresh}
+          style={{ paddingVertical: 16 }}>
+          <Text style={{ color: '#ABA8FF' }}>Actualizar preferencias</Text>
+        </Pressable>
+      </>
     </View>
   );
 }
