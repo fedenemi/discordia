@@ -118,14 +118,24 @@ async function boot() {
   await import('./main');
   await waitFor(() => expect(composition.render).toHaveBeenCalledOnce());
   // Render the complete production tree, including StrictMode and session providers.
-  render(composition.render.mock.calls[0][0] as ReactNode);
+  await act(async () => {
+    render(composition.render.mock.calls[0][0] as ReactNode);
+  });
   await waitFor(() =>
     expect(screen.queryByText('Restaurando sesión…')).not.toBeInTheDocument(),
   );
 }
 
-function google() {
-  fireEvent.click(screen.getByRole('button', { name: 'Continuar con Google' }));
+/** Settle the controlled proof/exchange microtasks and their React updates before
+ * observing the result. A synchronous click leaves this work racing findBy's
+ * one-second deadline under CI load. Deliberately deferred responses remain pending.
+ */
+async function google() {
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Continuar con Google' }),
+    );
+  });
 }
 
 async function home() {
@@ -162,7 +172,7 @@ it('completes Google login through the production session and navigation boundar
   readProfile = () => enrichment.promise;
   await boot();
   const replace = vi.spyOn(window.history, 'replaceState');
-  google();
+  await google();
   await waitFor(() =>
     expect(requests('/api/v1/users/me/profile')).toHaveLength(1),
   );
@@ -184,7 +194,7 @@ it.each(['cancelled', 'unavailable'] as const)(
   async (code) => {
     composition.proof.mockRejectedValue(new shared.GoogleLoginError(code));
     await boot();
-    google();
+    await google();
     await waitFor(() =>
       expect(
         screen.getByRole('button', { name: 'Continuar con Google' }),
@@ -200,7 +210,7 @@ it.each(['cancelled', 'unavailable'] as const)(
 it('keeps a rejected exchange on login without retrying it', async () => {
   exchange = async () => json({ code: 'invalid_google_proof' }, 401);
   await boot();
-  google();
+  await google();
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'No pudimos ingresar con Google',
   );
@@ -213,7 +223,7 @@ it('keeps a rejected exchange on login without retrying it', async () => {
 it('waits for explicit first-link password confirmation before entering Home', async () => {
   exchange = async () => json({ code: 'federated_link_required' }, 409);
   await boot();
-  google();
+  await google();
   const confirm = await screen.findByRole('button', {
     name: 'Confirmar vínculo con mi contraseña',
   });
@@ -239,7 +249,7 @@ it('ignores provider proof returned after leaving the login screen', async () =>
   const proof = deferred<string>();
   composition.proof.mockReturnValue(proof.promise);
   await boot();
-  google();
+  await google();
   await waitFor(() => expect(composition.proof).toHaveBeenCalledOnce());
   fireEvent.click(screen.getByRole('button', { name: 'Registrarse' }));
   expect((composition.proof.mock.calls[0][1] as AbortSignal).aborted).toBe(
@@ -255,7 +265,7 @@ it('does not publish a late identity after leaving during profile enrichment', a
   const enrichment = deferred<Response>();
   readProfile = () => enrichment.promise;
   await boot();
-  google();
+  await google();
   await waitFor(() =>
     expect(requests('/api/v1/users/me/profile')).toHaveLength(1),
   );
@@ -294,7 +304,7 @@ it('continues a pending invitation after Google login without automatically rede
   window.history.replaceState(null, '', `/invite#token=${token}`);
   await boot();
   expect(window.location.hash).toBe('');
-  google();
+  await google();
   expect(
     await screen.findByRole('heading', { name: 'Unirte a un servidor' }),
   ).toBeInTheDocument();
@@ -310,7 +320,7 @@ it('retains a pending block-list read across Home/Profile and cancels it on logo
   const blocks = deferred<Response>();
   readBlocks = () => blocks.promise;
   await boot();
-  google();
+  await google();
   await home();
   await openProfile();
   await waitFor(() =>
@@ -337,7 +347,7 @@ it('retires a pending block-list read when the logical session is replaced', asy
   const blocks = deferred<Response>();
   readBlocks = () => blocks.promise;
   await boot();
-  google();
+  await google();
   await home();
   await openProfile();
   await waitFor(() =>

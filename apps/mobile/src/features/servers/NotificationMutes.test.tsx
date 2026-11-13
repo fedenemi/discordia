@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   available: true,
   pending: false,
   error: '',
+  refresh: vi.fn(),
   setMuted: vi.fn(),
   setPreference: vi.fn(),
   preferencesAvailable: true,
@@ -42,11 +43,6 @@ it('binds accessible native switches to server and channel preferences', async (
     view = createRoot({ textComponentTypes: ['Text'] });
     view.render(<NotificationMutes server={server} />);
   });
-  await act(async () =>
-    view!.container
-      .queryAll(node => node.props.accessibilityRole === 'button')[0]
-      .props.onPress(),
-  );
   const toggle = view!.container.queryAll(
     node => node.props.accessibilityLabel === 'Silenciar servidor',
   )[0];
@@ -66,11 +62,6 @@ it('offers accessible selected radio choices and channel inheritance', async () 
     view = createRoot({ textComponentTypes: ['Text'] });
     view.render(<NotificationMutes server={server} />);
   });
-  await act(async () =>
-    view!.container
-      .queryAll(node => node.props.accessibilityRole === 'button')[0]
-      .props.onPress(),
-  );
   const radios = view!.container.queryAll(
     node => node.props.accessibilityRole === 'radio',
   );

@@ -15,7 +15,10 @@ import {
 } from '@discordia/shared';
 import { openBrowserSocket } from '../../core/webChannelMessagesAdapter';
 import { RemoteAudio } from '../voice/VoicePlayback';
+import { PrivateVideo, PrivateVideoContext } from './PrivateVideo';
+import type { VoiceVideo } from '../voice/VoiceVideo';
 import { webCallAudio } from './audio';
+import { ExpandedCall } from './ExpandedCall';
 import './private-calls.css';
 
 /** Browsing and hidden tabs retain Web audio. Page departure closes it; a
@@ -44,12 +47,17 @@ export function WebPrivateCalls({
   refresh: () => Promise<void>;
   names: ProfileSummariesReader;
 }>) {
+  const [video, setVideo] = useState<VoiceVideo | null>(null);
+  const [, redraw] = useState(0);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const options = useMemo(
     () => ({
       base,
       refresh,
-      audio: webCallAudio(setStream),
+      audio: webCallAudio(setStream, (value) => {
+        setVideo(value);
+        redraw((n) => n + 1);
+      }),
       open: openBrowserSocket,
       createId: () => crypto.randomUUID(),
     }),
@@ -60,8 +68,10 @@ export function WebPrivateCalls({
       options={options}
       bindLifecycle={bindWebCallLifecycle}
     >
-      {children}
-      <WebCallPanel names={names} />
+      <PrivateVideoContext.Provider value={{ video }}>
+        {children}
+        <WebCallPanel names={names} />
+      </PrivateVideoContext.Provider>
       {stream && <RemoteAudio stream={stream} muted={false} volume={1} />}
     </PrivateCallsProvider>
   );
@@ -78,9 +88,70 @@ function ActiveCallPanel({
   names: ProfileSummariesReader;
 }) {
   const { state, name, label } = usePrivateCallPresentation(owner, names);
+  return (
+    <CallPresentation
+      key={state.call?.id ?? 'idle'}
+      owner={owner}
+      presentation={{ state, name, label }}
+    />
+  );
+}
+type CallPresentationProps = {
+  owner: PrivateCallSession;
+  presentation: ReturnType<typeof usePrivateCallPresentation>;
+};
+function CallPresentation({ owner, presentation }: CallPresentationProps) {
+  const { state, name } = presentation;
+  const { expanded, setExpanded, focus, setFocus, minimize } = useCallDisplay();
+  const active = state.selected && state.call?.state === 'active';
   if (!state.call && !state.error && !state.pending) return null;
   const content = (
-    <section className="private-call-panel" aria-label="Llamada privada">
+    <section
+      className={`private-call-panel ${expanded && active ? 'is-expanded' : ''}`}
+      aria-label="Llamada privada"
+    >
+      <div className="private-call-heading">
+        {active && (
+          <button
+            className="private-call-size"
+            data-private-call-expand={!expanded ? true : undefined}
+            onClick={expanded ? minimize : () => setExpanded(true)}
+          >
+            {expanded ? 'Minimizar' : 'Ampliar llamada'}
+          </button>
+        )}
+        <CallHeading presentation={presentation} />
+      </div>
+      <CallActions owner={owner} />
+      {state.selected && state.call?.state === 'active' && (
+        <PrivateVideo
+          name={name}
+          expanded={expanded}
+          focus={focus}
+          onFocus={(id) => {
+            setFocus(id);
+            setExpanded(true);
+          }}
+        />
+      )}
+    </section>
+  );
+  return state.incoming ? (
+    <IncomingCall owner={owner}>{content}</IncomingCall>
+  ) : expanded && active ? (
+    <ExpandedCall onBack={focus ? () => setFocus(null) : minimize}>
+      {content}
+    </ExpandedCall>
+  ) : (
+    content
+  );
+}
+function CallHeading({
+  presentation,
+}: Pick<CallPresentationProps, 'presentation'>) {
+  const { state, name, label } = presentation;
+  return (
+    <>
       {state.call && (
         <>
           <h2>{name}</h2>
@@ -91,13 +162,7 @@ function ActiveCallPanel({
       )}
       {state.error && <p role="alert">{state.error}</p>}
       {state.pending && !state.call && <p role="status">Iniciando llamada…</p>}
-      <CallActions owner={owner} />
-    </section>
-  );
-  return state.incoming ? (
-    <IncomingCall owner={owner}>{content}</IncomingCall>
-  ) : (
-    content
+    </>
   );
 }
 /** Join the browser top layer so an incoming call is reachable even while a
@@ -215,4 +280,19 @@ function CallButton({
       Llamar
     </button>
   );
+}
+
+function useCallDisplay() {
+  const [expanded, setExpanded] = useState(false);
+  const [focus, setFocus] = useState<string | null>(null);
+  const minimize = () => {
+    setFocus(null);
+    setExpanded(false);
+    queueMicrotask(() =>
+      document
+        .querySelector<HTMLButtonElement>('[data-private-call-expand]')
+        ?.focus(),
+    );
+  };
+  return { expanded, setExpanded, focus, setFocus, minimize };
 }

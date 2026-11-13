@@ -7,7 +7,7 @@ export function ProfileStatusField({
   editor: ReturnType<typeof useProfileEditor>;
 }) {
   return (
-    <div className="profile-field">
+    <div className="profile-field profile-field--status">
       <label htmlFor="profile-status">Estado personalizado</label>
       <input
         id="profile-status"

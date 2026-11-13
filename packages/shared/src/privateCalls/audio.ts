@@ -19,6 +19,8 @@ export type CallAudioDevice = {
     setRemoteDescription(value: Description): Promise<void>;
     addIceCandidate(value: Ice): Promise<void>;
   };
+  /** Prepare negotiated video lanes before either side applies SDP; capture stays explicit. */
+  prepare?(offerer: boolean): void;
   mute(value: boolean): void;
   close(): void;
 };
@@ -78,6 +80,7 @@ export class PrivateCallAudio {
     }
     this.device = device;
     device.mute(this.muted);
+    device.prepare?.(offerer);
     this.changed('connecting');
     if (offerer) {
       const offer = await device.peer.createOffer();

@@ -1,4 +1,13 @@
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState, useRef } from 'react';
+import {
+  AccessibilityInfo,
+  findNodeHandle,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   usePrivateCallOwner,
@@ -7,6 +16,8 @@ import {
   type PrivateCallSession,
   type ProfileSummariesReader,
 } from '@discordia/shared';
+import { CallSpeakerButton } from './CallSpeakerButton';
+import { MobilePrivateVideo } from './PrivateVideo';
 import { ServerButton } from '../servers/ServerControls';
 
 export function MobileCallPanel({ names }: { names: ProfileSummariesReader }) {
@@ -21,12 +32,69 @@ function ActiveCallPanel({
   names: ProfileSummariesReader;
 }) {
   const { state, name, label } = usePrivateCallPresentation(owner, names);
+  return (
+    <CallPresentation
+      key={state.call?.id ?? 'idle'}
+      owner={owner}
+      presentation={{ state, name, label }}
+    />
+  );
+}
+type CallPresentationProps = {
+  owner: PrivateCallSession;
+  presentation: ReturnType<typeof usePrivateCallPresentation>;
+};
+function CallPresentation({ owner, presentation }: CallPresentationProps) {
+  const { state, name } = presentation;
+  const { expanded, setExpanded, focus, setFocus, minimize, sizeRef } = useCallDisplay();
+  const active = state.selected && state.call?.state === 'active';
   const insets = useSafeAreaInsets();
   if (!state.call && !state.error && !state.pending) return null;
   const content = (
     <View
       accessibilityLabel="Llamada privada"
       style={[s.panel, { paddingBottom: Math.max(12, insets.bottom) }]}>
+      <CallHeading presentation={presentation} />
+      {active && (
+        <ServerButton
+          focusRef={sizeRef}
+          title={expanded ? 'Minimizar' : 'Ampliar llamada'}
+          onPress={expanded ? minimize : () => setExpanded(true)}
+        />
+      )}
+      <CallActions owner={owner} />
+      <MobilePrivateVideo
+        name={name}
+        expanded={expanded && active}
+        focus={focus}
+        onFocus={id => {
+          setFocus(id);
+          setExpanded(true);
+        }}
+      />
+      {state.pending && !state.call && (
+        <Text accessibilityLiveRegion="polite" style={s.text}>
+          Iniciando llamada…
+        </Text>
+      )}
+      <Text style={s.text}>Al salir, sólo continúa si compartís pantalla.</Text>
+    </View>
+  );
+  return (
+    <CallSurface
+      incoming={state.incoming}
+      reject={owner.reject}
+      expanded={expanded && active}
+      onBack={focus ? () => setFocus(null) : minimize}>
+      {content}
+    </CallSurface>
+  );
+}
+
+function CallHeading({ presentation }: Pick<CallPresentationProps, 'presentation'>) {
+  const { state, name, label } = presentation;
+  return (
+    <>
       {state.call && (
         <>
           <Text accessibilityRole="header" style={s.title}>
@@ -44,24 +112,9 @@ function ActiveCallPanel({
           {state.error}
         </Text>
       )}
-      <CallActions owner={owner} />
-      {state.pending && !state.call && (
-        <Text accessibilityLiveRegion="polite" style={s.text}>
-          Iniciando llamada…
-        </Text>
-      )}
-      {state.selected && (
-        <Text style={s.text}>La llamada termina al salir de la app.</Text>
-      )}
-    </View>
-  );
-  return (
-    <CallSurface incoming={state.incoming} reject={owner.reject}>
-      {content}
-    </CallSurface>
+    </>
   );
 }
-
 /** Native modality keeps ringing reachable above existing profile/edit sheets;
  * an ordinary footer leaves navigation available after the call is accepted.
  */
@@ -69,8 +122,25 @@ function CallSurface({
   incoming,
   reject,
   children,
-}: import('react').PropsWithChildren<{ incoming: boolean; reject: () => void }>) {
-  return incoming ? (
+  expanded,
+  onBack,
+}: import('react').PropsWithChildren<{
+  incoming: boolean;
+  reject: () => void;
+  expanded: boolean;
+  onBack: () => void;
+}>) {
+  const insets = useSafeAreaInsets();
+  return expanded ? (
+    <Modal visible onRequestClose={onBack}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: '#242234' }}
+        contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top }}
+        accessibilityViewIsModal>
+        {children}
+      </ScrollView>
+    </Modal>
+  ) : incoming ? (
     <Modal transparent visible onRequestClose={reject}>
       <View style={s.backdrop}>
         <ScrollView
@@ -117,11 +187,14 @@ function CallActions({ owner }: { owner: PrivateCallSession }) {
       {state.selected && (
         <>
           {state.call?.state === 'active' && (
-            <ServerButton
-              title={state.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
-              selected={state.muted}
-              onPress={owner.mute}
-            />
+            <>
+              <CallSpeakerButton key={state.call.id} callId={state.call.id} />
+              <ServerButton
+                title={state.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
+                selected={state.muted}
+                onPress={owner.mute}
+              />
+            </>
           )}
           <ServerButton title={endTitle} onPress={owner.end} />
         </>
@@ -192,3 +265,20 @@ const s = StyleSheet.create({
   text: { color: '#f4f2ff', fontSize: 14 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });
+
+function useCallDisplay() {
+  const [expanded, setExpanded] = useState(false);
+  const [focus, setFocus] = useState<string | null>(null);
+  const sizeRef = useRef<View | null>(null);
+  const minimize = () => {
+    setFocus(null);
+    setExpanded(false);
+    setTimeout(() => {
+      if (sizeRef.current) {
+        const tag = findNodeHandle(sizeRef.current);
+        if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+      }
+    }, 0);
+  };
+  return { expanded, setExpanded, focus, setFocus, minimize, sizeRef };
+}

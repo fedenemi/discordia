@@ -7,8 +7,9 @@ implements camera and screen through its call-owned `VoiceVideo` adapter and
 muted views; see [camera](adr/0023-web-camera.md) and
 [screen sharing](adr/0026-web-screen-sharing.md). Android implements both sources and native screen reception; see
 [the Android screen decision](adr/0027-android-screen-sharing.md). Cross-platform
-physical-device acceptance remains separate. Reserving these resources alone never requests capture. Private-call integration waits for its
-own call/admission implementation.
+physical-device acceptance remains separate. Reserving these resources alone never requests capture. Private calls reuse these sources after their own selected-endpoint admission;
+see [private calls](private-calls.md). Their caller/answerer ordering remains
+independent of server participant ordering.
 
 ## Initial negotiation
 

@@ -80,6 +80,14 @@ it('keeps accessible incoming actions session-wide and stops capture when hung u
   expect(d.factory).toHaveBeenCalledOnce();
   await act(async () => button('Silenciar micrófono').props.onPress());
   expect(button('Activar micrófono').props.selected).toBe(true);
+  await act(async () => button('Ampliar llamada').props.onPress());
+  const expanded = root.container.queryAll(node => node.type === 'Modal')[0];
+  expect(expanded).toBeTruthy();
+  expect(button('Minimizar')).toBeTruthy();
+  await act(async () => expanded.props.onRequestClose());
+  expect(button('Ampliar llamada')).toBeTruthy();
+  expect(d.factory).toHaveBeenCalledOnce();
+  expect(d.device.close).not.toHaveBeenCalled();
   await act(async () => button('Colgar llamada').props.onPress());
   expect(d.device.close).toHaveBeenCalledOnce();
   await act(async () => root.unmount());

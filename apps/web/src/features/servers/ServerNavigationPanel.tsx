@@ -1,4 +1,3 @@
-import { NotificationMutes } from './NotificationMutes';
 import {
   useRef,
   useState,
@@ -75,7 +74,6 @@ export function ServerNavigationPanel({
       >
         <ServerBanner url={server.bannerUrl} />
         {search}
-        <NotificationMutes server={server} />
         <SidebarChannels
           key={server.id}
           server={server}
