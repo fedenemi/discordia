@@ -113,11 +113,15 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
-    assert health.EXPECTED_DATABASE_REVISION == "0018_merge_moderation_audit"
+    assert health.EXPECTED_DATABASE_REVISION == "0020_merge_investigation_indexes"
+    assert "custom_emojis" in health.SCHEMA_READINESS_QUERY
+    assert "manage_emojis" in health.SCHEMA_READINESS_QUERY
     assert "mention_everyone" in health.SCHEMA_READINESS_QUERY
     assert "server_deletions" in health.SCHEMA_READINESS_QUERY
     assert "moderation_audit_entries" in health.SCHEMA_READINESS_QUERY
     assert "ix_moderation_audit_entries_server_occurred_at_id" in health.SCHEMA_READINESS_QUERY
+    assert "ix_moderation_reports_target_created_at_id" in health.SCHEMA_READINESS_QUERY
+    assert "ix_moderation_audit_entries_target_occurred_at_id" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_name" in health.SCHEMA_READINESS_QUERY
     assert "ix_member_mutes_server_membership_expires_at" in health.SCHEMA_READINESS_QUERY
     assert "uq_categories_server_id_position" in health.SCHEMA_READINESS_QUERY

@@ -148,6 +148,27 @@ not decide hierarchy or target state and cannot authorize a command. The ban
 service rechecks those facts at execution time; role-management authority alone
 does not provide ban capability. Fresh navigation rechecks membership and grants.
 
+### Staff investigation dossiers
+
+`community/investigation.py` owns the Servers part of Backoffice investigation
+dossiers for one user or one server. It reuses the platform staff actor above,
+authorizes before any lookup, and never consults community roles. Users (account,
+activity, platform actions) and Communications (server message activity) serve
+their own staff reads; Backoffice composes the three Gateway responses. No service
+calls another for a dossier and Gateway does not aggregate.
+
+`community/investigation_repository.py` reads every list of one dossier inside
+`read_only_repeatable_read`, so a report resolved mid-request cannot appear twice or
+vanish between lists. Each list selects `limit + 1` newest-first rows to expose a
+`more_*` flag instead of a cursor. Cross-server user lookups use the
+`(target_user_id, created_at, id)` report index and the
+`(target_user_id, occurred_at, id)` audit index from `0019_investigation_indexes`;
+server lookups reuse the existing server-leading indexes. Deleted servers are
+absent because terminal deletion already purged their reports and audit rows;
+suspended servers stay visible. Report reasons are exposed to staff exactly as to
+moderators, while message content, profiles and account state stay with their
+owners. See the [administrative contract](../README.md#staff-investigation-dossiers).
+
 ### Settings reads and atomic media saves
 
 `community/settings_router.py` owns strict JSON keep/remove and multipart
@@ -1289,14 +1310,15 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0018_merge_moderation_audit`,
+with a bounded timeout. Readiness requires exactly `0020_merge_investigation_indexes`,
 preserving every independent migration history, plus scoped channel-rule
-foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas,
+foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas
+with their per-target investigation indexes,
 the independent typed channel revision, the existing required tables/indexes and
 category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
-validated outbox vocabulary, plus the exact validated eleven-name role-permission
-CHECK. A forged revision stamp or same-named weaker check
+validated outbox vocabulary, the custom emoji table constraints and columns,
+plus the exact validated thirteen-name role-permission CHECK. A forged revision stamp or same-named weaker check
 does not establish compatibility. Catalog reads and connection cleanup share the
 existing deadline and safe unavailable response.
 
@@ -1473,3 +1495,20 @@ and replace it through Gateway; the active-server fence serializes replacement
 with authority and lifecycle changes. Communications reads committed snapshots
 through a separately authenticated internal endpoint. The [contract](forbidden-words.md)
 describes validation, concurrency and deployment.
+
+## Custom emojis
+
+`community/custom_emojis.py` owns each server's catalog of at most 50 immutable
+emojis (name `^[A-Za-z0-9_]{2,32}$`, PNG/WebP/GIF up to 5 MiB). Any current member
+reads it; uploads and deletions require the owner, `administrator` or the new
+`manage_emojis` grant. `custom_emojis_router.py` validates the multipart name and
+the fully decoded image before the service locks the server. Uploads reuse the
+settings media sequence: a fenced precheck (authority, then capacity, then name),
+rollback, immutable upload, and a fenced final recheck before the insert. Common
+rejections therefore never upload a file; a lost race can orphan one immutable
+object, which is not compensated.
+
+Deletion removes only the catalog row. Communications keeps message tokens
+`<:name:id>` and stored reactions unchanged; its `POST /internal/v1/custom-emoji-decisions`
+call rejects only new custom reactions. See the
+[custom emoji contract](contracts/custom-emojis-v1.md).

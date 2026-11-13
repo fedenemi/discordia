@@ -99,6 +99,17 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Custom emojis (DIS-92)
+
+Members read `GET /api/v1/servers/{server_id}/emojis`; the owner, administrators
+and holders of the new `manage_emojis` grant upload (`POST`, multipart `name` +
+PNG/WebP/GIF `image` up to 5 MiB) and delete them, up to 50 per server.
+Communications checks new custom reactions with
+`POST /internal/v1/custom-emoji-decisions`. See the
+[custom emoji contract](docs/contracts/custom-emojis-v1.md). Migration
+`0019_custom_emojis` adds the table and permission; no environment variables or
+dependencies are added.
+
 ## Channel mention decisions
 
 `POST /internal/v1/channel-mention-decisions` provides authoritative mention
@@ -293,6 +304,20 @@ rewrite either branch to linearize it. A downgrade below the merge must pass
 both branches' own refusal rules, so retained reports or audit history keep the
 schema in place and require forward repair.
 
+Migration `0019_investigation_indexes` follows `0018_merge_moderation_audit` and
+adds two additive, non-unique indexes for staff dossiers:
+`(target_user_id, created_at, id)` on `moderation_reports` and
+`(target_user_id, occurred_at, id)` on `moderation_audit_entries`. It changes no data.
+Its downgrade drops only those two indexes. No new environment variable or
+dependency is required.
+
+Integration revision `0020_merge_investigation_indexes` joins it with the
+independent `0019_custom_emojis` history without rewriting either branch. `/readyz`
+requires this single merged head plus both investigation index definitions and the
+custom emoji objects, so migrate before starting the compatible image. A downgrade
+below the merge must pass both branches' own rules: retained custom emojis or
+`manage_emojis` grants refuse it.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -355,6 +380,8 @@ the direct Servers port or provide trusted identity headers themselves.
 newest membership first, in pages of up to 100. Pass the returned `next_cursor`
 as `cursor` for the next page; a missing or foreign cursor is rejected. No
 server names or membership lists are cached in the client as authority.
+The [member discovery decision](docs/adr/0013-member-server-discovery.md)
+explains pagination, cursor lifetime, and why this read needs no broker event.
 
 ### Ownership transfers
 
@@ -1163,6 +1190,32 @@ The runner builds real Users, Gateway and Servers in its own Compose project, us
 ephemeral databases and dynamically allocated ports, and stops its own containers
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
+
+### Staff investigation dossiers
+
+Staff read the Servers part of an investigation dossier through Gateway:
+
+- `GET /api/v1/servers/admin/{server_id}/investigation` returns the server's `id`,
+  `name`, `created_at`, nullable `suspended_at`, current `member_count` (owner
+  included) and `owner_user_id`, plus the newest 20 reports of any status and the
+  newest 20 moderation audit entries, each with a `more_*` flag.
+- `GET /api/v1/servers/admin/users/{user_id}/investigation` returns up to 50 current
+  memberships (`server_id`, `server_name`, `joined_at`, `is_owner`, `suspended_at`)
+  and, across all servers, the newest 20 reports received and audit entries naming
+  the user as target. Reports count as received when the user is the reported user or
+  the author of the reported message; audit entries also carry `server_id`.
+
+Both use the administrative listing's staff identity: missing/forged staff headers
+return `401`, non-staff `403 {"detail": "Platform staff required"}` before any
+lookup, and malformed UUIDs `422 {"detail": "Invalid investigation request"}`.
+Suspended servers are included; a deleted or unknown server returns
+`404 {"detail": "Server not found"}`. An unknown user returns empty lists because
+Users owns account existence. Reports and audit entries reuse the moderator shapes,
+including the report reason; there are no message contents, profiles or emails.
+Every response is `Cache-Control: no-store`. Each dossier is read in one read-only
+repeatable-read snapshot. Lists are bounded summaries, not paginated catalogs.
+Requires migration `0019_investigation_indexes`; Gateway's existing
+`/api/v1/servers` prefix route covers both paths.
 
 ### Owner server deletion and recovery
 

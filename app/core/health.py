@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0018_merge_moderation_audit"
+EXPECTED_DATABASE_REVISION = "0020_merge_investigation_indexes"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -208,9 +208,25 @@ SCHEMA_READINESS_QUERY = r"""
                       'manage_messages'::character varying,
                       'administrator'::character varying,
                       'add_reactions'::character varying,
-                      'mention_everyone'::character varying
+                      'mention_everyone'::character varying,
+                      'manage_emojis'::character varying
                   ])::text[]))$$, '\s', '', 'g')
         ) AS role_permissions_ready,
+        (SELECT count(*) = 4 FROM pg_constraint
+         WHERE conrelid = to_regclass('public.custom_emojis') AND convalidated
+           AND pg_get_constraintdef(oid) IN (
+               'PRIMARY KEY (id)',
+               'UNIQUE (server_id, name)',
+               'FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE RESTRICT',
+               'CHECK (((name)::text ~ ''^[A-Za-z0-9_]{2,32}$''::text))'
+           )) AS custom_emojis_constraints_ready,
+        (SELECT count(*) = 5 FROM pg_attribute
+         WHERE attrelid = to_regclass('public.custom_emojis') AND NOT attisdropped
+           AND attnotnull
+           AND ((attname IN ('id', 'server_id', 'created_by') AND atttypid = 'uuid'::regtype)
+                OR (attname = 'name' AND atttypid = 'varchar'::regtype AND atttypmod = 36)
+                OR (attname = 'image_url' AND atttypid = 'text'::regtype))
+        ) AS custom_emojis_columns_ready,
         true
         AND to_regclass('public.channel_role_overrides') IS NOT NULL
         AND EXISTS (
@@ -276,6 +292,22 @@ SCHEMA_READINESS_QUERY = r"""
              to_regclass('public.uq_moderation_reports_pending_message'),
              to_regclass('public.ix_moderation_reports_server_status_created_at_id')
          ) AND indisvalid) AS moderation_report_indexes_ready,
+        EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass('public.ix_moderation_reports_target_created_at_id')
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                  '% USING btree (target_user_id, created_at, id)'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass(
+                'public.ix_moderation_audit_entries_target_occurred_at_id'
+            )
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                  '% USING btree (target_user_id, occurred_at, id)'
+        ) AS investigation_indexes_ready,
         (SELECT count(*) = 5 FROM pg_constraint
          WHERE conrelid = to_regclass('public.moderation_reports')
            AND conname IN (
