@@ -57,7 +57,7 @@ function lastUrl() {
 describe('user directory', () => {
   it('loads through the shared Bearer client and applies combined prefix/status filters on submit', async () => {
     fetchMock.mockResolvedValueOnce(page()).mockResolvedValueOnce(page([grace]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     expect(screen.getByRole('status').textContent).toContain('Loading');
     await screen.findByText(ada.email);
     expect(fetchMock.mock.calls[0]![1].headers.get('Authorization')).toBe(
@@ -85,7 +85,7 @@ describe('user directory', () => {
       .mockResolvedValueOnce(page([ada], ada.id))
       .mockResolvedValueOnce(page([grace]))
       .mockResolvedValueOnce(page([]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await screen.findByText(ada.email);
     expect(
       (screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement).disabled,
@@ -111,7 +111,7 @@ describe('user directory', () => {
   it('ignores an old response even when the transport resolves after cancellation', async () => {
     const old = deferred<Response>();
     fetchMock.mockReturnValueOnce(old.promise).mockResolvedValueOnce(page([grace]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     apply('gr');
     await screen.findByText(grace.email);
@@ -126,7 +126,7 @@ describe('user directory', () => {
   it('aborts an outstanding read on unmount', async () => {
     const pending = deferred<Response>();
     fetchMock.mockReturnValueOnce(pending.promise);
-    const view = render(<UserDirectory />);
+    const view = render(<UserDirectory />, { wrapper: MemoryRouter });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     view.unmount();
     expect(fetchMock.mock.calls[0]![1].signal.aborted).toBe(true);
@@ -138,7 +138,7 @@ describe('user directory', () => {
       .mockResolvedValueOnce(page([ada], ada.id))
       .mockResolvedValueOnce(json({ detail: 'private data' }, 422))
       .mockResolvedValueOnce(page([grace]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await screen.findByText(ada.email);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect((await screen.findByRole('alert')).textContent).toContain(
@@ -157,7 +157,7 @@ describe('user directory', () => {
       fetchMock
         .mockResolvedValueOnce(json({ detail: 'private upstream' }, status))
         .mockResolvedValueOnce(page());
-      render(<UserDirectory />);
+      render(<UserDirectory />, { wrapper: MemoryRouter });
       const alert = await screen.findByRole('alert');
       expect(alert.textContent).toContain(
         status === 403 ? 'permission' : 'could not be loaded',
@@ -175,7 +175,7 @@ describe('user directory', () => {
       .mockRejectedValueOnce(new TypeError('offline'))
       .mockResolvedValueOnce(page())
       .mockResolvedValueOnce(page([{ ...ada, status: 'suspended' }]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText(ada.email);
@@ -191,7 +191,7 @@ describe('user directory', () => {
       .mockResolvedValueOnce(page([ada]))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(page([]));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await screen.findByText(ada.email);
     apply('ad', 'active');
     await screen.findByText(ada.email);
@@ -220,7 +220,7 @@ describe('user directory', () => {
       .mockResolvedValueOnce(page())
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(json({ detail: 'unavailable' }, 503));
-    render(<UserDirectory />);
+    render(<UserDirectory />, { wrapper: MemoryRouter });
     await screen.findByText(ada.email);
     fireEvent.click(screen.getByRole('button', { name: `Suspend ${ada.email}` }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm suspension' }));
