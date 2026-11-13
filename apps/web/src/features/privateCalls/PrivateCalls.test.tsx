@@ -181,3 +181,55 @@ it('retires StrictMode sockets, ignores hidden-tab events and binds actual page 
   window.dispatchEvent(new Event('pagehide'));
   expect(owner.suspend).toHaveBeenCalledOnce();
 });
+
+it('expands and minimizes the active call without reacquiring or closing media', async () => {
+  const f = fixture();
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(
+    function (this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    },
+  );
+  vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    this.removeAttribute('open');
+  });
+  render(
+    <PrivateCallsProvider options={f.options} bindLifecycle={f.bind}>
+      <WebCallPanel names={f.names} />
+    </PrivateCallsProvider>,
+  );
+  act(() => {
+    f.sockets[0].ready();
+    f.sockets[0].emit({
+      type: 'call.state.v1',
+      call: call({ caller_endpoint: id(12) }),
+    });
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Aceptar llamada' }));
+  const request = f.sockets[0].commands('call.accept.v1')[0];
+  act(() =>
+    f.sockets[0].emit({
+      type: 'call.ack.v1',
+      request_id: request.request_id,
+      call: call({
+        caller_endpoint: id(12),
+        state: 'active',
+        revision: 1,
+        callee_endpoint: endpoint,
+      }),
+    }),
+  );
+  await waitFor(() => expect(f.device.factory).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole('button', { name: 'Ampliar llamada' }));
+  expect(screen.getByRole('dialog', { name: 'Llamada ampliada' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Minimizar' }));
+  expect(screen.queryByRole('dialog', { name: 'Llamada ampliada' })).toBeNull();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Ampliar llamada' }),
+    ),
+  );
+  expect(f.device.factory).toHaveBeenCalledOnce();
+  expect(f.device.device.close).not.toHaveBeenCalled();
+});
