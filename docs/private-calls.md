@@ -52,12 +52,67 @@ sequenceDiagram
 - Backend no-answer is 30 seconds, including offline recipients. Reject versus
   accept can return the winning active state; an ACK is not proof rejection won.
 - Web navigation/hidden tabs retain calls; page departure closes them. Android
-  navigation retains calls while the activity is visible. Native background/stop
-  ends them; returning does not resume audio. Permission dialogs use the existing
+  navigation retains calls while the activity is visible. Native background retains only an active screen presentation and its audio;
+  otherwise it ends the call. Returning never restarts retired capture. Permission dialogs use the existing
   visibility module; old APKs retain conservative AppState cleanup.
   Returning before an incoming ring expires restores its answer controls without capture.
 
 See the [short client ADR](adr/0025-private-call-clients.md) for alternatives.
+
+## Camera and screen
+
+Selected private calls reuse the independent camera/screen sources and reliable
+video-state channel from [the video contract](voice-video-contract.md). Both
+platform drivers reserve lanes before the caller offers, adopt them before the
+callee answers, and render only their associated video tracks. The caller still
+owns the initial offer; source toggles use replaceTrack without renegotiation.
+
+Camera and screen controls appear only for the selected active call. Each source
+requires its own explicit consent and can stop independently of microphone and
+the other source. Screen capture excludes system audio. Permission cancellation
+keeps the audio call; late capture after hang-up is released. Remote views are
+muted video-only streams so they cannot duplicate microphone playback.
+
+Android retains private audio/screen while a consented presentation is active in
+background and stops its camera. Without active sharing, background ends the call.
+Stopping/ending screen while hidden also ends it. Lock, destruction, logout and
+transport loss always stop media. Older APKs without the existing native visibility
+service cannot start screen capture. Updating source alone is not physical-device
+acceptance: Android needs a rebuilt binary to run new JavaScript.
+
+## Camera and screen sharing
+
+The selected active private call exposes camera and screen controls on Web and
+Android. Both sources reuse the platform voice-video controllers. The caller
+reserves independent camera and screen transceivers before its initial offer;
+the answerer adopts them before answering. Toggling a source replaces its track
+without renegotiating or replacing microphone audio. A data channel communicates
+source visibility; receiver video streams contain no audio, avoiding duplicate
+playback.
+
+Neither ringing nor accepting silently enables video capture. Each source needs
+its own explicit action and platform consent. Camera and screen may run together;
+stopping either leaves the other and microphone intact. Retiring the selected
+call closes its controller, stops capture, and clears previews and remote views.
+Android may retain a private call while its existing native screen-sharing lease
+is active; backgrounding stops camera, and locking or destroying the activity
+ends the call. Ordinary backgrounding without screen sharing still ends it.
+
+The browser-only synthetic fixture at `apps/web/tests/private-media.html` connects
+two real WebRTC peers using the actual private-call media adapters and video UI.
+Its generated sources test transport and independent toggles, not hardware,
+permissions, backend signaling, or audible communication. Keep those acceptance
+layers separate. Android source changes require a new APK before device use.
+
+## Expanded presentation
+
+Web and Android offer an expanded active-call surface, a source mosaic and an
+individual-source focus mode. Minimize returns to the compact panel without
+changing call ownership, capture, permissions or negotiation. Escape/Android Back
+returns from individual focus to the mosaic, then minimizes. Ending the focused
+source returns to the mosaic; a new call starts compact. Source labels distinguish
+camera/screen and local/remote views. Videos contain the complete image without
+recorded-video controls. Android physical layout acceptance still requires a new APK.
 
 ## Verification
 
