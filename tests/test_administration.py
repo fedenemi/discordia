@@ -1,6 +1,6 @@
 """Verify administrative authorization, strict ingress identity and bounded HTTP pages."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -11,17 +11,21 @@ from app.core.config import GatewayIngressSettings
 from app.core.factory import create_app
 from app.db.session import get_session
 from app.modules.identity.administration.schemas import (
+    AdminAccountAction,
     AdminUserListQuery,
     AdminUserListResponse,
     AdminUserSummary,
 )
 from app.modules.identity.administration.service import (
+    AdministrativeAccountNotFoundError,
     AdministrativeActor,
     AdministrativeUserRepository,
     InvalidUserListCursorError,
     StaffRequiredError,
+    UserInvestigationRepository,
     UserListPosition,
     list_administrative_users,
+    read_user_investigation,
 )
 
 
@@ -222,6 +226,104 @@ async def test_forged_direct_identity_needs_gateway_credential(settings):
     assert response.status_code == 401
     assert response.json()["code"] == "invalid_gateway"
     assert response.headers["cache-control"] == "no-store"
+
+
+def account_action(**overrides):
+    values = {
+        "id": uuid4(),
+        "action": "suspended",
+        "origin": "staff",
+        "actor_user_id": uuid4(),
+        "actor_name": "Staff",
+        "created_at": datetime(2026, 10, 2, tzinfo=UTC),
+    }
+    return AdminAccountAction(**(values | overrides))
+
+
+async def test_non_staff_cannot_probe_investigation_targets():
+    repository = AsyncMock(spec=UserInvestigationRepository)
+    with pytest.raises(StaffRequiredError):
+        await read_user_investigation(repository, AdministrativeActor(uuid4(), False), uuid4())
+    repository.find_account.assert_not_awaited()
+
+
+async def test_unknown_investigation_target_reads_nothing_else():
+    repository = AsyncMock(spec=UserInvestigationRepository)
+    repository.find_account.return_value = None
+    with pytest.raises(AdministrativeAccountNotFoundError):
+        await read_user_investigation(repository, AdministrativeActor(uuid4(), True), uuid4())
+    repository.list_active_days.assert_not_awaited()
+    repository.list_account_actions.assert_not_awaited()
+
+
+@pytest.mark.parametrize("size", [0, 20, 21])
+async def test_investigation_bounds_window_and_actions(size):
+    repository = AsyncMock(spec=UserInvestigationRepository)
+    account = summary()
+    actions = [account_action() for _ in range(size)]
+    repository.find_account.return_value = account
+    repository.list_active_days.return_value = [date(2026, 11, 9)]
+    repository.activity_tracking_started_at.return_value = datetime(2026, 10, 1, tzinfo=UTC)
+    repository.list_account_actions.return_value = actions
+    result = await read_user_investigation(
+        repository, AdministrativeActor(uuid4(), True), account.id
+    )
+    start, end = repository.list_active_days.await_args.args[1:]
+    assert end == datetime.now(UTC).date() == result.activity.end_date
+    assert (end - start).days == 29 and result.activity.start_date == start
+    repository.list_account_actions.assert_awaited_once_with(account.id, 21)
+    assert result.account == account
+    assert result.account_actions == actions[:20]
+    assert result.more_account_actions is (size > 20)
+    assert result.activity.active_days == [date(2026, 11, 9)]
+
+
+async def test_investigation_http_projection_and_cache_policy(administrative_app):
+    app, _ = administrative_app
+    repository = AsyncMock(spec=UserInvestigationRepository)
+    account = summary()
+    action = account_action(origin="bootstrap", action="staff_granted", actor_user_id=None)
+    action = action.model_copy(update={"actor_name": None})
+    repository.find_account.return_value = account
+    repository.list_active_days.return_value = []
+    repository.activity_tracking_started_at.return_value = None
+    repository.list_account_actions.return_value = [action]
+    with patch(
+        "app.modules.identity.administration.router.SqlAlchemyUserInvestigationRepository",
+        return_value=repository,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(f"/api/v1/users/admin/{account.id}", headers=headers())
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["account"] == account.model_dump(mode="json")
+    assert body["account_actions"] == [action.model_dump(mode="json")]
+    assert body["more_account_actions"] is False
+    assert set(body["activity"]) == {"start_date", "end_date", "active_days", "tracking_started_at"}
+    assert "security_version" not in response.text and "reason" not in response.text
+
+
+async def test_investigation_http_errors_are_stable(administrative_app):
+    app, session = administrative_app
+    repository = AsyncMock(spec=UserInvestigationRepository)
+    repository.find_account.return_value = None
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        denied = await client.get(
+            f"/api/v1/users/admin/{uuid4()}", headers=headers() | {"X-Discordia-Is-Staff": "false"}
+        )
+        invalid = await client.get("/api/v1/users/admin/not-a-uuid", headers=headers())
+        with patch(
+            "app.modules.identity.administration.router.SqlAlchemyUserInvestigationRepository",
+            return_value=repository,
+        ):
+            missing = await client.get(f"/api/v1/users/admin/{uuid4()}", headers=headers())
+    assert (denied.status_code, denied.json()) == (403, {"detail": "Platform staff required"})
+    assert invalid.status_code == 422 and invalid.json()["code"] == "invalid_request"
+    assert (missing.status_code, missing.json()) == (404, {"detail": "Account not found"})
+    for response in (denied, invalid, missing):
+        assert response.headers["cache-control"] == "no-store"
+    session.execute.assert_not_awaited()
 
 
 def test_openapi_documents_minimal_summary_and_filter_contract(settings):

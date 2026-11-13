@@ -105,7 +105,12 @@ def test_readyz_returns_ok_and_terminates_probe_connection(
 
 
 def test_readiness_requires_the_integrated_identity_revision_and_tables() -> None:
-    assert health.EXPECTED_DATABASE_REVISION == "0008_activity_preference"
+    assert health.EXPECTED_DATABASE_REVISION == "0009_platform_incidents"
+    assert "to_regclass('public.platform_incidents') IS NOT NULL" in health.SCHEMA_READINESS_QUERY
+    assert (
+        "to_regclass('public.ix_platform_incidents_active') IS NOT NULL"
+        in health.SCHEMA_READINESS_QUERY
+    )
     assert "to_regclass('public.user_blocks') IS NOT NULL" in health.SCHEMA_READINESS_QUERY
     assert "to_regclass('public.device_pin_credentials') IS NOT NULL" in (
         health.SCHEMA_READINESS_QUERY
