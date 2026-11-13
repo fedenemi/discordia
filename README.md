@@ -186,3 +186,21 @@ docker compose down
 ```
 
 This command does not delete named volumes.
+
+## Declared platform status
+
+`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
+It is not a public bootstrap route. Users owns staff authorization, incident data
+and aggregation; Gateway adds no status business logic or cache.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.
+
+
+## Message attachments
+
+The authenticated `/api/v1/messages/attachments` prefix has a 10 MiB request cap,
+60-second upload/read deadlines and no automatic retries. It uses the same local
+Communications round-robin upstream and production URL substitution. No new Gateway
+variables or migrations are required. See the
+[Communications contract](../discordia-communications/docs/message-attachments.md).

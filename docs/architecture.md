@@ -185,3 +185,25 @@ Google challenge/exchange routes share a 10/minute/IP node-local limit and a
 16 KiB body cap. Only those exact POST paths bypass access-token authentication.
 Users still verifies proof, browser Origin and account state; see the
 [Google contract](../../discordia-users/docs/google-login.md).
+
+## Declared platform status
+
+`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
+It is not a public bootstrap route. Users owns staff authorization, incident data
+and aggregation; Gateway adds no status business logic or cache.
+
+The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.
+
+
+### Private message attachments
+
+The specific `/api/v1/messages/attachments` prefix selects
+`communications-attachments`, ahead of general messaging. It shares the existing
+local two-target upstream, authentication, CORS and identity replacement; the only
+new edge policies are a 10 MiB request cap, 60-second read/write timeouts and zero
+upstream retries. A lost response must be recovered with Communications' attempt
+contract. Production rendering replaces both Communications service URLs and removes
+all Compose-only targets. Communications owns content validation, authorization,
+noncacheable proxied downloads and durable cleanup; see its
+[contract](../../discordia-communications/docs/message-attachments.md).
