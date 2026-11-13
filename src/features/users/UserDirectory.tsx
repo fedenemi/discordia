@@ -1,4 +1,5 @@
 import { useState, type SubmitEvent } from 'react';
+import { Link } from 'react-router-dom';
 
 import type { UserFilters, UserSummary } from './directory';
 import { UserSuspension } from './UserSuspension';
@@ -100,7 +101,7 @@ function UserTable({
             <th scope="col">Account</th>
             <th scope="col">Status</th>
             <th scope="col">Registered (UTC)</th>
-            <th scope="col">Action</th>
+            <th scope="col">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -172,6 +173,13 @@ function UserRow({
         </time>
       </td>
       <td>
+        <Link
+          className="investigate-link"
+          to={`/users/${user.id}`}
+          aria-label={`Investigate ${user.email}`}
+        >
+          Investigate
+        </Link>
         {user.status === 'active' && (
           <button
             className="secondary-button"

@@ -6,7 +6,8 @@ The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Rout
 Staff can suspend accounts by UUID or from the staff user directory, browse and
 search the platform server directory, and suspend or reactivate servers with
 explicit confirmation. Staff can also permanently delete a selected server after
-explicit confirmation. User reactivation controls, investigations and deployment remain separate work.
+explicit confirmation. Staff can open an investigation dossier for any user or server.
+User reactivation controls and deployment remain separate work.
 Staff can also view global usage totals and optional private Datadog daily graphs.
 
 ## Requirements
@@ -279,6 +280,31 @@ For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:serve
 After tests pass, sign in at `http://localhost:5173` using the disposable staff or
 member account described above. `Browser review server` remains available for
 confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.
+
+## Investigation dossiers
+
+Choose **Investigate** in the Users or Servers directory, or open `/users/<UUID>` or
+`/servers/<UUID>` directly. Every user and server ID inside a dossier links to its own
+dossier, so staff can follow a report from the reported user to the server and back.
+
+A **user dossier** shows the account (status, registration date, email, UUID), the days
+with validated activity in the last 30 UTC days, the newest platform actions, current
+server memberships (owner and suspended tags), reports received (as reported user or
+message author) and community moderation actions naming the user. **Suspend account**
+reuses the existing confirmation and rereads the account afterwards.
+
+A **server dossier** shows creation date, member count, status and owner, the newest
+reports of every status with their reasons, moderation audit entries and daily message
+and active-member counts for the last 30 UTC days. **Suspend/Reactivate server** and
+**Delete server** reuse the existing confirmed flows. After an accepted deletion the
+dossier is not reloaded, because the server is intentionally no longer readable.
+
+Each section belongs to one owner (Users, Servers or Communications) and loads, fails
+and retries independently with fixed safe messages. Lists are newest-first summaries
+(20 entries, 50 memberships) with a note when older entries exist; they do not page.
+Nothing polls: reload a section or the page to observe later changes. Non-staff
+sessions are refused by every owner. No new environment variable, dependency or
+migration is required in Backoffice; Servers adds migration `0019_investigation_indexes`.
 
 ## Global platform metrics
 

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 
 import { ApiError } from '../../lib/api/http';
 import { ServerDeletion } from './ServerDeletion';
@@ -101,6 +102,13 @@ function ServerRow({
       </td>
       <td>{server.suspendedAt === null ? 'Active' : 'Suspended'}</td>
       <td>
+        <Link
+          className="investigate-link"
+          to={`/servers/${server.id}`}
+          aria-label={`Investigate ${server.name}`}
+        >
+          Investigate
+        </Link>
         <button
           className="secondary-button"
           disabled={disabled}
