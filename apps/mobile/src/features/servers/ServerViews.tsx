@@ -391,14 +391,6 @@ export function ServerDetails(props: ServerDetailsProps) {
                   adapter={props.memberRolesAdapter ?? mobileRolesAdapter}
                 />
               )}
-              {mobileServersAdapter.membership && props.departed && (
-                <LeaveServer
-                  server={state.data}
-                  adapter={mobileServersAdapter.membership}
-                  departed={props.departed}
-                />
-              )}
-              <NotificationMutes key={props.id} server={state.data} />
               <ServerChannelNavigation
                 server={state.data}
                 stale={state.stale}
@@ -408,6 +400,21 @@ export function ServerDetails(props: ServerDetailsProps) {
                 open={props.openChannel}
                 voicePresenceAdapter={props.voicePresenceAdapter}
               />
+              <View
+                style={{
+                  marginTop: 24,
+                  paddingTop: 16,
+                  borderTopWidth: 1,
+                  borderColor: '#2C3044',
+                }}>
+                {mobileServersAdapter.membership && props.departed && (
+                  <LeaveServer
+                    server={state.data}
+                    adapter={mobileServersAdapter.membership}
+                    departed={props.departed}
+                  />
+                )}
+              </View>
             </KeyboardAwareScrollView>
           </View>
           <ServerAdministration
@@ -422,7 +429,10 @@ export function ServerDetails(props: ServerDetailsProps) {
                   accessibilityLabel="Transferir propiedad"
                   onPress={() => setShowOwnershipTransfer(true)}
                   style={styles.button}>
-                  <Text style={styles.buttonText}>Transferir propiedad</Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Icon name="user" />
+                    <Text style={styles.buttonText}>Transferir propiedad</Text>
+                  </View>
                 </Pressable>
               )
             }
@@ -484,6 +494,7 @@ function ServerAdministration({
           active={section === 'emojis'}
         />
       }
+      notifications={<NotificationMutes key={server.id} server={server} />}
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -578,7 +589,9 @@ function ServerDetailHeading({
       <IconButton
         icon="settings"
         label="Administrar servidor"
-        onPress={() => select(server.canManageServerSettings ? 'general' : 'channels')}
+        onPress={() =>
+          select(server.canManageServerSettings ? 'general' : 'notifications')
+        }
       />
     </View>
   );
