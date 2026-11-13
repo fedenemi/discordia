@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0019_custom_emojis"
+EXPECTED_DATABASE_REVISION = "0020_merge_investigation_indexes"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -292,6 +292,22 @@ SCHEMA_READINESS_QUERY = r"""
              to_regclass('public.uq_moderation_reports_pending_message'),
              to_regclass('public.ix_moderation_reports_server_status_created_at_id')
          ) AND indisvalid) AS moderation_report_indexes_ready,
+        EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass('public.ix_moderation_reports_target_created_at_id')
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                  '% USING btree (target_user_id, created_at, id)'
+        )
+        AND EXISTS (
+            SELECT 1 FROM pg_index
+            WHERE indexrelid = to_regclass(
+                'public.ix_moderation_audit_entries_target_occurred_at_id'
+            )
+              AND indisvalid AND NOT indisunique
+              AND pg_get_indexdef(indexrelid) LIKE
+                  '% USING btree (target_user_id, occurred_at, id)'
+        ) AS investigation_indexes_ready,
         (SELECT count(*) = 5 FROM pg_constraint
          WHERE conrelid = to_regclass('public.moderation_reports')
            AND conname IN (

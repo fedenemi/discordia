@@ -304,6 +304,20 @@ rewrite either branch to linearize it. A downgrade below the merge must pass
 both branches' own refusal rules, so retained reports or audit history keep the
 schema in place and require forward repair.
 
+Migration `0019_investigation_indexes` follows `0018_merge_moderation_audit` and
+adds two additive, non-unique indexes for staff dossiers:
+`(target_user_id, created_at, id)` on `moderation_reports` and
+`(target_user_id, occurred_at, id)` on `moderation_audit_entries`. It changes no data.
+Its downgrade drops only those two indexes. No new environment variable or
+dependency is required.
+
+Integration revision `0020_merge_investigation_indexes` joins it with the
+independent `0019_custom_emojis` history without rewriting either branch. `/readyz`
+requires this single merged head plus both investigation index definitions and the
+custom emoji objects, so migrate before starting the compatible image. A downgrade
+below the merge must pass both branches' own rules: retained custom emojis or
+`manage_emojis` grants refuse it.
+
 Generate a revision after adding or changing models:
 
 ```bash
@@ -1176,6 +1190,32 @@ The runner builds real Users, Gateway and Servers in its own Compose project, us
 ephemeral databases and dynamically allocated ports, and stops its own containers
 afterward. Session credentials stay out of output. The Backoffice screen is delivered
 separately by DIS-242; Web and Android do not consume this administrative endpoint.
+
+### Staff investigation dossiers
+
+Staff read the Servers part of an investigation dossier through Gateway:
+
+- `GET /api/v1/servers/admin/{server_id}/investigation` returns the server's `id`,
+  `name`, `created_at`, nullable `suspended_at`, current `member_count` (owner
+  included) and `owner_user_id`, plus the newest 20 reports of any status and the
+  newest 20 moderation audit entries, each with a `more_*` flag.
+- `GET /api/v1/servers/admin/users/{user_id}/investigation` returns up to 50 current
+  memberships (`server_id`, `server_name`, `joined_at`, `is_owner`, `suspended_at`)
+  and, across all servers, the newest 20 reports received and audit entries naming
+  the user as target. Reports count as received when the user is the reported user or
+  the author of the reported message; audit entries also carry `server_id`.
+
+Both use the administrative listing's staff identity: missing/forged staff headers
+return `401`, non-staff `403 {"detail": "Platform staff required"}` before any
+lookup, and malformed UUIDs `422 {"detail": "Invalid investigation request"}`.
+Suspended servers are included; a deleted or unknown server returns
+`404 {"detail": "Server not found"}`. An unknown user returns empty lists because
+Users owns account existence. Reports and audit entries reuse the moderator shapes,
+including the report reason; there are no message contents, profiles or emails.
+Every response is `Cache-Control: no-store`. Each dossier is read in one read-only
+repeatable-read snapshot. Lists are bounded summaries, not paginated catalogs.
+Requires migration `0019_investigation_indexes`; Gateway's existing
+`/api/v1/servers` prefix route covers both paths.
 
 ### Owner server deletion and recovery
 

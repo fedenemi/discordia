@@ -148,6 +148,27 @@ not decide hierarchy or target state and cannot authorize a command. The ban
 service rechecks those facts at execution time; role-management authority alone
 does not provide ban capability. Fresh navigation rechecks membership and grants.
 
+### Staff investigation dossiers
+
+`community/investigation.py` owns the Servers part of Backoffice investigation
+dossiers for one user or one server. It reuses the platform staff actor above,
+authorizes before any lookup, and never consults community roles. Users (account,
+activity, platform actions) and Communications (server message activity) serve
+their own staff reads; Backoffice composes the three Gateway responses. No service
+calls another for a dossier and Gateway does not aggregate.
+
+`community/investigation_repository.py` reads every list of one dossier inside
+`read_only_repeatable_read`, so a report resolved mid-request cannot appear twice or
+vanish between lists. Each list selects `limit + 1` newest-first rows to expose a
+`more_*` flag instead of a cursor. Cross-server user lookups use the
+`(target_user_id, created_at, id)` report index and the
+`(target_user_id, occurred_at, id)` audit index from `0019_investigation_indexes`;
+server lookups reuse the existing server-leading indexes. Deleted servers are
+absent because terminal deletion already purged their reports and audit rows;
+suspended servers stay visible. Report reasons are exposed to staff exactly as to
+moderators, while message content, profiles and account state stay with their
+owners. See the [administrative contract](../README.md#staff-investigation-dossiers).
+
 ### Settings reads and atomic media saves
 
 `community/settings_router.py` owns strict JSON keep/remove and multipart
@@ -1289,9 +1310,10 @@ startup must not call `create_all()` or apply migrations.
 
 The application owns one reusable engine and disposes it during shutdown.
 `/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0019_custom_emojis`,
+with a bounded timeout. Readiness requires exactly `0020_merge_investigation_indexes`,
 preserving every independent migration history, plus scoped channel-rule
-foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas,
+foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas
+with their per-target investigation indexes,
 the independent typed channel revision, the existing required tables/indexes and
 category/channel position constraints, and
 the settings column types, nullability/defaults, positive-version check and exact
