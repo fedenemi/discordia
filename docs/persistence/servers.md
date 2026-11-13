@@ -89,7 +89,10 @@ Invitation links are disclosed once: 256 random bits, stored as SHA-256 hashes.
 Issuance creates a new link; revocation is idempotent. Names are trimmed/nonempty;
 channels are also lowercase and their kind is immutable. Name limits are 100,
 channel topic 1,024, ban reason 500 characters. Icons use external JPEG/PNG/WebP
-URLs, at most 5 MB; never log invite tokens or private reasons.
+URLs, at most 5 MB; never log invite tokens or private reasons. Custom emojis
+(`custom_emojis`, at most 50 per server) store an immutable unique name
+`^[A-Za-z0-9_]{2,32}$` and an external PNG/WebP/GIF URL of at most 5 MB; the local
+CDN therefore also accepts GIF objects under `server-icons/`.
 
 Cursor pages default to 50, maximum 100. Indexes support user communities, server
 members/channels/categories/invites, name-prefix search, role assignments, bans,

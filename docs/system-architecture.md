@@ -6,7 +6,7 @@ service owner or top-level communication path changes.
 
 | Component | Ownership | Data |
 | --- | --- | --- |
-| Users | Accounts, authentication, sessions, TOTP 2FA, recovery, global staff state and profiles; blocks are optional/deferred | PostgreSQL |
+| Users | Accounts, authentication, sessions, TOTP 2FA, recovery, global staff state, profiles and declared platform incidents; blocks are optional/deferred | PostgreSQL |
 | Servers | Community servers and icon references, membership, invitations, channels, roles, permissions, moderation, and ownership | PostgreSQL |
 | Communications | Message history, realtime connections, presence, and WebRTC signaling | MongoDB |
 | Notifications | Notification state, preferences, email, push delivery, and delivery attempts | PostgreSQL |
@@ -28,10 +28,10 @@ flowchart TB
     servers["Servers<br/>Communities and access"]
     communications["Communications · 2 local instances<br/>Messages, signaling, and unread feed"]
     notifications["Notifications<br/>Channel activity, membership and read projections,<br/>recovery email, and opt-in unread invalidation publishing implemented"]
-    usersDb[("Users PostgreSQL<br/>15 tables")]
+    usersDb[("Users PostgreSQL<br/>16 tables")]
     serversDb[("Servers PostgreSQL<br/>17 tables")]
     communicationsDb[("Communications MongoDB<br/>Channel and private history")]
-    notificationsDb[("Notifications PostgreSQL<br/>12 tables")]
+    notificationsDb[("Notifications PostgreSQL<br/>15 tables")]
     users --> usersDb
     servers --> serversDb
     communications --> communicationsDb
@@ -51,7 +51,7 @@ flowchart TB
   servers -->|Committed membership joins| broker
   servers -->|Permission-change invalidation| broker
   servers -->|Channel / server deletion request| broker
-  communications -->|Message activity / history-purge receipt| broker
+  communications -->|Message activity, direct-message created,<br/>history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient channel/personal realtime fan-out| broker
@@ -65,20 +65,26 @@ flowchart TB
   broker -->|Channel / server deletion request| notifications
   broker -->|Channel / server deletion request| communications
   broker -->|Session-revocation events| communications
+  broker -->|Mentions, direct messages, session revocations<br/>for push| notifications
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
 
-  subgraph imageStorage["Optional image storage · selected per owning service"]
-    cloudinary["Cloudinary<br/>Immutable avatars and optional server icons"]
-    localCdn["Local image origin<br/>Compose fallback for avatars and server icons"]
+  subgraph imageStorage["Object storage · selected per owning service"]
+    cloudinary["Cloudinary<br/>Public avatars/icons and authenticated message attachments"]
+    localCdn["Local image origin<br/>Compose origin: public avatars/icons and private message attachments"]
   end
   subgraph pending["Other external and realtime integrations · pending"]
     smtp["Email delivery<br/>Mailpit provisioned locally; production provider TBD"]
     observability["Datadog<br/>Optional daily usage gauges implemented;<br/>operational logs/traces pending"]
     voice["WebRTC audio between client peers<br/>Up to 7 participants; no backend media"]
     traversal["STUN / TURN if required<br/>Provider TBD"]
+    payments["Mercado Pago (ARS) and PayPal (USD)<br/>Selected providers; owner integration pending;<br/>opt-in local Compose mocks"]
   end
   notifications -->|Local recovery email delivery| smtp
+  fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
+  notifications -. "Content-free push notices<br/>gate defaults off" .-> fcm
+  fcm -. "OS notification" .-> web
+  fcm -. "OS notification" .-> mobile
   communications -->|Channel and server-metrics access decisions| servers
   servers -->|Exact message report target metadata| communications
   communications -->|Internal recipient existence boolean| users
@@ -88,6 +94,8 @@ flowchart TB
   servers -->|Immutable server icon uploads when configured| cloudinary
   users -->|Authenticated local avatar uploads| localCdn
   servers -->|Authenticated local icon uploads| localCdn
+  communications -->|Authenticated attachment upload/read/delete| cloudinary
+  communications -->|Private credentialed attachment upload/read/delete| localCdn
   web -->|Public image reads| cloudinary
   mobile -->|Public image reads| cloudinary
   web -->|Public local image reads when reachable| localCdn
@@ -106,6 +114,7 @@ flowchart TB
   web -. "Peer media" .-> voice
   mobile -. "Peer media" .-> voice
   voice -. "Connectivity support" .-> traversal
+  services -. "Checkout, subscriptions and signed webhooks;<br/>owning service TBD" .-> payments
 
   classDef foundation fill:#e6f4ea,stroke:#287a45,color:#153b24;
   classDef database fill:#e7f0ff,stroke:#3465a4,color:#183153;
@@ -114,7 +123,7 @@ flowchart TB
   class gateway,users,servers,communications,notifications,broker,unreadBus foundation;
   class usersDb,serversDb,communicationsDb,notificationsDb database;
   class cloudinary,localCdn imageStorage;
-  class web,mobile,backoffice,smtp,observability,voice,traversal planned;
+  class web,mobile,backoffice,smtp,observability,voice,traversal,fcm,payments planned;
 ```
 
 Solid edges show implemented integrations; dotted edges mark optional,
@@ -159,7 +168,7 @@ Notifications or adding a broker or Gateway route.
   its configured storage adapter; neither imports the other's implementation.
 - Communications contains messaging and voice coordination because both use
   authenticated realtime connections and channel access. It never transports
-  media.
+  peer audio/video media.
 - Servers is the source of truth for community membership, roles, channels, and
   permissions, including membership-scoped temporary mutes. Communications
   requests current channel decisions from Servers before admitting a connection
@@ -193,6 +202,11 @@ adds no migration, production environment variable or dependency in any owner.
   Communications inbound sequence endpoint uses that same credential and header.
   Notifications checks the user's Servers access before asking Communications
   whether the exact message is committed.
+- Before storing a custom-emoji reaction, Communications calls the Servers-owned
+  `POST /internal/v1/custom-emoji-decisions` with the server identified by the
+  preceding `add_reactions` decision. Servers owns the emoji catalog and only
+  answers availability; Communications stores the returned immutable name with
+  the reaction, so deleting an emoji never rewrites history.
 - Servers calls Communications'
   `POST /internal/v1/message-report-target-decisions` only after checking the
   reporter's current membership and channel visibility. Communications returns
@@ -268,7 +282,18 @@ pending their exact contracts. Datadog provides
 operational analytics and observability; Discordia does not own an Analytics
 service. Avatar and server-icon bytes belong in configured image storage, while
 Users and Servers retain only their own profile or server metadata and image URLs.
-Other media objects still need a future external object store.
+Communications retains message-attachment metadata in MongoDB and owns authenticated
+upload/download/delete access to Cloudinary or the private local origin. Only Gateway
+serves attachment downloads to clients; provider URLs remain inside Communications.
+See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
+
+Point purchases and Premium subscriptions use Mercado Pago in ARS for users billed in
+Argentina and PayPal in USD for other users ([ADR 0007](adr/0007-payment-providers.md)).
+No service integrates them yet; the owning service, its provider selection,
+entitlement data and public Gateway webhook routes are decided with the Monetization
+stories. Local Compose offers opt-in, in-memory stand-ins for both providers behind the
+`payments` profile that deliver signed webhooks; owners must still read the payment,
+order or subscription back after each webhook. See the [payments guide](payments.md).
 
 Users owns TOTP seeds, recovery-code digests, first-factor challenges and final
 session creation. Infra maps the dedicated TOTP encryption key only to Users after
@@ -382,3 +407,18 @@ content-free center. Notifications retains authorized mention creation facts; Co
 provides an indexed recipient-only private-metadata read. App Shared merges the bounded pages
 through existing Gateway routes. Private text stays in Communications; no new event, shared
 database or Gateway aggregation is introduced.
+
+Push notifications follow the [push contract](contracts/push-notifications-v1.md). Notifications owns
+device registrations, the account push switch and FCM delivery; it reuses the mention fact it already
+projects, consumes a new content-free `communications.direct_message_created.v1` outbox event, and
+withdraws registrations on the existing `users.session_revoked.v1`. App registers Web/Android FCM
+tokens through the existing Gateway prefix and suppresses OS notices in the foreground. Gateway,
+Users and Servers are unchanged. The `PUSH_NOTIFICATIONS_ENABLED` gate defaults off.
+
+## Declared platform status
+
+Users owns a separate incident module; Backoffice publishes/resolves with current staff
+permission, and authenticated Web/Android clients poll through Gateway. The
+[contract](contracts/platform-status-v1.md) owns the cross-client flow and rollout.
+The [decision](adr/0007-platform-status-ownership-and-polling.md) explains ownership,
+polling and the limitation during Users/Gateway outages.
