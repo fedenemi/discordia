@@ -36,7 +36,16 @@ class SecureEmbedSettings(DatadogSettings):
 
     @model_validator(mode="after")
     def validate_embed(self) -> "SecureEmbedSettings":
-        """Reject partial setup and credential-bearing/untrusted URL destinations."""
+        """Reject partial setup and credential-bearing/untrusted URL destinations.
+
+        Datadog issues each secure share's base URL on its public-sharing host,
+        `p.<site>`, under `/sb/secure-embed/` (for example
+        `https://p.datadoghq.com/sb/secure-embed/<share id>`). Only that shape for
+        the configured `DATADOG_SITE` is accepted, so a misconfigured value cannot
+        make Users sign login URLs for another origin. Signed query parameters are
+        appended by `create_embed`; a base URL that already carries a query,
+        fragment, or userinfo is rejected because it could leak or override them.
+        """
         configured = bool(self.embed_base_url)
         if configured != bool(self.embed_credential.get_secret_value()):
             raise ValueError("Configure both Datadog embed settings or leave both blank")
@@ -45,18 +54,15 @@ class SecureEmbedSettings(DatadogSettings):
                 raise ValueError("Use the fixed loopback URL for the local Datadog emulator")
         elif configured:
             parsed = urlsplit(self.embed_base_url)
-            host = {"datadoghq.com": "app.datadoghq.com", "datadoghq.eu": "app.datadoghq.eu"}.get(
-                self.site, self.site
-            )
             if (
                 parsed.scheme != "https"
-                or parsed.hostname != host
+                or parsed.hostname != f"p.{self.site}"
                 or parsed.username
                 or parsed.password
                 or parsed.query
                 or parsed.fragment
                 or parsed.port not in (None, 443)
-                or not parsed.path.startswith("/dash/")
+                or not parsed.path.startswith("/sb/secure-embed/")
             ):
                 raise ValueError("Use the credential-free secure embed base URL for DATADOG_SITE")
         return self
