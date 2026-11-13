@@ -183,6 +183,15 @@ not required. The APK is published to `.local/android/discordia-local.apk`, with
 its endpoint and source revision in `build-info.json`. A failed build does not
 replace the existing APK. Rebuild and reinstall after IPv4, source or port changes.
 
+Push notifications need the Firebase Android `google-services.json`. Set the
+optional `GOOGLE_SERVICES_JSON` in `.env` (or the shell) to its host path, kept
+outside every repository. The wrapper passes the file only as the BuildKit
+secret `google_services` with its SHA-256 as the cache key, so it never becomes a
+build argument, image layer or exported file. The builder fails if the APK lacks
+the Firebase resources; `build-info.json` and startup report
+`push_notifications`. Left empty, the APK builds as before and hides push. See
+the App's [push notifications](../../discordia-app/docs/push-notifications.md).
+
 Smoke test on a physical phone with the newly installed APK:
 
 1. Launch without Metro, log in, reopen, and verify session restoration.
