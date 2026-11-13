@@ -28,8 +28,10 @@ function Feedback({ model }: { model: NotificationHistoryModel }) {
 function Entry({
   item,
   onOpen,
+  origin,
 }: {
   item: NotificationHistoryItem;
+  origin?: string;
   onOpen: (item: NotificationHistoryItem) => void;
 }) {
   const mention = item.kind === 'mention';
@@ -47,7 +49,7 @@ function Entry({
         </span>
         <span className="notification-center__description">
           <strong>{mention ? 'Mención' : 'Mensaje directo'}</strong>
-          <span>Ver conversación</span>
+          <span>{origin ?? 'Consultando origen…'}</span>
         </span>
         <time
           id={`notification-time-${item.kind}-${item.id}`}
@@ -68,11 +70,13 @@ export function NotificationCenter({
   model,
   onOpen,
   settings,
+  origins,
 }: {
   model: NotificationHistoryModel;
   onOpen: (item: NotificationHistoryItem) => void;
   /** Account notification settings rendered above the history. */
   settings?: ReactNode;
+  origins?: ReadonlyMap<string, string>;
 }) {
   return (
     <section
@@ -92,7 +96,12 @@ export function NotificationCenter({
       <Feedback model={model} />
       <ul>
         {model.items.map((item) => (
-          <Entry key={`${item.kind}:${item.id}`} item={item} onOpen={onOpen} />
+          <Entry
+            key={`${item.kind}:${item.id}`}
+            item={item}
+            onOpen={onOpen}
+            origin={origins?.get(`${item.kind}:${item.id}`)}
+          />
         ))}
       </ul>
       {model.hasMore && (
