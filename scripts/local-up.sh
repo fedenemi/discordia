@@ -195,9 +195,29 @@ if [[ ! -f "$app_context/apps/mobile/Dockerfile.local" ]]; then
   echo 'The selected App checkout lacks the local Android builder. Select an App source context containing the local Android builder.' >&2
   exit 1
 fi
+# Optional Firebase Android configuration enables push in the testing APK. The
+# file goes to BuildKit only as a secret, never as a build argument or context
+# file; its SHA-256 is the non-secret cache key the builder checks it against.
+if [[ ${GOOGLE_SERVICES_JSON+x} ]]; then
+  google_services_json="$GOOGLE_SERVICES_JSON"
+else
+  google_services_json="$(sed -n 's/^GOOGLE_SERVICES_JSON=//p' .env | tail -n 1 | tr -d '\r')"
+fi
+firebase_build_args=()
+if [[ -n "$google_services_json" ]]; then
+  if [[ ! -f "$google_services_json" || ! -r "$google_services_json" ]]; then
+    echo 'GOOGLE_SERVICES_JSON must be a readable google-services.json path; leave it empty to build without push.' >&2
+    exit 1
+  fi
+  firebase_build_args=(
+    --secret "id=google_services,src=$google_services_json"
+    --build-arg "GOOGLE_SERVICES_SHA256=$(sha256sum -- "$google_services_json" | cut -d ' ' -f 1)"
+  )
+fi
 apk_staging="$(mktemp -d "$PWD/.local/android-build.XXXXXX")"
 trap 'rm -rf -- "$apk_staging"' EXIT
 docker buildx build --file "$app_context/apps/mobile/Dockerfile.local" \
+  ${firebase_build_args[@]+"${firebase_build_args[@]}"} \
   --build-arg "EXPO_PUBLIC_API_BASE_URL=$gateway_url" \
   --build-arg "APP_SOURCE_REVISION=$(git -C "$app_context" rev-parse HEAD)" \
   --build-arg "APP_SOURCE_DIRTY=$(test -z "$(git -C "$app_context" status --porcelain)" && echo false || echo true)" \
@@ -231,6 +251,9 @@ apk = str(Path(".local/android/discordia-local.apk").resolve())
 if "microsoft" in Path("/proc/sys/kernel/osrelease").read_text().lower():
     apk = check_output(["wslpath", "-w", apk], text=True).strip()
 print(f"Android testing APK: {apk}")
+build_info = json.loads(Path(".local/android/build-info.json").read_text())
+push = "enabled" if build_info.get("push_notifications") else "disabled (set GOOGLE_SERVICES_JSON to enable)"
+print(f"Android push notifications: {push}")
 print("Copy the APK to your phone and install it; Metro is not required.")
 print("Rerun this command and reinstall after App source changes.")
 print("The APK connects directly to the PC IPv4 address shown above; USB forwarding is not required.")

@@ -62,7 +62,9 @@ ports through the host firewall if it blocks the phone.
 Startup lists current URLs and the APK's absolute host path. Copy it to your
 phone and launch without Metro. Install the new APK after source or port
 changes. It is signed for local testing, allows local HTTP, and contains no
-production signing credentials. No APK download route is added.
+production signing credentials. No APK download route is added. Set the optional
+`GOOGLE_SERVICES_JSON` path in `.env` to include the Firebase Android config and
+enable push; it is passed only as a BuildKit secret.
 See [Localhost and Android testing](docs/local-infrastructure.md#localhost-and-android-testing)
 for migration, rollback, source selection, and physical-phone acceptance.
 
