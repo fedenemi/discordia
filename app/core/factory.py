@@ -63,6 +63,7 @@ from app.modules.messages.outbox import OutboxProcessor
 from app.modules.messages.repository import MessageRepository
 from app.modules.messages.router import router as messages_router
 from app.modules.messages.server_metrics import ServerMetricRepository
+from app.modules.messages.server_metrics_router import admin_router as staff_server_metrics_router
 from app.modules.messages.server_metrics_router import router as server_metrics_router
 from app.modules.presence.repository import PresenceRepository
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
@@ -380,6 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
+    application.include_router(staff_server_metrics_router)
     application.include_router(direct_router)
     application.include_router(attachments_router)
     application.include_router(messages_router)

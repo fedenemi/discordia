@@ -23,6 +23,24 @@ async def read_server_metrics(repository, verifier, actor, server_id, start, end
     return await repository.read(server_id, MetricPeriod.resolve(start, end))
 
 
+async def read_staff_server_metrics(repository, is_staff, server_id, start, end):
+    """Let global staff read one server's counters for an investigation dossier.
+
+    Platform staff authority is the Gateway-confirmed Users flag, not a community
+    role, so no Servers administration decision is requested: staff investigate
+    servers they never joined, including suspended ones. Authorization precedes
+    period resolution and every read. The counters are content-free; staff learn
+    daily message and active-member totals, never message text or member identities.
+
+    Communications does not own server existence. An unknown or deleted server
+    returns the same zero-valued, coverage-qualified series as a silent one; the
+    Backoffice composes this read with the Servers-owned dossier for that answer.
+    """
+    if not is_staff:
+        raise ServerMetricDenied(403)
+    return await repository.read(server_id, MetricPeriod.resolve(start, end))
+
+
 async def record_server_activity(repository, verifier, actor, server_id):
     """Admit only current members; identity and UTC dates never come from the body.
 
