@@ -185,6 +185,7 @@
 .profile-form-avatar {
   align-self: center;
 }
+.profile-field--status,
 .profile-field--description,
 .profile-avatar-error,
 .profile-form-error,
@@ -297,4 +298,23 @@
   overflow-wrap: anywhere;
   min-width: 0;
   color: var(--color-muted);
+}
+
+.profile-field--status {
+  gap: 8px;
+}
+.profile-field--status label {
+  font-size: 14px;
+}
+.profile-field--status input {
+  min-height: 48px;
+  font-size: 16px;
+}
+.profile-field--status .profile-field-help {
+  font-size: 12px;
+  text-align: left;
+}
+.profile-custom-status {
+  font-size: 16px;
+  line-height: 1.5;
 }
