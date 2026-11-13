@@ -151,6 +151,12 @@ export class MobileVoiceVideo {
     await this.screenAudioReady;
   }
 
+  /** Background private calls must release camera without reopening the native
+   * module. Screen and microphone keep their independent consented lease. */
+  stopCamera(): void {
+    this.setSource('camera', false);
+  }
+
   setScreen(enabled: boolean, withMicrophone: boolean): void {
     this.withMicrophone ||= withMicrophone;
     this.setSource('screen', enabled);
