@@ -59,6 +59,7 @@ vi.mock('expo-router', async () => {
   };
 });
 vi.mock('../directMessages/DirectSession', () => ({ openDirect: vi.fn() }));
+vi.mock('./MobilePushSettings', () => ({ MobilePushSettings: () => null }));
 vi.mock('../../core/config', () => ({
   loadMobileConfig: () => ({ apiBaseUrl: 'https://gateway.test' }),
 }));

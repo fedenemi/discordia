@@ -32,7 +32,7 @@ export type MemberPermissionPresentation = Readonly<{
     Record<
       Exclude<
         RolePermission,
-        'administrator' | 'add_reactions' | 'mention_everyone'
+        'administrator' | 'add_reactions' | 'mention_everyone' | 'manage_emojis'
       >,
       boolean
     > & { add_reactions?: boolean; mention_everyone?: boolean }

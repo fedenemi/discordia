@@ -31,7 +31,10 @@ it('exports the minimal member capability alongside unchanged catalog/create req
       Record<
         Exclude<
           RolePermission,
-          'administrator' | 'add_reactions' | 'mention_everyone'
+          | 'administrator'
+          | 'add_reactions'
+          | 'mention_everyone'
+          | 'manage_emojis'
         >,
         boolean
       > & { add_reactions?: boolean; mention_everyone?: boolean }

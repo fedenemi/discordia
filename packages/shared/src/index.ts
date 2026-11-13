@@ -10,6 +10,7 @@ export * from './auth/gatewayRegistration';
 export * from './auth/gatewayPasswordRecovery';
 export * from './auth/recoveryLink';
 export * from './auth/hooks';
+export * from './auth/sessionRestoration';
 export * from './auth/googleLogin';
 export * from './auth/useGoogleLogin';
 export * from './auth/pin';
@@ -41,6 +42,7 @@ export * from './profile/editProfile';
 export * from './profile/useOwnProfile';
 export * from './messages/channelMessages';
 export * from './messages/channelReactions';
+export * from './messages/customEmojiTokens';
 export type { ChannelReactionOperation } from './messages/useChannelReactions';
 export * from './messages/gatewayChannelHistory';
 export * from './messages/mockChannelMessagesAdapter';
@@ -132,6 +134,9 @@ export * from './servers/serverMetadataCoordinator';
 export * from './servers/serverMetadataSession';
 export * from './servers/useServerSettings';
 export * from './servers/forbiddenWords';
+export * from './servers/customEmojis';
+export * from './servers/gatewayCustomEmojisAdapter';
+export * from './servers/useCustomEmojis';
 export * from './servers/gatewayForbiddenWordsAdapter';
 export * from './servers/useForbiddenWords';
 export * from './messages/messageSearch';
@@ -196,6 +201,8 @@ export * from './notifications/notificationPreferences';
 export * from './notifications/notificationHistory';
 export * from './notifications/useNotificationHistory';
 export * from './notifications/gatewayNotificationHistory';
+export * from './notifications/pushNotifications';
+export * from './notifications/usePushSettings';
 export { createGatewayPublicProfileAdapter } from './profile/gatewayPublicProfile';
 export { PublicProfileError } from './profile/publicProfile';
 export type {
@@ -209,3 +216,13 @@ export {
   isMutualServersEmpty,
 } from './profile/usePublicProfile';
 export type { PublicProfileModel } from './profile/publicProfileView';
+
+export * from './platformStatus/contract';
+export * from './platformStatus/gateway';
+export * from './platformStatus/usePlatformStatus';
+
+export * from './messages/attachments';
+export * from './messages/gatewayMessageAttachments';
+export * from './messages/attachmentUpload';
+
+export * from './messages/useAttachmentDraft';

@@ -139,6 +139,36 @@ Web focuses the dialog on open and keeps Tab and Shift+Tab within it, including
 when focus starts on the dialog and when no controls are enabled. Focus returns
 to the entry action when the panel closes.
 
+## Member-role keyboard verification
+
+Administration → Members stays inline. Starting a role change focuses the stable
+roles section before its button is disabled or removed. Escape collapses the
+selected member and returns focus to their name once the write and reread settle;
+an open role picker consumes Escape first. Tab remains ordinary page navigation.
+The retained standalone modal recovers lost focus on pending-state transitions,
+keeps Tab/Shift+Tab inside, and restores its entry on settled dismissal. See the
+[short decision](adr/0028-member-role-keyboard-focus.md).
+
+Run the browser regression with an existing Playwright installation and Chromium:
+
+```sh
+node scripts/assert-member-roles-focus.mjs /path/to/playwright/index.mjs /path/to/chrome
+```
+
+It starts and stops a loopback Vite fixture using the real Web components and
+Shared hooks. Transport replies are controlled at the existing adapter boundary;
+this proves browser focus behavior, not live Gateway or broker delivery. No
+product dependency is added. The runner first checks that the browser really
+loses focus when disabling a focused button, then sends actual keyboard input.
+It covers assign/remove success, rejection and uncertainty in both presentations,
+pending writes and rereads, modal Tab wrapping, Escape/focus return, nested picker
+Escape, and late completion after hiding the view or replacing the login.
+`MemberRolesFocus.test.tsx` also covers focus/dismissal in the normal Web suite.
+
+On 2026-11-11, Chromium 152.0.7977.82 reproduced the baseline focus loss and passed
+the corrected browser cases. Real-service authorization and persistence are
+unchanged; their previous evidence remains separate.
+
 ## Catalog presentation
 
 The shared hook requests one page of up to 50 roles at a time. Use **Cargar más
@@ -383,7 +413,8 @@ the own-administrator safeguard on every request. Reuse the
 [shared permission-edit sequence](roles-shared.md#permission-editing).
 
 The test contract requires named row actions with role name and hierarchy
-position, ten Spanish-labelled checkboxes for explicit grants, **Guardar
+position, Spanish-labelled checkboxes for every explicit grant (including
+**Gestionar emojis** for `manage_emojis`), **Guardar
 permisos**, and Android's **Usar permisos guardados**. Web keeps only discard and
 save controls and directs fresh-review recovery to a page reload. Android exposes saved metadata in a
 region labelled **Permisos guardados**, including the returned grants and version.

@@ -1,3 +1,4 @@
+import { validAttachmentIds } from '../messages/attachments';
 import { getActiveSession } from '../auth/activeSession';
 import { validateChannelMessage } from '../messages/channelMessages';
 import {
@@ -76,14 +77,23 @@ class DirectSocket implements DirectConnectionHandle {
     }
     this.socket.close();
   }
+  /** Sends validate their explicit file IDs. Edits carry no file list, so their
+   * empty text must reach Communications, which checks the stored attachments.
+   * The session owner also checks the currently represented message before edit.
+   */
   command(command: DirectCommand): Promise<DirectRow> {
     if (this.closed || !this.ready || !this.sameSession())
       return Promise.reject(new DirectError('connection'));
     if (this.pending) return Promise.reject(new DirectError('busy'));
     if (
-      ('content' in command && validateChannelMessage(command.content)) ||
+      ('content' in command &&
+        validateChannelMessage(
+          command.content,
+          command.type === 'dm.send.v1' ? command.attachment_ids?.length : 1,
+        )) ||
       (command.type === 'dm.send.v1'
-        ? !isDirectId(command.recipient_id) ||
+        ? !validAttachmentIds(command.attachment_ids ?? []) ||
+          !isDirectId(command.recipient_id) ||
           !isDirectId(command.client_message_id) ||
           command.recipient_id === this.session?.identity.userId
         : !isDirectId(command.conversation_id) ||

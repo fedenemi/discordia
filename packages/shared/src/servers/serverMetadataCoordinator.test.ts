@@ -310,3 +310,23 @@ it('keeps withdrawn metadata hidden during explicit read recovery', async () => 
     data: { name: 'Reauthorized' },
   });
 });
+
+it('recovers a confirmed rejoin queued before the server scope is retained again', async () => {
+  const h = harness();
+  const release = h.watch();
+  h.owner.withdraw(serverId);
+  release();
+  const pending = deferred<ServerDetail>();
+  h.open.mockReturnValue(pending.promise);
+  h.owner.retry(serverId);
+  expect(h.open).not.toHaveBeenCalled();
+  h.owner.retain([serverId]);
+  expect(h.open).toHaveBeenCalledOnce();
+  expect(h.owner.getSnapshot()[serverId].unavailable).toBe(true);
+  pending.resolve(detail(serverId, '8', 'Rejoined'));
+  await flush();
+  expect(h.owner.getSnapshot()[serverId]).toMatchObject({
+    unavailable: false,
+    data: { name: 'Rejoined' },
+  });
+});

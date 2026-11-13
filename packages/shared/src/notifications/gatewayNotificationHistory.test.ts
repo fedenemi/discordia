@@ -10,6 +10,29 @@ const empty = () =>
 beforeEach(() => setActiveSession(session));
 afterEach(clearActiveSession);
 
+it('supports the browser native fetch receiver for both history owners', async () => {
+  const fetcher = vi.fn<typeof fetch>(async function (this: unknown) {
+    if (this !== undefined && this !== globalThis)
+      throw new TypeError('Illegal invocation');
+    return empty();
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const adapter = createGatewayNotificationHistoryAdapter({
+      apiBaseUrl: 'https://gateway.test',
+    });
+    await expect(
+      adapter.readMentions(null, new AbortController().signal),
+    ).resolves.toMatchObject({ items: [] });
+    await expect(
+      adapter.readDirect(null, new AbortController().signal),
+    ).resolves.toMatchObject({ items: [] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps an in-flight result across token renewal and uses the renewed token on the next read', async () => {
   const pending = deferred<Response>();
   const fetcher = vi

@@ -27,6 +27,7 @@ const permissionLabels: Record<RolePermission, string> = {
   connect_voice: 'Conectar a canales de voz',
   create_invites: 'Crear invitaciones',
   manage_channels: 'Administrar canales',
+  manage_emojis: 'Gestionar emojis',
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Administrar mensajes',
   manage_roles: 'Administrar roles',
@@ -37,6 +38,7 @@ const permissionLabels: Record<RolePermission, string> = {
 };
 
 const permissionDescriptions: Partial<Record<RolePermission, string>> = {
+  manage_emojis: 'Permite subir y eliminar los emojis personalizados del servidor.',
   mention_everyone: 'Habilita menciones a roles y @everyone.',
 };
 

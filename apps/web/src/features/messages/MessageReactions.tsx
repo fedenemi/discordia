@@ -1,9 +1,12 @@
 import {
   channelReactionOptions,
+  reactionKey,
+  reactionLabel,
   type ChannelMessage,
   useChannelMessages,
 } from '@discordia/shared';
 import { useEffect, useRef, useState } from 'react';
+import { ReactionGlyph, useCustomEmojiCatalog } from './CustomEmojis';
 
 type Conversation = ReturnType<typeof useChannelMessages>;
 type Props = { message: ChannelMessage; conversation: Conversation };
@@ -14,18 +17,18 @@ export function MessageReactions({ message, conversation }: Props) {
     <div className="message-reactions">
       {message.reactions?.map((reaction) => (
         <button
-          key={reaction.emoji.value}
+          key={reactionKey(reaction.emoji)}
           type="button"
           className="message-reaction"
           aria-pressed={reaction.reactedByMe}
-          aria-label={`${reaction.emoji.value}, ${reaction.count} reacciones${reaction.reactedByMe ? ', tu reacción' : ''}`}
+          aria-label={`${reactionLabel(reaction.emoji)}, ${reaction.count} reacciones${reaction.reactedByMe ? ', tu reacción' : ''}`}
           aria-disabled={!conversation.canReact}
           onClick={() => {
             if (conversation.canReact)
               void conversation.reactToMessage(message.id, reaction.emoji);
           }}
         >
-          {reaction.emoji.value} {reaction.count}
+          <ReactionGlyph emoji={reaction.emoji} /> {reaction.count}
         </button>
       ))}
     </div>
@@ -33,6 +36,7 @@ export function MessageReactions({ message, conversation }: Props) {
 }
 
 export function ReactionPicker({ message, conversation }: Props) {
+  const catalog = useCustomEmojiCatalog();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLDivElement>(null);
@@ -103,19 +107,21 @@ export function ReactionPicker({ message, conversation }: Props) {
             }
           }}
         >
-          {channelReactionOptions(message.reactions).map((emoji) => (
-            <button
-              type="button"
-              key={emoji.value}
-              aria-label={`Reaccionar con ${emoji.value}`}
-              onClick={() => {
-                void conversation.reactToMessage(message.id, emoji);
-                close();
-              }}
-            >
-              {emoji.value}
-            </button>
-          ))}
+          {channelReactionOptions(message.reactions, [...catalog.values()]).map(
+            (emoji) => (
+              <button
+                type="button"
+                key={reactionKey(emoji)}
+                aria-label={`Reaccionar con ${reactionLabel(emoji)}`}
+                onClick={() => {
+                  void conversation.reactToMessage(message.id, emoji);
+                  close();
+                }}
+              >
+                <ReactionGlyph emoji={emoji} />
+              </button>
+            ),
+          )}
         </div>
       )}
     </div>

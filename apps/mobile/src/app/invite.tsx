@@ -2,7 +2,11 @@ import { router } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { useEffect } from 'react';
 
-import { parseInvitationToken, useAuthSession } from '@discordia/shared';
+import {
+  parseInvitationToken,
+  useAuthSession,
+  useServerMetadataSession,
+} from '@discordia/shared';
 
 import { mobileInvitationRedemption } from '../core/mobileInvitationRedemption';
 import {
@@ -15,6 +19,7 @@ import { JoinInvitationScreen } from '../features/servers/JoinInvitationScreen';
 export default function InviteRoute() {
   const url = Linking.useLinkingURL();
   const { user, session } = useAuthSession();
+  const { coordinator } = useServerMetadataSession();
   const hasFragment = Boolean(url?.includes('#'));
   const parsed = hasFragment && url ? parseInvitationToken(url) : undefined;
   const token = hasFragment ? parsed : readNativeInvitation();
@@ -43,6 +48,8 @@ export default function InviteRoute() {
       loginKey={loginKey}
       redeem={mobileInvitationRedemption}
       onJoined={serverId => {
+        // Reauthorize withdrawn metadata only after a confirmed current-login join.
+        coordinator?.retry(serverId);
         clearNativeInvitation();
         router.replace({ pathname: '/home', params: { server: serverId } });
       }}

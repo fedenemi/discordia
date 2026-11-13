@@ -4,6 +4,7 @@ import {
   ResetPasswordScreen,
 } from './features/auth/PasswordRecoveryScreen';
 import {
+  useServerMetadataSession,
   useAuthSession,
   UserBlocksProvider,
   refreshProfileSummaries,
@@ -193,6 +194,7 @@ export function App({
   twoFactorAdapter,
 }: AppProps) {
   const [profileRevision, setProfileRevision] = useState(0);
+  const { coordinator } = useServerMetadataSession();
   const summaryUpdater = useMemo<ProfileUpdater | undefined>(
     () =>
       profileUpdater &&
@@ -263,6 +265,8 @@ export function App({
         token={availableInvite}
         redeem={redeemInvitation}
         onJoined={(id) => {
+          // Retry the current owner read; stale list data cannot restore access.
+          coordinator?.retry(id);
           setInviteToken(undefined);
           openServer(id);
         }}

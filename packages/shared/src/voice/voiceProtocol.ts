@@ -3,6 +3,7 @@ export type VoiceParticipant = Readonly<{
   participant_id: string;
   user_id: string;
   muted?: boolean;
+  deafened?: boolean;
   can_speak?: boolean;
 }>;
 
@@ -81,6 +82,8 @@ function participant(value: unknown): value is VoiceParticipant {
     id(value.participant_id) &&
     id(value.user_id) &&
     (value.muted === undefined || typeof value.muted === 'boolean') &&
+    (value.deafened === undefined || typeof value.deafened === 'boolean') &&
+    (value.deafened !== true || value.muted === true) &&
     (value.can_speak === undefined || typeof value.can_speak === 'boolean')
   );
 }

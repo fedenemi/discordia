@@ -34,7 +34,11 @@ before restoring presentation identity on reload or in a new same-origin tab,
 and remotely revokes the session on logout. Only the email and display name are
 shared through localStorage; credentials and pending invitation tokens remain
 outside that storage. Existing sessionStorage labels migrate after a successful
-refresh, and logout or refresh failure clears both presentation caches.
+refresh. Logout and rejected startup credentials clear both presentation caches.
+An unavailable startup check keeps the labels and shows an explicit retry while
+both login and protected routes remain unmounted. No credentials are accepted
+without a successful refresh. Ordinary in-session refresh failure still ends the
+local session. See [the startup decision](../../../docs/adr/0029-session-restoration-after-outages.md).
 Recovery calls the public Gateway request and reset routes;
 the reset proof is consumed from the email-link fragment and removed from browser
 navigation before use. The same page can explicitly hand the proof to the Android
@@ -341,7 +345,9 @@ The existing platform socket constructor now also carries Shared's reaction
 commands, ACKs and events. `useChannelMessages` owns confirmed summaries,
 operation-local errors and retained-range recovery. The conversation provides reaction controls using this shared state. Follow the [shared interface and platform handoff](../../../docs/message-reactions.md)
 for the twelve-emoji palette, existing-emoji selection, retry and remaining
-platform interaction/accessibility acceptance.
+platform interaction/accessibility acceptance. Custom emoji catalog reads,
+uploads, deletions, message tokens and custom reactions use the existing
+servers adapter (`customEmojis`) and socket; see [custom emojis](../../../docs/custom-emojis.md).
 
 ## Own-message editing
 
@@ -560,7 +566,7 @@ service code.
 | Deliver a live channel message                | Authenticated WebSocket through the gateway to Communications | Real Web adapter implemented; runtime acceptance required                                                       |
 | Deliver voice room changes and call signaling | Authenticated WebSocket through the gateway to Communications | Web wired and locally verified                                                                                  |
 | Send audio frames                             | Peer-to-peer WebRTC                                           | Two local browsers received RTP; STUN/TURN pending                                                              |
-| Notify a user away from the app               | Notification provider owned by Notifications                  | Push and browser delivery contract pending                                                                      |
+| Notify a user away from the app               | Notification provider owned by Notifications                  | FCM Web push integrated (see `docs/push-notifications.md`); browser acceptance pending                          |
 
 Do not add polling to imitate chat or presence. A fixture can demonstrate a
 state during UI work, but it must not become a second production protocol.

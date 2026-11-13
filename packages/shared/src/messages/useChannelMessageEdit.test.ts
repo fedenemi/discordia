@@ -9,6 +9,7 @@ import {
   type ChannelHistoryRequest,
 } from './channelMessages';
 import { useChannelMessages } from './useChannelMessages';
+import { attachment } from './attachments.test-support';
 
 afterEach(cleanup);
 const original: ChannelMessage = {
@@ -55,6 +56,22 @@ function show(service: ChannelMessagesAdapter) {
 }
 
 describe('shared message editor', () => {
+  it('allows removing a caption when the stored message retains files', async () => {
+    const test = fixture();
+    const withFiles = { ...original, attachments: [attachment] };
+    test.loadHistory.mockResolvedValueOnce({ messages: [withFiles] });
+    test.edit.mockResolvedValueOnce({
+      ...corrected(''),
+      attachments: [attachment],
+    });
+    const { result } = show(test.service);
+    await waitFor(() => expect(result.current.historyReady).toBe(true));
+    act(() => result.current.startEdit(withFiles));
+    act(() => result.current.setEditDraft(''));
+    await act(() => result.current.saveEdit());
+    expect(result.current.messages[0].content).toBe('');
+    expect(result.current.messages[0].attachments).toEqual([attachment]);
+  });
   it('confirms an edit without losing a new-message draft and supports cancellation', async () => {
     const test = fixture();
     const { result } = show(test.service);

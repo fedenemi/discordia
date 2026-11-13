@@ -7,7 +7,11 @@ import { voiceStyles as call } from './voice.styles';
 type NativeVideoView = (typeof import('react-native-webrtc'))['RTCView'];
 const Renderer = lazy<ComponentType<ComponentProps<NativeVideoView>>>(async () => {
   try {
-    return { default: (await import('react-native-webrtc')).RTCView };
+    const RTCView = (await import('react-native-webrtc')).RTCView;
+    // Native host names can render as JSX, but React.lazy requires a component.
+    return {
+      default: (props: ComponentProps<NativeVideoView>) => <RTCView {...props} />,
+    };
   } catch {
     return {
       default: () => <Text accessibilityRole="alert">No pudimos mostrar el video.</Text>,

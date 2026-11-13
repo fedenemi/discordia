@@ -16,6 +16,31 @@ const reply = (value: unknown) =>
 beforeEach(() => setActiveSession(session));
 afterEach(clearActiveSession);
 
+it('supports the browser native fetch receiver for profile and mutual-server reads', async () => {
+  const fetcher = vi.fn<typeof fetch>(async function (this: unknown, input) {
+    if (this !== undefined && this !== globalThis)
+      throw new TypeError('Illegal invocation');
+    return String(input).includes('/mutual/')
+      ? reply({ servers: [], next_cursor: null })
+      : reply(profile());
+  });
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const adapter = createGatewayPublicProfileAdapter({
+      apiBaseUrl: 'https://gateway.test',
+    });
+    await expect(
+      adapter.readProfile(target, new AbortController().signal),
+    ).resolves.toMatchObject({ userId: target, displayName: 'Ada' });
+    await expect(
+      adapter.readMutualServers(target, null, new AbortController().signal),
+    ).resolves.toEqual({ servers: [], nextCursor: null });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('uses current bearer credentials and only protected owner routes with finite pages', async () => {
   const fetcher = vi
     .fn<typeof fetch>()

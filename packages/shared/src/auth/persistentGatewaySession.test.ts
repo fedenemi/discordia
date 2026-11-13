@@ -388,7 +388,7 @@ describe('persistent Gateway session', () => {
     expect(getSessionState()).toEqual({});
   });
 
-  it('recovers from unreadable local session data', async () => {
+  it('preserves inaccessible storage so startup can offer a retry', async () => {
     const persistence = createPersistence();
     persistence.read.mockRejectedValueOnce(new Error('storage unavailable'));
     const session = createPersistentGatewaySession({
@@ -397,8 +397,8 @@ describe('persistent Gateway session', () => {
       persistence,
     });
 
-    await expect(session.restore()).resolves.toBeUndefined();
-    expect(persistence.clear).toHaveBeenCalledOnce();
+    await expect(session.restore()).rejects.toThrow('storage unavailable');
+    expect(persistence.clear).not.toHaveBeenCalled();
     expect(getSessionState()).toEqual({});
   });
 

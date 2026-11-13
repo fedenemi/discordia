@@ -7,6 +7,7 @@ import { MessageSearchEntry } from '../messages/MessageSearch';
 import { ServerChannelContent } from './ServerChannelContent';
 import { LeaveServer } from './LeaveServer';
 import { ServerManagement, type ManagementSection } from './ServerManagement';
+import { CustomEmojisPanel } from './CustomEmojisPanel';
 import { ServerDeletionAction } from './ServerDeletion';
 import { ServerSettingsPanel } from './ServerSettingsPanel';
 import { ServerBanner } from './ServerBanner';
@@ -475,6 +476,13 @@ export function ServerDetails({
                   active={managementSection === 'general'}
                 />
               }
+              emojis={
+                <CustomEmojisPanel
+                  serverId={state.data.id}
+                  adapter={adapter}
+                  active={managementSection === 'emojis'}
+                />
+              }
               serverName={state.data.name}
               active={managementSection}
               select={selectManagement}
@@ -644,6 +652,7 @@ export function ServerDetails({
             voicePresence={voicePresence.channels[selectedChannelId]}
             unreadAdapter={unreadAdapter}
             moderationAdapter={moderationAdapter}
+            customEmojisAdapter={adapter.customEmojis}
             refreshSession={refreshSession!}
             hidden={Boolean(managementSection)}
           />

@@ -174,7 +174,7 @@ export function VoiceParticipantCard({
         self={self}
         label={label}
         muted={self ? state.microphone.muted : person.muted === true}
-        silenced={self && Boolean(call?.everyoneSilenced)}
+        silenced={Boolean(self ? call?.everyoneSilenced : person.deafened)}
         speaking={speaking}
         src={avatarUrl}
       />

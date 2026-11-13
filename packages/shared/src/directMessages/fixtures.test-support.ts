@@ -30,6 +30,7 @@ export function row(position = '1', revision = 0): DirectRow {
     client_message_id: id(200 + Number(BigInt(position) % 1000n)),
     sequence: position,
     content: 'Hello',
+    attachments: [],
     revision,
     created_at: '2026-11-03T12:00:00Z',
     edited_at: revision ? '2026-11-03T12:01:00Z' : null,

@@ -210,8 +210,16 @@ function MemberCard({
         <div
           id={panelId}
           className="roles-panel__role-content member-directory-content"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (model.assignments.busy) return;
+            model.clearMember();
+            trigger.current?.focus();
+          }}
         >
-          <MemberRoleDetails model={model} trigger={trigger} />
+          <MemberRoleDetails model={model} />
           <EffectivePermissions state={model.assignments} />
         </div>
       )}
@@ -281,18 +289,23 @@ function MemberCardHeading(props: CardHeadingProps) {
   );
 }
 
-type DetailsProps = {
-  model: Model;
-  trigger: RefObject<HTMLButtonElement | null>;
-};
-function MemberRoleDetails({ model, trigger }: DetailsProps) {
+/** Move focus here before disabling a mutation button: removal can delete that
+ * button entirely. This stable region survives success, rejection and recovery.
+ * There is no delayed focus callback to steal focus after navigation or logout.
+ * Unlike a modal, the inline directory keeps ordinary Tab navigation available.
+ */
+function MemberRoleDetails({ model }: { model: Model }) {
   return (
-    <section className="member-directory-roles" aria-label="Roles del miembro">
+    <section
+      className="member-directory-roles"
+      aria-label="Roles del miembro"
+      tabIndex={-1}
+    >
       <h4>Roles</h4>
       <AssignmentReadFeedback model={model} />
       <ul className="member-directory-assigned">
         {model.assignments.assignedRoleIds.map((id) => (
-          <AssignedRole key={id} model={model} id={id} trigger={trigger} />
+          <AssignedRole key={id} model={model} id={id} />
         ))}
       </ul>
       {model.assignments.loaded &&
@@ -334,7 +347,7 @@ function canEdit(model: Model, role: Model['selectedRole']) {
   );
 }
 
-function AssignedRole({ model, id, trigger }: DetailsProps & { id: string }) {
+function AssignedRole({ model, id }: { model: Model; id: string }) {
   const role = model.catalog.roles.find((item) => item.id === id);
   return (
     <li>
@@ -344,10 +357,10 @@ function AssignedRole({ model, id, trigger }: DetailsProps & { id: string }) {
         className="roles-panel__secondary"
         aria-label={`Quitar rol ${role?.name ?? 'sin cargar'}`}
         disabled={!canEdit(model, role)}
-        onClick={async () => {
+        onClick={(event) => {
           if (!canEdit(model, role)) return;
-          await model.assignments.removeRole(id);
-          requestAnimationFrame(() => trigger.current?.focus());
+          event.currentTarget.closest('section')?.focus();
+          void model.assignments.removeRole(id);
         }}
       >
         Quitar
@@ -377,9 +390,10 @@ function AddMemberRole({ model }: { model: Model }) {
         type="button"
         className="servers-primary"
         disabled={!canEdit(model, candidate)}
-        onClick={() => {
-          if (candidate && canEdit(model, candidate))
-            void model.assignments.assignRole(candidate.id);
+        onClick={(event) => {
+          if (!candidate || !canEdit(model, candidate)) return;
+          event.currentTarget.closest('section')?.focus();
+          void model.assignments.assignRole(candidate.id);
         }}
       >
         {model.assignments.busy ? 'Guardando…' : 'Añadir rol'}
@@ -437,6 +451,7 @@ const permissionLabels: Record<RolePermission, string> = {
   connect_voice: 'Conectar a voz',
   create_invites: 'Crear invitaciones',
   manage_channels: 'Administrar canales',
+  manage_emojis: 'Gestionar emojis',
   add_reactions: 'Reaccionar a mensajes',
   manage_messages: 'Administrar mensajes',
   manage_roles: 'Administrar roles',

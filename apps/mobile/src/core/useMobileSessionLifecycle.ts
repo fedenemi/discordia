@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { getActiveSession, useAuthSession } from '@discordia/shared';
 
 import { mobileGatewaySession } from './mobileGatewaySession';
+import { unregisterMobilePushDevice } from './mobilePushDevice';
 import { clearNativeInvitation } from './nativeInvitation';
 import { sessionRefreshDelay } from './sessionTiming';
 
@@ -14,7 +15,9 @@ import { sessionRefreshDelay } from './sessionTiming';
  * storage and Gateway work and clears failed refreshes; this hook navigates to
  * login only when that rejection leaves no active session. The identity check
  * prevents an old timer or logout completion from redirecting a newer login.
- * Effect cleanup cancels each timer. Failed remote logout keeps the session and
+ * Effect cleanup cancels each timer. Logout first deletes this installation's push
+ * registration (bounded and best effort, see `deletePushDeviceBeforeLogout`) while the
+ * session can still authorize it. Failed remote logout keeps the session and
  * invitation state so the screen can show its existing error feedback. These
  * checks cover this process's shared session state, not other devices or
  * external SecureStore writers.
@@ -51,6 +54,8 @@ export function useMobileSessionLifecycle() {
     setLogoutBusy(true);
     setLogoutError('');
     try {
+      // Unbind this device while the session can still authorize the request.
+      await unregisterMobilePushDevice();
       await mobileGatewaySession.logout();
       if (getActiveSession()) return;
       clearNativeInvitation();

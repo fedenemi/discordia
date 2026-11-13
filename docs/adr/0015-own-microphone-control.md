@@ -1,51 +1,54 @@
-# ADR 0015: Own microphone control separates capture from announcement
+# ADR 0015: Keep local audio choices separate from their announcement
 
 ## Decision
 
-Mute/unmute changes the live outgoing tracks through `enabled`, then sends the
-absolute `muted` value over the existing voice socket. Keep capture, peer
-connections and incoming audio alive; `stop()` is reserved for departure.
-Communications validates ownership/access and announces the state, but cannot
-verify or control actual microphone audio.
+Shared owns one absolute pair: `muted` (outgoing microphone) and `deafened`
+(silence everyone). Web applies it to capture and playback immediately, then
+announces it using the existing `voice_set_microphone` command and ACK. Enabling
+deafening also mutes; clearing it restores playback but leaves mute; a permitted
+explicit unmute clears both. The server rejects deafened/unmuted declarations.
 
-Shared owns one pending command, request/participant/channel correlation and a
-ten-second ACK deadline. Web and Android supply their existing track and socket
-boundaries. Participant labels use validated server rosters, not another client's
-local button. Observer microphone updates reuse resolved or pending profile names.
+Reuse `VoiceMicrophone`'s one pending request, ten-second deadline, and retry.
+Match request, participant, user, channel and both values before accepting an ACK.
+Keep the newest local pair while awaiting the earlier command; after its ACK,
+error or timeout, announce that newer pair. Failed announcements never enable
+capture or playback. A missing `deafened` in older responses means false and can
+never confirm a true declaration. Shared omits false in mute-only commands to
+an older service; Web's explicit join pair requires the upgraded backend.
 
-Show local state separately from pending/failed announcement. A matching
-`voice_microphone_set` confirms server acceptance, not receipt by every peer.
-After a timeout or write failure, keep the chosen local track state and offer an
-explicit absolute retry. Never automatically undo mute. Permission loss, stale
-participation and room withdrawal retain the existing terminal cleanup.
+A listener can silence playback without owning a microphone track. Current
+`can_speak=false` still forbids unmute; permission restoration never starts
+capture. A pending capture result cannot apply an unmute superseded by silence.
+Speech capability updates do not falsely acknowledge a pending silence command.
 
-Retain the choice only within the current channel screen. Explicit rejoin creates
-a fresh participation and applies that choice before adding tracks to peers,
-then declares it in `voice_join`. Leaving the screen forgets it; nothing becomes
-an account preference. Logout and login-session handling are unchanged.
+The Web call owner survives channel/server navigation. Explicit departure or
+replacement retires pending work and resets deafening. Retrying the same failed
+call retains its local choice and declares it on a fresh participant; old callbacks
+cannot restore the old one. Logout/workspace teardown releases media and state.
+Android retains its existing mute-only controls and lifecycle.
+
+Remote cards, pre-join previews and sidebar rows consume the existing validated
+roster: headset when deafened, otherwise mic when muted, otherwise neither.
+No extra watch, profile lookup or media permission is needed for observation.
+The local participant uses immediate choices while announcement is pending.
 
 ## Alternatives and consequences
 
-Stopping/reacquiring tracks would add a permission/capture cycle and is unnecessary
-for temporary silence. Waiting for an ACK before muting would transmit audio while
-the user believes it stopped. Silently rolling back on failure could reactivate
-capture against the user's choice. Immediate local changes avoid those risks,
-but peers can temporarily see stale state; the UI reports this uncertainty.
+Two independent commands could expose an inconsistent pair. A separate React
+playback flag would leave acknowledgement and lifecycle rules split between owners.
+One existing controller keeps those rules visible without another protocol.
+Waiting for an ACK would keep transmitting after the person requested silence;
+rolling back on failure could enable audio against their choice. The tradeoff is
+that other people can briefly see stale state. Retry reports this uncertainty.
 
-One command at a time prevents competing confirmations. Unmute is disabled
-while an announcement is pending, but mute stays available during pending unmute:
-local silence is immediate, and its announcement follows the earlier ACK, error
-or timeout. Confirm the value actually sent before announcing the newer choice;
-an older unmute ACK must never enable the track or confirm the queued mute.
-A timed-out request may already have
-succeeded, so retry repeats a value rather than sending “toggle”. Late ACKs and
-late recoverable errors cannot settle a newer request or revive a departed call.
+The badge is a declaration, not proof of physical silence. Communications handles
+identity/access and relays rosters; media stays peer-to-peer. ACK means local server
+acceptance, not delivery to every peer. Existing sequenced snapshots repair loss.
 
-The new client requires DIS-204 on both Communications instances; an old strict
-server rejects `muted` in `voice_join`. No dependency, environment value, migration,
-media infrastructure or authentication contract is added. Missing `muted` in old
-rosters is shown as unavailable instead of inventing a confirmed active state.
+Deploy both compatible Communications instances before this Web build. Before
+backend rollback, withdraw new Web declarations, including old open tabs; drain and
+replace both instances together. Old mute-only clients remain supported. No new
+dependency, environment variable or migration is introduced.
 
-See [control and verification](../voice-microphone.md),
-[existing Web voice decisions](0011-web-voice-client.md) and
-[Android lifecycle](0012-android-voice-client.md).
+See [the maintained flow and verification](../voice-microphone.md) and the
+[backend decision](../../../discordia-communications/docs/adr/0005-own-microphone-state.md).

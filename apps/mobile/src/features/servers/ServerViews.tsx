@@ -1,5 +1,6 @@
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ForbiddenWordsPanel } from './ForbiddenWordsPanel';
+import { CustomEmojisPanel } from './CustomEmojisPanel';
 import { NotificationMutes } from './NotificationMutes';
 import {
   useActionToasts,
@@ -476,6 +477,13 @@ function ServerAdministration({
           active={section === 'general'}
         />
       }
+      emojis={
+        <CustomEmojisPanel
+          serverId={server.id}
+          adapter={mobileServersAdapter}
+          active={section === 'emojis'}
+        />
+      }
       serverName={server.name}
       backEnabled={!props.navigationExpanded}
       active={section}
@@ -763,6 +771,7 @@ export function ChannelRoute({
           profileNamesReader={profileNamesReader}
           profileSummariesReader={profileSummariesReader}
           moderationAdapter={getMobileModerationAdapter()}
+          customEmojisAdapter={mobileServersAdapter.customEmojis}
           roles={resolvedRoles}
           ownAvatarUrl={ownAvatarUrl}
           back={back}

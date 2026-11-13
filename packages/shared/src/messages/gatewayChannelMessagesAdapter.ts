@@ -1,8 +1,10 @@
+import { validAttachmentIds } from './attachments';
 import { parseChannelMessage } from './channelMessageWire';
 import { parseReactionUpdate, reactionRequestId } from './channelReactionWire';
-import type {
-  ChannelReactionUpdate,
-  SetChannelReaction,
+import {
+  reactionKey,
+  type ChannelReactionUpdate,
+  type SetChannelReaction,
 } from './channelReactions';
 import {
   ChannelMessagesError,
@@ -118,6 +120,9 @@ function sendCommand(command: SendChannelMessage): string {
     channel_id: command.channelId,
     client_message_id: command.clientMessageId,
     content: command.content,
+    ...(command.attachmentIds?.length
+      ? { attachment_ids: command.attachmentIds }
+      : {}),
   });
 }
 
@@ -173,6 +178,8 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
   }
 
   send(command: SendChannelMessage): Promise<ChannelMessage> {
+    if (!validAttachmentIds(command.attachmentIds ?? []))
+      return Promise.reject(new ChannelMessagesError('', 'validation'));
     return this.execute('send', command.clientMessageId, sendCommand(command));
   }
 
@@ -209,7 +216,8 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       return Promise.reject(new ChannelMessagesError('', 'unavailable'));
     if (
       command.channelId !== this.context.channelId ||
-      !reactionRequestId(command.requestId)
+      !reactionRequestId(command.requestId) ||
+      (command.emoji.kind === 'custom' && !reactionRequestId(command.emoji.id))
     )
       return Promise.reject(new ChannelMessagesError('', 'validation'));
     return new Promise((resolve, reject) => {
@@ -225,7 +233,10 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
             request_id: command.requestId,
             channel_id: command.channelId,
             message_id: command.messageId,
-            emoji: { kind: 'unicode', value: command.emoji.value },
+            emoji:
+              command.emoji.kind === 'unicode'
+                ? { kind: 'unicode', value: command.emoji.value }
+                : { kind: 'custom', id: command.emoji.id },
           }),
         );
       } catch {
@@ -341,7 +352,7 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
         (!pending ||
           !update.own ||
           update.messageId !== pending.command.messageId ||
-          update.emoji.value !== pending.command.emoji.value ||
+          reactionKey(update.emoji) !== reactionKey(pending.command.emoji) ||
           update.reactedByUser !== pending.command.reacted))
     ) {
       this.failConnection(new ChannelMessagesError('', 'uncertain'));

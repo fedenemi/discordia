@@ -28,6 +28,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('../../core/config', () => ({
   loadWebConfig: () => ({ apiBaseUrl: 'https://gateway.test' }),
+  loadWebPushConfig: () => undefined,
 }));
 vi.mock('@discordia/shared', async (original) => ({
   ...(await original<typeof import('@discordia/shared')>()),

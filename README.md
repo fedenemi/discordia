@@ -123,6 +123,11 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Reload/startup waits for session validation. If the check is unavailable, Web and
+Android retain their saved restoration data and offer **Reintentar** without opening
+protected screens. Rejected credentials still require login. See the
+[short session-restoration decision](docs/adr/0029-session-restoration-after-outages.md).
+
 Android can enroll a device-bound PIN from the authenticated profile and later create
 the ordinary Mobile session without sending email or password. The opaque device
 credential is stored under a SecureStore key separate from the refresh session; the
@@ -298,6 +303,11 @@ plus existing message reactions, desired-state commands and history recovery.
 Web and Android provide reaction controls. See the [shared interface and
 platform handoff](docs/message-reactions.md).
 
+Web and Android manage server custom emojis under Administration → Emojis
+(visible controls follow Servers' `can_manage`), render `<:name:uuid>` message
+tokens from the current catalog with a `:name:` fallback, insert tokens from the
+composer and offer custom reactions. See [custom emojis](docs/custom-emojis.md).
+
 Web and Android offer confirmed own-message deletion and foreign-message deletion
 when Servers navigation supplies the moderation hint. Shared uses the existing
 Gateway socket, preserves composer drafts, and reconciles missing historical
@@ -413,6 +423,11 @@ and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, 
 [canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
 ## Direct messages
+
+Web and Android expose message attachments in channel and DM composers,
+with authenticated Gateway upload/download, stable retry IDs and original-byte
+preparation on Web/Android. Images render inline; files can be downloaded on Web or opened/shared on Android.
+See [attachment logic and verification](docs/message-attachments.md).
 
 Web and Android use a Shared session owner for direct-message conversations,
 Gateway live delivery and durable recovery, independent of server navigation.
@@ -569,6 +584,18 @@ channel inheritance. Shared preserves hard mutes, unread indicators and the exis
 lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
 or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).
 
+## Push notifications
+
+Web and Android receive content-free FCM notices for mentions and direct messages while
+the app is not in the foreground, with an account-wide **Notificaciones push** switch in
+the Notificaciones destination. See [push notifications](docs/push-notifications.md)
+for Firebase setup, registration, logout and the separate device acceptance.
+Web takes optional public build values `VITE_FIREBASE_API_KEY`,
+`VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`,
+`VITE_FIREBASE_APP_ID` and `VITE_FIREBASE_VAPID_KEY`; Android takes the build-time
+`GOOGLE_SERVICES_JSON` path. Missing values hide push. New dependencies: `@firebase/app`
+and `@firebase/messaging` (Web) and `expo-notifications` (Android). App migrations: None.
+
 ## Recent notification center
 
 Web and Android expose an independent Notificaciones rail destination. Shared merges bounded
@@ -578,3 +605,15 @@ See [the client history guide](docs/notification-history.md) for source coverage
 login/background retirement, deployment and separate runtime/device acceptance.
 App migrations, new environment variables and dependencies: None. Compatible Notifications V7
 and Communications 0013 are prerequisites.
+
+## Declared platform status
+
+Web and Android use `packages/shared/src/platformStatus` for validated authenticated
+reads and a foreground poll loop. Existing session code owns renewal; logout/login
+changes retire old reads. Status details show active notices, affected services and
+pagination. Failed reads preserve explicitly stale notices or show unavailable; they
+never invent a healthy result. Updates occur on login/foreground/token renewal and
+30 seconds after each completed read, with an 8-second request deadline.
+
+The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
+status precedence and coordinated rollout. No environment variables are added.

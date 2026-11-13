@@ -2,6 +2,7 @@ import type {
   AuthenticatedUser,
   RefreshSessionHandler,
 } from '@discordia/shared';
+import { clearActiveSession, isInvalidStoredSession } from '@discordia/shared';
 
 const SESSION_USER_KEY = 'discordia.session-user';
 
@@ -59,8 +60,10 @@ export function readSessionUser(
  * Share presentation identity across same-origin tabs, but authenticate only by
  * refreshing the HttpOnly cookie through Gateway. A newly opened invitation tab
  * has empty sessionStorage even while that browser cookie is still valid.
- * Legacy tab-only labels are migrated after successful refresh; failed refresh
- * clears both labels. No access token, refresh token or invitation is persisted.
+ * Legacy tab-only labels migrate after successful refresh. Rejected credentials
+ * clear both labels; an unavailable check preserves them and rejects so startup
+ * can offer an explicit retry without mounting protected screens. No access
+ * token, refresh token or invitation is persisted in this presentation cache.
  */
 export async function restoreSessionUser(
   refreshSession: RefreshSessionHandler,
@@ -75,7 +78,9 @@ export async function restoreSessionUser(
       globalThis.sessionStorage.removeItem(SESSION_USER_KEY);
     }
     return user;
-  } catch {
+  } catch (error) {
+    clearActiveSession();
+    if (!isInvalidStoredSession(error)) throw error;
     forgetSessionUser(storage);
     return undefined;
   }

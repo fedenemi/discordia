@@ -132,8 +132,11 @@ export function serializeMentionDraft(draft: MentionDraft): string {
   return text;
 }
 
-export function validateMentionContent(content: string): string | undefined {
-  const invalid = validateChannelMessage(content);
+export function validateMentionContent(
+  content: string,
+  attachmentCount = 0,
+): string | undefined {
+  const invalid = validateChannelMessage(content, attachmentCount);
   if (invalid) return invalid;
   if (
     new Set(mentionOccurrences(content).map(({ target }) => mentionKey(target)))

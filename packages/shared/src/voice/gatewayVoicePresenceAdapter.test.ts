@@ -68,6 +68,7 @@ function watch(channelIds = [id(3), id(4)]) {
       participant_id: string;
       user_id: string;
       muted?: boolean;
+      deafened?: boolean;
     }[] = [{ participant_id: id(6), user_id: id(1) }],
     initial = true,
   ) {
@@ -101,6 +102,26 @@ const flush = async () => {
 };
 
 describe('Gateway voice observation', () => {
+  it('keeps voice observation alive across unrelated DM and private-call session frames', () => {
+    const view = watch([id(3)]);
+    const ready = [
+      { type: 'dm.ready.v1' },
+      { type: 'call.ready.v1', endpoint_id: id(9) },
+    ];
+    ready.forEach((event) => view.socket.emit(event));
+    view.roster(id(3), []);
+    expect(view.onChannel).toHaveBeenLastCalledWith(id(3), {
+      status: 'ready',
+      participants: [],
+    });
+    ready.forEach((event) => view.socket.emit(event));
+    expect(view.onDisconnected).not.toHaveBeenCalled();
+    expect(view.socket.close).not.toHaveBeenCalled();
+    expect(view.socket.sent.map((frame) => frame.type)).toEqual([
+      'voice_watch',
+    ]);
+  });
+
   it('watches channels without joining or signaling and resolves user IDs to names', async () => {
     const view = watch();
     expect(view.open).toHaveBeenCalledWith(
@@ -390,4 +411,34 @@ it('coalesces an in-flight voice refresh and lets a committed edit supersede its
     view.onChannel.mock.calls.at(-1)?.[1].participants[0].displayName,
   ).toBe('Saved');
   expect(view.open).toHaveBeenCalledTimes(1);
+});
+
+it('forwards deafening to observers without another watch or profile read', async () => {
+  const view = watch([id(3)]);
+  view.roster(id(3), [
+    { participant_id: id(6), user_id: id(1), muted: false, deafened: false },
+  ]);
+  await flush();
+  const reads = fetcher.mock.calls.length;
+  const watches = view.socket.sent.length;
+  view.roster(
+    id(3),
+    [{ participant_id: id(6), user_id: id(1), muted: true, deafened: true }],
+    false,
+  );
+  await flush();
+  expect(view.onChannel).toHaveBeenLastCalledWith(
+    id(3),
+    expect.objectContaining({
+      participants: [
+        expect.objectContaining({
+          displayName: 'Ana',
+          muted: true,
+          deafened: true,
+        }),
+      ],
+    }),
+  );
+  expect(fetcher).toHaveBeenCalledTimes(reads);
+  expect(view.socket.sent).toHaveLength(watches);
 });
