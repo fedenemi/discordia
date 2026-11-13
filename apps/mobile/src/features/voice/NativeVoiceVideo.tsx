@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ComponentType, type ComponentProps } from 'react';
-import { Text } from 'react-native';
+import { Text, type StyleProp, type ViewStyle } from 'react-native';
 import { voiceStyles as call } from './voice.styles';
 
 // All participant tiles share one lazy module load. The native module remains
@@ -28,11 +28,13 @@ export function NativeVoiceVideo({
   own,
   label,
   kind = 'camera',
+  style,
 }: {
   url: string;
   own: boolean;
   label: string;
   kind?: 'camera' | 'screen';
+  style?: StyleProp<ViewStyle>;
 }) {
   return (
     <Suspense fallback={null}>
@@ -41,7 +43,7 @@ export function NativeVoiceVideo({
         streamURL={url}
         mirror={own && kind === 'camera'}
         objectFit="contain"
-        style={call.video}
+        style={style ?? call.video}
         accessibilityLabel={
           kind === 'screen'
             ? own
