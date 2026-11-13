@@ -25,6 +25,7 @@ from app.modules.community.community_events import (
 )
 from app.modules.community.forbidden_words_router import router as forbidden_words_router
 from app.modules.community.internal_router import router as internal_community_router
+from app.modules.community.investigation_router import router as investigation_router
 from app.modules.community.kicks_router import router as kicks_router
 from app.modules.community.member_reads_router import router as member_reads_router
 from app.modules.community.membership_router import router as membership_router
@@ -193,6 +194,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(metrics_router)
     application.include_router(server_metrics_router)
     application.include_router(mutual_servers_router)
+    application.include_router(investigation_router)
     application.include_router(
         channel_permissions_router, prefix="/api/v1/servers", tags=["servers"]
     )

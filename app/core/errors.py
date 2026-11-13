@@ -12,7 +12,8 @@ Self-membership reads, departures and expulsion also keep identity and validatio
 Settings routes use the same no-store policy, with one safe validation body for
 their staged strict input rather than framework errors that echo rejected values.
 Moderation-report routes apply that safe policy so rejected reasons are never
-reflected by framework validation details.
+reflected by framework validation details. Staff investigation dossiers use the
+same non-cacheable, value-free validation policy.
 """
 
 from fastapi import FastAPI, Request
@@ -44,6 +45,8 @@ def _is_administrative_path(request: Request) -> bool:
     if path == "/api/v1/servers/admin" or (
         path.startswith("/api/v1/servers/") and path.endswith("/suspension")
     ):
+        return True
+    if _is_investigation_path(request):
         return True
     prefix = "/api/v1/servers/"
     if not path.startswith(prefix):
@@ -175,6 +178,12 @@ async def _validation_error(request: Request, error: RequestValidationError):
             content={"detail": "Invalid moderation report request"},
             headers={"Cache-Control": "no-store"},
         )
+    if _is_investigation_path(request):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Invalid investigation request"},
+            headers={"Cache-Control": "no-store"},
+        )
     response = await request_validation_exception_handler(request, error)
     if _is_administrative_path(request):
         response.headers["Cache-Control"] = "no-store"
@@ -214,6 +223,15 @@ def _is_reports_path(request: Request) -> bool:
         len(segments) in {7, 8}
         and segments[1:4] == ["api", "v1", "servers"]
         and segments[5:7] == ["moderation", "reports"]
+    )
+
+
+def _is_investigation_path(request: Request) -> bool:
+    """Identify staff dossier routes without parsing an untrusted server or user UUID."""
+    segments = request.url.path.split("/")
+    return segments[1:5] == ["api", "v1", "servers", "admin"] and (
+        (len(segments) == 7 and segments[6] == "investigation")
+        or (len(segments) == 8 and segments[5] == "users" and segments[7] == "investigation")
     )
 
 
