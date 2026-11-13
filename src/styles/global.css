@@ -283,3 +283,8 @@ h2 {
     padding: 32px 24px;
   }
 }
+.investigate-link {
+  display: inline-block;
+  margin-right: 12px;
+  font-size: 12px;
+}
