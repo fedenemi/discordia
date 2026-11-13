@@ -47,3 +47,24 @@ it('mounts sections on first use and retains a draft when switching or closing m
   view.unmount();
   expect(retired).toHaveBeenCalledOnce();
 });
+
+it('keeps personal notification settings available to a member without administration permission', () => {
+  render(
+    <ServerManagement
+      active="notifications"
+      select={vi.fn()}
+      canManageSettings={false}
+      notifications={<p>Preferencias personales</p>}
+      channels={null}
+      roles={null}
+      members={null}
+      invitations={null}
+      moderation={null}
+    />,
+  );
+  expect(
+    screen.getByRole('button', { name: 'Notificaciones' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText('Preferencias personales')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'General' })).toBeNull();
+});
