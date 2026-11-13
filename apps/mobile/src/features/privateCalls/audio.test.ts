@@ -17,6 +17,7 @@ const runtime = vi.hoisted(() => ({
   state: 'active',
   change: undefined as (() => void) | undefined,
   background: undefined as (() => void) | undefined,
+  locked: undefined as (() => void) | undefined,
 }));
 vi.mock('expo-crypto', () => ({ randomUUID: () => 'test-id' }));
 vi.mock('../../core/mobileChannelMessagesAdapter', () => ({ openNativeSocket: vi.fn() }));
@@ -27,7 +28,8 @@ vi.mock('../voice/nativeVoiceVisibility', () => ({
   loadNativeVoiceVisibility: async () => ({
     isVisible: () => runtime.visible,
     addListener: (_event: string, fn: () => void) => {
-      runtime.background = fn;
+      if (_event === 'background') runtime.background = fn;
+      if (_event === 'locked') runtime.locked = fn;
       return { remove: vi.fn() };
     },
   }),
@@ -147,4 +149,34 @@ it('preserves a visible permission dialog but closes on native background and re
   runtime.change!();
   expect(owner.resume).toHaveBeenCalled();
   dispose();
+});
+
+it('keeps a consented presentation in background, stops camera, and always ends on lock', async () => {
+  const owner = { resume: vi.fn(), suspend: vi.fn() };
+  const video = {
+    keepsCallAlive: true,
+    snapshot: { camera: { status: 'on', pending: false } },
+    stopCamera: vi.fn(),
+  };
+  let recheck = () => {};
+  const close = bindMobileCallLifecycle(
+    owner as unknown as PrivateCallSession,
+    () => video as unknown as import('../voice/MobileVoiceVideo').MobileVoiceVideo,
+    apply => {
+      recheck = apply;
+    },
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  runtime.state = 'background';
+  runtime.visible = false;
+  runtime.background!();
+  expect(video.stopCamera).toHaveBeenCalled();
+  expect(owner.suspend).not.toHaveBeenCalled();
+  video.keepsCallAlive = false;
+  recheck();
+  expect(owner.suspend).toHaveBeenCalledOnce();
+  runtime.locked!();
+  expect(owner.suspend).toHaveBeenCalledTimes(2);
+  close();
 });
