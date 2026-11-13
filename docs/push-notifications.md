@@ -76,6 +76,12 @@ changes unread, mention, mute or mode state.
   `google-services.json` is ignored by Git. Without it `extra.pushNotifications` is
   false: the app asks for no permission and hides the switch. Set the variable for
   `expo prebuild`, the Gradle build and the development server (`expo start`).
+- The local testing APK from Infra's `local-up.sh` includes push when Infra's
+  optional `GOOGLE_SERVICES_JSON` names the file. It reaches the Docker builder only
+  as a BuildKit secret and the build fails unless the APK contains `google_app_id`
+  and `extra.pushNotifications`; see the [Android build guide](../apps/mobile/docs/android-build.md).
+  The Firebase Android client values (including its API key) are compiled into any
+  push-enabled APK by design; they identify the app and are not server credentials.
 - After login the app creates the `discordia-activity` channel (high importance),
   requests the Android 13+ permission only while it is undetermined, registers the
   native FCM token (`getDevicePushTokenAsync`) and re-registers on token rotation.
@@ -92,7 +98,8 @@ changes unread, mention, mute or mode state.
    Notifications uses for `FCM_SERVICE_ACCOUNT_BASE64`.
 2. Register an Android app with package `com.anonymous.discordiamobile`. Download its
    `google-services.json`, keep it outside the repository and point
-   `GOOGLE_SERVICES_JSON` at it when building the APK.
+   `GOOGLE_SERVICES_JSON` at it when building the APK (for the local Docker APK,
+   in Infra's `.env`).
 3. Register a Web app. Copy its API key, project ID, messaging sender ID and app ID into
    the `VITE_FIREBASE_*` build values of the Web service.
 4. Under Cloud Messaging → Web Push certificates, generate a key pair and use the

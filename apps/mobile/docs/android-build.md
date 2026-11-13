@@ -25,6 +25,27 @@ For push notifications, set `GOOGLE_SERVICES_JSON` to the path of the Firebase
 Gradle build. Keep that file outside the repository; without it the APK builds but
 hides push. See [push notifications](../../../docs/push-notifications.md).
 
+The Docker testing build (`Dockerfile.local`, started by Infra's `local-up.sh`)
+receives the same file only as the optional BuildKit secret `google_services`,
+with its SHA-256 in the `GOOGLE_SERVICES_SHA256` build argument. Secrets are not
+part of BuildKit's cache key, so that digest makes a changed or removed file
+rebuild the APK. `scripts/build-local-android.mjs` checks the digest, exports
+`GOOGLE_SERVICES_JSON` to the mounted path for prebuild and Gradle, verifies the
+APK contains `google_app_id` and `extra.pushNotifications`, and records
+`push_notifications` in `build-info.json`. Without the secret it builds as
+before. A direct build from the App root:
+
+```bash
+docker buildx build --file apps/mobile/Dockerfile.local \
+  --secret id=google_services,src=/path/outside/repo/google-services.json \
+  --build-arg GOOGLE_SERVICES_SHA256="$(sha256sum /path/outside/repo/google-services.json | cut -d ' ' -f 1)" \
+  --build-arg EXPO_PUBLIC_API_BASE_URL=http://<PC IPv4>:18006/ \
+  --output type=local,dest=<output directory> .
+```
+
+`.dockerignore` excludes any `google-services.json`, so a copy left in the
+checkout never enters the build context.
+
 Build through the generated Gradle wrapper. Release builds include JavaScript;
 the normal debug development client requires Expo's development server. Set the
 existing public `EXPO_PUBLIC_API_BASE_URL` to the appropriate Gateway origin
