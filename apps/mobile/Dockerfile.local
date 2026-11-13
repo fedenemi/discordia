@@ -37,9 +37,16 @@ ARG EXPO_PUBLIC_API_BASE_URL
 ARG APP_SOURCE_REVISION=unknown
 ARG APP_SOURCE_DIRTY=true
 ENV EXPO_PUBLIC_API_BASE_URL=${EXPO_PUBLIC_API_BASE_URL}
+# Optional Firebase Android configuration for push. The file arrives only as the
+# BuildKit secret `google_services`, mounted for this single step, so it is never
+# a build argument, image layer or exported file. Secrets do not take part in the
+# build cache key; its SHA-256 (empty without the secret) keys this step instead,
+# so adding, replacing or removing the file rebuilds the APK.
+ARG GOOGLE_SERVICES_SHA256=
 # Gradle caches have process locks that cannot coordinate across build containers.
 # Serialize this cache even when separate Infra checkouts build concurrently.
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    --mount=type=secret,id=google_services,required=false \
     node scripts/build-local-android.mjs
 
 FROM scratch AS artifact

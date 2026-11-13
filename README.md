@@ -78,7 +78,8 @@ uses this App source context, bundles the resolved public Gateway URL, enables
 HTTP only in the disposable local testing native project, and exports a signed
 testing APK. Metro and host Node/Java/SDK installations are not required.
 The wrapper prints its absolute output path; rerun and reinstall after source or
-LAN address changes. This local signing key and HTTP policy are unsuitable for
+LAN address changes. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase
+Android config as a BuildKit secret to enable push. This local signing key and HTTP policy are unsuitable for
 public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
 for configuration and physical-phone smoke checks.
 
