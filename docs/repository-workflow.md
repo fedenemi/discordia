@@ -207,6 +207,10 @@ Passing locally does not replace required CI.
 - CI must run for pull requests targeting `dev` or `main` and for resulting
   pushes to `dev`, so the actual integrated commit is checked before promotion.
   Separate work-branch push runs are not required.
+- Repositories deployed on Render also run CI for pushes to `main`. Their Render
+  services auto-deploy "After CI Checks Pass", so a release merge commit deploys
+  only once its own checks are green. Apply that release's production
+  migrations and configuration before merging it into `main`.
 - Each repository owns its stack-specific checks and the shared source-size
   checks. CI credentials are disposable test values.
 - Repository workflows and GitHub rulesets must enforce required checks, allowed
