@@ -17,3 +17,6 @@
 .idea/
 .vscode/
 .DS_Store
+
+# Firebase Android configuration stays outside the repository (GOOGLE_SERVICES_JSON).
+google-services.json
