@@ -9,17 +9,23 @@ never acquire mutation locks and writes cannot partially restore account access.
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
+from sqlalchemy.orm import aliased
 
-from app.modules.identity.administration.schemas import AccountStatus, AdminUserSummary
+from app.modules.identity.administration.schemas import (
+    AccountStatus,
+    AdminAccountAction,
+    AdminUserSummary,
+)
 from app.modules.identity.administration.service import (
     LockedAdministrativeAccount,
     UserListPosition,
 )
+from app.modules.identity.metrics.models import ActivityCoverage, UserActivityDay
 from app.modules.identity.models import AccountAction, Profile, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.sessions.revocation import new_session_revocation_event
@@ -64,6 +70,72 @@ class SqlAlchemyAdministrativeUserRepository:
         statement = statement.order_by(User.created_at.desc(), User.id.desc()).limit(limit + 1)
         rows = (await self._session.execute(statement)).mappings().all()
         return [AdminUserSummary.model_validate(row) for row in rows]
+
+
+class SqlAlchemyUserInvestigationRepository:
+    """Read one account's dossier facts through owned indexes, without locking.
+
+    The account projection matches the directory summary. Activity uses the
+    ``(day, user_id)`` primary key restricted to the caller's window, and actions use
+    ``ix_account_actions_user_created_at_id``. Security versions, reasons, sessions
+    and credentials are never selected.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def find_account(self, user_id: UUID) -> AdminUserSummary | None:
+        statement = (
+            select(
+                User.id,
+                User.email,
+                Profile.display_name.label("name"),
+                User.status,
+                User.created_at,
+            )
+            .join(Profile, Profile.user_id == User.id)
+            .where(User.id == user_id)
+        )
+        row = (await self._session.execute(statement)).mappings().one_or_none()
+        return AdminUserSummary.model_validate(row) if row else None
+
+    async def list_active_days(self, user_id: UUID, start: date, end: date) -> list[date]:
+        """Return distinct activity days in the inclusive window, newest first."""
+        statement = (
+            select(UserActivityDay.day)
+            .where(
+                UserActivityDay.user_id == user_id,
+                UserActivityDay.day >= start,
+                UserActivityDay.day <= end,
+            )
+            .order_by(UserActivityDay.day.desc())
+        )
+        return list((await self._session.execute(statement)).scalars())
+
+    async def activity_tracking_started_at(self) -> datetime | None:
+        """Read the singleton rollout boundary that separates unknown from inactive."""
+        statement = select(ActivityCoverage.started_at).where(ActivityCoverage.id == 1)
+        return (await self._session.execute(statement)).scalar_one_or_none()
+
+    async def list_account_actions(self, user_id: UUID, limit: int) -> list[AdminAccountAction]:
+        """Read newest actions first with the actor's current display name, if any."""
+        actor = aliased(Profile)
+        statement = (
+            select(
+                AccountAction.id,
+                AccountAction.action,
+                AccountAction.origin,
+                AccountAction.actor_user_id,
+                actor.display_name.label("actor_name"),
+                AccountAction.created_at,
+            )
+            .outerjoin(actor, actor.user_id == AccountAction.actor_user_id)
+            .where(AccountAction.user_id == user_id)
+            .order_by(AccountAction.created_at.desc(), AccountAction.id.desc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(statement)).mappings().all()
+        return [AdminAccountAction.model_validate(row) for row in rows]
 
 
 def _filter_accounts(statement, q: str, status: AccountStatus | None):

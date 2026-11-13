@@ -20,8 +20,13 @@ from app.modules.identity.administration.repository import (
     SqlAlchemyAccountReactivationRepository,
     SqlAlchemyAccountSuspensionRepository,
     SqlAlchemyAdministrativeUserRepository,
+    SqlAlchemyUserInvestigationRepository,
 )
-from app.modules.identity.administration.schemas import AdminUserListQuery, AdminUserListResponse
+from app.modules.identity.administration.schemas import (
+    AdminUserInvestigation,
+    AdminUserListQuery,
+    AdminUserListResponse,
+)
 from app.modules.identity.administration.service import (
     AccountSuspensionRepository,
     AdministrativeAccountNotFoundError,
@@ -30,6 +35,7 @@ from app.modules.identity.administration.service import (
     StaffRequiredError,
     list_administrative_users,
     reactivate_account,
+    read_user_investigation,
     suspend_account,
 )
 
@@ -81,6 +87,36 @@ async def list_administrative_users_endpoint(
     """Delegate staff policy and return only the approved account summary projection."""
     result = await list_administrative_users(
         SqlAlchemyAdministrativeUserRepository(session), actor, query
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.get(
+    "/admin/{user_id}",
+    response_model=AdminUserInvestigation,
+    summary="Read the Users part of a staff investigation dossier",
+    description=(
+        "Staff only. Returns the account summary, validated activity days in the last 30 "
+        "inclusive UTC days and the newest 20 platform account actions. Server memberships, "
+        "reports and community moderation are read from Servers."
+    ),
+    responses={
+        401: {"description": "Invalid identity"},
+        403: {"description": "Platform staff required"},
+        404: {"description": "Account not found"},
+        422: {"description": "Invalid account identifier"},
+    },
+)
+async def read_user_investigation_endpoint(
+    user_id: UUID,
+    actor: Annotated[AdministrativeActor, Depends(get_administrative_actor)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    response: Response,
+) -> AdminUserInvestigation:
+    """Delegate staff policy and the bounded read; dossier data is never cacheable."""
+    result = await read_user_investigation(
+        SqlAlchemyUserInvestigationRepository(session), actor, user_id
     )
     response.headers["Cache-Control"] = "no-store"
     return result

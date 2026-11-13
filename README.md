@@ -322,6 +322,28 @@ and removes only its own stack. It also verifies reactivation with fixture-only
 suspension, old access/refresh rejection and a fresh login/profile. PostgreSQL cases run under
 `RUN_POSTGRES_INTEGRATION_TESTS=1` with the existing integration fixtures.
 
+## Staff investigation dossier
+
+Staff reads the Users part of an investigation dossier with
+`GET /api/v1/users/admin/{user_id}` through Gateway. The response contains:
+
+- `account`: the directory summary (`id`, `email`, `name`, `status`, `created_at`);
+- `activity`: `start_date`/`end_date` for the last 30 inclusive UTC days ending today,
+  the distinct `active_days` in that window (newest first) and `tracking_started_at`.
+  Days before tracking started are unknown, not inactive;
+- `account_actions`: the newest 20 platform actions (`suspended`, `reactivated`,
+  `staff_granted`, `staff_revoked`) with `origin`, nullable `actor_user_id`, the
+  actor's current display name and `created_at`, plus `more_account_actions`.
+
+Users authorizes staff before looking up the target: missing/ambiguous identity
+returns `401`, non-staff `403 {"detail": "Platform staff required"}`, an unknown
+account `404 {"detail": "Account not found"}` and a malformed UUID the scrubbed
+`422 invalid_request`. Every response is `Cache-Control: no-store`. Security
+versions, reasons, sessions and credentials are never returned. Activity days only
+say that a validated request or sign-in happened that day. Server memberships,
+reports and community moderation come from Servers; Backoffice composes them.
+No migration, environment variable, dependency or Gateway route is added.
+
 ## Administrative account reactivation
 
 Staff sends `POST /api/v1/users/admin/{user_id}/reactivations` through Gateway;

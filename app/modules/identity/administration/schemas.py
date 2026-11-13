@@ -1,11 +1,13 @@
 """Define bounded administrative account discovery without credential fields."""
 
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 AccountStatus = Literal["active", "suspended"]
+AccountActionType = Literal["suspended", "reactivated", "staff_granted", "staff_revoked"]
 
 
 class AdminUserListQuery(BaseModel):
@@ -38,3 +40,40 @@ class AdminUserSummary(BaseModel):
 class AdminUserListResponse(BaseModel):
     users: list[AdminUserSummary]
     next_cursor: UUID | None
+
+
+class AdminAccountAction(BaseModel):
+    """Expose one retained platform-level transition, never its security version.
+
+    ``actor_name`` is the actor's current display name, not a historical snapshot.
+    Bootstrap actions have no actor.
+    """
+
+    id: UUID
+    action: AccountActionType
+    origin: Literal["staff", "bootstrap"]
+    actor_user_id: UUID | None
+    actor_name: str | None
+    created_at: AwareDatetime
+
+
+class AdminUserActivity(BaseModel):
+    """Describe validated activity days inside one fixed, inclusive UTC window.
+
+    ``tracking_started_at`` lets clients distinguish "no activity" from days that
+    precede activity tracking; history before that boundary is unknown, not zero.
+    """
+
+    start_date: date
+    end_date: date
+    active_days: list[date]
+    tracking_started_at: AwareDatetime | None
+
+
+class AdminUserInvestigation(BaseModel):
+    """Combine the Users-owned facts of a staff investigation dossier."""
+
+    account: AdminUserSummary
+    activity: AdminUserActivity
+    account_actions: list[AdminAccountAction]
+    more_account_actions: bool

@@ -299,6 +299,23 @@ The [administrative contract](../README.md#administrative-user-listing) document
 parameters and safe, non-cacheable errors. The isolated Users/Gateway runner uses
 real authentication and existing routing, without changing other repositories.
 
+## Staff investigation dossier
+
+`identity/administration` also owns `GET /api/v1/users/admin/{user_id}`, the Users
+part of a Backoffice investigation dossier. The service reuses the administrative
+staff actor and authorizes before reading the target, so non-staff callers cannot
+probe account existence. Its repository reads the directory projection, activity
+days and `account_actions` without locks as separate bounded statements; the dossier
+is a current observation, not one snapshot.
+
+Activity is restricted to the last 30 UTC days so the `(day, user_id)` primary key
+bounds the scan; there is no per-user activity index and a lifetime "last seen" read
+would scan all history. The singleton coverage boundary lets clients separate unknown
+days from inactive ones. Account actions use their `(user_id, created_at, id)` index
+and join the actor's current display name from the same owner. Security versions and
+reasons stay private. Servers and Communications serve their own dossier parts and
+Backoffice composes them; Users never calls them.
+
 ## Administrative account reactivation
 
 Account reactivation authorizes staff before target discovery, then holds the
