@@ -21,7 +21,7 @@ def test_embed_is_staff_only_even_when_disabled():
 
 def test_fresh_tokens_follow_datadog_hmac_and_expiry_contract():
     settings = SecureEmbedSettings(
-        embed_base_url="https://app.datadoghq.com/dash/shared/test-dashboard",
+        embed_base_url="https://p.datadoghq.com/sb/secure-embed/test-dashboard",
         embed_credential="test-only-signing-credential",
     )
     first, second = create_embed(settings, True), create_embed(settings, True)
@@ -40,20 +40,50 @@ def test_fresh_tokens_follow_datadog_hmac_and_expiry_contract():
 
 
 @pytest.mark.parametrize(
+    ("site", "base_url"),
+    [
+        ("datadoghq.com", "https://p.datadoghq.com/sb/secure-embed/one"),
+        ("datadoghq.eu", "https://p.datadoghq.eu/sb/secure-embed/one"),
+        ("us3.datadoghq.com", "https://p.us3.datadoghq.com/sb/secure-embed/one"),
+    ],
+)
+def test_secure_embed_base_url_must_use_the_site_sharing_host(site, base_url):
+    settings = SecureEmbedSettings(site=site, embed_base_url=base_url, embed_credential="test-key")
+    assert create_embed(settings, True)["url"].startswith(base_url + "?token=")
+
+
+@pytest.mark.parametrize(
     "values",
     [
-        {"embed_base_url": "https://app.datadoghq.com/dash/shared/one"},
+        {"embed_base_url": "https://p.datadoghq.com/sb/secure-embed/one"},
         {"embed_credential": "test-key"},
         {
-            "embed_base_url": "https://malicious.test/dash/shared/one",
+            "embed_base_url": "https://malicious.test/sb/secure-embed/one",
             "embed_credential": "test-key",
         },
         {
-            "embed_base_url": "https://app.datadoghq.com/dash/shared/one?token=unsafe",
+            "embed_base_url": "https://p.datadoghq.com/sb/secure-embed/one?token=unsafe",
             "embed_credential": "test-key",
         },
         {
-            "embed_base_url": "http://app.datadoghq.com/dash/shared/one",
+            "embed_base_url": "http://p.datadoghq.com/sb/secure-embed/one",
+            "embed_credential": "test-key",
+        },
+        {
+            "embed_base_url": "https://key@p.datadoghq.com/sb/secure-embed/one",
+            "embed_credential": "test-key",
+        },
+        {
+            "embed_base_url": "https://app.datadoghq.com/dash/shared/one",
+            "embed_credential": "test-key",
+        },
+        {
+            "embed_base_url": "https://p.datadoghq.com/dash/shared/one",
+            "embed_credential": "test-key",
+        },
+        {
+            "site": "datadoghq.eu",
+            "embed_base_url": "https://p.datadoghq.com/sb/secure-embed/one",
             "embed_credential": "test-key",
         },
         {"site": "untrusted.test", "api_key": "test-key"},
