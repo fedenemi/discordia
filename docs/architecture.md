@@ -9,7 +9,8 @@ administrative operation must authorize it against current trusted staff identit
 ## Code boundaries
 
 - `src/app`: router and global composition. `/login` is public; administrative routes
-  live under `SessionGate`. The overview, `/servers` and `/users` reuse the administrative layout.
+  live under `SessionGate`. The overview, `/servers`, `/users` and the dossiers at
+  `/servers/:serverId` and `/users/:userId` reuse the administrative layout.
 - `src/pages`: route composition and UI. No page sends raw HTTP requests.
 - `src/features/auth`: session subscription, route guard and safe UI messages.
 - `src/lib/auth`: session lifecycle and runtime validation of Users responses.
@@ -26,7 +27,9 @@ administrative operation must authorize it against current trusted staff identit
 - `src/features/servers`: staff directory adapter, runtime response validation,
   cursor/search state, display, and confirmed suspension and deletion. It never owns
   authentication, membership counts, access enforcement or cross-service cleanup.
-- `src/features/investigations`: reserved boundary.
+- `src/features/investigations`: user and server dossiers composed from independent
+  Users, Servers and Communications reads, with runtime validation and reused
+  suspension/deletion panels; no authorization, aggregation or persistence.
 - `src/features/metrics`: independent metric reads, UTC period selection, runtime
   contract validation and optional signed Datadog iframe; no auth or aggregation ownership.
 
@@ -212,6 +215,51 @@ reload does not recover this view. No new backend recovery endpoint, persistent
 browser storage, dependency or production setting is introduced. README documents
 the full disposable integration command, which uses actual broker delivery and
 consumer-owned data removal rather than synthetic receipts.
+
+## Investigation dossiers
+
+Dossiers combine owner reads in the browser; Gateway routes them and no backend
+aggregates them. Each read uses `apiRequest`, so session renewal and `403` handling
+stay shared.
+
+| Section                                  | Owner          | Gateway path                                              |
+| ---------------------------------------- | -------------- | --------------------------------------------------------- |
+| User account, activity, platform actions | Users          | `GET /api/v1/users/admin/{user_id}`                       |
+| User memberships, reports, moderation    | Servers        | `GET /api/v1/servers/admin/users/{user_id}/investigation` |
+| Server facts, reports, moderation        | Servers        | `GET /api/v1/servers/admin/{server_id}/investigation`     |
+| Server messaging activity (30 UTC days)  | Communications | `GET /api/v1/messages/admin/servers/{server_id}/metrics`  |
+
+```mermaid
+sequenceDiagram
+    participant Browser as Backoffice
+    participant Gateway
+    participant Users
+    participant Servers
+    participant Communications
+    Browser->>Gateway: user dossier reads (parallel)
+    Gateway->>Users: account part + trusted staff identity
+    Gateway->>Servers: community part + trusted staff identity
+    Users-->>Browser: account, activity days, platform actions
+    Servers-->>Browser: memberships, reports, audit entries
+    Browser->>Gateway: server dossier reads (parallel)
+    Gateway->>Servers: server part + trusted staff identity
+    Gateway->>Communications: daily counters + trusted staff identity
+    Servers-->>Browser: facts, reports, audit entries
+    Communications-->>Browser: content-free daily counts
+```
+
+`investigations.ts` validates every consumed field (UUIDs, aware timestamps, report
+resolution consistency, the audit/action vocabularies, list bounds and that each
+response names the requested target) and keeps nothing else. `useOwnerRead` aborts a
+superseded read and ignores late results, so a slow answer about one target never
+renders on another. Each section has its own loading, safe error and retry; a Servers
+failure never hides the Users part. Unknown history stays "unavailable", not zero.
+
+Suspension and deletion reuse `UserSuspension`, `ServerSuspension` and
+`ServerDeletion` with a fixed snapshot of the reviewed target; owners recheck staff
+authority for each command. Confirmed suspension rereads the owning section; accepted
+deletion does not reread, because the server is no longer readable. No polling,
+persistent browser storage, new configuration or dependency is introduced.
 
 ## Configuration and verification
 
