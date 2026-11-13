@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createGatewayNotificationHistoryAdapter,
   createGatewayPushNotificationsAdapter,
@@ -8,6 +8,8 @@ import {
 } from '@discordia/shared';
 import { loadWebConfig, loadWebPushConfig } from '../../core/config';
 import { NotificationCenter } from './NotificationCenter';
+import { useNotificationOrigins } from './useNotificationOrigins';
+import { useNotificationSeen, useHistoryRefresh } from './notificationSeen';
 import { PushNotificationSettings } from './PushNotificationSettings';
 
 export function NotificationCenterEntry({
@@ -17,12 +19,23 @@ export function NotificationCenterEntry({
   expanded: boolean;
   close: () => void;
 }) {
+  const adapter = useMemo(
+    () => createGatewayNotificationHistoryAdapter(loadWebConfig()),
+    [],
+  );
+  const history = useNotificationHistory(adapter);
+  useHistoryRefresh(history);
+  const unseen = useNotificationSeen(history);
   return (
     <button
       type="button"
-      className="dm-navigation-entry"
+      className="dm-navigation-entry notification-center-entry"
       title="Notificaciones"
-      aria-label="Centro de notificaciones"
+      aria-label={
+        unseen
+          ? 'Centro de notificaciones, hay novedades'
+          : 'Centro de notificaciones'
+      }
       onClick={() => {
         close();
         window.location.hash = 'notifications';
@@ -40,6 +53,9 @@ export function NotificationCenterEntry({
         <path d="M6 8a6 6 0 0 1 12 0v6l2 3H4l2-3V8Z" />
         <path d="M9 20h6" />
       </svg>
+      {unseen && (
+        <span className="notification-center-entry__dot" aria-hidden="true" />
+      )}
       {expanded && <span>Notificaciones</span>}
     </button>
   );
@@ -70,17 +86,36 @@ export function ConnectedNotificationCenter({
   }, []);
   const model = useNotificationHistory(adapter, active);
   const direct = useOptionalDirectSession();
+  const origins = useNotificationOrigins(model.items);
+  const browsingOlder = useRef(false);
+  useHistoryRefresh(model, !browsingOlder.current);
+  const viewModel = {
+    ...model,
+    refresh: () => {
+      browsingOlder.current = false;
+      model.refresh();
+    },
+    loadMore: () => {
+      browsingOlder.current = true;
+      model.loadMore();
+    },
+  };
+  useNotificationSeen(model, active);
   const open = (item: NotificationHistoryItem) => {
     if (item.kind === 'mention')
       navigate(`server/${item.serverId}/channel/${item.channelId}`);
     else {
-      direct?.select({ userId: item.authorId, name: 'Usuario' });
+      direct?.select({
+        userId: item.authorId,
+        name: origins.get(`direct:${item.id}`) ?? 'Usuario',
+      });
       navigate('direct');
     }
   };
   return (
     <NotificationCenter
-      model={model}
+      model={viewModel}
+      origins={origins}
       onOpen={open}
       settings={
         <PushNotificationSettings adapter={push.adapter} config={push.config} />
