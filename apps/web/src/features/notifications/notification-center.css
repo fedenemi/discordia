@@ -105,3 +105,22 @@
   outline: 2px solid #a78bfa;
   outline-offset: 3px;
 }
+
+.notification-center-entry {
+  position: relative;
+}
+.notification-center-entry__dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  background: #70baff;
+  pointer-events: none;
+}
+.notification-center__description > span {
+  color: var(--color-muted);
+  opacity: 1;
+}
