@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0013_notification_history` and every owned collection.
+ordered history through `0016_custom_emoji_reactions` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -110,6 +110,19 @@ its user/expiry index and TTL cleanup index. Grant the runtime identity access t
 new collection and run exactly one migration before starting either new instance.
 Stop older instances first: their exact-history readiness rejects the new version.
 Repair forward instead of rolling back the recorded history or deleting live leases.
+
+Version `0015_direct_message_events` widens only the `message_outbox` validator so
+a new direct message can commit its content-free
+`communications.direct_message_created.v1` push event without server or channel
+scope; community events still require `server_id`. It rewrites no data and needs no
+new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
+for rollout order (Notifications first).
+
+Version `0016_custom_emoji_reactions` widens only the `message_reactions` validator.
+Custom memberships (`emoji_key` `custom:<uuid>`) must carry the captured `emoji_name`;
+Unicode memberships must not, so existing rows stay valid without a backfill. Indexes
+and runtime privileges are unchanged. Apply it before starting writers that accept
+custom emoji reactions, and repair forward: the older validator rejects custom rows.
 
 ### Effective presence
 
@@ -394,12 +407,14 @@ adding real-time behavior.
 
 ## Channel message reactions
 
-Standard Unicode reactions use the existing authenticated `/ws` connection and
-appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
+Standard Unicode and custom server emoji reactions use the existing authenticated `/ws`
+connection and appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
 for commands, errors, revision ordering, recovery, permissions and real-stack verification.
 Apply `0008_message_reactions` after `0007_moderator_deletion_audit`, reconcile Infra's scoped
 MongoDB runtime role, and replace both old instances together. No new environment
 variables are required; old images reject the new migration history.
+Custom emojis additionally require `0016_custom_emoji_reactions` and a Servers
+version that serves `POST /internal/v1/custom-emoji-decisions`.
 
 ## Server message search
 
@@ -551,6 +566,18 @@ scoped facts while global aggregates remain retained. See the
 Apply one new migration (`0006_server_metrics`) and reconcile Infra's runtime
 role before starting compatible images. No new environment variable is needed.
 
+### Staff server activity
+
+Global staff read the same response with
+`GET /api/v1/messages/admin/servers/{server_id}/metrics?start_date=...&end_date=...`
+for investigation dossiers. Authority is the Gateway-confirmed `X-Discordia-Is-Staff`
+flag, so no Servers administration decision or membership is needed. Missing or
+noncanonical staff headers return `401`, non-staff `403`, invalid periods `422` and
+database failures `503`, all `Cache-Control: no-store`. Communications does not own
+server existence: an unknown server reads as zero activity, and Backoffice relies on
+the Servers dossier for existence. No migration, environment variable or Gateway
+route is added; the existing `/api/v1/messages` prefix covers it.
+
 ## Channel permission changes on open connections
 
 Servers owns channel role overrides. Each Communications process rechecks local
@@ -682,3 +709,12 @@ See [the direct-message contract](docs/direct-messages.md#recent-received-metada
 cursors, readiness, coordinated replacement and rollback. New migrations here: exactly 1(0013);
 new environment variables/dependencies: None. The isolated direct-flow runner checks the new
 recipient-only route through real Gateway and both Communications processes.
+
+### Private message attachments
+
+Channel and DM sends accept up to five JPEG/PNG/WebP/PDF files, each at most 10 MiB.
+The [attachment contract](docs/message-attachments.md) defines reservation/upload,
+authorized downloads, retries, cleanup, client examples and verification. Reconcile
+Infra's runtime role and run **one migration**, `0014_message_attachments`, with old
+writers stopped before replacing both instances. Compose supplies private local
+storage; production uses the complete Communications Cloudinary credential group.

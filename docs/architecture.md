@@ -8,7 +8,8 @@ the same client lifecycle. It does not transport media.
 
 - MongoDB defines channel text history, channel counters, terminal channel/server
   deletion fences, and a metadata outbox, with versioned validators and indexes.
-  Standard Unicode reactions use separate memberships; attachments remain deferred.
+  Unicode and custom server emoji reactions use separate memberships; attachments
+  remain deferred.
 - The WebSocket protocol carries messaging commands and ephemeral WebRTC signaling.
 - WebRTC carries audio, video, and screen media directly between clients.
 - Servers owns channels, memberships, roles, and permission truth.
@@ -338,12 +339,15 @@ prevents an event committed during recovery from being missed, displayed before 
 history, or displayed twice. A cursor ahead of durable history is rejected. A gap in
 live sequence delivery stops that channel subscription and asks the client to recover
 from its last cursor instead of silently skipping the missing event.
-Media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+Peer audio/video media must never pass through FastAPI, MongoDB, RabbitMQ, or the API gateway.
+Message attachment bytes use the separate authenticated HTTP storage boundary.
 
 ## Message reactions
 
-`ReactionService` consumes current Servers authority; `ReactionRepository` owns
-membership/revision transactions and reuses the channel/server deletion guards.
+`ReactionService` consumes current Servers authority; for a custom emoji add it also
+asks Servers whether that emoji is available in the admitted server. `ReactionRepository`
+owns membership/revision transactions, stores the custom emoji name captured at add
+time, and reuses the channel/server deletion guards.
 `HistoryRepository` reads personalized summaries together with messages in one
 snapshot and also owns bounded recovery pages and their durable high-water reads.
 The realtime reaction transport reuses committed ACK/fan-out ordering,
@@ -375,7 +379,7 @@ query plans using runtime read privileges without listing indexes.
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 complete ordered migration history from `0001_message_storage` through
-`0008_message_reactions` within a
+`0016_custom_emoji_reactions` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
@@ -404,7 +408,10 @@ When a channel message is created, `MessageService` atomically writes a
 `communications.message_created.v1` record with status `pending` into MongoDB's
 `message_outbox` collection alongside the message document and stream counter. A
 moderator deletion similarly writes its content-free
-`communications.message_deleted_by_moderator.v1` intent with the tombstone.
+`communications.message_deleted_by_moderator.v1` intent with the tombstone. A new
+direct message writes a content-free `communications.direct_message_created.v1`
+push intent in its own transaction; that row has no server or channel ID, so no
+community purge can match it (see [direct messages](direct-messages.md#push-notification-event)).
 
 An asynchronous background worker (`OutboxProcessor`) runs continuously during the application lifespan:
 - Atomically leases pending records (`find_one_and_update` on `available_at <= now()`) with an assigned `lease_id` to prevent duplicate concurrent processing across horizontal service instances.
@@ -415,7 +422,9 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
   `attempt_count`. Ordinary message-created events fail after the configured attempt
   limit. Deletion acknowledgements and moderator audit facts remain pending across
   that limit because losing them would make committed destructive actions
-  unauditable. Permanently malformed rows fail without retrying forever.
+  unauditable. Mention and direct-message push events use mandatory routing and also
+  stay pending, so a missing Notifications queue delays rather than drops them.
+  Permanently malformed rows fail without retrying forever.
 
 ### Moderator deletion audit boundary
 
@@ -528,9 +537,9 @@ sequenceDiagram
     Client->>Rooms: directed offer / answer / ICE
     Rooms->>Broker: authorized peer signal
     Broker->>Other: forward only to admitted target socket
-    Client->>Rooms: voice_set_microphone for own participant
+    Client->>Rooms: voice_set_microphone: own muted + deafened
     Rooms->>Servers: current connect_voice decision
-    Rooms->>Broker: full sequenced roster with muted state
+    Rooms->>Broker: full sequenced roster with muted + deafened
     Rooms-->>Client: voice_microphone_set (local acceptance)
     Broker->>Other: updated roster
     Other-->>Peer: voice_participants / authorized voice_presence
@@ -546,7 +555,7 @@ sequenceDiagram
 
 ### Own microphone declarations
 
-`VoiceRooms` owns each participant's temporary `muted` state, independently of
+`VoiceRooms` owns each participant's temporary `muted`/`deafened` pair, independently of
 other tabs/devices. The authenticated socket can assign only its own current
 participant after a fresh Servers `connect_voice` check; identity is rechecked
 after permission and broker awaits. `voice_microphone_set` confirms local
@@ -596,6 +605,12 @@ current owner/administrator authority. Communications owns daily activity and
 transactional message counts. Its activity observations use the existing terminal
 fence; scoped purges preserve global aggregate retention. Clients combine the two
 protected reads through Gateway without a new aggregation service.
+
+Backoffice investigation dossiers read the same counters through
+`/api/v1/messages/admin/servers/{server_id}/metrics`. That route authorizes the
+Gateway-confirmed global staff flag instead of a Servers administration decision,
+because investigators are usually not members. The counters stay content-free, and
+an unknown server reads as zero activity; existence remains a Servers answer.
 
 ## Current channel authority on open connections
 
@@ -743,3 +758,18 @@ additional broker channels or queues.
 The socket writer has a four-second deadline, and session revocation removes only the
 affected socket's lease. The public frame contract is maintained in
 [Infra](../../discordia-infra/docs/contracts/presence-v1.md).
+
+
+## Private message attachments
+
+`AttachmentService` applies existing Servers/Users send policy without creating
+empty conversations, while `AttachmentRepository` owns immutable reservations and
+conditional lifecycle transitions. Existing message repositories associate files in
+the message transaction and stage cleanup during redaction; fenced purges retire
+attachment references before removing history. `AttachmentCleanup` resolves uncertain
+uploads and deletes bytes with shared MongoDB leases. The small storage port has
+local private-origin and authenticated Cloudinary adapters. No file bytes enter
+MongoDB, RabbitMQ or the Communications filesystem. HTTP responses proxy authorized
+originals with no-store rather than exposing signed provider URLs. See the maintained
+[attachment contract](message-attachments.md) for wire shapes, races, operational
+limits, provider requirements and the `0014_message_attachments` rollout.

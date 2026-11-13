@@ -15,6 +15,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from app.modules.messages.attachment_schemas import AttachmentReference
+
 
 class InvalidSearchCursor(ValueError):
     """Reject malformed continuation separately from unexpected persistence failures."""
@@ -68,6 +70,7 @@ class MessageSearchItem(BaseModel):
     server_id: UUID
     channel_id: UUID
     author_id: UUID
+    attachments: list[AttachmentReference] = Field(default_factory=list)
     content: str
     created_at: datetime
     edited_at: datetime | None = None

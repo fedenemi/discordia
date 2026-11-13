@@ -13,6 +13,7 @@ from pymongo.errors import OperationFailure
 
 from app.core.health import _direct_index_readiness_problem
 from app.db.migrations.runner import run_migrations
+from app.modules.messages import direct_repository
 from app.modules.messages.direct_repository import DirectRepository, pair_key
 from app.modules.messages.direct_schemas import DirectDelete, DirectEdit, DirectSend
 from app.modules.messages.direct_service import DirectError, DirectService
@@ -37,6 +38,8 @@ async def direct_store(runtime_database, migration_database):
     for users in pairs:
         row = await migration.direct_conversations.find_one({"pair_key": pair_key(*users)})
         if row is not None:
+            # Pending push events would otherwise be leased by later outbox tests.
+            await migration.message_outbox.delete_many({"payload.conversation_id": row["_id"]})
             await migration.direct_messages.delete_many({"conversation_id": row["_id"]})
             await migration.direct_conversations.delete_one({"_id": row["_id"]})
 
@@ -241,6 +244,69 @@ async def test_failed_first_transaction_rolls_back_conversation_message_and_coun
         await store.send(alice, send(bob))
     assert await store.with_user(alice, bob) is None
     assert await database.direct_messages.count_documents({"author_id": alice}) == 0
+
+
+async def test_only_new_sends_commit_one_content_free_push_event(direct_store):
+    store, database, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    command = send(bob, "private text")
+    first = await store.send(alice, command)
+    replays = await asyncio.gather(store.send(alice, command), store.send(alice, command))
+    assert replays == [first, first]
+    reply = await store.send(bob, send(alice))
+    await store.mutate(
+        alice,
+        DirectEdit(
+            type="dm.edit.v1",
+            conversation_id=first.conversation_id,
+            message_id=first.id,
+            content="Edited",
+        ),
+    )
+    rows = (
+        await database.message_outbox.find({"payload.conversation_id": first.conversation_id})
+        .sort("payload.sequence", 1)
+        .to_list(length=10)
+    )
+    assert [row["payload"]["message_id"] for row in rows] == [first.id, reply.id]
+    assert rows[0]["payload"] == {
+        "conversation_id": first.conversation_id,
+        "message_id": first.id,
+        "author_id": alice,
+        "recipient_id": bob,
+        "sequence": "1",
+        "created_at": first.created_at,
+    }
+    assert rows[1]["payload"]["sequence"] == "2"
+    for row in rows:
+        assert row["event_type"] == "communications.direct_message_created.v1"
+        assert row["status"] == "pending" and row["created_at"] == row["payload"]["created_at"]
+        assert "server_id" not in row and "channel_id" not in row
+
+
+async def test_failed_push_event_insert_rolls_back_the_whole_send(direct_store, monkeypatch):
+    store, database, pairs = direct_store
+    alice, bob = uuid4(), uuid4()
+    pairs.append((alice, bob))
+    original = direct_repository._created_event
+    now = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    counter = await database.usage_metric_days.find_one({"_id": now})
+    initial = counter["messages_sent"] if counter else 0
+
+    def leaking_event(message):
+        event = original(message)
+        event["payload"]["content"] = message["content"]
+        return event
+
+    monkeypatch.setattr(direct_repository, "_created_event", leaking_event)
+    with pytest.raises(DirectError, match="unavailable"):
+        await store.send(alice, send(bob))
+    assert await store.with_user(alice, bob) is None
+    assert await database.direct_messages.count_documents({"author_id": alice}) == 0
+    assert await database.message_outbox.count_documents({"payload.author_id": alice}) == 0
+    counter = await database.usage_metric_days.find_one({"_id": now})
+    assert (counter["messages_sent"] if counter else 0) == initial
 
 
 async def test_author_mutations_revision_order_tombstones_and_original_attempt_replay(direct_store):

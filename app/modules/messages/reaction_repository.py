@@ -4,6 +4,10 @@ The unique message/user/emoji key prevents duplicate memberships. A real channel
 and server guard serializes mutations with terminal purges. Updating the message's
 independent reaction revision serializes reaction changes with message deletion.
 No publication or personalized recipient state belongs in this adapter.
+
+Custom emoji memberships use the key ``custom:<uuid>`` and store the Servers name
+captured at add time. That copy is deliberate: Servers may later delete the emoji,
+but stored reactions and their history must keep rendering unchanged.
 """
 
 import asyncio
@@ -19,7 +23,12 @@ from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
 from app.modules.messages.exceptions import MessageNotFoundError
-from app.modules.messages.reaction_schemas import ReactionCommand, ReactionState
+from app.modules.messages.reaction_schemas import (
+    CustomReactionEmoji,
+    ReactionCommand,
+    ReactionState,
+    UnicodeReactionEmoji,
+)
 from app.modules.messages.reaction_service import ReactionUnavailable
 from app.modules.messages.server_deletion_repository import ServerDeletionRepository
 from app.modules.messages.stream_guard import guard_channel_stream
@@ -34,7 +43,11 @@ class ReactionRepository:
         self._servers = ServerDeletionRepository(database, client)
 
     async def mutate(
-        self, command: ReactionCommand, user_id: UUID, server_id: UUID
+        self,
+        command: ReactionCommand,
+        user_id: UUID,
+        server_id: UUID,
+        custom_name: str | None = None,
     ) -> ReactionState:
         """Retry conflicts, never turn an unconfirmed commit into a second toggle.
 
@@ -45,7 +58,7 @@ class ReactionRepository:
             async with asyncio.timeout(8):
                 for attempt in range(5):
                     try:
-                        return await self._transaction(command, user_id, server_id)
+                        return await self._transaction(command, user_id, server_id, custom_name)
                     except (DuplicateKeyError, OperationFailure) as exc:
                         if not isinstance(exc, DuplicateKeyError) and not exc.has_error_label(
                             "TransientTransactionError"
@@ -58,7 +71,7 @@ class ReactionRepository:
             raise ReactionUnavailable("Reaction storage is unavailable") from exc
 
     async def _transaction(
-        self, command: ReactionCommand, user_id: UUID, server_id: UUID
+        self, command: ReactionCommand, user_id: UUID, server_id: UUID, custom_name: str | None
     ) -> ReactionState:
         """Commit reaction membership and revision under both lifecycle write fences.
 
@@ -89,7 +102,8 @@ class ReactionRepository:
             message = await self._database.messages.find_one(scope, session=session)
             if message is None:
                 raise MessageNotFoundError("Message not found")
-            changed = await self._set_presence(command, user_id, server_id, session)
+            emoji = await self._result_emoji(command, custom_name, session)
+            changed = await self._set_presence(command, user_id, server_id, emoji, session)
             if changed:
                 message = await self._database.messages.find_one_and_update(
                     scope,
@@ -102,7 +116,7 @@ class ReactionRepository:
                 {"$set": {"last_message_at": previous}},
                 session=session,
             )
-            result = await self._state(command, user_id, message, session)
+            result = await self._state(command, user_id, message, emoji, session)
         return result
 
     async def _state(
@@ -110,36 +124,62 @@ class ReactionRepository:
         command: ReactionCommand,
         user_id: UUID,
         message: dict[str, Any],
+        emoji: UnicodeReactionEmoji | CustomReactionEmoji,
         session: AsyncClientSession,
     ) -> ReactionState:
         """Read count and actor presence at exactly the mutation's snapshot revision."""
         count = await self._database.message_reactions.count_documents(
-            {"message_id": command.message_id, "emoji_key": command.emoji.value},
+            {"message_id": command.message_id, "emoji_key": emoji.key},
             session=session,
         )
         return ReactionState(
             channel_id=command.channel_id,
             message_id=command.message_id,
             sequence=message["sequence"],
-            emoji=command.emoji,
+            emoji=emoji,
             count=count,
             user_id=user_id,
             reacted_by_user=command.type == "add_reaction",
             reactions_revision=message.get("reactions_revision", 0),
         )
 
+    async def _result_emoji(
+        self, command: ReactionCommand, custom_name: str | None, session: AsyncClientSession
+    ) -> UnicodeReactionEmoji | CustomReactionEmoji:
+        """Resolve the result identity, taking a removed custom emoji's name from storage.
+
+        Adds receive the name Servers just confirmed. Removal must work after Servers
+        deleted the emoji, so it reads the name retained by any remaining membership
+        of that emoji on the message (names are immutable, so all copies agree). With
+        no membership left there is nothing to name or remove: the command reports
+        not_found instead of inventing a display name.
+        """
+        if command.emoji.kind == "unicode":
+            return command.emoji
+        if custom_name is None:
+            stored = await self._database.message_reactions.find_one(
+                {"message_id": command.message_id, "emoji_key": command.emoji.key},
+                {"emoji_name": 1},
+                session=session,
+            )
+            if stored is None:
+                raise MessageNotFoundError("Reaction not found")
+            custom_name = stored["emoji_name"]
+        return CustomReactionEmoji(kind="custom", id=command.emoji.id, name=custom_name)
+
     async def _set_presence(
         self,
         command: ReactionCommand,
         user_id: UUID,
         server_id: UUID,
+        emoji: UnicodeReactionEmoji | CustomReactionEmoji,
         session: AsyncClientSession,
     ) -> bool:
         """Apply the desired membership without changing metadata on a replay."""
         key = {
             "message_id": command.message_id,
             "user_id": user_id,
-            "emoji_key": command.emoji.value,
+            "emoji_key": emoji.key,
         }
         if command.type == "remove_reaction":
             result = await self._database.message_reactions.delete_one(key, session=session)
@@ -152,6 +192,7 @@ class ReactionRepository:
                     "server_id": server_id,
                     "channel_id": command.channel_id,
                     "created_at": datetime.now(UTC),
+                    **({"emoji_name": emoji.name} if emoji.kind == "custom" else {}),
                 }
             },
             upsert=True,

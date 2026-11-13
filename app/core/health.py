@@ -118,7 +118,10 @@ async def _data_readiness_problem(database) -> str | None:
     call_problem = await _call_index_readiness_problem(database)
     if call_problem is not None:
         return call_problem
-    return await _presence_index_readiness_problem(database)
+    presence_problem = await _presence_index_readiness_problem(database)
+    if presence_problem is not None:
+        return presence_problem
+    return await _attachment_index_readiness_problem(database)
 
 
 async def _reaction_index_readiness_problem(database) -> str | None:
@@ -406,3 +409,29 @@ async def readyz(request: Request) -> JSONResponse:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"status": "unavailable"},
     )
+
+
+async def _attachment_index_readiness_problem(database):
+    """Require lifecycle and unique object indexes before accepting attachment writes.
+
+    This collection alone receives listIndexes permission; readiness never creates
+    indexes or repairs validators with the runtime identity.
+    """
+    from app.db.migrations.versions.v0014_message_attachments import INDEXES
+
+    try:
+        actual = await database["message_attachments"].index_information()
+        for expected in INDEXES:
+            index = actual.get(expected["name"], {})
+            if (
+                list(index.get("key", [])) != expected["keys"]
+                or bool(index.get("unique")) != bool(expected.get("unique"))
+                or index.get("hidden")
+                or index.get("partialFilterExpression")
+                or index.get("sparse")
+                or "expireAfterSeconds" in index
+            ):
+                return "attachment_schema"
+    except OperationFailure as error:
+        return _command_failure("attachment_schema", error)
+    return None

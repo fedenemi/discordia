@@ -1,9 +1,11 @@
 """Persist private conversations independently of server deletion and channel streams.
 
 The pair key, author attempt key and per-conversation sequence have unique indexes.
-Every send commits the pair, message, counter and global metric together. A failed
-first send leaves no empty conversation. Tombstones retain an original-content
-digest only for retry comparison; the original text is never retained after delete.
+Every new send commits the pair, message, counter, global metric and one
+content-free ``communications.direct_message_created.v1`` outbox row together. A
+failed first send leaves no empty conversation and no event. Tombstones retain an
+original-content digest only for retry comparison; the original text is never
+retained after delete.
 """
 
 import asyncio
@@ -19,6 +21,7 @@ from pymongo.errors import DuplicateKeyError, OperationFailure, PyMongoError
 from pymongo.read_concern import ReadConcern
 from pymongo.write_concern import WriteConcern
 
+from app.modules.attachments.repository import associate, stage_message_cleanup
 from app.modules.messages.direct_schemas import (
     RECENT_ACTIVITY_DAYS,
     DirectActivity,
@@ -32,6 +35,8 @@ from app.modules.messages.direct_schemas import (
     DirectSend,
 )
 from app.modules.messages.direct_service import DirectError
+from app.modules.messages.documents import DirectMessageCreatedPayload, MessageOutboxDocument
+from app.modules.messages.exceptions import MessageValidationError
 from app.modules.messages.metrics import stage_global_send_count
 
 
@@ -44,12 +49,51 @@ def _model(model, document):
     return model.model_validate({**document, "id": document["_id"]})
 
 
+def _created_event(message: dict) -> MessageOutboxDocument:
+    """Describe a newly committed private message for Notifications push.
+
+    The row is inserted in the send transaction, so an aborted or conflicting
+    attempt leaves no event and a committed message always has exactly one.
+    Publication is at least once: every retry reuses the stable ``_id`` as the
+    event ID, so the consumer can recognize redelivery. The row has no
+    ``server_id``/``channel_id``, keeping it outside community purge scopes, and
+    copies no text, attachment metadata, digest or client attempt ID out of
+    ``direct_messages``.
+    """
+    payload: DirectMessageCreatedPayload = {
+        "conversation_id": message["conversation_id"],
+        "message_id": message["_id"],
+        "author_id": message["author_id"],
+        "recipient_id": message["recipient_id"],
+        "sequence": str(message["sequence"]),
+        "created_at": message["created_at"],
+    }
+    return {
+        "_id": uuid4(),
+        "event_type": "communications.direct_message_created.v1",
+        "payload": payload,
+        "created_at": message["created_at"],
+        "status": "pending",
+        "available_at": message["created_at"],
+        "lease_id": None,
+        "attempt_count": 0,
+        "published_at": None,
+        "failed_at": None,
+        "last_error_code": None,
+        "purge_after": None,
+    }
+
+
 def _matching_attempt(document, command: DirectSend) -> DirectMessage | None:
     """Compare immutable original input even after author edits or text redaction."""
     if document is None:
         return None
     digest = hashlib.sha256(command.content.encode()).hexdigest()
-    if document["recipient_id"] != command.recipient_id or document["digest"] != digest:
+    if (
+        document["recipient_id"] != command.recipient_id
+        or document["digest"] != digest
+        or document.get("attachment_ids", []) != command.attachment_ids
+    ):
         raise DirectError("conflict")
     return _model(DirectMessage, document)
 
@@ -156,6 +200,8 @@ class DirectRepository:
 
         The immutable digest is compared even after edits or redaction. Reusing an
         attempt for different original text or another recipient is always a conflict.
+        Only a new message stages the push outbox event; a replay returns before any
+        write, so retries never notify the recipient twice for one message.
         """
         digest = hashlib.sha256(command.content.encode()).hexdigest()
 
@@ -179,8 +225,14 @@ class DirectRepository:
                 "created_at": conversation["updated_at"],
                 "revision": Int64(0),
             }
+            if command.attachment_ids:
+                document["attachments"] = await associate(
+                    self.db, session, command, author, document["_id"]
+                )
+                document["attachment_ids"] = command.attachment_ids
             await self.db.direct_messages.insert_one(document, session=session)
             await stage_global_send_count(self.db, session, document["created_at"])
+            await self.db.message_outbox.insert_one(_created_event(document), session=session)
             return _model(DirectMessage, document)
 
         return await self._transaction(write)
@@ -315,10 +367,18 @@ class DirectRepository:
                 if isinstance(command, DirectEdit):
                     raise DirectError("not_found")
                 return _model(DirectMessage, existing)
+            if (
+                isinstance(command, DirectEdit)
+                and not command.content.strip()
+                and not existing.get("attachments")
+            ):
+                raise MessageValidationError("Message needs text or attachments")
+            if not isinstance(command, DirectEdit) and existing.get("attachments"):
+                await stage_message_cleanup(self.db, session, command.message_id)
             changes = (
                 {"content": command.content, "edited_at": datetime.now(UTC)}
                 if isinstance(command, DirectEdit)
-                else {"content": None, "deleted_at": datetime.now(UTC)}
+                else {"content": None, "deleted_at": datetime.now(UTC), "attachments": []}
             )
             document = await self.db.direct_messages.find_one_and_update(
                 query,

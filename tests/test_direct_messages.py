@@ -65,8 +65,19 @@ def test_direct_text_rules_match_channels(content):
         DirectSend(
             type="dm.send.v1", recipient_id=uuid4(), client_message_id=uuid4(), content=content
         )
-    with pytest.raises(ValidationError):
-        DirectEdit(type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content)
+    if content.strip():
+        with pytest.raises(ValidationError):
+            DirectEdit(
+                type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content
+            )
+    else:
+        # Persistence, not client input, decides whether the existing files permit this edit.
+        assert (
+            DirectEdit(
+                type="dm.edit.v1", conversation_id=uuid4(), message_id=uuid4(), content=content
+            ).content
+            == ""
+        )
 
 
 @pytest.mark.parametrize("identity", ["author_id", "user_id", "session_id", "participants"])
@@ -502,6 +513,50 @@ async def test_transient_commit_retries_the_transaction():
     operation = AsyncMock(return_value="stored")
     assert await DirectRepository(MagicMock(), client)._transaction(operation) == "stored"
     assert operation.await_count == 2
+
+
+async def test_new_send_stages_one_content_free_push_event_in_its_transaction_and_replay_none():
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    client = MagicMock()
+    client.start_session.return_value = session
+    database = MagicMock()
+    database.direct_messages.find_one = AsyncMock(return_value=None)
+    database.direct_messages.insert_one = AsyncMock()
+    database.direct_conversations.find_one = AsyncMock(return_value=None)
+    database.direct_conversations.insert_one = AsyncMock()
+    database.__getitem__.return_value.update_one = AsyncMock()
+    database.message_outbox.insert_one = AsyncMock()
+    repository = DirectRepository(database, client)
+    author = uuid4()
+    command = DirectSend(
+        type="dm.send.v1", recipient_id=uuid4(), client_message_id=uuid4(), content="Secret"
+    )
+
+    saved = await repository.send(author, command)
+
+    database.message_outbox.insert_one.assert_awaited_once()
+    assert database.message_outbox.insert_one.await_args.kwargs == {"session": session}
+    assert session.commit_transaction.await_count == 1
+    event = database.message_outbox.insert_one.await_args.args[0]
+    assert event["event_type"] == "communications.direct_message_created.v1"
+    assert event["payload"] == {
+        "conversation_id": saved.conversation_id,
+        "message_id": saved.id,
+        "author_id": author,
+        "recipient_id": command.recipient_id,
+        "sequence": "1",
+        "created_at": saved.created_at,
+    }
+    assert event["created_at"] == event["available_at"] == saved.created_at
+    assert (event["status"], event["attempt_count"], event["lease_id"]) == ("pending", 0, None)
+    assert not {"server_id", "channel_id"}.intersection(event)
+
+    stored = database.direct_messages.insert_one.await_args.args[0]
+    database.direct_messages.find_one.return_value = stored
+    database.message_outbox.insert_one.reset_mock()
+    assert await repository.send(author, command) == saved
+    database.message_outbox.insert_one.assert_not_awaited()
 
 
 async def test_listener_failure_rejects_admission_while_existing_socket_closes():

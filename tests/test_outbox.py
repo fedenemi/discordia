@@ -3,16 +3,21 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+from bson.int64 import Int64
 
 from app.core.config import RabbitMQSettings
 from app.integrations.rabbitmq import MemoryEventPublisher, RabbitMQEventPublisher
+from app.modules.messages.direct_repository import _created_event
 from app.modules.messages.documents import MessageOutboxDocument
 from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
 from tests.mention_fixtures import recipient
+
+DIRECT_MESSAGE_FIXTURE = Path(__file__).parent / "fixtures/dis-78/direct-message-created.json"
 
 
 def _sample_message_created_outbox_doc(
@@ -231,6 +236,79 @@ def test_serialize_moderator_deletion_matches_servers_contract_without_content()
         },
     }
     assert "content" not in data["payload"]
+
+
+def _direct_message_outbox_doc(*, attempt_count: int = 0) -> MessageOutboxDocument:
+    """Build the outbox row the DM send transaction stages for the canonical inputs."""
+    fixture = json.loads(DIRECT_MESSAGE_FIXTURE.read_text(encoding="utf-8"))
+    payload = fixture["payload"]
+    message = {
+        "_id": UUID(payload["message_id"]),
+        "conversation_id": UUID(payload["conversation_id"]),
+        "author_id": UUID(payload["author_id"]),
+        "recipient_id": UUID(payload["recipient_id"]),
+        "client_message_id": uuid4(),
+        "digest": "0" * 64,
+        "content": "private text that must stay in direct_messages",
+        "sequence": Int64(1),
+        "created_at": datetime(2026, 11, 11, 12, 0, tzinfo=UTC),
+        "revision": Int64(0),
+    }
+    return {**_created_event(message), "_id": UUID(fixture["id"]), "attempt_count": attempt_count}
+
+
+def test_direct_message_event_bytes_match_canonical_contract_fixture() -> None:
+    fixture = json.loads(DIRECT_MESSAGE_FIXTURE.read_text(encoding="utf-8"))
+    doc = _direct_message_outbox_doc()
+
+    body = serialize_outbox_event(doc)
+
+    assert "server_id" not in doc and "channel_id" not in doc
+    assert json.loads(body) == fixture
+    assert body == json.dumps(fixture, separators=(",", ":")).encode("utf-8")
+    for private in (b"private text", b"digest", b"client_message_id", b"content"):
+        assert private not in body
+
+
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        {"recipient_id": UUID("78000000-0000-4000-8000-000000000004")},
+        {"sequence": "0"},
+        {"sequence": Int64(1)},
+        {"sequence": "9223372036854775808"},
+        {"author_id": "78000000-0000-4000-8000-000000000004"},
+    ],
+)
+def test_direct_message_event_rejects_corrupt_rows_instead_of_publishing(corruption) -> None:
+    doc = _direct_message_outbox_doc()
+    doc["payload"] = {**doc["payload"], **corruption}
+
+    with pytest.raises(ValueError):
+        serialize_outbox_event(doc)
+
+
+@pytest.mark.asyncio
+async def test_direct_message_event_uses_mandatory_routing_and_retries_durably() -> None:
+    doc = _direct_message_outbox_doc(attempt_count=5)
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Broker returned unroutable event")
+    processor = OutboxProcessor(database=database, publisher=publisher, max_attempts=5)
+
+    assert await processor.process_one() is True
+
+    exchange, routing_key, _body = publisher.publish.await_args.args
+    assert (exchange, routing_key) == (
+        "discordia.events",
+        "communications.direct_message_created.v1",
+    )
+    assert publisher.publish.await_args.kwargs.get("mandatory") is True
+    update = database.message_outbox.update_one.await_args.args[1]["$set"]
+    assert "status" not in update
+    assert update["last_error_code"] == "RuntimeError"
 
 
 def test_serialize_rejects_unsupported_event_type() -> None:

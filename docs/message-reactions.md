@@ -1,10 +1,11 @@
 # Channel message reactions
 
-Communications owns standard Unicode reaction memberships, their current counts
-and delivery. Servers remains the current channel-access authority. The existing
+Communications owns reaction memberships for standard Unicode emojis and for a
+server's custom emojis, their current counts and delivery. Servers remains the
+current channel-access authority and the custom emoji catalog. The existing
 Gateway `/ws` route carries commands and transient channel events; no new route,
 broker exchange, service or notification event is introduced. Web and Android
-consume this contract in DIS-322. DMs and custom server emojis are excluded.
+consume this contract. DMs are excluded.
 
 ## Commands and authority
 
@@ -20,8 +21,15 @@ Send either desired state, never a backend toggle:
 }
 ```
 
-`remove_reaction` has the same fields. Extra fields, including `user_id`, are
-rejected. The actor comes exclusively from the authenticated Gateway handshake.
+A custom server emoji is referenced only by its Servers UUID:
+
+```json
+{"kind": "custom", "id": "<emoji-uuid>"}
+```
+
+Command emoji objects are strict: a custom reference with `name`, `value` or any
+other field is `invalid_format`. `remove_reaction` has the same fields. Extra
+fields, including `user_id`, are rejected. The actor comes exclusively from the authenticated Gateway handshake.
 Adding requires a current Servers `add_reactions` decision. Removing requires
 current `view_channels`, allowing an existing reaction to be removed after loss
 of the add grant. Both decisions must identify an active text channel and its
@@ -34,19 +42,55 @@ suspension fence, as for send_message. A suspension observed while awaiting Serv
 wins over equal/older grants; only a strictly newer grant can clear that fence.
 A blocked command returns correlated `server_suspended` without writing or publishing.
 
+### Custom server emojis
+
+Adding a custom reaction runs these decisions in order:
+
+1. The current Servers `add_reactions` channel decision, as for Unicode. It yields
+   the channel's server and access version.
+2. `POST /internal/v1/custom-emoji-decisions` with `{"server_id", "emoji_id"}`,
+   using the existing Servers base URL, internal credential header, timeout and
+   lifespan client. It answers emoji availability only, never actor authority.
+3. The local suspension fence, immediately before persistence, so a suspension
+   observed while either Servers request was in flight still blocks the write.
+
+A `404` (emoji missing, deleted, from another server, or the server suspended or
+deleted) returns `not_found` without writing. Any other status, transport failure
+or a `200` that does not echo the requested `emoji_id` with a valid name fails
+closed as `reaction_unavailable`. The canonical name from Servers is stored with
+the membership; clients never supply it.
+
+Removing a custom reaction requires only the current `view_channels` decision and
+never asks Servers about the emoji, so a reaction remains removable after its emoji
+is deleted. The result takes the name stored with a remaining membership of that
+emoji on the message. When no membership of that emoji remains on the message
+(for example, a repeated remove of the last one), there is nothing to name and the
+command returns `not_found` rather than a zero-count ACK; clients treat that as
+already absent. Unicode removal keeps the zero-count ACK.
+
+Emoji names match `^[A-Za-z0-9_]{2,32}$`, are immutable in Servers and are
+display data only: clients key custom reactions by `kind` and `id`.
+Deleting an emoji in Servers does not modify stored reactions, counts, history or
+message text; Communications receives no deletion event. Message text may contain
+`<:name:uuid>` tokens, which clients render; Communications stores them as plain
+text and does not validate them. Mention extraction ignores them, while the
+forbidden-word filter still sees their visible name and ID as ordinary text.
+
+### Unicode emojis
+
 Emoji values must be complete sequences from the Unicode Emoji 17.0
 data supplied by the pinned `emoji==2.15.0` Python dependency. Supported
 presentation variants normalize to the fully-qualified
 spelling. Skin tones, flags and ZWJ compositions remain distinct identities.
-Components alone, arbitrary text, multiple emojis and custom identities are
-invalid. Validation uses the dependency's local data without runtime downloads.
+Components alone, arbitrary text and multiple emojis are invalid. Validation uses the dependency's local data without runtime downloads.
 Dependency upgrades must review accepted identities and canonical spellings before
 changing the pin, because these spellings identify persisted reaction memberships.
 
 ## Persistence and lifecycle
 
 `message_reactions` stores server, channel, message, user, canonical `emoji_key`
-and creation time. A unique `(message_id, user_id, emoji_key)` index prevents
+and creation time. Unicode keys are the canonical spelling; custom keys are
+`custom:<lowercase-uuid>` and additionally store `emoji_name`. A unique `(message_id, user_id, emoji_key)` index prevents
 membership duplicates. Channel/server indexes support bounded cleanup. Message
 rows gain only optional `reactions_revision`, interpreted as zero when absent;
 content `revision` and original creation `sequence` retain their meanings.
@@ -81,6 +125,7 @@ After commit, `message_reaction_ack` echoes `request_id` and these state fields:
 }
 ```
 
+For a custom emoji, `emoji` is `{"kind": "custom", "id": "<emoji-uuid>", "name": "party_cat"}`.
 `message_reaction_updated` broadcasts the same state fields with its event type,
 without `request_id` or personalized `reacted_by_me`. The count is absolute,
 including zero on removal of the final membership. Current recipient access is
@@ -90,7 +135,8 @@ cursor. Existing clients ignore the additive event type.
 Errors use the existing `error` envelope with a safe message and codes
 `invalid_format`, `forbidden`, `not_found` or `reaction_unavailable`; a valid
 request UUID is echoed even when other input is invalid. Missing, deleted and
-wrong-channel messages remain indistinguishable. A failed post-commit publish
+wrong-channel messages remain indistinguishable, and an unavailable custom emoji
+uses the same `not_found` code. A failed post-commit publish
 reports `delivery_unavailable` after the durable ACK, with the same request UUID.
 A disconnected sender does not suppress publication. A retry of the same desired
 state re-reads and republishes current state, even when no write is needed.
@@ -110,10 +156,17 @@ message retains all prior fields and additionally contains:
 {
   "reactions_revision": 7,
   "reactions": [
-    {"emoji": {"kind": "unicode", "value": "👍"}, "count": 4, "reacted_by_me": true}
+    {"emoji": {"kind": "unicode", "value": "👍"}, "count": 4, "reacted_by_me": true},
+    {
+      "emoji": {"kind": "custom", "id": "<emoji-uuid>", "name": "party_cat"},
+      "count": 1,
+      "reacted_by_me": false
+    }
   ]
 }
 ```
+
+Custom names come from the stored memberships, not a live Servers lookup.
 
 The authenticated HTTP user supplies own-presence identity. One snapshot reads
 the page and one aggregation for all returned IDs; there is no per-message
@@ -142,6 +195,7 @@ sequenceDiagram
     participant Broker as Existing channel fan-out
     Client->>Communications: Gateway /ws desired reaction state
     Communications->>Servers: current add or view decision
+    Communications->>Servers: custom emoji availability (custom add only)
     Communications->>MongoDB: guards + membership + revision transaction
     MongoDB-->>Communications: committed absolute state
     Communications-->>Client: correlated ACK
@@ -175,6 +229,14 @@ catalog adds no migration beyond `0008_message_reactions` described above.
 Do not assign the Servers reaction grant to existing App clients before DIS-322's
 permission-parser compatibility is deployed. Enabling reaction UI also requires
 its new wire contract.
+
+Custom emoji reactions add `0016_custom_emoji_reactions`, which widens only the
+`message_reactions` validator (custom keys require `emoji_name`; Unicode keys forbid
+it). It rewrites no data, changes no index or runtime privilege and adds no
+environment variable. Readiness then requires all fourteen recorded versions. Deploy
+Servers with the custom emoji decision endpoint first; an older Servers answers that
+path with `404`, so custom adds return `not_found` until it is upgraded. Clients must
+accept the custom `emoji` shape before custom reactions are enabled in a server.
 
 ## Verification
 

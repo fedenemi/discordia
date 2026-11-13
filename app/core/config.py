@@ -4,6 +4,7 @@ from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.integrations.datadog import DatadogSettings
+from app.modules.attachments.storage import StorageSettings
 
 
 class MongoTopologySettings(BaseModel):
@@ -188,6 +189,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("DISCORDIA_ENVIRONMENT", "ENVIRONMENT"),
     )
     mongodb: MongoSettings
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: SecretStr = SecretStr("")
+    cloudinary_api_secret: SecretStr = SecretStr("")
+    cdn_upload_url: str = ""
+    cdn_upload_credential: SecretStr = SecretStr("")
     gateway: GatewayIngressSettings = Field(default_factory=GatewayIngressSettings)
     internal_service: InternalServiceIngressSettings = Field(
         default_factory=InternalServiceIngressSettings
@@ -199,10 +205,22 @@ class Settings(BaseSettings):
     users: UsersSettings = Field(default_factory=UsersSettings)
     presence_idle_timeout_seconds: int = Field(default=300, gt=0)
 
+    @property
+    def attachment_storage(self) -> StorageSettings:
+        """Resolve one validated storage group for the process composition root."""
+        return StorageSettings(
+            cloud_name=self.cloudinary_cloud_name,
+            api_key=self.cloudinary_api_key,
+            api_secret=self.cloudinary_api_secret,
+            upload_url=self.cdn_upload_url,
+            upload_credential=self.cdn_upload_credential,
+        )
+
     @model_validator(mode="after")
     def validate_production_dependencies(self) -> "Settings":
         """Reject local dependency fallbacks in a production process."""
         self.datadog.validate_environment(self.environment)
+        self.attachment_storage.validate_environment(self.environment)
         if self.environment.casefold() not in {"production", "render"}:
             return self
 
