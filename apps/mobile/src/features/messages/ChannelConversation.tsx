@@ -1,3 +1,4 @@
+import { MessageKeyboardView } from '../../components/ui/MessageKeyboardView';
 import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { loadMobileConfig } from '../../core/config';
 import {
@@ -18,7 +19,6 @@ import { MessageActions, MessageDialogs } from './MessageActions';
 import * as Crypto from 'expo-crypto';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  KeyboardAvoidingView,
   Platform,
   ScrollView,
   Text,
@@ -98,11 +98,6 @@ const statusText: Record<ChannelConnectionStatus, string> = {
   closed: 'Desconectado',
   error: 'Sin conexión',
 };
-
-// Android keyboard coordinates are screen-relative, while this view begins
-// inside ServersScreen's safe area. Preserve the existing composer margin
-// adjustment after translating the keyboard boundary into the content origin.
-const androidKeyboardGap = 12;
 
 export function ChannelConversation({
   headerAction,
@@ -230,13 +225,10 @@ export function ChannelConversation({
 
   return (
     <CustomEmojiCatalogContext.Provider value={emojiCatalog}>
-      <KeyboardAvoidingView
+      <MessageKeyboardView
         onTouchStart={observeReading}
         style={styles.body}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={
-          Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
-        }>
+        topInset={topInset}>
         {banner}
         <ChannelHeader
           action={headerAction}
@@ -600,7 +592,7 @@ export function ChannelConversation({
             </Text>
           )}
         </View>
-      </KeyboardAvoidingView>
+      </MessageKeyboardView>
     </CustomEmojiCatalogContext.Provider>
   );
 }
