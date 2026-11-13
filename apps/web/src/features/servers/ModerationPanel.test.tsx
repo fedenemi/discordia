@@ -50,6 +50,58 @@ async function open(adapter = adapterFixture()) {
 const select = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Banear a Alex' }));
 describe('Web moderation panel', () => {
+  it('reloads a retained empty roster when inline moderation becomes visible', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.list).mockResolvedValueOnce({ ...page, members: [] });
+    const props = {
+      serverId,
+      adapter,
+      enabled: true,
+      refreshNavigation: refresh,
+      inline: true,
+    };
+    const view = render(<ModerationPanel {...props} active={false} />);
+    await screen.findByText('No hay miembros en la página cargada.');
+    view.rerender(<ModerationPanel {...props} active />);
+    await screen.findByRole('button', { name: /^Alex/ });
+    expect(adapter.list).toHaveBeenCalledTimes(2);
+    expect(adapter.kick).not.toHaveBeenCalled();
+  });
+
+  it('refreshes an empty roster so a later join can be found and selected for expulsion', async () => {
+    const adapter = adapterFixture();
+    vi.mocked(adapter.list).mockResolvedValueOnce({ ...page, members: [] });
+    render(
+      <ModerationPanel
+        serverId={serverId}
+        adapter={adapter}
+        enabled
+        refreshNavigation={refresh}
+        inline
+      />,
+    );
+    await screen.findByText('No hay miembros en la página cargada.');
+    fireEvent.change(screen.getByLabelText('Buscar miembro para moderar'), {
+      target: { value: 'Alex' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Actualizar miembros' }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^Alex/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expulsar a Alex' }));
+    expect(
+      screen.getByRole('button', { name: 'Expulsar miembro' }),
+    ).toBeTruthy();
+    expect(adapter.kick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Expulsar miembro' }));
+    await screen.findByText(/miembro fue expulsado/);
+    expect(adapter.kick).toHaveBeenCalledWith(
+      serverId,
+      page.members[0].membershipId,
+      expect.any(AbortSignal),
+    );
+  });
+
   it('applies a temporary mute from the shared moderation workspace', async () => {
     const { adapter } = await open();
     fireEvent.click(
