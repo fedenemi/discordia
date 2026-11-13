@@ -10,16 +10,22 @@ state, audit and credential transition through an operation-specific contract.
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
 from app.modules.identity.administration.schemas import (
     AccountStatus,
+    AdminAccountAction,
+    AdminUserActivity,
+    AdminUserInvestigation,
     AdminUserListQuery,
     AdminUserListResponse,
     AdminUserSummary,
 )
+
+INVESTIGATION_ACTIVITY_DAYS = 30
+INVESTIGATION_ACTION_LIMIT = 20
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +99,62 @@ async def list_administrative_users(
 
 class AdministrativeAccountNotFoundError(Exception):
     """Report an absent target only after the actor has passed staff authorization."""
+
+
+class UserInvestigationRepository(Protocol):
+    """Read the Users-owned facts of one account dossier without locks or credentials.
+
+    Each method is an independent bounded statement. Together they describe current
+    committed state, not one frozen snapshot: an account changed between statements
+    may show its new status beside an action list read a moment earlier.
+    """
+
+    async def find_account(self, user_id: UUID) -> AdminUserSummary | None: ...
+
+    async def list_active_days(self, user_id: UUID, start: date, end: date) -> list[date]: ...
+
+    async def activity_tracking_started_at(self) -> datetime | None: ...
+
+    async def list_account_actions(self, user_id: UUID, limit: int) -> list[AdminAccountAction]: ...
+
+
+async def read_user_investigation(
+    repository: UserInvestigationRepository, actor: AdministrativeActor, user_id: UUID
+) -> AdminUserInvestigation:
+    """Return the Users part of a staff investigation dossier for one account.
+
+    Staff is authorized before the target is looked up, so non-staff callers cannot
+    probe which UUIDs exist. The dossier is deliberately bounded: activity covers
+    the last 30 inclusive UTC days ending today, and only the newest 20 account
+    actions are returned with a flag when older ones exist. A window keeps the
+    activity query on the ``(day, user_id)`` primary key instead of scanning a
+    user's entire history, which has no per-user index.
+
+    Activity days come from validated requests and sign-ins only; they say a person
+    used the platform that day, not what they did. Server memberships, reports and
+    community moderation are owned by Servers and are composed by the client.
+    """
+    if not actor.is_staff:
+        raise StaffRequiredError
+    account = await repository.find_account(user_id)
+    if account is None:
+        raise AdministrativeAccountNotFoundError
+    end = datetime.now(UTC).date()
+    start = end - timedelta(days=INVESTIGATION_ACTIVITY_DAYS - 1)
+    active_days = await repository.list_active_days(user_id, start, end)
+    tracking_started_at = await repository.activity_tracking_started_at()
+    actions = await repository.list_account_actions(user_id, INVESTIGATION_ACTION_LIMIT + 1)
+    return AdminUserInvestigation(
+        account=account,
+        activity=AdminUserActivity(
+            start_date=start,
+            end_date=end,
+            active_days=active_days,
+            tracking_started_at=tracking_started_at,
+        ),
+        account_actions=actions[:INVESTIGATION_ACTION_LIMIT],
+        more_account_actions=len(actions) > INVESTIGATION_ACTION_LIMIT,
+    )
 
 
 @dataclass(frozen=True, slots=True)
