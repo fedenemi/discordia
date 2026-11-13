@@ -195,7 +195,7 @@ describe('confirmed server deletion', () => {
     fetchMock.mockImplementation(async (_url, options) =>
       options.method === 'DELETE' ? json(response(), 202) : json(directoryPage),
     );
-    render(<ServerDirectory />);
+    render(<ServerDirectory />, { wrapper: MemoryRouter });
     await screen.findByRole('button', { name: 'Delete Study Group' });
     fireEvent.change(screen.getByLabelText('Name starts with'), {
       target: { value: 'Study' },
@@ -222,7 +222,7 @@ describe('confirmed server deletion', () => {
       )
       .mockResolvedValueOnce(json(response(), 202))
       .mockResolvedValueOnce(json({ servers: [], next_cursor: null }));
-    render(<ServerDirectory />);
+    render(<ServerDirectory />, { wrapper: MemoryRouter });
     fireEvent.click(await screen.findByRole('button', { name: 'Delete Study Group' }));
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await screen.findByRole('button', { name: 'Delete Other' });
@@ -240,7 +240,7 @@ describe('confirmed server deletion', () => {
     fetchMock.mockImplementation(async (_url, options) =>
       options.method === 'DELETE' ? pending.promise : json(directoryPage),
     );
-    render(<ServerDirectory />);
+    render(<ServerDirectory />, { wrapper: MemoryRouter });
     fireEvent.click(await screen.findByRole('button', { name: 'Delete Study Group' }));
     confirm();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
