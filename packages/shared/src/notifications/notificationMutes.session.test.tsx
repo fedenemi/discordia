@@ -211,3 +211,38 @@ it('reconciles uncertain preference writes without inventing a successful select
   expect(h.result.current.mutes.alertState?.preferences?.server).toBe('all');
   expect(h.readServer.mock.calls.length).toBeGreaterThan(before);
 });
+
+it('releases saving with uncertainty when the authoritative reread never completes', async () => {
+  const h = harness();
+  await settle(() => h.result.current.owner.retainScopes([serverId]));
+  await settle(() => {
+    h.live.ready();
+    h.live.heartbeat();
+  });
+  h.readServer.mockImplementation(() => new Promise(() => {}));
+  await settle(() => {
+    void h.result.current.mutes.setMuted(undefined, true);
+  });
+  expect(h.result.current.mutes.pending).toBe(true);
+  expect(h.result.current.mutes.alertState?.serverMuted).toBe(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(h.result.current.mutes.pending).toBe(false);
+  expect(h.result.current.mutes.error).toContain('No pudimos confirmar');
+  expect(h.result.current.mutes.alertState?.serverMuted).toBe(false);
+});
+
+it('finishes saving after a confirmed snapshot even while the live feed is recovering', async () => {
+  const h = harness();
+  await settle(() => h.result.current.owner.retainScopes([serverId]));
+  await settle(() => h.live.ready());
+  await settle(() => h.live.heartbeat('1', '0', false));
+  expect(h.result.current.owner.scopeHealth[serverId]).toBe('recovering');
+  await settle(() => {
+    void h.result.current.mutes.setMuted(undefined, true);
+  });
+  expect(h.result.current.mutes.alertState?.serverMuted).toBe(true);
+  expect(h.result.current.mutes.pending).toBe(false);
+  expect(h.result.current.mutes.error).toBe('');
+});
