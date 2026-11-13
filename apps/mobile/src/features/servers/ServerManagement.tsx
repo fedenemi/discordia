@@ -8,6 +8,7 @@ import { KeyboardAwareScrollView } from '../../components/ui/KeyboardAwareScroll
 import { admin, AdminIconButton } from './AdministrationUI';
 
 export type ManagementSection =
+  | 'notifications'
   | 'metrics'
   | 'general'
   | 'channels'
@@ -27,6 +28,7 @@ const sections = [
   ['deletion', 'Eliminar servidor'],
   ['metrics', 'Métricas'],
   ['emojis', 'Emojis'],
+  ['notifications', 'Notificaciones'],
 ] as const;
 
 /** Keep operation owners mounted while switching management presentation.
@@ -34,9 +36,13 @@ const sections = [
  * retain responsibility for drafts, uncertain writes and session retirement.
  */
 type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics' | 'emojis'>,
+  Exclude<
+    ManagementSection,
+    'general' | 'deletion' | 'metrics' | 'emojis' | 'notifications'
+  >,
   ReactNode
 > & {
+  notifications?: ReactNode;
   general?: ReactNode;
   emojis?: ReactNode;
   metrics?: ReactNode;
@@ -133,14 +139,14 @@ function ManagementNavigation({
   if (portrait)
     return (
       <View style={styles.portraitNavigation}>
-        {canManageSettings && (
-          <ManagementNavigationGroup
-            title="Configuración"
-            choices={sections.slice(0, 1)}
-            active={active}
-            select={select}
-          />
-        )}
+        <ManagementNavigationGroup
+          title="Configuración"
+          choices={sections.filter(
+            ([id]) => id === 'notifications' || (id === 'general' && canManageSettings),
+          )}
+          active={active}
+          select={select}
+        />
         <ManagementNavigationGroup
           title="Estructura del servidor"
           choices={sections.slice(1, 3)}

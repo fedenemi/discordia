@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import './management.css';
 
 export type ManagementSection =
+  | 'notifications'
   | 'metrics'
   | 'general'
   | 'channels'
@@ -12,6 +13,13 @@ export type ManagementSection =
   | 'emojis'
   | 'deletion';
 const sections = [
+  {
+    id: 'notifications',
+    label: 'Notificaciones',
+    hint: 'Tus avisos y silencios',
+    description:
+      'Elegí qué avisos querés recibir. Estos cambios solo afectan a tu cuenta.',
+  },
   {
     id: 'metrics',
     label: 'Métricas',
@@ -75,7 +83,7 @@ const sections = [
 ] as const;
 
 const navigationGroups = [
-  { label: 'Configuración', ids: ['general'] },
+  { label: 'Configuración', ids: ['general', 'notifications'] },
   { label: 'Estructura del servidor', ids: ['channels', 'roles'] },
   {
     label: 'Comunidad',
@@ -85,9 +93,13 @@ const navigationGroups = [
 ] as const;
 
 type Props = Record<
-  Exclude<ManagementSection, 'general' | 'deletion' | 'metrics' | 'emojis'>,
+  Exclude<
+    ManagementSection,
+    'general' | 'deletion' | 'metrics' | 'emojis' | 'notifications'
+  >,
   ReactNode
 > & {
+  notifications?: ReactNode;
   general?: ReactNode;
   emojis?: ReactNode;
   metrics?: ReactNode;
@@ -216,50 +228,49 @@ function ManagementNavigation({
       className="management-navigation"
       aria-label="Secciones de administración"
     >
-      {navigationGroups
-        .filter((group) => group.ids[0] !== 'general' || canManageSettings)
-        .map((group) => (
-          <div className="management-navigation-group" key={group.label}>
-            <p>{group.label}</p>
-            {group.ids[0] === 'deletion' && ownershipTransfer}
-            {group.ids
-              .filter(
-                (id) =>
-                  (id !== 'general' || canManageSettings) &&
-                  (id !== 'metrics' || canViewMetrics),
-              )
-              .map((id) => {
-                const section = sections.find((item) => item.id === id)!;
-                return (
-                  <button
-                    type="button"
-                    key={id}
-                    aria-label={section.label}
-                    aria-current={active === id ? 'page' : undefined}
-                    onClick={() => select(id)}
+      {navigationGroups.map((group) => (
+        <div className="management-navigation-group" key={group.label}>
+          <p>{group.label}</p>
+          {group.ids[0] === 'deletion' && ownershipTransfer}
+          {group.ids
+            .filter(
+              (id) =>
+                (id !== 'general' || canManageSettings) &&
+                (id !== 'metrics' || canViewMetrics),
+            )
+            .map((id) => {
+              const section = sections.find((item) => item.id === id)!;
+              return (
+                <button
+                  type="button"
+                  key={id}
+                  aria-label={section.label}
+                  aria-current={active === id ? 'page' : undefined}
+                  onClick={() => select(id)}
+                >
+                  <ManagementIcon section={id} />
+                  <span>
+                    <strong>{section.label}</strong>
+                    <small>{section.hint}</small>
+                  </span>
+                  <span
+                    className="management-navigation-arrow"
+                    aria-hidden="true"
                   >
-                    <ManagementIcon section={id} />
-                    <span>
-                      <strong>{section.label}</strong>
-                      <small>{section.hint}</small>
-                    </span>
-                    <span
-                      className="management-navigation-arrow"
-                      aria-hidden="true"
-                    >
-                      ›
-                    </span>
-                  </button>
-                );
-              })}
-          </div>
-        ))}
+                    ›
+                  </span>
+                </button>
+              );
+            })}
+        </div>
+      ))}
     </nav>
   );
 }
 
 function ManagementIcon({ section }: { section: ManagementSection }) {
   const paths: Record<ManagementSection, string> = {
+    notifications: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
     metrics: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
     general:
       'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0Z',

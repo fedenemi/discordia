@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   available: true,
   pending: false,
   error: '',
+  refresh: vi.fn(),
   setMuted: vi.fn(),
   setPreference: vi.fn(),
   preferencesAvailable: true,

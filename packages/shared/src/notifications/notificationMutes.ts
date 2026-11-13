@@ -119,6 +119,7 @@ export function useNotificationMutes(
   };
   return {
     alertState,
+    refresh: () => session?.invalidate(serverId),
     pending: request.pending,
     error: request.error,
     available: !!(alertState && adapter?.setMute),
@@ -152,12 +153,15 @@ function useMuteWriteState(
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const awaitingSnapshot = useRef(false);
+  const latestSnapshot = useRef(snapshot);
+  latestSnapshot.current = snapshot;
+  const snapshotBeforeRefresh = useRef(snapshot);
   const current = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     if (
       awaitingSnapshot.current &&
-      health !== 'recovering' &&
-      health !== 'loading'
+      ((snapshot !== undefined && snapshot !== snapshotBeforeRefresh.current) ||
+        (health !== 'recovering' && health !== 'loading'))
     ) {
       awaitingSnapshot.current = false;
       setPending(false);
@@ -172,7 +176,42 @@ function useMuteWriteState(
       current.current = undefined;
     };
   }, [key]);
-  return { pending, error, setPending, setError, awaitingSnapshot, current };
+  const state = {
+    pending,
+    error,
+    setPending,
+    setError,
+    awaitingSnapshot,
+    current,
+    latestSnapshot,
+    snapshotBeforeRefresh,
+  };
+  useMuteWriteDeadline(key, state);
+  return state;
+}
+
+/** Bound both transport and reconciliation so feed recovery cannot lock personal settings. */
+function useMuteWriteDeadline(
+  key: string,
+  state: ReturnType<typeof useMuteWriteState>,
+) {
+  const { pending, current, awaitingSnapshot, setPending, setError } = state;
+  // A live-feed recovery may never settle after the HTTP write committed.
+  // Release the controls with explicit uncertainty instead of claiming success;
+  // the last authoritative snapshot remains displayed until recovery completes.
+  useEffect(() => {
+    if (!pending) return;
+    const timeout = setTimeout(() => {
+      current.current?.abort();
+      current.current = undefined;
+      awaitingSnapshot.current = false;
+      setPending(false);
+      setError(
+        'No pudimos confirmar el cambio. Actualizá las preferencias antes de reintentar.',
+      );
+    }, 10_000);
+    return () => clearTimeout(timeout);
+  }, [pending, key]);
 }
 
 /** Reconcile after uncertain transport failure as well as success; a commit may precede disconnect. */
@@ -187,6 +226,7 @@ async function writeMute(
   state.setError('');
   try {
     await write(controller.signal);
+    state.snapshotBeforeRefresh.current = state.latestSnapshot.current;
     state.awaitingSnapshot.current = true;
   } catch {
     if (!controller.signal.aborted) {

@@ -29,10 +29,12 @@ Hang-up, remote termination, transport loss and logout close tracks and peers
 before waiting for network confirmation. Release capture that completes late.
 
 Web retains calls across browsing and hidden tabs; page departure closes them.
-Android retains calls across in-app navigation only while its activity is visible.
+Camera/screen use the existing independent video lanes after endpoint selection.
+Android keeps a consented screen and audio in background, with camera stopped;
+without that presentation its activity must stay visible. Lock always closes media.
 Reuse native visibility to distinguish permission dialogs from true backgrounding;
-older APKs conservatively stop on AppState loss. No background service, push,
-system call integration, recording or new STUN/TURN provider is introduced.
+older APKs conservatively stop on AppState loss. The existing screen-sharing foreground service is reused; no new service, push,
+system call integration, recording or STUN/TURN provider is introduced.
 An unexpired incoming ring may be answered after foreground re-admission;
 an active call never transfers to the replacement endpoint.
 
@@ -49,7 +51,7 @@ winner. Local UI checks never replace DM/contact authorization. Uncertain comman
 are reconciled by reads, not repeated. A signaling ACK proves publication, not
 heard audio. Closing only the socket cannot stop established peer media.
 
-Foreground-only Android avoids silently claiming background-call support. Empty
+Android background audio is limited to an explicit active screen presentation. Empty
 ICE-server configuration matches existing server voice: restrictive networks may
 need a later approved TURN setup. No new environment variables, native permissions,
 dependencies or App migrations are required. Rebuilt APK and audible cross-device

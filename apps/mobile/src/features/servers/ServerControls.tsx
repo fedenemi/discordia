@@ -1,3 +1,4 @@
+import type { ComponentPropsWithRef } from 'react';
 import { MotionPressable as Pressable } from '../../components/ui/MotionPressable';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { styles } from './styles';
@@ -11,7 +12,9 @@ export function ServerButton({
   selected,
   expanded,
   accessibilityLabel,
+  focusRef,
 }: {
+  focusRef?: ComponentPropsWithRef<typeof Pressable>['ref'];
   title: string;
   onPress: () => void;
   disabled?: boolean;
@@ -23,6 +26,7 @@ export function ServerButton({
 }) {
   return (
     <Pressable
+      ref={focusRef}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{

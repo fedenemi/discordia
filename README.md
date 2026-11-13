@@ -11,10 +11,10 @@ observation hooks. See [activity and presence](docs/activity-presence.md)
 for lifecycle, unavailable states and the isolated Gateway verification command.
 
 Web and Android private calls start from existing DMs and receive incoming calls
-across navigation. Shared owns lifecycle/signaling; each platform owns microphone
-and WebRTC playback. See the [call flow](docs/private-calls.md) and
+across navigation. Shared owns lifecycle/signaling; each platform owns microphone,
+independent camera/screen capture and WebRTC playback. See the [call flow](docs/private-calls.md) and
 [short client decision](docs/adr/0025-private-call-clients.md) for device selection,
-foreground-only Android, cancellation and the remaining audible-device acceptance.
+Android background screen-sharing policy, cancellation and device acceptance.
 
 Shared exposes versioned forbidden-word management and correlated channel-message
 refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
@@ -579,8 +579,11 @@ after Servers migration `0013_member_growth` and the compatible service.
 
 ## Personal notification preferences
 
-Web and Android offer server/text-channel activity modes in Notificaciones, including explicit
-channel inheritance. Shared preserves hard mutes, unread indicators and the existing session
+Web and Android offer personal server/text-channel activity modes in server configuration →
+Notificaciones, including explicit channel inheritance. Every current member can access these
+preferences without server-administration permission. A confirmed preference reread finishes
+saving even while live delivery recovers; an unresolved write/read releases controls after ten
+seconds with uncertainty feedback and an explicit refresh action. Shared preserves hard mutes, unread indicators and the existing session
 lifecycle. Deploy Notifications V6 before exposing these controls. No App migration, dependency
 or environment variable is added. See the [Notifications contract](../discordia-notifications/docs/contracts/notification-preferences-v1.md).
 
@@ -617,3 +620,13 @@ never invent a healthy result. Updates occur on login/foreground/token renewal a
 
 The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
 status precedence and coordinated rollout. No environment variables are added.
+
+### Android private-call output
+
+Private calls expose a personal Altavoz toggle in Android. The existing local
+voice module selects the communication speaker/earpiece, retaining the prior
+Android route and mode for call teardown. Acknowledged native selection controls
+the displayed state; unsupported outputs show a retryable error. Old APKs without
+the routing methods show an update requirement. Rebuild Android before device
+acceptance. The module adds the normal MODIFY_AUDIO_SETTINGS permission; no
+runtime permission prompt, dependency, environment variable or migration is added.

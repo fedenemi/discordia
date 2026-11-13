@@ -61,8 +61,13 @@ it.each(['login', 'register'] as const)(
       '',
       kind === 'login' ? '/login' : '/register',
     );
-    const fetch = vi.fn(
-      async () => new Response(JSON.stringify(response), { status: 201 }),
+    const fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify(response), { status: 201 })
+        : new Response(
+            JSON.stringify({ items: [], next_cursor: null, lookback_days: 30 }),
+            { status: 200 },
+          ),
     );
     vi.stubGlobal('fetch', fetch);
     let resolveProfile!: () => void;
@@ -135,6 +140,10 @@ it.each(['login', 'register'] as const)(
       screen.getByRole('heading', { name: 'Empezá a conversar' }),
     ).toBeInTheDocument();
     expect(window.location.pathname).toBe('/home');
-    expect(fetch).toHaveBeenCalledOnce();
+    // The notification indicator now performs independent read-only history
+    // requests after activation. Authentication must still submit exactly once.
+    expect(
+      fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
+    ).toHaveLength(1);
   },
 );

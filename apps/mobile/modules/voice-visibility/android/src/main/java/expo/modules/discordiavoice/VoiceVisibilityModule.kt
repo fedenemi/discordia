@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import com.oney.WebRTCModule.WebRTCModuleOptions
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.Promise
 import android.view.View
 import expo.modules.kotlin.modules.Module
@@ -23,6 +24,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * through ScreenAudioService; lock and destruction always retire the call.
  */
 class VoiceVisibilityModule : Module() {
+  private val callAudioRoute = CallAudioRoute()
   private var application: Application? = null
   private var screenLease: String? = null
   @Volatile private var host: Activity? = null
@@ -41,6 +43,15 @@ class VoiceVisibilityModule : Module() {
       appContext.reactContext?.let { ScreenAudioService.stop(it, token) }
       if (screenLease == token) screenLease = null
     }
+
+    AsyncFunction("setCallSpeaker") { token: String, enabled: Boolean ->
+      val context = appContext.reactContext ?: error("Audio context unavailable")
+      callAudioRoute.select(context, token, enabled)
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("resetCallSpeaker") { token: String ->
+      callAudioRoute.restore(token)
+    }.runOnQueue(Queues.MAIN)
 
     Function("isVisible") {
       val activity = appContext.currentActivity
@@ -82,6 +93,7 @@ class VoiceVisibilityModule : Module() {
   }
 
   private fun release() {
+    callAudioRoute.restore()
     screenLease?.let { token ->
       appContext.reactContext?.let { ScreenAudioService.stop(it, token) }
     }

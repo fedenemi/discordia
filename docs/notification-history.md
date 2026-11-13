@@ -33,14 +33,32 @@ time before comparing PostgreSQL microseconds with MongoDB milliseconds. The mer
 exhausted source before consuming an older head from another source; each action allows at most
 three reads per source and returns at most 25 rows. Source buffers remain finite.
 
+## Web origins and new-entry indicator
+
+Web enriches the current window with existing authorized Servers navigation reads
+and a batched Users profile-name read. Mention rows show server and channel names;
+received DM rows show the author's display name. Missing or denied metadata uses
+an unavailable label, never fabricated names. Page/login replacement aborts reads
+and prevents old labels from rendering; opening a row still reauthorizes access.
+
+The Web rail's blue dot means entries newer than the last successful center view,
+not unread channel messages. Opening the visible center advances a browser-login
+watermark containing only creation position and same-time entry IDs. Older pages
+cannot move it backwards. Session storage retains it across reloads for the same
+login, with an in-memory fallback when storage is unavailable; accounts/logins do
+not share it. No channel read-progress command is sent. The center and rail refresh
+bounded history while visible every 15 seconds and on foreground return. Refresh
+errors cannot establish an empty result or silently clear a confirmed indicator.
+Android's history presentation and APK remain unchanged by this Web refinement.
+
 ## Login, lifecycle and transport
 
 `useNotificationHistory` owns a per-view, immutable-login state owner. It copies source cursor
 state and commits only complete successful reads. A replacement login gets an empty owner
 synchronously; old completions cannot render in it. Token renewal keeps the same identity.
 Route teardown/backgrounding aborts requests and clears the owned view/cursors; foreground
-starts a new refresh. StrictMode cleanup/remount cannot revive an old request. Metadata is never
-persisted in browser/native storage or logs.
+starts a new refresh. StrictMode cleanup/remount cannot revive an old request. History rows and source labels are never persisted in browser/native storage or logs.
+Web separately retains the minimal center-seen watermark described below.
 
 `gatewayNotificationHistory.ts` sends only current in-memory bearer authentication to the
 configured Gateway. Complete owner reads have an eight-second bound and 512 KiB body limit,

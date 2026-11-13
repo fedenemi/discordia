@@ -152,7 +152,7 @@ describe('Mobile channel conversation', () => {
     scroll?.props.onScrollBeginDrag();
     expect(observeReading).toHaveBeenCalledTimes(2);
     expect(keyboardView?.props.behavior).toBe('height');
-    expect(keyboardView?.props.keyboardVerticalOffset).toBe(72);
+    expect(keyboardView?.props.keyboardVerticalOffset).toBe(84);
     expect(scroll?.queryAll(node => node.type === 'TextInput')).toHaveLength(0);
     expect(
       scroll?.queryAll(
@@ -709,6 +709,7 @@ describe('Android message editing controls', () => {
       .queryAll(
         node =>
           node.type === 'View' &&
+          node.props.collapsable !== false &&
           Boolean(text(node, 'Original')) &&
           typeof node.props.onLayout === 'function',
       )

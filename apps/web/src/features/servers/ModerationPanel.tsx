@@ -93,6 +93,15 @@ function ModerationWorkspace({
     props.refreshNavigation,
     open && section === 'bans',
   );
+  const wasOpen = useRef(open);
+  // The workspace stays mounted while hidden to preserve uncertain commands.
+  // A completed roster can therefore predate joins made outside this panel.
+  useEffect(() => {
+    if (open && !wasOpen.current && state.members.loaded) {
+      void state.members.refresh();
+    }
+    wasOpen.current = open;
+  }, [open, state.members.loaded, state.members.refresh]);
   const audit = useModerationAudit(
     props.serverId,
     props.adapter,
@@ -308,16 +317,14 @@ function RosterControls({ state }: { state: State }) {
   return (
     <>
       <div className="moderation-actions">
-        {(members.error || members.stale) && (
-          <button
-            type="button"
-            data-moderation-refresh
-            disabled={members.loading || locked}
-            onClick={() => void members.refresh()}
-          >
-            Actualizar miembros
-          </button>
-        )}
+        <button
+          type="button"
+          data-moderation-refresh
+          disabled={members.loading || locked}
+          onClick={() => void members.refresh()}
+        >
+          Actualizar miembros
+        </button>
         {members.namesError && (
           <button
             type="button"
