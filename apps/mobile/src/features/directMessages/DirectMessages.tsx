@@ -1,3 +1,4 @@
+import { MessageKeyboardView } from '../../components/ui/MessageKeyboardView';
 import { PublicProfileTrigger } from '../profile/ConnectedPublicProfile';
 import { mobileAttachmentId } from '../../core/mobileMessageAttachments';
 import { loadMobileConfig } from '../../core/config';
@@ -9,14 +10,7 @@ import {
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { PrivateCallButton } from '../privateCalls/PrivateCallPanel';
 import { useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   useAttachmentDraft,
   type DirectMessage,
@@ -38,9 +32,6 @@ const labels = {
   disconnected: 'Desconectado',
   recovering: 'Recuperando mensajes…',
 };
-
-// Android keyboard coordinates are screen-relative. Match ChannelConversation adjustment.
-const androidKeyboardGap = 12;
 
 export function DirectMessages({
   model,
@@ -158,12 +149,7 @@ export function DirectMessages({
   const canAct = !model.pending && !model.uncertain && model.connection === 'connected';
 
   return (
-    <KeyboardAvoidingView
-      style={styles.body}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={
-        Platform.OS === 'android' ? topInset - androidKeyboardGap : 0
-      }>
+    <MessageKeyboardView style={styles.body} topInset={topInset}>
       <ChannelHeader
         name={model.selected.name}
         server="Mensajes directos"
@@ -419,7 +405,7 @@ export function DirectMessages({
       {managingContact && (
         <UserBlockSheet target={model.selected} close={() => setManagingContact(false)} />
       )}
-    </KeyboardAvoidingView>
+    </MessageKeyboardView>
   );
 }
 
