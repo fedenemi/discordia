@@ -104,3 +104,24 @@ describe('shared private audio negotiation', () => {
     expect(f.failed).toHaveBeenCalledOnce();
   });
 });
+
+it.each([true, false])(
+  'prepares media before SDP for caller=%s without opening camera',
+  async (offerer) => {
+    const d = deviceFixture();
+    const prepare = vi.fn();
+    d.device.prepare = prepare;
+    const f = setup(d.factory);
+    f.audio.start(offerer);
+    await flush();
+    expect(d.device.prepare).toHaveBeenCalledExactlyOnceWith(offerer);
+    if (!offerer) {
+      f.audio.receive({ type: 'offer', sdp: 'offer' });
+      await flush();
+    }
+    const create = offerer ? d.peer.createOffer : d.peer.createAnswer;
+    expect(prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      create.mock.invocationCallOrder[0],
+    );
+  },
+);
