@@ -91,8 +91,12 @@ To embed it, create an **Embed → Secure** share in Datadog with the intended d
 period (for example Last 7 days) and viewer timeframe controls enabled. Only this
 reviewed global-aggregate dashboard should be shared. Configure Users alone with:
 
-- `DATADOG_EMBED_BASE_URL`: the HTTPS `/dash/` base URL provided for the secure share,
-  for the selected site, with no token, query, fragment or embedded credentials.
+- `DATADOG_EMBED_BASE_URL`: the HTTPS base URL shown for the secure share. Datadog
+  serves it from the site's sharing host under `/sb/secure-embed/`, for example
+  `https://p.datadoghq.com/sb/secure-embed/<share id>` for `datadoghq.com` or
+  `https://p.us3.datadoghq.com/sb/secure-embed/<share id>` for `us3.datadoghq.com`.
+  Users and Backoffice reject any other host or path, plus any token, query,
+  fragment or embedded credentials.
 - `DATADOG_EMBED_CREDENTIAL`: the credential displayed when that secure share is
   created. Configure both values together or leave both blank.
 
