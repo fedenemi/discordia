@@ -574,6 +574,12 @@ class ModerationAuditEntry(Base):
             "occurred_at",
             "id",
         ),
+        Index(
+            "ix_moderation_audit_entries_target_occurred_at_id",
+            "target_user_id",
+            "occurred_at",
+            "id",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -647,6 +653,12 @@ class ModerationReport(Base):
             "ix_moderation_reports_server_status_created_at_id",
             "server_id",
             "status",
+            "created_at",
+            "id",
+        ),
+        Index(
+            "ix_moderation_reports_target_created_at_id",
+            "target_user_id",
             "created_at",
             "id",
         ),

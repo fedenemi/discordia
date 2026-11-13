@@ -110,7 +110,7 @@ class SqlAlchemyModerationReportRepository:
                 ModerationReport.request_id == request_id,
             )
         )
-        return _details(report) if report is not None else None
+        return report_details(report) if report is not None else None
 
     async def find_pending_target(
         self, server_id: UUID, reporter_user_id: UUID, command: CreateReport
@@ -134,7 +134,7 @@ class SqlAlchemyModerationReportRepository:
                 target_filter,
             )
         )
-        return _details(report) if report is not None else None
+        return report_details(report) if report is not None else None
 
     async def insert(
         self,
@@ -164,7 +164,7 @@ class SqlAlchemyModerationReportRepository:
         )
         self._session.add(report)
         await self._session.flush([report])
-        return _details(report)
+        return report_details(report)
 
     async def find_cursor(self, server_id: UUID, report_id: UUID) -> ModerationReportDetails | None:
         """Resolve a retained anchor even after it leaves the pending catalog."""
@@ -174,7 +174,7 @@ class SqlAlchemyModerationReportRepository:
                 ModerationReport.id == report_id,
             )
         )
-        return _details(report) if report is not None else None
+        return report_details(report) if report is not None else None
 
     async def list_pending(
         self,
@@ -202,7 +202,7 @@ class SqlAlchemyModerationReportRepository:
                 ModerationReport.created_at.desc(), ModerationReport.id.desc()
             ).limit(limit + 1)
         )
-        return [_details(report) for report in reports]
+        return [report_details(report) for report in reports]
 
     async def find_report(
         self, server_id: UUID, report_id: UUID, *, lock: bool
@@ -215,7 +215,7 @@ class SqlAlchemyModerationReportRepository:
         if lock:
             statement = statement.with_for_update()
         report = await self._session.scalar(statement)
-        return _details(report) if report is not None else None
+        return report_details(report) if report is not None else None
 
     async def resolve(
         self,
@@ -231,7 +231,7 @@ class SqlAlchemyModerationReportRepository:
         stored.resolved_at = resolved_at
         stored.resolved_by_user_id = actor_user_id
         await self._session.flush([stored])
-        return _details(stored)
+        return report_details(stored)
 
     async def commit(self) -> None:
         """Commit the report insert or terminal transition as the success boundary."""
@@ -242,7 +242,7 @@ class SqlAlchemyModerationReportRepository:
         await self._session.rollback()
 
 
-def _details(report: ModerationReport) -> ModerationReportDetails:
+def report_details(report: ModerationReport) -> ModerationReportDetails:
     """Translate one ORM row into a content-free application value."""
     target: ReportTarget
     if report.target_type == "user":
