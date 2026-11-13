@@ -102,26 +102,29 @@ export async function readEmbed(signal?: AbortSignal): Promise<Embed> {
   } catch {
     throw new ApiError(200, 'invalid_response');
   }
+  // Datadog serves secure shares from each site's sharing host (p.<site>).
   const hosts = [
-    'app.datadoghq.com',
-    'app.datadoghq.eu',
-    'us3.datadoghq.com',
-    'us5.datadoghq.com',
-    'ap1.datadoghq.com',
-    'ap2.datadoghq.com',
-    'uk1.datadoghq.com',
+    'p.datadoghq.com',
+    'p.datadoghq.eu',
+    'p.us3.datadoghq.com',
+    'p.us5.datadoghq.com',
+    'p.ap1.datadoghq.com',
+    'p.ap2.datadoghq.com',
+    'p.uk1.datadoghq.com',
   ];
   const localEmulator =
     import.meta.env.DEV &&
     url.origin === 'http://127.0.0.1:18007' &&
     url.pathname === '/dash/local';
   if (
-    (!localEmulator && (url.protocol !== 'https:' || !hosts.includes(url.hostname))) ||
+    (!localEmulator &&
+      (url.protocol !== 'https:' ||
+        !hosts.includes(url.hostname) ||
+        url.port ||
+        !url.pathname.startsWith('/sb/secure-embed/'))) ||
     url.username ||
     url.password ||
-    (!localEmulator && url.port) ||
     url.hash ||
-    !url.pathname.startsWith('/dash/') ||
     !/^[0-9a-f]{64}$/.test(url.searchParams.get('token') ?? '') ||
     !/^[0-9a-f]{32}$/.test(url.searchParams.get('nonce') ?? '') ||
     !/^\d+$/.test(url.searchParams.get('ts') ?? '') ||

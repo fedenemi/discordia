@@ -35,7 +35,7 @@ function validEmbed() {
   const ts = Math.floor(Date.now() / 1000);
   return {
     enabled: true,
-    url: `https://app.datadoghq.com/dash/shared/test?token=${'a'.repeat(64)}&nonce=${'b'.repeat(32)}&ts=${ts}`,
+    url: `https://p.datadoghq.com/sb/secure-embed/test?token=${'a'.repeat(64)}&nonce=${'b'.repeat(32)}&ts=${ts}`,
     expires_at: new Date((ts + 1800) * 1000).toISOString(),
   };
 }
@@ -56,7 +56,7 @@ afterEach(() => {
 it('accepts only the fixed local emulator URL in development builds', async () => {
   const embed = validEmbed();
   embed.url = embed.url.replace(
-    'https://app.datadoghq.com/dash/shared/test',
+    'https://p.datadoghq.com/sb/secure-embed/test',
     'http://127.0.0.1:18007/dash/local',
   );
   fetchMock.mockImplementation(() => Promise.resolve(json(embed)));
@@ -210,12 +210,17 @@ describe('global metrics', () => {
   });
 
   it('rejects untrusted and credential-bearing graph destinations', async () => {
+    const query = new URL(validEmbed().url).search;
     for (const url of [
-      'https://malicious.test/dash/shared/test',
+      'https://malicious.test/sb/secure-embed/test',
       'javascript:alert(1)',
-      'https://key@app.datadoghq.com/dash/shared/test',
+      'https://key@p.datadoghq.com/sb/secure-embed/test',
+      'https://app.datadoghq.com/dash/shared/test',
+      'https://p.datadoghq.com/dash/shared/test',
+      'https://p.datadoghq.com:8443/sb/secure-embed/test',
+      'http://p.datadoghq.com/sb/secure-embed/test',
     ]) {
-      fetchMock.mockResolvedValueOnce(json({ ...validEmbed(), url }));
+      fetchMock.mockResolvedValueOnce(json({ ...validEmbed(), url: url + query }));
       await expect(readEmbed()).rejects.toMatchObject({ code: 'invalid_response' });
     }
   });
