@@ -7,14 +7,19 @@ import pytest
 from sqlalchemy import delete, insert, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.modules.identity.administration.repository import SqlAlchemyAdministrativeUserRepository
+from app.modules.identity.administration.repository import (
+    SqlAlchemyAdministrativeUserRepository,
+    SqlAlchemyUserInvestigationRepository,
+)
 from app.modules.identity.administration.schemas import AdminUserListQuery
 from app.modules.identity.administration.service import (
     AdministrativeActor,
     InvalidUserListCursorError,
     list_administrative_users,
+    read_user_investigation,
 )
-from app.modules.identity.models import Profile, User
+from app.modules.identity.metrics.models import UserActivityDay
+from app.modules.identity.models import AccountAction, Profile, User
 
 pytestmark = pytest.mark.integration
 
@@ -121,6 +126,54 @@ async def test_invalid_or_changed_anchor_requires_restart(
             AdministrativeActor(uuid4(), True),
             AdminUserListQuery(q="alpha", status="suspended", cursor=anchor),
         )
+
+
+async def test_investigation_reads_window_actions_and_actor_names(
+    account_listing, database_connection
+):
+    repository, rows = account_listing
+    target, staff = rows[0]["id"], rows[2]["id"]
+    today = datetime.now(UTC).date()
+    for day in (today, today - timedelta(days=29), today - timedelta(days=30)):
+        await database_connection.execute(insert(UserActivityDay).values(day=day, user_id=target))
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    for version, (action, origin, actor) in enumerate(
+        [
+            ("staff_granted", "bootstrap", None),
+            ("suspended", "staff", staff),
+            ("reactivated", "staff", staff),
+        ],
+        start=1,
+    ):
+        await database_connection.execute(
+            insert(AccountAction).values(
+                user_id=target,
+                actor_user_id=actor,
+                origin=origin,
+                action=action,
+                security_version=version,
+                created_at=base + timedelta(hours=version),
+            )
+        )
+    async with AsyncSession(bind=database_connection) as session:
+        dossier = SqlAlchemyUserInvestigationRepository(session)
+        investigation = await read_user_investigation(
+            dossier, AdministrativeActor(uuid4(), True), target
+        )
+        assert await dossier.find_account(uuid4()) is None
+        assert len(await dossier.list_account_actions(target, 2)) == 2
+    assert investigation.account.model_dump() == rows[0]
+    assert investigation.activity.active_days == [today, today - timedelta(days=29)]
+    assert investigation.activity.tracking_started_at is not None
+    assert [action.action for action in investigation.account_actions] == [
+        "reactivated",
+        "suspended",
+        "staff_granted",
+    ]
+    assert investigation.account_actions[0].actor_name == rows[2]["name"]
+    assert investigation.account_actions[2].actor_user_id is None
+    assert investigation.account_actions[2].actor_name is None
+    assert investigation.more_account_actions is False
 
 
 async def test_whitespace_search_and_empty_results(account_listing):
