@@ -60,6 +60,11 @@ flowchart TB
   communications -->|Unread controls over existing /ws| gateway
   gateway -->|Existing /ws route; unread controls| web
   gateway -->|Existing /ws route; unread controls| mobile
+  servers -. "Live dispatch events<br/>planned, realtime gateway v1" .-> broker
+  users -. "Live dispatch events · planned" .-> broker
+  notifications -. "Live dispatch events · planned" .-> broker
+  broker -. "Exclusive live queue per process · planned" .-> communications
+  communications -. "Session socket payload dispatch<br/>over existing /ws · planned" .-> gateway
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -->|Channel / server deletion request| notifications
@@ -422,3 +427,18 @@ permission, and authenticated Web/Android clients poll through Gateway. The
 [contract](contracts/platform-status-v1.md) owns the cross-client flow and rollout.
 The [decision](adr/0007-platform-status-ownership-and-polling.md) explains ownership,
 polling and the limitation during Users/Gateway outages.
+
+## Live updates
+
+Planned, not yet implemented: the [realtime gateway contract](contracts/realtime-gateway-v1.md)
+and [ADR 0008](adr/0008-payload-dispatch-live-updates.md) replace hint-plus-re-read
+delivery, focus-driven reads, manual refresh controls and the platform-status poll
+with payload events. Servers, Users and Notifications each write a
+`<owner>.live_dispatch.v1` outbox event that carries the client payload and names its
+audience. Every Communications process consumes it on its own exclusive queue,
+resolves the audience to local sockets (asking Servers for permission and channel
+audiences) and relays it on one session socket over the existing Gateway `/ws`.
+Clients patch local state; HTTP remains the first load and the repair after a
+reconnect. No service, broker, Gateway route or environment variable is added.
+The navigation, unread and platform-status contracts stay in force until the
+DIS-385 phase that replaces each one ships.
