@@ -1,5 +1,9 @@
 import { WebPlatformStatus } from './features/platformStatus/PlatformStatus';
-import { createGatewayPlatformStatusReader } from '@discordia/shared';
+import {
+  createGatewayPlatformStatusReader,
+  createLiveGateway,
+  LiveGatewayProvider,
+} from '@discordia/shared';
 import { PublicProfileProvider } from './features/profile/ConnectedPublicProfile';
 import { bindWebPresenceLifecycle } from './core/webPresence';
 import { WebPrivateCalls } from './features/privateCalls/PrivateCalls';
@@ -66,6 +70,7 @@ import { createWebChannelMessagesAdapter } from './core/webChannelMessagesAdapte
 import { createWebVoicePresenceAdapter } from './core/webVoicePresenceAdapter';
 import { createWebUnreadLiveAdapter } from './core/webUnreadLiveAdapter';
 import { WebUnreadLifecycle } from './core/WebUnreadLifecycle';
+import { LiveConnectionBanner } from './features/live/LiveConnectionBanner';
 import {
   forgetSessionUser,
   restoreSessionUser,
@@ -83,6 +88,7 @@ startWebPushOpenBridge();
 
 const { apiBaseUrl } = loadWebConfig();
 const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
+const liveGateway = createLiveGateway(apiBaseUrl, openBrowserSocket);
 const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
 const messageSearchReader = createGatewayMessageSearchReader(apiBaseUrl);
 const presenceAdapter = createGatewayPresenceAdapter(
@@ -191,74 +197,77 @@ createRoot(root).render(
   <StrictMode>
     <SessionBootstrap restore={restoreWebSession}>
       <ToastProvider>
-        <WebPlatformStatus reader={platformStatusReader} />
-        <PresenceProvider
-          adapter={presenceAdapter}
-          bindLifecycle={bindWebPresenceLifecycle}
-        >
-          <PublicProfileProvider adapter={publicProfileAdapter}>
-            <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
-              <WebServerMetadataLifecycle />
-              <NotificationSessionProvider
-                adapter={gatewayUnreadAdapter}
-                canAlert={() => document.visibilityState === 'visible'}
-                liveAdapter={webUnreadLiveAdapter}
-              >
-                <WebUnreadLifecycle />
-                <DirectMessagesProvider
-                  adapter={directAdapter}
-                  names={gatewayProfileSummariesReader}
-                  bindLifecycle={bindWebDirectLifecycle}
+        <LiveGatewayProvider gateway={liveGateway}>
+          <LiveConnectionBanner />
+          <WebPlatformStatus reader={platformStatusReader} />
+          <PresenceProvider
+            adapter={presenceAdapter}
+            bindLifecycle={bindWebPresenceLifecycle}
+          >
+            <PublicProfileProvider adapter={publicProfileAdapter}>
+              <ServerMetadataSessionProvider adapter={gatewayServersAdapter}>
+                <WebServerMetadataLifecycle />
+                <NotificationSessionProvider
+                  adapter={gatewayUnreadAdapter}
+                  canAlert={() => document.visibilityState === 'visible'}
+                  liveAdapter={webUnreadLiveAdapter}
                 >
-                  <WebPushNotifications
-                    adapter={pushAdapter}
-                    config={pushConfig}
-                  />
-                  <RegistrationEnergyProvider>
-                    <WebPrivateCalls
-                      base={apiBaseUrl}
-                      refresh={refreshSession}
-                      names={gatewayProfileSummariesReader}
-                    >
-                      <App
-                        login={login}
-                        googleLogin={googleLogin}
-                        userBlocksAdapter={gatewayUserBlocksAdapter}
-                        register={register}
-                        logout={logout}
-                        refreshSession={refreshSession}
-                        recoveryAdapter={gatewayPasswordRecovery}
-                        profileReader={gatewayProfileReader}
-                        profileUpdater={gatewayProfileUpdater}
-                        serversAdapter={gatewayServersAdapter}
-                        rolesAdapter={gatewayRolesAdapter}
-                        channelRoleOverridesAdapter={
-                          channelRoleOverridesAdapter
-                        }
-                        roleMemberNamesReader={gatewayProfileNamesReader}
-                        memberRolesAdapter={gatewayRolesAdapter}
-                        profileNamesReader={gatewayProfileNamesReader}
-                        profileSummariesReader={gatewayProfileSummariesReader}
-                        moderationAdapter={gatewayModerationAdapter}
-                        messagesAdapter={webChannelMessagesAdapter}
-                        messageSearchReader={messageSearchReader}
-                        voicePresenceAdapter={webVoicePresenceAdapter}
-                        invitationsAdapter={gatewayInvitationsAdapter}
-                        unreadAdapter={gatewayUnreadAdapter}
-                        ownershipTransfersAdapter={
-                          gatewayOwnershipTransfersAdapter
-                        }
-                        redeemInvitation={redeemInvitation}
-                        initialInviteToken={initialInviteToken}
-                        twoFactorAdapter={gatewayTwoFactorAdapter}
-                      />
-                    </WebPrivateCalls>
-                  </RegistrationEnergyProvider>
-                </DirectMessagesProvider>
-              </NotificationSessionProvider>
-            </ServerMetadataSessionProvider>
-          </PublicProfileProvider>
-        </PresenceProvider>
+                  <WebUnreadLifecycle />
+                  <DirectMessagesProvider
+                    adapter={directAdapter}
+                    names={gatewayProfileSummariesReader}
+                    bindLifecycle={bindWebDirectLifecycle}
+                  >
+                    <WebPushNotifications
+                      adapter={pushAdapter}
+                      config={pushConfig}
+                    />
+                    <RegistrationEnergyProvider>
+                      <WebPrivateCalls
+                        base={apiBaseUrl}
+                        refresh={refreshSession}
+                        names={gatewayProfileSummariesReader}
+                      >
+                        <App
+                          login={login}
+                          googleLogin={googleLogin}
+                          userBlocksAdapter={gatewayUserBlocksAdapter}
+                          register={register}
+                          logout={logout}
+                          refreshSession={refreshSession}
+                          recoveryAdapter={gatewayPasswordRecovery}
+                          profileReader={gatewayProfileReader}
+                          profileUpdater={gatewayProfileUpdater}
+                          serversAdapter={gatewayServersAdapter}
+                          rolesAdapter={gatewayRolesAdapter}
+                          channelRoleOverridesAdapter={
+                            channelRoleOverridesAdapter
+                          }
+                          roleMemberNamesReader={gatewayProfileNamesReader}
+                          memberRolesAdapter={gatewayRolesAdapter}
+                          profileNamesReader={gatewayProfileNamesReader}
+                          profileSummariesReader={gatewayProfileSummariesReader}
+                          moderationAdapter={gatewayModerationAdapter}
+                          messagesAdapter={webChannelMessagesAdapter}
+                          messageSearchReader={messageSearchReader}
+                          voicePresenceAdapter={webVoicePresenceAdapter}
+                          invitationsAdapter={gatewayInvitationsAdapter}
+                          unreadAdapter={gatewayUnreadAdapter}
+                          ownershipTransfersAdapter={
+                            gatewayOwnershipTransfersAdapter
+                          }
+                          redeemInvitation={redeemInvitation}
+                          initialInviteToken={initialInviteToken}
+                          twoFactorAdapter={gatewayTwoFactorAdapter}
+                        />
+                      </WebPrivateCalls>
+                    </RegistrationEnergyProvider>
+                  </DirectMessagesProvider>
+                </NotificationSessionProvider>
+              </ServerMetadataSessionProvider>
+            </PublicProfileProvider>
+          </PresenceProvider>
+        </LiveGatewayProvider>
       </ToastProvider>
     </SessionBootstrap>
   </StrictMode>,

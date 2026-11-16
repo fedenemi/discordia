@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useLiveEvent, useLiveResync } from '../live/LiveGatewayProvider';
+import { parseLiveRole } from './gatewayRolesAdapter';
 import {
   RoleError,
+  mergeRoleCatalog,
   validateRoleName,
   type CreateRoleInput,
   type RolesAdapter,
@@ -201,6 +204,8 @@ function useCatalogActions(
  * authorized rows for retry, while a lost session, server, or permission clears
  * them. A stale cursor stops paging until the consumer explicitly refreshes the
  * first page; the hook never turns one action into a fetch-all loop.
+ * Roles created by other members arrive as live events and are merged without
+ * a read; a resync (reconnect or possible missed change) re-reads the first page.
  */
 export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
   const scope = useRoleScope(serverId, adapter);
@@ -224,6 +229,22 @@ export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
     [adapter, scope.scopeRef, update, version, serverId],
   );
   useCatalogLifecycle(version, loadPage, active);
+  useLiveEvent('server.role.created', (dispatch) => {
+    if (dispatch.serverId !== serverId) return;
+    const role = parseLiveRole(dispatch.data.role, serverId);
+    if (!role) return void loadPage(null, true);
+    // A new role sorts last, so it belongs only to a fully loaded catalog;
+    // with pages still unread it arrives with the page that contains it.
+    update(version, (previous) =>
+      previous.loaded && previous.nextCursor === null
+        ? { ...previous, roles: mergeRoleCatalog(previous.roles, role) }
+        : previous,
+    );
+  });
+  useLiveResync((resync) => {
+    if (!resync.serverId || resync.serverId === serverId)
+      void loadPage(null, true);
+  });
   const actions = useCatalogActions(loadPage, state);
   return {
     roles: state.roles,
