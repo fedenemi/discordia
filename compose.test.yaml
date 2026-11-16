@@ -442,6 +442,16 @@ services:
     volumes:
       - ./scripts/support:/test-support:ro
 
+  live-gateway-probe:
+    image: discordia-communications:test
+    entrypoint: ["python", "/test-support/live-gateway-probe.py"]
+    environment:
+      TEST_GATEWAY_HTTP_URL: http://gateway:8000
+      TEST_GATEWAY_WEBSOCKET_URL: ws://gateway:8000/ws
+      TEST_ACCOUNT_PASSWORD: ${TEST_ACCOUNT_PASSWORD:-}
+    volumes:
+      - ./scripts/support:/test-support:ro
+
   servers-db-test:
     image: postgres:17.9-bookworm
     environment:
