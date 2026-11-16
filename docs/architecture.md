@@ -1404,6 +1404,12 @@ Role administration records these events, all addressed to every member:
 | `server.default_role.selected` | `role_id` | The default pointer really changes |
 | `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | A role is really assigned or removed |
 
+Channel-tree changes (category creation, channel creation, edit, move and
+deletion, and a reorder that really changes the order) record one
+`server.navigation.changed` event with only `order_version`. Navigation is
+filtered per viewer and carries per-viewer capability hints, so the event names
+no channel and each client re-reads its own authorized tree once in response.
+
 `role` is the same object the HTTP role endpoints return. A command that changes
 nothing (a repeated assignment, an already-selected default, an already-satisfied
 order) records no event. `access_version` is the server revision after the

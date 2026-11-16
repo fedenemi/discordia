@@ -40,6 +40,26 @@ def server_permission_audience(permission: str) -> dict[str, object]:
     return {"kind": "server_permission", "permission": permission}
 
 
+def record_navigation_changed(session: AsyncSession, server: Server) -> None:
+    """Tell every member that the channel tree changed, without describing it.
+
+    Navigation is different for each viewer: Servers filters channels by the
+    viewer's current grants and adds per-viewer capability hints. One shared
+    payload could not be patched into every member's tree without either leaking
+    a hidden channel or guessing another member's visibility, so this event
+    names no channel and carries only the order revision. Each client re-reads
+    its own authorized tree once, in response to this event and never on a timer.
+    The caller must hold the server row lock, as for every live event.
+    """
+    record_live_event(
+        session,
+        server,
+        SERVER_MEMBERS,
+        "server.navigation.changed",
+        {"order_version": str(server.order_version)},
+    )
+
+
 def record_live_event(
     session: AsyncSession,
     server: Server,

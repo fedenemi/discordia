@@ -237,3 +237,59 @@ async def test_every_role_mutation_records_one_ordered_event_with_the_new_state(
     assert second_default == {"role_id": str(c.default_role_id)}
     assert removed["role_id"] == role_id
     assert int(removed["access_version"]) > int(order["access_version"])
+
+
+async def test_channel_tree_changes_announce_navigation_without_naming_channels(
+    assignment_client, role_community, live_events
+):
+    c = role_community
+    owner = identity(c.owner)
+    base = f"/api/v1/servers/{c.server_id}"
+    category = await assignment_client.post(
+        f"{base}/categories", json={"name": "Estudio"}, headers=owner
+    )
+    assert category.status_code == 201, category.text
+    channel = await assignment_client.post(
+        f"{base}/channels",
+        json={"name": "apuntes", "kind": "text", "category_id": category.json()["id"]},
+        headers=owner,
+    )
+    assert channel.status_code == 201, channel.text
+    channel_id = channel.json()["id"]
+    renamed = await assignment_client.patch(
+        f"{base}/channels/{channel_id}",
+        json={"name": "resumenes", "version": channel.json()["version"]},
+        headers=owner,
+    )
+    assert renamed.status_code == 200, renamed.text
+    # Moving the only channel of its category to its own position changes nothing.
+    unchanged = await assignment_client.patch(
+        f"{base}/navigation-order",
+        json={
+            "resource_type": "channel",
+            "resource_id": channel_id,
+            "category_id": category.json()["id"],
+            "position": 0,
+            "order_version": renamed.json()["order_version"],
+        },
+        headers=owner,
+    )
+    assert unchanged.status_code == 200, unchanged.text
+    refused = await assignment_client.post(
+        f"{base}/channels", json={"name": "no", "kind": "text"}, headers=identity(c.member)
+    )
+    assert refused.status_code == 403
+    deleted = await assignment_client.request(
+        "DELETE",
+        f"{base}/channels/{channel_id}",
+        json={"confirm_channel_name": "resumenes"},
+        headers=owner,
+    )
+    assert deleted.status_code in (200, 202), deleted.text
+
+    events = [row.payload for row in await live_events(c.server_id)]
+    assert [event["event"] for event in events] == ["server.navigation.changed"] * 4
+    assert [event["seq"] for event in events] == ["2", "3", "4", "5"]
+    assert all(event["audience"] == {"kind": "server_members"} for event in events)
+    assert all(set(event["data"]) == {"order_version"} for event in events)
+    assert events[1]["data"]["order_version"] == channel.json()["order_version"]
