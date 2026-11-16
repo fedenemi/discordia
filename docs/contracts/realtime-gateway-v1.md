@@ -165,7 +165,10 @@ The envelope keeps the shared four fields `id`, `type`, `occurred_at`, `payload`
   `discordia.communications.live.v1.<process-epoch-uuid>` bound to the three exact
   keys, limited to 4,096 messages with reject-publish. This is a copy per process,
   not a competing queue, and it is separate from the durable revocation queue so
-  a poison UI event can never delay a security eviction.
+  a poison UI event can never delay a security eviction. The same queue also
+  binds the existing `servers.membership_changed.v1` key, read only to keep the
+  local scope registry current; enforcement of that event stays with the durable
+  revocation consumer.
 - Consumers tolerate duplicates and reordering. Communications acknowledges an
   event after it has written, closed or resynced every attributed socket.
 
