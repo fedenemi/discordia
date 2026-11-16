@@ -273,7 +273,7 @@ def test_production_settings_require_internal_service_credential() -> None:
 
 def test_outbox_settings_defaults() -> None:
     settings = OutboxSettings()
-    assert settings.poll_interval_seconds == 1.0
+    assert settings.poll_interval_seconds == 30.0
     assert settings.lease_duration_seconds == 30.0
     assert settings.batch_size == 50
     assert settings.max_attempts == 5

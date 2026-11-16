@@ -144,9 +144,14 @@ class RabbitMQSettings(BaseModel):
 
 
 class OutboxSettings(BaseModel):
-    """Configure polling and leasing parameters for the transactional outbox worker."""
+    """Configure the safety sweep and leasing of the transactional outbox worker.
 
-    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    A committed outbox insert wakes the worker, so ``poll_interval_seconds`` only
+    bounds how long a row with a missed signal, written by another process, or
+    left by a crashed lease can wait.
+    """
+
+    poll_interval_seconds: float = Field(default=30.0, gt=0, le=60)
     lease_duration_seconds: float = Field(default=30.0, gt=0, le=300)
     batch_size: int = Field(default=50, ge=1, le=500)
     max_attempts: int = Field(default=5, ge=1, le=20)

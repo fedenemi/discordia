@@ -426,6 +426,20 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
   stay pending, so a missing Notifications queue delays rather than drops them.
   Permanently malformed rows fail without retrying forever.
 
+The processor no longer polls the outbox every second. `OutboxCommitListener`
+(`app/db/outbox_wake.py`) is registered on the MongoDB client and watches the
+driver's own commands: when a transaction that inserted into `message_outbox`
+reports a successful `commitTransaction`, it sets the processor's wake event.
+The signal therefore cannot run ahead of the commit, a read-only or aborted
+transaction raises none, and no repository has to signal by hand. Only session
+and transaction identifiers are tracked, never command documents.
+
+The signal is in-process and only a hint. `OUTBOX_POLL_INTERVAL_SECONDS` now sets
+a safety sweep (default 30 seconds) that recovers rows written by the other
+instance, leases abandoned by a crash, and any missed signal; the processor also
+wakes for the earliest retry it scheduled itself. Change streams were not used,
+in line with [infra ADR 0005](../../discordia-infra/docs/adr/0005-local-multi-instance-channel-messaging.md).
+
 ### Moderator deletion audit boundary
 
 ```mermaid

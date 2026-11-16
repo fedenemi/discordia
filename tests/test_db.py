@@ -46,7 +46,7 @@ def test_application_lifespan_owns_client_and_majority_database(
     monkeypatch,
 ) -> None:
     stub = StubLifespanClient()
-    monkeypatch.setattr(factory, "create_mongo_client", lambda _settings: stub)
+    monkeypatch.setattr(factory, "create_mongo_client", lambda _settings, **_options: stub)
 
     application = factory.create_app(settings)
     with TestClient(application):
