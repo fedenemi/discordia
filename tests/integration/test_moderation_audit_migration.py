@@ -100,7 +100,7 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
                 .order_by(ModerationAuditEntry.occurred_at, ModerationAuditEntry.id)
             )
         )
-    assert revision == "0021_live_dispatch"
+    assert revision == "0022_outbox_notify"
     assert [entry.action for entry in entries] == [
         "member_muted",
         "user_banned",
@@ -130,5 +130,5 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
     assert "Moderation audit history requires forward repair" in refused.stderr
     async with factory() as session:
         assert await session.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0021_live_dispatch"
+            "0022_outbox_notify"
         )

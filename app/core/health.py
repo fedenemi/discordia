@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0021_live_dispatch"
+EXPECTED_DATABASE_REVISION = "0022_outbox_notify"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -204,6 +204,11 @@ SCHEMA_READINESS_QUERY = r"""
               AND contype = 'c' AND convalidated
               AND pg_get_expr(conbin, conrelid) = '(live_seq > 0)'
         ) AS live_seq_ready,
+        EXISTS (
+            SELECT 1 FROM pg_trigger
+            WHERE tgrelid = to_regclass('public.community_outbox')
+              AND tgname = 'community_outbox_notify' AND NOT tgisinternal AND tgenabled = 'O'
+        ) AS outbox_notify_ready,
         EXISTS (
             SELECT 1 FROM pg_constraint
             WHERE conrelid = to_regclass('public.role_permissions')

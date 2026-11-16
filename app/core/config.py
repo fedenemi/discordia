@@ -238,7 +238,8 @@ class RabbitMqSettings(BaseModel):
     events_exchange: str = Field(default="discordia.events", min_length=1)
     connection_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
     publish_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
-    poll_interval_seconds: float = Field(default=1.0, gt=0, le=30)
+    # Safety sweep only: a committed outbox insert wakes the publisher.
+    poll_interval_seconds: float = Field(default=30.0, gt=0, le=30)
 
 
 class DatabaseMigrationSettings(BaseSettings):

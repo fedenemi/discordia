@@ -56,7 +56,7 @@ async def test_moderation_report_migration_round_trip(
     integration_database, runtime_engine: AsyncEngine
 ) -> None:
     assert await _schema_state(runtime_engine) == (
-        "0021_live_dispatch",
+        "0022_outbox_notify",
         True,
         3,
         5,
@@ -74,7 +74,7 @@ async def test_moderation_report_migration_round_trip(
     upgraded = _run_migration(integration_database, "upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     assert await _schema_state(runtime_engine) == (
-        "0021_live_dispatch",
+        "0022_outbox_notify",
         True,
         3,
         5,
@@ -125,7 +125,7 @@ async def test_moderation_report_downgrade_refuses_retained_rows(
     async with runtime_engine.connect() as connection:
         assert (
             await connection.scalar(text("SELECT version_num FROM alembic_version"))
-            == "0021_live_dispatch"
+            == "0022_outbox_notify"
         )
         assert (
             await connection.scalar(

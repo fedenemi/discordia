@@ -326,6 +326,15 @@ downgrade deletes only undelivered live-dispatch outbox rows, which repeat state
 the tables already hold, then restores the previous check and drops the column.
 No new environment variable or dependency is required.
 
+Revision `0022_outbox_notify` adds a statement-level `AFTER INSERT` trigger on
+`community_outbox` that calls `pg_notify('community_outbox', '')`. PostgreSQL
+delivers it only when the inserting transaction commits, and one dedicated
+listening connection per process wakes the publisher, so an idle process issues
+no periodic outbox query. `/readyz` requires this head and the enabled trigger.
+`RABBITMQ_POLL_INTERVAL_SECONDS` keeps its name but now sets only the safety
+sweep (default 30 seconds); a deployment that still sets it to `1` keeps polling
+every second. The downgrade drops only the trigger and its function.
+
 Generate a revision after adding or changing models:
 
 ```bash
