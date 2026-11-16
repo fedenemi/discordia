@@ -17,11 +17,10 @@ itself by reconnecting and re-reading, so they are never the source of truth.
 import json
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import access_repository
-from app.modules.community.community_events import LIVE_DISPATCH_EVENT
 from app.modules.community.live_schemas import (
     ServerAudienceDecisionRequest,
     ServerAudienceDecisionResponse,
@@ -31,6 +30,9 @@ from app.modules.community.live_schemas import (
 )
 from app.modules.community.models import CommunityOutbox, Membership, Server
 
+# Defined here, not in the event registry, because the repositories that record
+# live events are themselves imported by that registry.
+LIVE_DISPATCH_EVENT = "servers.live_dispatch.v1"
 MAX_LIVE_DATA_BYTES = 16 * 1024
 SERVER_MEMBERS: dict[str, object] = {"kind": "server_members"}
 
@@ -38,6 +40,85 @@ SERVER_MEMBERS: dict[str, object] = {"kind": "server_members"}
 def server_permission_audience(permission: str) -> dict[str, object]:
     """Select members who hold the permission guarding the matching HTTP read."""
     return {"kind": "server_permission", "permission": permission}
+
+
+def record_user_live_event(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    access_version: int,
+    user_id: UUID,
+    event: str,
+    data: dict[str, object],
+) -> None:
+    """Queue an event for one user's own sockets, outside the server sequence.
+
+    It tells a user's other devices that their own server list changed (they
+    joined, created or left a server). The payload carries no server sequence:
+    the recipient may not hold that server's scope, and the handler only sets
+    state the payload names, so a repeated delivery is harmless.
+    """
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type=LIVE_DISPATCH_EVENT,
+            access_version=access_version,
+            payload={
+                "audience": {"kind": "users", "user_ids": [str(user_id)]},
+                "event": event,
+                "data": data,
+            },
+        )
+    )
+
+
+async def record_membership_live_events(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    user_id: UUID,
+    membership_id: UUID,
+    present: bool,
+) -> None:
+    """Announce a join or removal to the other members and to the user's devices.
+
+    Membership writers change the server row with SQL statements instead of a
+    loaded ``Server``. The sequence is therefore advanced here the same way: the
+    ``UPDATE`` takes the row lock, so values still follow commit order. The
+    members' event lets open member lists re-read; the user's own event lets
+    their server list follow. Both commit or roll back with the membership
+    change in the caller's transaction.
+    """
+    row = (
+        await session.execute(
+            update(Server)
+            .where(Server.id == server_id)
+            .values(live_seq=Server.live_seq + 1)
+            .returning(Server.live_seq, Server.access_version)
+        )
+    ).one()
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type=LIVE_DISPATCH_EVENT,
+            access_version=row.access_version,
+            payload={
+                "audience": SERVER_MEMBERS,
+                "event": "server.member.joined" if present else "server.member.removed",
+                "server_id": str(server_id),
+                "seq": str(row.live_seq),
+                "data": {"user_id": str(user_id), "membership_id": str(membership_id)},
+            },
+        )
+    )
+    record_user_live_event(
+        session,
+        server_id=server_id,
+        access_version=row.access_version,
+        user_id=user_id,
+        event="server.joined" if present else "server.left",
+        data={"server_id": str(server_id)},
+    )
 
 
 def record_navigation_changed(session: AsyncSession, server: Server) -> None:

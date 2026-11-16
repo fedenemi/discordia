@@ -84,7 +84,10 @@ async def test_creation_and_replay_expose_current_settings_without_changing_navi
         assert root.access_version == root.order_version == 1
         events = list(
             await session.scalars(
-                select(CommunityOutbox).where(CommunityOutbox.server_id == server_id)
+                select(CommunityOutbox).where(
+                    CommunityOutbox.server_id == server_id,
+                    CommunityOutbox.event_type != "servers.live_dispatch.v1",
+                )
             )
         )
         assert len(events) == 1

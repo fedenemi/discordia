@@ -267,7 +267,10 @@ async def role_community(runtime_engine, fixture_community_cleanup):
 
 @pytest_asyncio.fixture
 async def live_events(runtime_engine):
-    """Read a server's client-facing live events in sequence order.
+    """Read a server's sequenced client-facing live events in sequence order.
+
+    Events addressed to one user's own devices (``server.joined``, ``server.left``)
+    carry no server sequence and are not returned here.
 
     The state snapshots below hold only business events (membership, permission
     and deletion intent), so their exact-content assertions keep describing those
@@ -290,7 +293,8 @@ async def live_events(runtime_engine):
                     )
                 )
             ).all()
-        return sorted(rows, key=lambda row: int(row.payload["seq"]))
+        sequenced = [row for row in rows if "seq" in row.payload]
+        return sorted(sequenced, key=lambda row: int(row.payload["seq"]))
 
     return read
 

@@ -1410,6 +1410,14 @@ deletion, and a reorder that really changes the order) record one
 filtered per viewer and carries per-viewer capability hints, so the event names
 no channel and each client re-reads its own authorized tree once in response.
 
+Membership changes record two events. `server.member.joined` or
+`server.member.removed` (`user_id`, `membership_id`) goes to every member so
+open member lists can re-read. `server.joined` or `server.left` (`server_id`)
+goes only to the affected user's own sockets so their server list follows on
+every device; it carries no server sequence, because the recipient may not hold
+that server's scope. Creating a server records `server.joined` for its creator.
+Emoji uploads and deletions record `server.emojis.changed` with no data.
+
 `role` is the same object the HTTP role endpoints return. A command that changes
 nothing (a repeated assignment, an already-selected default, an already-satisfied
 order) records no event. `access_version` is the server revision after the

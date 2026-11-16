@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.live_events import record_membership_live_events
 from app.modules.community.memberships import CurrentMembership
 from app.modules.community.models import CommunityOutbox, Membership, Server
 from app.modules.community.ownership_transfer_repository import cancel_pending_for_membership
@@ -85,6 +86,13 @@ class SqlAlchemyMembershipRepository:
             )
         )
         await self._record_departure(server_id, user_id, membership_id, changed_at)
+        await record_membership_live_events(
+            self._session,
+            server_id=server_id,
+            user_id=user_id,
+            membership_id=membership_id,
+            present=False,
+        )
         await stage_membership_count(self._session, server_id)
 
     async def _record_departure(

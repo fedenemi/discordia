@@ -133,7 +133,10 @@ async def assert_bootstrap(engine, user_id, server_id):
         }
         events = list(
             await session.scalars(
-                select(CommunityOutbox).where(CommunityOutbox.server_id == server.id)
+                select(CommunityOutbox).where(
+                    CommunityOutbox.server_id == server.id,
+                    CommunityOutbox.event_type != "servers.live_dispatch.v1",
+                )
             )
         )
         assert len(events) == 1
