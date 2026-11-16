@@ -1372,6 +1372,17 @@ requery local text/voice resources and navigation watches on server-wide notices
 text delivery also makes a fresh Servers decision before emitting content. Broker confirmation does not prove
 consumer refresh or socket eviction.
 
+### Publication is woken by the commit
+
+The worker does not poll while idle. A trigger on `community_outbox` notifies on
+insert, PostgreSQL delivers the notification at commit, and
+`app/db/outbox_wake.py` holds one dedicated `LISTEN` connection that wakes the
+worker. The notification is a hint, not the record of work: the worker still
+claims rows from the table, wakes on every (re)connection of the listener, and
+keeps a safety sweep. Rows that become due without an insert (a rescheduled
+publication, or an event written for a future instant) are covered by reading
+the earliest pending `available_at` once when the worker goes idle.
+
 ### Live events for connected clients
 
 Servers also records `servers.live_dispatch.v1` rows through the same outbox.
