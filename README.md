@@ -377,6 +377,21 @@ each established socket, plus broker readiness failure. See the
 [channel messaging walkthrough](docs/channel-messaging-walkthrough.md)
 and [multi-instance decision](docs/adr/0005-local-multi-instance-channel-messaging.md).
 
+Verify payload live updates through Kong, the real Servers service and two
+Communications processes:
+
+```bash
+bash scripts/assert-live-gateway.sh .env.test.example compose.test.yaml
+```
+
+The assertion starts a disposable Compose project, checks that each
+Communications process holds its own exclusive live queue with one consumer,
+then signs in two accounts through Gateway. A role created by the server owner
+must arrive on both of the owner's session sockets as a
+`gateway.dispatch.v1` frame equal to the HTTP response, with the sequence
+announced in `gateway.ready.v1` plus one, while a signed-in non-member receives
+nothing. It finally requires the live outbox row to be published.
+
 Verify the complete protected recovery path with ephemeral credentials and ports:
 
 ```bash
