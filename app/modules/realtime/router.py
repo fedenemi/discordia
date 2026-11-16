@@ -706,6 +706,8 @@ async def _handle_metadata(
         coordinator = manager.settings
     elif command_type.startswith("server.navigation."):
         coordinator = manager.navigation
+    elif command_type.startswith("gateway."):
+        coordinator = manager.gateway
     else:
         return False
     if coordinator is not None:

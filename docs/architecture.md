@@ -218,6 +218,33 @@ defines the wire fields, complete recipient rules, recovery timelines, and bound
 The [accepted ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
 records why the path reuses the authenticated socket and a dedicated exchange.
 
+### Session socket and owner live events
+
+A signed-in client opens one session socket on the same `/ws` route and sends
+`gateway.identify.v1`. `GatewaySessions` (`modules/realtime/gateway_session.py`)
+asks Servers for the user's server scopes, answers `gateway.ready.v1`, and from
+then on relays `gateway.dispatch.v1` frames. The payload is built by the owning
+service and forwarded unchanged; Communications decides only which local sockets
+receive it. Server-wide audiences use the local scope registry, kept current from
+`servers.membership_changed.v1`. Permission and channel audiences are decided by
+Servers for the locally connected members at delivery time; if Servers cannot
+answer, nobody receives the payload and those members get `gateway.resync.v1`.
+
+`RabbitMQLiveEventConsumer` (`integrations/live_events.py`) binds one exclusive,
+auto-delete queue per process, `discordia.communications.live.v1.<uuid>`, to the
+three `*.live_dispatch.v1` keys and the membership key on `discordia.events`. It
+is separate from the durable revocation queue so a malformed presentation event
+cannot delay an eviction, and it always acknowledges: the owner's outbox is the
+durable record.
+
+There is no resume or replay. Every break ends in a client re-read: a failed or
+slow write closes the socket (1011); regaining the broker after a loss closes all
+session sockets (1012); an oversized, malformed or unknown-audience event becomes
+a resync for every local socket; an event arriving while a socket is still
+identifying becomes a resync right after its ready frame. The contract is
+[realtime gateway v1](../../discordia-infra/docs/contracts/realtime-gateway-v1.md).
+The existing navigation, settings and unread controls are unchanged.
+
 ### Notifications exact-sequence validation
 
 Notifications first checks the user's channel access with Servers, then calls
