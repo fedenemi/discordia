@@ -125,6 +125,7 @@ class ConnectionManager:
         self.voice: VoiceRooms | None = None
         self.navigation: NavigationWatches | None = None
         self.settings: SettingsSubscriptions | None = None
+        self.gateway = None
         self._repository = repository
         self.server_activity = None
         self.direct = None
@@ -267,6 +268,8 @@ class ConnectionManager:
             await self.direct.disconnect(websocket)
         if self.settings is not None:
             self.settings.disconnect(websocket)
+        if self.gateway is not None:
+            self.gateway.disconnect(websocket)
         if self.navigation is not None:
             self.navigation.disconnect(websocket)
         if self.voice is not None:
