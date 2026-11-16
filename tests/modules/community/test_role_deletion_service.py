@@ -21,7 +21,7 @@ from app.modules.community.schemas import DeleteRoleRequest
 @pytest.fixture
 def boundary(monkeypatch):
     actor, server_id, target = uuid4(), uuid4(), uuid4()
-    server = SimpleNamespace(id=server_id, default_role_id=uuid4(), access_version=11)
+    server = SimpleNamespace(id=server_id, default_role_id=uuid4(), access_version=11, live_seq=1)
     role = SimpleNamespace(
         id=target, server_id=server_id, name="Owner Admin", hierarchy_position=999, version=7
     )
@@ -140,7 +140,11 @@ async def test_owner_admin_union_empty_and_self_held_roles_can_commit(
     assert b.order[-1] == "commit"
     b.session.commit.assert_awaited_once()
     assert b.server.access_version == 12
-    events = [row for row in b.added if isinstance(row, CommunityOutbox)]
+    rows = [row for row in b.added if isinstance(row, CommunityOutbox)]
+    events = [row for row in rows if row.event_type != "servers.live_dispatch.v1"]
+    live = [row.payload for row in rows if row.event_type == "servers.live_dispatch.v1"]
+    assert [item["event"] for item in live] == ["server.role.deleted"]
+    assert live[0]["data"] == {"role_id": str(b.role.id), "access_version": "12"}
     assert len(events) == 1
     assert events[0].event_type == "servers.permissions_changed.v1"
     assert events[0].payload["actor_id"] == str(b.actor)

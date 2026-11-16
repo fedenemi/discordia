@@ -77,7 +77,7 @@ async def test_catalog_requires_no_management_or_baseline_grants(
 
 @pytest.mark.parametrize("actor_name", ["owner", "administrator", "manager"])
 async def test_authorized_create_preserves_bootstrap_and_all_access_state(
-    invitation_client, role_community, role_state, actor_name
+    invitation_client, role_community, role_state, live_events, actor_name
 ):
     c = role_community
     before = await role_state(c.server_id)
@@ -101,11 +101,10 @@ async def test_authorized_create_preserves_bootstrap_and_all_access_state(
     retained_grants = [grant for grant in after["permissions"] if grant.role_id != new_id]
     assert new_grants == BASELINE
     assert retained_grants == before["permissions"]
-    for key in ["default_role_id", "access_version", "assignments"]:
+    for key in ["default_role_id", "access_version", "assignments", "outbox"]:
         assert after[key] == before[key]
-    live = [row for row in after["outbox"] if row not in before["outbox"]]
-    assert [row for row in after["outbox"] if row in before["outbox"]] == before["outbox"]
-    assert [row.event_type for row in live] == ["servers.live_dispatch.v1"]
+    live = await live_events(c.server_id)
+    assert len(live) == 1
     assert live[0].payload == {
         "audience": {"kind": "server_members"},
         "event": "server.role.created",
