@@ -146,3 +146,94 @@ async def test_audience_rejects_missing_ambiguous_or_unknown_selectors(
         headers=credential(assignment_internal_settings),
     )
     assert response.status_code == 422
+
+
+async def _live(runtime_engine, server_id):
+    async with create_session_factory(runtime_engine)() as session:
+        rows = (
+            await session.scalars(
+                select(CommunityOutbox.payload).where(
+                    CommunityOutbox.server_id == server_id,
+                    CommunityOutbox.event_type == "servers.live_dispatch.v1",
+                )
+            )
+        ).all()
+    return sorted(rows, key=lambda row: int(row["seq"]))
+
+
+async def test_every_role_mutation_records_one_ordered_event_with_the_new_state(
+    assignment_client, role_community, runtime_engine
+):
+    c = role_community
+    owner = identity(c.owner)
+    roles = f"/api/v1/servers/{c.server_id}/roles"
+    created = (await assignment_client.post(roles, json={"name": "Live"}, headers=owner)).json()
+    role_id = created["id"]
+    replaced = await assignment_client.put(
+        f"{roles}/{role_id}/permissions",
+        json={"permissions": ["view_channels"], "version": created["version"]},
+        headers=owner,
+    )
+    assert replaced.status_code == 200, replaced.text
+    membership = c.memberships[c.member]
+    member_role = f"/api/v1/servers/{c.server_id}/members/{membership}/roles/{role_id}"
+    assigned = await assignment_client.put(member_role, headers=owner)
+    assert assigned.status_code == 200, assigned.text
+    # A repeated assignment changes nothing and must not record another event.
+    assert (await assignment_client.put(member_role, headers=owner)).status_code == 200
+    reordered = await assignment_client.put(
+        f"{roles}/order",
+        json={
+            "role_id": role_id,
+            "before_role_id": str(c.roles["Manager"]),
+            "access_version": str(assigned.json()["access_version"]),
+        },
+        headers=owner,
+    )
+    assert reordered.status_code == 200, reordered.text
+    default = f"/api/v1/servers/{c.server_id}/default-role"
+    selected = await assignment_client.put(default, json={"role_id": role_id}, headers=owner)
+    assert selected.status_code == 200, selected.text
+    assert (
+        await assignment_client.put(default, json={"role_id": role_id}, headers=owner)
+    ).status_code == 200
+    restored = await assignment_client.put(
+        default, json={"role_id": str(c.default_role_id)}, headers=owner
+    )
+    assert restored.status_code == 200
+    deleted = await assignment_client.request(
+        "DELETE",
+        f"{roles}/{role_id}",
+        json={"version": reordered.json()["role"]["version"]},
+        headers=owner,
+    )
+    assert deleted.status_code == 204, deleted.text
+
+    events = await _live(runtime_engine, c.server_id)
+    assert [event["event"] for event in events] == [
+        "server.role.created",
+        "server.role.updated",
+        "server.member.roles_updated",
+        "server.role.reordered",
+        "server.default_role.selected",
+        "server.default_role.selected",
+        "server.role.deleted",
+    ]
+    assert [event["seq"] for event in events] == [str(number) for number in range(2, 9)]
+    assert all(event["audience"] == {"kind": "server_members"} for event in events)
+    updated, member, order, first_default, second_default, removed = (
+        event["data"] for event in events[1:]
+    )
+    assert updated["role"] == replaced.json()
+    assert int(updated["access_version"]) == int(member["access_version"]) - 1
+    assert member["user_id"] == str(c.member) and member["membership_id"] == str(membership)
+    assert role_id in member["role_ids"] and str(c.default_role_id) in member["role_ids"]
+    assert member["access_version"] == str(assigned.json()["access_version"])
+    moved = {item["id"]: item for item in order["roles"]}
+    assert moved[role_id]["hierarchy_position"] == reordered.json()["role"]["hierarchy_position"]
+    assert moved[role_id]["version"] == reordered.json()["role"]["version"]
+    assert order["access_version"] == reordered.json()["access_version"]
+    assert first_default == {"role_id": role_id}
+    assert second_default == {"role_id": str(c.default_role_id)}
+    assert removed["role_id"] == role_id
+    assert int(removed["access_version"]) > int(order["access_version"])

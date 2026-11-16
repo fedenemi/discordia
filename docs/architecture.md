@@ -1391,8 +1391,23 @@ it, and the server's `live_seq`, written in the transaction that changes the
 data (`live_events.record_live_event`, called while the server row lock is held
 so the sequence increases in commit order). Communications relays the payload
 unchanged to its connected session sockets; Servers stays the only authority for
-the data and for who may see it. The first event is `server.role.created`,
-addressed to all members.
+the data and for who may see it.
+
+Role administration records these events, all addressed to every member:
+
+| Event | `data` | Recorded when |
+| --- | --- | --- |
+| `server.role.created` | `role` | A role is created |
+| `server.role.updated` | `role`, `access_version` | A permission replacement really changes the grants |
+| `server.role.deleted` | `role_id`, `access_version` | A role is deleted |
+| `server.role.reordered` | `roles` (`id`, `hierarchy_position`, `version` of every positive role), `access_version` | A reorder really changes the order |
+| `server.default_role.selected` | `role_id` | The default pointer really changes |
+| `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | A role is really assigned or removed |
+
+`role` is the same object the HTTP role endpoints return. A command that changes
+nothing (a repeated assignment, an already-selected default, an already-satisfied
+order) records no event. `access_version` is the server revision after the
+change, so a client can keep presenting a current revision without a read.
 
 Two internal endpoints behind the runtime service credential answer delivery-time
 questions and return identifiers only:

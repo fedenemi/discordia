@@ -13,11 +13,12 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import channel_permission_repository, repository, role_repository
 from app.modules.community.live_events import SERVER_MEMBERS, record_live_event
-from app.modules.community.models import Membership, Role, Server
+from app.modules.community.models import Membership, MembershipRole, Role, Server
 from app.modules.community.schemas import (
     CreateRoleRequest,
     DeleteRoleRequest,
@@ -392,6 +393,13 @@ async def select_default_role(
     await _require_role_channel_ceiling(session, user_id, server_id, role.id, is_owner, permissions)
     if server.default_role_id != role.id:
         await role_repository.set_default_role(session, server, role.id)
+        record_live_event(
+            session,
+            server,
+            SERVER_MEMBERS,
+            "server.default_role.selected",
+            {"role_id": str(role.id)},
+        )
     response = _role_response(role, role_permissions, server.default_role_id)
     await session.commit()
     return response
@@ -446,6 +454,13 @@ async def delete_role(
     if role.version != request.version:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Role version conflict")
     await role_repository.delete_role(session, server, role, user_id)
+    record_live_event(
+        session,
+        server,
+        SERVER_MEMBERS,
+        "server.role.deleted",
+        {"role_id": str(role_id), "access_version": str(server.access_version)},
+    )
     await session.commit()
 
 
@@ -497,6 +512,14 @@ async def replace_role_permissions(
         actor_user_id=user_id,
         permissions=sorted(desired_permissions),
         changed_at=changed_at,
+    )
+    updated = _role_response(role, sorted(desired_permissions), server.default_role_id)
+    record_live_event(
+        session,
+        server,
+        SERVER_MEMBERS,
+        "server.role.updated",
+        {"role": updated.model_dump(mode="json"), "access_version": str(server.access_version)},
     )
     return await _commit_role_response(session, role, desired_permissions, server.default_role_id)
 
@@ -606,6 +629,23 @@ async def reorder_role(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Role version exhausted",
             ) from exc
+        record_live_event(
+            session,
+            server,
+            SERVER_MEMBERS,
+            "server.role.reordered",
+            {
+                "roles": [
+                    {
+                        "id": str(item.id),
+                        "hierarchy_position": item.hierarchy_position,
+                        "version": item.version,
+                    }
+                    for item in positive_roles
+                ],
+                "access_version": str(server.access_version),
+            },
+        )
 
     role_permissions = permissions_by_role.get(role.id)
     if role_permissions is None:
@@ -800,6 +840,24 @@ async def _change_member_role(
         assigned,
         assignment,
         changed_at,
+    )
+    await session.flush()
+    role_ids = await session.scalars(
+        select(MembershipRole.role_id)
+        .where(MembershipRole.membership_id == target.id)
+        .order_by(MembershipRole.role_id)
+    )
+    record_live_event(
+        session,
+        server,
+        SERVER_MEMBERS,
+        "server.member.roles_updated",
+        {
+            "user_id": str(target.user_id),
+            "membership_id": str(target.id),
+            "role_ids": [str(item) for item in role_ids],
+            "access_version": str(server.access_version),
+        },
     )
     return await _commit_member_role_result(session, server, target, role, assigned)
 

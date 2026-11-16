@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.config import GatewayIngressSettings, InternalServiceSettings, InvitationSettings
 from app.core.factory import create_app
 from app.db.session import create_session_factory
+from app.modules.community.community_events import LIVE_DISPATCH_EVENT
 from app.modules.community.models import (
     Category,
     Channel,
@@ -265,8 +266,41 @@ async def role_community(runtime_engine, fixture_community_cleanup):
 
 
 @pytest_asyncio.fixture
+async def live_events(runtime_engine):
+    """Read a server's client-facing live events in sequence order.
+
+    The state snapshots below hold only business events (membership, permission
+    and deletion intent), so their exact-content assertions keep describing those
+    contracts. Live events repeat the same change for connected clients and are
+    asserted through this reader instead.
+    """
+    factory = create_session_factory(runtime_engine)
+
+    async def read(server_id):
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        CommunityOutbox.payload,
+                        CommunityOutbox.published_at,
+                        CommunityOutbox.failed_at,
+                    ).where(
+                        CommunityOutbox.server_id == server_id,
+                        CommunityOutbox.event_type == LIVE_DISPATCH_EVENT,
+                    )
+                )
+            ).all()
+        return sorted(rows, key=lambda row: int(row.payload["seq"]))
+
+    return read
+
+
+@pytest_asyncio.fixture
 async def role_state(runtime_engine):
-    """Read persisted state from a separate transaction, including protected side effects."""
+    """Read persisted state from a separate transaction, including protected side effects.
+
+    ``outbox`` holds business events only; see ``live_events`` for the others.
+    """
     factory = create_session_factory(runtime_engine)
 
     async def snapshot(server_id):
@@ -311,7 +345,10 @@ async def role_state(runtime_engine):
                         CommunityOutbox.published_at,
                         CommunityOutbox.failed_at,
                     )
-                    .where(CommunityOutbox.server_id == server_id)
+                    .where(
+                        CommunityOutbox.server_id == server_id,
+                        CommunityOutbox.event_type != LIVE_DISPATCH_EVENT,
+                    )
                     .order_by(CommunityOutbox.id)
                 )
             ).all()
@@ -563,7 +600,10 @@ async def role_edit_state(runtime_engine, role_state):
                         CommunityOutbox.created_at,
                         CommunityOutbox.published_at,
                     )
-                    .where(CommunityOutbox.server_id == server_id)
+                    .where(
+                        CommunityOutbox.server_id == server_id,
+                        CommunityOutbox.event_type != LIVE_DISPATCH_EVENT,
+                    )
                     .order_by(CommunityOutbox.id)
                 )
             ).all()
