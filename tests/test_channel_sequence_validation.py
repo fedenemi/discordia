@@ -126,7 +126,9 @@ async def test_lifespan_uses_internal_credential_loaded_from_dotenv(
     mongo_client = MagicMock()
     mongo_client.get_database.return_value = MagicMock()
     mongo_client.close = AsyncMock()
-    monkeypatch.setattr("app.core.factory.create_mongo_client", lambda _settings: mongo_client)
+    monkeypatch.setattr(
+        "app.core.factory.create_mongo_client", lambda _settings, **_options: mongo_client
+    )
     outbox_processor = MagicMock()
     outbox_processor.stop = AsyncMock()
     monkeypatch.setattr(

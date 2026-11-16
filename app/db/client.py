@@ -1,8 +1,9 @@
 """Construct lazy asynchronous MongoDB clients with bounded resource use."""
 
+from collections.abc import Sequence
 from typing import Any
 
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, monitoring
 from pymongo.server_api import ServerApi
 
 from app.core.config import MongoSettings
@@ -16,6 +17,7 @@ def create_mongo_client(
     settings: MongoSettings,
     *,
     timeout_cap_seconds: float | None = None,
+    event_listeners: Sequence[monitoring.CommandListener] = (),
 ) -> AsyncMongoClient[dict[str, Any]]:
     """Create a lazy client whose credentials never appear in a connection URI.
 
@@ -48,5 +50,7 @@ def create_mongo_client(
     }
     if settings.replica_set is not None:
         options["replicaSet"] = settings.replica_set
+    if event_listeners:
+        options["event_listeners"] = list(event_listeners)
 
     return AsyncMongoClient(settings.host, port=settings.port, **options)
