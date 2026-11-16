@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import {
@@ -134,6 +135,14 @@ export function useCustomEmojis(
   useEffect(() => {
     if (active && adapter && login) void readCatalog(owner, serverId, adapter);
   }, [owner, serverId, adapter, active, login]);
+  useLiveRefresh(
+    ['server.emojis.changed'],
+    () => {
+      if (active && adapter && login)
+        void readCatalog(owner, serverId, adapter);
+    },
+    serverId,
+  );
   const catalog =
     view.catalog?.serverId === serverId ? view.catalog : undefined;
   return {

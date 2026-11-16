@@ -10,7 +10,11 @@ import {
   serverId,
   session,
 } from '../roles/testFixtures';
-import { LiveGatewayProvider, useLiveStatus } from './LiveGatewayProvider';
+import {
+  LiveGatewayProvider,
+  useLiveRefresh,
+  useLiveStatus,
+} from './LiveGatewayProvider';
 import type {
   LiveDispatch,
   LiveGateway,
@@ -251,3 +255,51 @@ it.each([
     expect(result.current.catalog.roles).toEqual([role]);
   },
 );
+
+it('re-reads only for its own events and server, on resync, and stops after unmount', () => {
+  const fake = fakeGateway();
+  const refresh = vi.fn();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <LiveGatewayProvider gateway={fake.gateway}>{children}</LiveGatewayProvider>
+  );
+  const { unmount } = renderHook(
+    () =>
+      useLiveRefresh(
+        ['server.member.joined', 'server.member.removed'],
+        refresh,
+        serverId,
+      ),
+    { wrapper },
+  );
+  const other = session.identity.userId;
+  act(() => fake.emit({ event: 'server.member.joined', serverId, data: {} }));
+  act(() => fake.emit({ event: 'server.member.removed', serverId, data: {} }));
+  act(() =>
+    fake.emit({ event: 'server.member.joined', serverId: other, data: {} }),
+  );
+  act(() => fake.emit({ event: 'server.role.created', serverId, data: {} }));
+  expect(refresh).toHaveBeenCalledTimes(2);
+  act(() => fake.resync({ serverId: other }));
+  act(() => fake.resync({ serverId }));
+  act(() => fake.resync({}));
+  expect(refresh).toHaveBeenCalledTimes(4);
+  unmount();
+  act(() => fake.emit({ event: 'server.member.joined', serverId, data: {} }));
+  expect(refresh).toHaveBeenCalledTimes(4);
+});
+
+it('refreshes for user-addressed events that carry no server when unscoped', () => {
+  const fake = fakeGateway();
+  const refresh = vi.fn();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <LiveGatewayProvider gateway={fake.gateway}>{children}</LiveGatewayProvider>
+  );
+  renderHook(() => useLiveRefresh(['server.joined', 'server.left'], refresh), {
+    wrapper,
+  });
+  act(() =>
+    fake.emit({ event: 'server.joined', data: { server_id: serverId } }),
+  );
+  act(() => fake.emit({ event: 'server.left', data: { server_id: serverId } }));
+  expect(refresh).toHaveBeenCalledTimes(2);
+});

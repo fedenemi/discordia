@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   moderationError,
@@ -87,6 +88,15 @@ export function useModerationMembers(
     };
   }, [read, scope]);
   const refresh = useCallback(() => read(null), [read]);
+  useLiveRefresh(
+    [
+      'server.member.joined',
+      'server.member.removed',
+      'server.member.roles_updated',
+    ],
+    () => void refresh(),
+    scope.serverId,
+  );
   const loadMore = useCallback(() => {
     if (!state.loading && state.nextCursor) void read(state.nextCursor);
   }, [read, state.loading, state.nextCursor]);
