@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import channel_permission_repository, repository, role_repository
+from app.modules.community.live_events import SERVER_MEMBERS, record_live_event
 from app.modules.community.models import Membership, Role, Server
 from app.modules.community.schemas import (
     CreateRoleRequest,
@@ -319,7 +320,9 @@ async def create_role(
     creators allocate distinct tail positions. Role and grant rows commit before
     the response is returned; failures retain their cause and session cleanup
     rolls back unfinished work. This operation does not assign a member or emit
-    an access event because it changes no current effective access.
+    an access event because it changes no current effective access. It does
+    record a live event in the same transaction so connected members see the
+    new role without re-reading the catalog.
     """
     server = await role_repository.lock_server(session, server_id)
     if server is None:
@@ -334,6 +337,13 @@ async def create_role(
     initial_permissions = sorted(_INITIAL_ROLE_PERMISSIONS)
     role = await role_repository.insert_role(session, server, request.name, initial_permissions)
     response = _role_response(role, initial_permissions, server.default_role_id)
+    record_live_event(
+        session,
+        server,
+        SERVER_MEMBERS,
+        "server.role.created",
+        {"role": response.model_dump(mode="json")},
+    )
     await session.commit()
     return response
 

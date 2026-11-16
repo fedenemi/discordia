@@ -17,6 +17,16 @@ from app.modules.community.channel_mention_schemas import (
     ChannelMentionDecisionResponse,
 )
 from app.modules.community.deps import require_internal_service_credential
+from app.modules.community.live_events import (
+    get_server_audience_decision,
+    get_user_server_scopes,
+)
+from app.modules.community.live_schemas import (
+    ServerAudienceDecisionRequest,
+    ServerAudienceDecisionResponse,
+    UserServerScopesRequest,
+    UserServerScopesResponse,
+)
 from app.modules.community.schemas import (
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
@@ -129,3 +139,33 @@ async def channel_mention_decisions_endpoint(
         content=response.model_dump(mode="json"),
         headers=_NO_STORE_HEADERS,
     )
+
+
+@router.post("/internal/v1/user-server-scopes", response_model=UserServerScopesResponse)
+async def user_server_scopes_endpoint(
+    body: UserServerScopesRequest, session: DbSession
+) -> JSONResponse:
+    """List the server scopes a newly identified session socket may receive.
+
+    Communications supplies the Gateway-trusted user; the shared runtime
+    credential keeps public callers from enumerating another user's memberships.
+    The body holds identifiers and sequences only and is never cacheable.
+    """
+    response = await get_user_server_scopes(session, body)
+    return JSONResponse(content=response.model_dump(mode="json"), headers=_NO_STORE_HEADERS)
+
+
+@router.post(
+    "/internal/v1/server-audience-decisions", response_model=ServerAudienceDecisionResponse
+)
+async def server_audience_decision_endpoint(
+    body: ServerAudienceDecisionRequest, session: DbSession
+) -> JSONResponse:
+    """Decide at delivery time which connected members may receive a live event.
+
+    Authorization stays here, with the data owner: Communications relays an
+    administrative or channel-scoped payload only to the users this returns.
+    An unknown, suspended or deleted server simply allows nobody.
+    """
+    response = await get_server_audience_decision(session, body)
+    return JSONResponse(content=response.model_dump(mode="json"), headers=_NO_STORE_HEADERS)

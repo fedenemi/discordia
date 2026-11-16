@@ -101,8 +101,19 @@ async def test_authorized_create_preserves_bootstrap_and_all_access_state(
     retained_grants = [grant for grant in after["permissions"] if grant.role_id != new_id]
     assert new_grants == BASELINE
     assert retained_grants == before["permissions"]
-    for key in ["default_role_id", "access_version", "assignments", "outbox"]:
+    for key in ["default_role_id", "access_version", "assignments"]:
         assert after[key] == before[key]
+    live = [row for row in after["outbox"] if row not in before["outbox"]]
+    assert [row for row in after["outbox"] if row in before["outbox"]] == before["outbox"]
+    assert [row.event_type for row in live] == ["servers.live_dispatch.v1"]
+    assert live[0].payload == {
+        "audience": {"kind": "server_members"},
+        "event": "server.role.created",
+        "server_id": str(c.server_id),
+        "seq": "2",
+        "data": {"role": role},
+    }
+    assert live[0].published_at is None and live[0].failed_at is None
 
 
 async def test_owner_membership_authority_does_not_require_assigned_grants(

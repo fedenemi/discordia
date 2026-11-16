@@ -40,14 +40,6 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
     fixture_community_cleanup,
 ) -> None:
     factory = create_session_factory(runtime_engine)
-    async with factory.begin() as session:
-        await session.execute(delete(ModerationAuditEntry))
-    # Remove only the audit branch; current models also need the sibling histories.
-    downgraded = _migrate(
-        integration_database, "downgrade", "0015_moderation_audit@0014_merge_channel_overrides"
-    )
-    assert downgraded.returncode == 0, downgraded.stderr
-
     owner_id, target_id, banned_user_id = uuid4(), uuid4(), uuid4()
     created_at = datetime(2026, 10, 31, 10, tzinfo=UTC)
     async with factory.begin() as session:
@@ -87,6 +79,16 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
             )
         )
 
+    # Rows are written at head because current models need every later column.
+    # Removing only the audit branch then also undoes the revisions above the
+    # merge, which keep these roots, mutes and bans in place.
+    async with factory.begin() as session:
+        await session.execute(delete(ModerationAuditEntry))
+    downgraded = _migrate(
+        integration_database, "downgrade", "0015_moderation_audit@0014_merge_channel_overrides"
+    )
+    assert downgraded.returncode == 0, downgraded.stderr
+
     upgraded = _migrate(integration_database, "upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
     async with factory() as session:
@@ -98,7 +100,7 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
                 .order_by(ModerationAuditEntry.occurred_at, ModerationAuditEntry.id)
             )
         )
-    assert revision == "0020_merge_investigation_indexes"
+    assert revision == "0021_live_dispatch"
     assert [entry.action for entry in entries] == [
         "member_muted",
         "user_banned",
@@ -128,5 +130,5 @@ async def test_migration_backfills_retained_mutes_and_bans_and_refuses_history_l
     assert "Moderation audit history requires forward repair" in refused.stderr
     async with factory() as session:
         assert await session.scalar(text("SELECT version_num FROM alembic_version")) == (
-            "0020_merge_investigation_indexes"
+            "0021_live_dispatch"
         )

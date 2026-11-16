@@ -318,6 +318,14 @@ custom emoji objects, so migrate before starting the compatible image. A downgra
 below the merge must pass both branches' own rules: retained custom emojis or
 `manage_emojis` grants refuse it.
 
+Revision `0021_live_dispatch` adds `servers.live_seq` (constant default `1`, no
+table rewrite) with its positive check, and admits `servers.live_dispatch.v1` in
+the outbox event check. `/readyz` requires this head, the column, its check and
+the widened vocabulary, so migrate before starting the compatible image. Its
+downgrade deletes only undelivered live-dispatch outbox rows, which repeat state
+the tables already hold, then restores the previous check and drops the column.
+No new environment variable or dependency is required.
+
 Generate a revision after adding or changing models:
 
 ```bash

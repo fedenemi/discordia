@@ -46,6 +46,8 @@ class Server(Base):
     ``settings_version`` independently versions the name and image references;
     metadata changes must not advance either access or ordering revisions. Its
     database default also gives pre-settings servers a real initial revision.
+    ``live_seq`` orders client-facing live events for this server; it only lets a
+    client detect regression and is neither contiguous per client nor a lease.
     """
 
     __tablename__ = "servers"
@@ -60,6 +62,7 @@ class Server(Base):
         CheckConstraint("order_version > 0", name="order_version"),
         CheckConstraint("settings_version > 0", name="settings_version"),
         CheckConstraint("forbidden_words_version > 0", name="forbidden_words_version"),
+        CheckConstraint("live_seq > 0", name="live_seq"),
         CheckConstraint(
             "(suspended_at IS NULL) = (suspended_by_user_id IS NULL) "
             "AND (suspended_at IS NOT NULL OR suspension_reason IS NULL)",
@@ -122,6 +125,7 @@ class Server(Base):
     default_role_id: Mapped[UUID | None] = mapped_column()
     access_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
     order_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    live_seq: Mapped[int] = mapped_column(BigInteger, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -855,7 +859,7 @@ class CommunityOutbox(Base):
             "event_type IN ('servers.membership_changed.v1', "
             "'servers.permissions_changed.v1', 'servers.channel_deleted.v1', "
             "'servers.access_changed.v1', 'servers.server_deleted.v1', "
-            "'servers.settings_changed.v1')",
+            "'servers.settings_changed.v1', 'servers.live_dispatch.v1')",
             name="event_type",
         ),
         Index(

@@ -6,7 +6,7 @@ Real split-grant union, commits and lock ordering are exercised by integration t
 
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -21,7 +21,7 @@ BASELINE = {"connect_voice", "create_invites", "send_messages", "speak", "view_c
 def creation_boundary(server_id, *, is_owner=False, permissions=(), member=True, active=True):
     """Use the existing membership/grant adapters and the necessary server fence seam."""
     stack = ExitStack()
-    server = SimpleNamespace(id=server_id, default_role_id=uuid4())
+    server = SimpleNamespace(id=server_id, default_role_id=uuid4(), access_version=1, live_seq=1)
     stack.enter_context(
         patch(
             "app.modules.community.roles.role_repository.lock_server",
@@ -63,6 +63,7 @@ def creation_boundary(server_id, *, is_owner=False, permissions=(), member=True,
 async def test_owner_admin_and_complete_limited_manager_create(owner, permissions):
     server_id, actor = uuid4(), uuid4()
     session = AsyncMock()
+    session.add = Mock()
     boundary, insert = creation_boundary(server_id, is_owner=owner, permissions=permissions)
     with boundary:
         response = await create_role(session, actor, server_id, CreateRoleRequest(name="Study"))
@@ -71,6 +72,10 @@ async def test_owner_admin_and_complete_limited_manager_create(owner, permission
     assert response.version == 1 and response.is_default is False
     insert.assert_awaited_once()
     session.commit.assert_awaited_once()
+    live = session.add.call_args.args[0].payload
+    assert live["event"] == "server.role.created" and live["seq"] == "2"
+    assert live["audience"] == {"kind": "server_members"}
+    assert live["data"] == {"role": response.model_dump(mode="json")}
 
 
 @pytest.mark.parametrize(

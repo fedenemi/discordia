@@ -1372,6 +1372,32 @@ requery local text/voice resources and navigation watches on server-wide notices
 text delivery also makes a fresh Servers decision before emitting content. Broker confirmation does not prove
 consumer refresh or socket eviction.
 
+### Live events for connected clients
+
+Servers also records `servers.live_dispatch.v1` rows through the same outbox.
+Each carries the exact object a client receives, the audience allowed to receive
+it, and the server's `live_seq`, written in the transaction that changes the
+data (`live_events.record_live_event`, called while the server row lock is held
+so the sequence increases in commit order). Communications relays the payload
+unchanged to its connected session sockets; Servers stays the only authority for
+the data and for who may see it. The first event is `server.role.created`,
+addressed to all members.
+
+Two internal endpoints behind the runtime service credential answer delivery-time
+questions and return identifiers only:
+
+- `POST /internal/v1/user-server-scopes` lists a user's active memberships with
+  each server's `live_seq`.
+- `POST /internal/v1/server-audience-decisions` returns which of up to 500
+  candidate users currently hold one permission, or can currently view one
+  channel. Owners and administrators are included, as on the guarded HTTP read.
+
+Live events repeat state the tables already hold. They are published
+non-mandatory because, with no Communications process bound, there is no socket
+to deliver to and reconnecting clients re-read. A payload above 16 KiB is stored
+as `data: null`, which is delivered as a request to re-read. The contract is
+[realtime gateway v1](../../discordia-infra/docs/contracts/realtime-gateway-v1.md).
+
 ## Invitation management
 
 `POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
