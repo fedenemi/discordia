@@ -33,6 +33,7 @@ from app.integrations.object_storage import (
     ValidatedServerIcon,
 )
 from app.modules.community import repository
+from app.modules.community.live_events import SERVER_MEMBERS, record_live_event
 from app.modules.community.models import CustomEmoji, Server
 from app.modules.community.ordering_repository import lock_active_server
 
@@ -137,14 +138,15 @@ async def read_catalog(
 
 async def _check_upload_admissible(
     session: AsyncSession, user_id: UUID, server_id: UUID, name: str
-) -> None:
+) -> Server:
     """Lock the server fence and recheck authority, capacity and name uniqueness.
 
     Authority precedes capacity, which precedes the name check, so a member
     without permission never learns catalog occupancy. The name comparison is
     exact; the database unique constraint backs it if a check is ever skipped.
     """
-    if await lock_active_server(session, server_id) is None:
+    server = await lock_active_server(session, server_id)
+    if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
     authority = await _member_authority(session, user_id, server_id)
     if not authority.can_manage:
@@ -159,6 +161,7 @@ async def _check_upload_admissible(
     )
     if taken is not None:
         raise HTTPException(status_code=409, detail="Custom emoji name already exists")
+    return server
 
 
 async def create_emoji(
@@ -180,12 +183,13 @@ async def create_emoji(
     if storage is None:
         raise ServerIconStorageUnavailableError("Custom emoji storage is unavailable")
     image_url = await storage.upload(image)
-    await _check_upload_admissible(session, user_id, server_id, name)
+    server = await _check_upload_admissible(session, user_id, server_id, name)
     emoji = CustomEmoji(server_id=server_id, name=name, image_url=image_url, created_by=user_id)
     session.add(emoji)
     await session.flush()
     await session.refresh(emoji)
     result = emoji_response(emoji)
+    record_live_event(session, server, SERVER_MEMBERS, "server.emojis.changed", {})
     await session.commit()
     return result
 
@@ -199,7 +203,8 @@ async def delete_emoji(
     changed. The immutable image object is retained so cached clients do not
     break; only new use is prevented.
     """
-    if await lock_active_server(session, server_id) is None:
+    server = await lock_active_server(session, server_id)
+    if server is None:
         raise HTTPException(status_code=404, detail="Server not found")
     authority = await _member_authority(session, user_id, server_id)
     if not authority.can_manage:
@@ -210,6 +215,7 @@ async def delete_emoji(
     if emoji is None:
         raise HTTPException(status_code=404, detail="Custom emoji not found")
     await session.delete(emoji)
+    record_live_event(session, server, SERVER_MEMBERS, "server.emojis.changed", {})
     await session.commit()
 
 

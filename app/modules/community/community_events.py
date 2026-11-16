@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 
 from app.db.outbox_wake import wait_for_outbox_work
 from app.db.session import SessionFactory
+from app.modules.community.live_events import LIVE_DISPATCH_EVENT
 from app.modules.community.models import CommunityOutbox
 from app.modules.community.moderation_audit_repository import (
     record_moderator_message_deletion,
@@ -35,7 +36,6 @@ MEMBERSHIP_EVENT = "servers.membership_changed.v1"
 ACCESS_EVENT = "servers.access_changed.v1"
 PERMISSIONS_EVENT = "servers.permissions_changed.v1"
 SETTINGS_EVENT = "servers.settings_changed.v1"
-LIVE_DISPATCH_EVENT = "servers.live_dispatch.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"

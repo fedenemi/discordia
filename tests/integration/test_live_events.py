@@ -46,6 +46,7 @@ async def test_role_creations_advance_one_committed_sequence_and_roll_back_with_
                 .order_by(CommunityOutbox.created_at)
             )
         ).all()
+    rows = [row for row in rows if row["event"] == "server.role.created"]
     assert server.live_seq == 3
     assert sorted(row["seq"] for row in rows) == ["2", "3"]
     assert {row["data"]["role"]["name"] for row in rows} == {"First", "Second"}
@@ -158,7 +159,7 @@ async def _live(runtime_engine, server_id):
                 )
             )
         ).all()
-    return sorted(rows, key=lambda row: int(row["seq"]))
+    return sorted((row for row in rows if "seq" in row), key=lambda row: int(row["seq"]))
 
 
 async def test_every_role_mutation_records_one_ordered_event_with_the_new_state(
@@ -293,3 +294,61 @@ async def test_channel_tree_changes_announce_navigation_without_naming_channels(
     assert all(event["audience"] == {"kind": "server_members"} for event in events)
     assert all(set(event["data"]) == {"order_version"} for event in events)
     assert events[1]["data"]["order_version"] == channel.json()["order_version"]
+
+
+async def _all_live(runtime_engine, server_id):
+    """Read every live row for a server, including user-addressed ones without a sequence."""
+    async with create_session_factory(runtime_engine)() as session:
+        rows = (
+            await session.scalars(
+                select(CommunityOutbox.payload)
+                .where(
+                    CommunityOutbox.server_id == server_id,
+                    CommunityOutbox.event_type == "servers.live_dispatch.v1",
+                )
+                .order_by(CommunityOutbox.created_at, CommunityOutbox.id)
+            )
+        ).all()
+    return rows
+
+
+async def test_leaving_announces_to_members_and_to_the_departed_users_devices(
+    assignment_client, role_community, runtime_engine
+):
+    c = role_community
+    left = await assignment_client.delete(
+        f"/api/v1/servers/{c.server_id}/membership/{c.memberships[c.member]}",
+        headers=identity(c.member),
+    )
+    assert left.status_code in (200, 204), left.text
+    rows = await _all_live(runtime_engine, c.server_id)
+    # Creating the fixture server already told the owner's devices they joined it.
+    assert rows[0] == {
+        "audience": {"kind": "users", "user_ids": [str(c.owner)]},
+        "event": "server.joined",
+        "data": {"server_id": str(c.server_id)},
+    }
+    by_event = {row["event"]: row for row in rows[1:]}
+    assert set(by_event) == {"server.member.removed", "server.left"}
+    removed = by_event["server.member.removed"]
+    assert removed["audience"] == {"kind": "server_members"}
+    assert removed["seq"] == "2" and removed["server_id"] == str(c.server_id)
+    assert removed["data"] == {
+        "user_id": str(c.member),
+        "membership_id": str(c.memberships[c.member]),
+    }
+    own = by_event["server.left"]
+    assert own["audience"] == {"kind": "users", "user_ids": [str(c.member)]}
+    assert own["data"] == {"server_id": str(c.server_id)}
+    assert "seq" not in own and "server_id" not in own
+
+
+async def test_kick_records_the_same_pair_once(assignment_client, role_community, runtime_engine):
+    c = role_community
+    kicked = await assignment_client.delete(
+        f"/api/v1/servers/{c.server_id}/members/{c.memberships[c.member]}",
+        headers=identity(c.owner),
+    )
+    assert kicked.status_code in (200, 204), kicked.text
+    rows = await _all_live(runtime_engine, c.server_id)
+    assert sorted(row["event"] for row in rows[1:]) == ["server.left", "server.member.removed"]

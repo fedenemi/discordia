@@ -51,7 +51,16 @@ async def test_default_channels_have_unique_names_within_the_server(monkeypatch)
         ("general-voice", "voice"),
     ]
     assert len({channel.name for channel in result.channels}) == 2
-    membership_events = [row for row in recording_session.rows if isinstance(row, CommunityOutbox)]
+    outbox = [row for row in recording_session.rows if isinstance(row, CommunityOutbox)]
+    membership_events = [row for row in outbox if row.event_type == "servers.membership_changed.v1"]
+    live = [row.payload for row in outbox if row.event_type == "servers.live_dispatch.v1"]
+    assert live == [
+        {
+            "audience": {"kind": "users", "user_ids": [str(result.membership.user_id)]},
+            "event": "server.joined",
+            "data": {"server_id": str(result.server.id)},
+        }
+    ]
     assert len(membership_events) == 1
     event = membership_events[0]
     assert event.server_id == result.server.id

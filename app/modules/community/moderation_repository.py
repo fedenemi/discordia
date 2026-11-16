@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.live_events import record_membership_live_events
 from app.modules.community.models import (
     CommunityOutbox,
     MemberMute,
@@ -335,6 +336,13 @@ class SqlAlchemyModerationRepository:
         )
         version = await self._next_access_version(server_id)
         self._add_membership_removed_event(server_id, target, actor_user_id, changed_at, version)
+        await record_membership_live_events(
+            self._session,
+            server_id=server_id,
+            user_id=target.user_id,
+            membership_id=target.membership_id,
+            present=False,
+        )
         await self._session.flush()
         await stage_membership_count(self._session, server_id)
 

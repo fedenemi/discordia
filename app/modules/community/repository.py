@@ -51,6 +51,10 @@ from app.modules.community.access_repository import (
     find_visible_text_channels as find_visible_text_channels,
 )
 from app.modules.community.invitations import InvitationActor, InvitationDetails
+from app.modules.community.live_events import (
+    record_membership_live_events,
+    record_user_live_event,
+)
 from app.modules.community.models import (
     Category,
     Channel,
@@ -536,6 +540,14 @@ async def create_server_atomically(
             },
         )
     )
+    record_user_live_event(
+        session,
+        server_id=server_id,
+        access_version=1,
+        user_id=user_id,
+        event="server.joined",
+        data={"server_id": str(server_id)},
+    )
 
     # Flush so generated server_defaults (created_at, etc.) are populated,
     # but leave the final commit to the caller.
@@ -848,6 +860,13 @@ class SqlAlchemyInvitationRepository:
                     "changed_at": changed_at.isoformat(),
                 },
             )
+        )
+        await record_membership_live_events(
+            self._session,
+            server_id=server_id,
+            user_id=user_id,
+            membership_id=membership_id,
+            present=True,
         )
 
     async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None:
