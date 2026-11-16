@@ -219,23 +219,21 @@ revocation and account suspension keep closing every socket as today.
 
 | Event | `data` | Audience | Target | Issue |
 | --- | --- | --- | --- | --- |
-| `server.joined` | `server` | users (self) | server list | DIS-388 |
-| `server.left` | `server_id`, `reason` (`left`, `kicked`, `banned`, `deleted`, `suspended`) | users (self) | server list, open server views | DIS-388 |
+| `server.joined` | `server_id` | users (self) | server list (re-read) | DIS-388 |
+| `server.left` | `server_id` | users (self) | server list (re-read) | DIS-388 |
 | `server.updated` | `server` (name, icon, settings, settings version) | server_members | server list, settings store | DIS-388 |
-| `server.channel.created` / `.updated` | `channel` | channel_viewers | navigation tree | DIS-388 |
-| `server.channel.deleted` | `channel_id` | server_members | navigation tree | DIS-388 |
-| `server.category.created` / `.updated` / `.deleted` | `category` or `category_id` | server_members | navigation tree | DIS-388 |
-| `server.navigation.reordered` | `categories`, `channels` (ids with positions) | server_members | navigation tree | DIS-388 |
+| `server.navigation.changed` | `order_version` | server_members | navigation tree (re-read) | DIS-388 |
 | `server.navigation.access_changed` | none (`data: null`) | users or server_members | navigation tree (resync) | DIS-388 |
-| `server.role.created` / `.updated` | `role` | server_members | role catalog, own roles | DIS-387, DIS-388 |
-| `server.role.deleted` | `role_id` | server_members | role catalog, assignments | DIS-388 |
-| `server.role.reordered` | `role_ids` | server_members | role catalog | DIS-388 |
+| `server.role.created` | `role` | server_members | role catalog | DIS-387 |
+| `server.role.updated` | `role`, `access_version` | server_members | role catalog | DIS-388 |
+| `server.role.deleted` | `role_id`, `access_version` | server_members | role catalog | DIS-388 |
+| `server.role.reordered` | `roles` (`id`, `hierarchy_position`, `version`), `access_version` | server_members | role catalog | DIS-388 |
 | `server.default_role.selected` | `role_id` | server_members | default role | DIS-388 |
-| `server.member.roles_updated` | `user_id`, `role_ids` | server_members | member roles, role members | DIS-388 |
+| `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | server_members | member lists (re-read) | DIS-388 |
 | `server.channel.overrides_updated` | `channel_id`, `overrides` | server_permission `manage_roles` | channel overrides | DIS-388 |
-| `server.member.joined` | `member` | server_members | member lists, mention options | DIS-388 |
-| `server.member.removed` | `user_id`, `reason` | server_members | member lists, mention options | DIS-388 |
-| `server.emoji.created` / `.deleted` | `emoji` or `emoji_id` | server_members | emoji picker and settings | DIS-388 |
+| `server.member.joined` | `user_id`, `membership_id` | server_members | member lists (re-read) | DIS-388 |
+| `server.member.removed` | `user_id`, `membership_id` | server_members | member lists (re-read) | DIS-388 |
+| `server.emojis.changed` | none | server_members | emoji catalog (re-read) | DIS-388 |
 | `server.ban.created` / `.revoked` | `ban` or `user_id` | server_permission `ban_members` | active bans | DIS-389 |
 | `server.member.mute_updated` | `user_id`, `restricted`, `permissions`, `effective_until` | server_members | mute state, composer, voice | DIS-389 |
 | `server.invitation.created` / `.revoked` | `invitation` or `invitation_id` | server_permission `create_invites` | invitation list | DIS-389 |
@@ -245,6 +243,17 @@ revocation and account suspension keep closing every socket as today.
 | `server.forbidden_words.updated` | `words` | server_permission `manage_messages` | forbidden words | DIS-389 |
 | `server.deletion.updated` | `state` | server_members | deletion status | DIS-389 |
 | `staff.server.suspension_updated` | `server_id`, `suspended` | staff | Backoffice server suspension and directory | DIS-392 |
+
+Targets marked "(re-read)" are data that Servers shapes per viewer or serves
+in pages: the channel tree is filtered by each member's grants and carries
+per-viewer capability hints, and member lists are paginated and filtered by the
+reader's authority. One shared payload cannot be patched into every member's
+copy without leaking what a member may not see, so these events carry
+identifiers only and each client re-reads its own authorized data once, in
+response to the event. This is still push: with no event there is no request.
+`server.navigation.changed` names no channel at all, so a hidden channel's
+existence is not disclosed. Role objects are the same for every member and are
+patched from their payloads.
 
 A permission change can alter which channels a member sees. Servers therefore
 emits `server.navigation.access_changed` with `data: null` to the affected users
@@ -298,7 +307,9 @@ state. They are not patched by events and are re-run only on resync.
 
 - One shared session-socket owner per signed-in client. Feature state subscribes
   to event names; it never opens another socket for dispatch data.
-- A handler applies the payload to the state it already holds. If it holds no
+- A handler applies the payload to the state it already holds, or, for the
+  targets the catalog marks "(re-read)", reads that data once. The read is
+  caused by the event, never by a clock, focus or a control. If it holds no
   state for that scope (the screen is not mounted), it does nothing.
 - No refresh, reload, "check status" or "consult" control exists. No read is
   triggered by a timer, window focus, visibility, foreground return or route
