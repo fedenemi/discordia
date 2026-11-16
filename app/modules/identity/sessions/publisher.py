@@ -9,12 +9,14 @@ Communications uses that event to close sockets upgraded before the commit.
 import asyncio
 import json
 import logging
-from contextlib import AbstractAsyncContextManager, suppress
+import time
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
+from app.db.outbox_wake import wait_for_outbox_work
 from app.modules.identity.sessions.revocation import SESSION_REVOKED_EVENT_TYPE
 
 logger = logging.getLogger(__name__)
@@ -114,21 +116,29 @@ class SessionRevocationPublisherWorker:
         event_publisher: SessionRevocationEventPublisher,
         batch_size: int,
         poll_interval_seconds: float,
+        wake: asyncio.Event | None = None,
     ) -> None:
         self._repository = repository
         self._event_publisher = event_publisher
         self._batch_size = batch_size
         self._poll_interval_seconds = poll_interval_seconds
+        self._wake = wake
+        self._retry_at: float | None = None
         self._stop_requested = asyncio.Event()
 
     async def run(self) -> None:
-        """Poll due work until the application requests a clean shutdown.
+        """Publish due work until the application requests a clean shutdown.
 
-        A poll-level failure is logged by type without exposing event content and does
-        not terminate the worker. Waiting only when a batch was not full drains backlog
-        promptly while the configured interval bounds idle database polling.
+        The loop sleeps until a committed outbox insert wakes it, a retry it
+        scheduled itself becomes due, or the configured interval elapses. That
+        interval is only a safety sweep for a missed notification, so an idle
+        process no longer queries the outbox every second. A failure is logged by
+        type without exposing event content and does not terminate the worker;
+        a full batch loops immediately to drain backlog.
         """
         while not self._stop_requested.is_set():
+            if self._retry_at is not None and self._retry_at <= time.monotonic():
+                self._retry_at = None
             processed = 0
             try:
                 processed = await self.run_once()
@@ -138,11 +148,22 @@ class SessionRevocationPublisherWorker:
                     type(failure).__name__,
                 )
             if processed < self._batch_size:
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        self._stop_requested.wait(),
-                        timeout=self._poll_interval_seconds,
-                    )
+                await wait_for_outbox_work(self._stop_requested, self._wake, self._idle_timeout())
+
+    def _idle_timeout(self) -> float:
+        """Sleep no longer than the safety sweep or the next retry this loop scheduled.
+
+        Rescheduling a row emits no notification, so the loop remembers when its
+        own earliest retry is due. A retry scheduled by another process or before
+        a restart is covered by the safety sweep instead.
+        """
+        if self._retry_at is None:
+            return self._poll_interval_seconds
+        return min(self._poll_interval_seconds, max(self._retry_at - time.monotonic(), 0))
+
+    def _remember_retry(self, delay: timedelta) -> None:
+        due = time.monotonic() + delay.total_seconds()
+        self._retry_at = due if self._retry_at is None else min(self._retry_at, due)
 
     async def run_once(self) -> int:
         """Process a bounded number of independently locked revocation rows.
@@ -187,6 +208,7 @@ class SessionRevocationPublisherWorker:
         except Exception as failure:
             delay = timedelta(seconds=_RETRY_DELAYS_SECONDS[min(attempt - 1, 6)])
             await transaction.reschedule(delay, "rabbitmq_unavailable")
+            self._remember_retry(delay)
             logger.warning(
                 "Session revocation publication will retry event_id=%s failure_type=%s",
                 transaction.publication.event_id,

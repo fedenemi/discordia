@@ -560,7 +560,7 @@ internal service credential protects this endpoint. It is not a client route.
 Every actual preference change increments its own revision and commits an outbox row
 in the same profile transaction. When RabbitMQ credentials are configured, a worker
 publishes `users.activity_preference_changed.v1` to `discordia.events` in batches of
-10 with a one-second idle poll and persistent retries. An HTTP success confirms the
+10 with persistent retries, woken by the committed insert rather than by a poll. An HTTP success confirms the
 commit, not socket delivery. Broker confirms do not guarantee consumer processing;
 duplicates and out-of-order events are possible. Communications must query Users at
 startup and after interruptions, tolerate duplicates, and ignore stale revisions.
@@ -586,6 +586,25 @@ Users owns a separate `platform_status` module and retained PostgreSQL incidents
 Current authenticated accounts read; current platform staff publish and resolve.
 Apply `0009_platform_incidents` before starting this version; readiness expects that
 head. Runtime cannot delete incidents; rollback preserves retained records.
+
+## Outbox wake-on-commit
+
+Revision `0010_outbox_notify` adds a statement-level `AFTER INSERT` trigger on
+`identity_outbox` that calls `pg_notify('identity_outbox', '')`. PostgreSQL delivers
+the notification only when the inserting transaction commits. One dedicated
+connection per process listens for it (`app/db/outbox_wake.py`) and wakes the
+recovery, session-revocation and activity-preference publishers, so an event leaves
+right after its commit and an idle process issues no periodic outbox query.
+
+The notification is a hint, not the record of work: the outbox table stays the
+source of truth. Publishers also wake on every (re)connection of the listener, for
+a retry they scheduled themselves, and on a safety sweep.
+`RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS` and
+`SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS` now set only that sweep
+(default 30 seconds); a deployment that still sets them to `1` keeps polling every
+second. Apply `0010_outbox_notify` before starting this version: readiness expects
+that head and the enabled trigger. The downgrade drops only the trigger and its
+function. No new environment variable or dependency is required.
 
 The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
 status precedence and coordinated rollout. No environment variables are added.
