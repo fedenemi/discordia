@@ -1,6 +1,6 @@
 # ADR 0006: Live unread notification delivery
 
-- Status: Accepted
+- Status: Accepted; delivery model superseded in part by [ADR 0008](0008-payload-dispatch-live-updates.md). Notifications ownership stands. The invalidation-only delivery described here remains in force until DIS-391 ships.
 - Date: 2026-10-01
 - Issue: DIS-272
 

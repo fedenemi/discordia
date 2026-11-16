@@ -1,6 +1,8 @@
 # Platform status ownership and updates
 
-Status: accepted.
+Status: accepted; the polling choice is superseded by
+[ADR 0008](0008-payload-dispatch-live-updates.md). Users ownership stands. Clients
+keep polling as described here until DIS-391 ships.
 
 ## Decision
 

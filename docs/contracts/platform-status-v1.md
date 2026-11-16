@@ -60,6 +60,11 @@ status. No edit, delete, history endpoint or automatic health-probe publication.
 
 ## Clients and rollout
 
+> Superseded in part: [realtime gateway v1](realtime-gateway-v1.md) replaces the
+> 30-second and foreground polls below with `platform.incident.*` events. The
+> HTTP snapshot stays as the first load and the reconnect repair. Polling remains
+> in force until DIS-391 ships.
+
 Web/Android reuse existing session renewal. Read immediately on login, token renewal
 and foreground return, then 30 seconds after each read completes. Reads time out after
 8 seconds; no overlapping polls. Background/logout cancels the loop. Failed reads

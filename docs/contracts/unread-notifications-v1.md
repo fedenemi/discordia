@@ -3,6 +3,7 @@
 - Status: Agreed design; not implemented or deployed by DIS-272.
 - Owner: Notifications owns unread truth and publication; Communications owns authenticated socket delivery; Servers owns current access decisions; Web and Android own snapshot state and socket lifecycle.
 - Canonical decision: [ADR 0006](../adr/0006-live-unread-notifications.md).
+- Superseded in part: [realtime gateway v1](realtime-gateway-v1.md) replaces the invalidation controls with payload events once DIS-391 ships. Until then this contract remains in force.
 - Reusable examples: [`fixtures/manifest.json`](unread-notifications-v1/fixtures/manifest.json) and [`fixtures/timelines.json`](unread-notifications-v1/fixtures/timelines.json).
 
 This contract lets DIS-269 (Notifications), DIS-270 (Communications), DIS-271 (App), and DIS-273 (real-stack acceptance) work from the same wire examples. It describes future behavior. The current HTTP snapshots, existing WebSocket message protocol, and current deployment remain as implemented until those issues ship.
