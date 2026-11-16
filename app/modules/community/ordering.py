@@ -12,6 +12,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import ordering_repository, repository
+from app.modules.community.live_events import record_navigation_changed
 from app.modules.community.models import Server
 from app.modules.community.schemas import ReorderNavigationRequest, ReorderNavigationResponse
 
@@ -61,10 +62,13 @@ async def reorder_navigation(
             detail="Navigation order version conflict",
         )
 
+    observed_order = server.order_version
     if request.resource_type == "category":
         category_id = await _reorder_category(session, server, request)
     else:
         category_id = await _reorder_channel(session, server, request)
+    if server.order_version != observed_order:
+        record_navigation_changed(session, server)
 
     response = ReorderNavigationResponse(
         resource_type=request.resource_type,
