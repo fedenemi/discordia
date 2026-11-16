@@ -34,13 +34,13 @@ async def _state(runtime_engine) -> tuple[str, bool]:
 
 
 async def test_round_trip_without_emojis_or_grants(integration_database, runtime_engine) -> None:
-    assert await _state(runtime_engine) == ("0020_merge_investigation_indexes", True)
+    assert await _state(runtime_engine) == ("0021_live_dispatch", True)
     downgraded = _run_migration(integration_database, "downgrade", "0018_merge_moderation_audit")
     assert downgraded.returncode == 0, downgraded.stderr
     assert await _state(runtime_engine) == ("0018_merge_moderation_audit", False)
     upgraded = _run_migration(integration_database, "upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
-    assert await _state(runtime_engine) == ("0020_merge_investigation_indexes", True)
+    assert await _state(runtime_engine) == ("0021_live_dispatch", True)
 
 
 async def test_downgrade_refuses_retained_emojis_and_grants(
@@ -60,7 +60,7 @@ async def test_downgrade_refuses_retained_emojis_and_grants(
     refused = _run_migration(integration_database, "downgrade", "0018_merge_moderation_audit")
     assert refused.returncode != 0
     assert "Cannot downgrade after custom emojis have been uploaded" in refused.stderr
-    assert await _state(runtime_engine) == ("0020_merge_investigation_indexes", True)
+    assert await _state(runtime_engine) == ("0021_live_dispatch", True)
 
     async with factory.begin() as session:
         await session.execute(delete(CustomEmoji).where(CustomEmoji.server_id == c.server_id))
@@ -69,7 +69,7 @@ async def test_downgrade_refuses_retained_emojis_and_grants(
         refused = _run_migration(integration_database, "downgrade", "0018_merge_moderation_audit")
         assert refused.returncode != 0
         assert "ck_role_permissions_permission" in refused.stderr
-        assert await _state(runtime_engine) == ("0020_merge_investigation_indexes", True)
+        assert await _state(runtime_engine) == ("0021_live_dispatch", True)
     finally:
         async with factory.begin() as session:
             await session.execute(

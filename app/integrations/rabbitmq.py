@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from app.core.config import RabbitMqSettings
 from app.modules.community.community_events import (
     HISTORY_ACK,
+    LIVE_DISPATCH_EVENT,
     MODERATOR_MESSAGE_DELETED,
     SERVER_HISTORY_ACK,
     SERVER_STATE_ACK,
@@ -109,7 +110,13 @@ class RabbitMqCommunityTransport:
     async def publish(
         self, event_id: UUID, occurred_at: datetime, event_type: str, body: bytes
     ) -> None:
-        """Send one persisted event with its type as the routing key."""
+        """Send one persisted event with its type as the routing key.
+
+        Business events are mandatory: an unroutable one must stay pending rather
+        than vanish. Live events are the exception. With no Communications process
+        bound there is no socket to deliver to, and reconnecting clients re-read
+        current state, so requiring a route would only retry them forever.
+        """
         if self._exchange is None:
             raise RuntimeError("RabbitMQ community exchange is unavailable")
         confirmation = await self._exchange.publish(
@@ -123,7 +130,7 @@ class RabbitMqCommunityTransport:
                 app_id="discordia-servers",
             ),
             routing_key=event_type,
-            mandatory=True,
+            mandatory=event_type != LIVE_DISPATCH_EVENT,
             timeout=self._settings.publish_timeout_seconds,
         )
         if not confirmation:

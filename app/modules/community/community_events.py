@@ -35,6 +35,7 @@ MEMBERSHIP_EVENT = "servers.membership_changed.v1"
 ACCESS_EVENT = "servers.access_changed.v1"
 PERMISSIONS_EVENT = "servers.permissions_changed.v1"
 SETTINGS_EVENT = "servers.settings_changed.v1"
+LIVE_DISPATCH_EVENT = "servers.live_dispatch.v1"
 HISTORY_ACK = "communications.channel_history_deleted.v1"
 STATE_ACK = "notifications.channel_state_deleted.v1"
 SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"
@@ -47,6 +48,7 @@ _EVENT_TIMESTAMP_KEYS = {
     ACCESS_EVENT: "acted_at",
     PERMISSIONS_EVENT: "changed_at",
     SETTINGS_EVENT: None,
+    LIVE_DISPATCH_EVENT: None,
 }
 
 

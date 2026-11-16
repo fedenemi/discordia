@@ -510,6 +510,52 @@ async def find_visible_member_user_ids(
     return set(result.scalars().all())
 
 
+async def find_live_audience_user_ids(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    user_ids: Sequence[UUID],
+    permission: str | None = None,
+    channel_id: UUID | None = None,
+) -> set[UUID]:
+    """Select which candidate users may receive one live event right now.
+
+    Communications asks this at delivery time for the members it has connected,
+    so a payload reaches only users who could read the same data over HTTP at
+    this instant. Exactly one selector applies: a server permission (owner and
+    administrator included, as on the guarded read) or visibility of one channel
+    of any kind, honouring channel role overrides. Suspended and deleted servers
+    select nobody. The result is one statement snapshot, not a lease: a grant
+    revoked afterwards is corrected by that revocation's own events.
+    """
+    if not user_ids or (permission is None) == (channel_id is None):
+        return set()
+    statement = (
+        select(Membership.user_id)
+        .join(Server, Server.id == Membership.server_id)
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+            Membership.user_id.in_(user_ids),
+        )
+    )
+    if channel_id is not None:
+        statement = statement.join(
+            Channel, and_(Channel.server_id == Server.id, Channel.id == channel_id)
+        ).where(_channel_access_filter("view_channels"))
+    else:
+        statement = statement.where(
+            or_(
+                Membership.id == Server.owner_membership_id,
+                _permission_grant_exists(Membership.id, Server.id, "administrator"),
+                _permission_grant_exists(Membership.id, Server.id, permission),
+            )
+        )
+    result = await session.execute(statement)
+    return set(result.scalars().all())
+
+
 async def find_server_role_ids(
     session: AsyncSession,
     *,

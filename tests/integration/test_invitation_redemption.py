@@ -503,4 +503,12 @@ async def test_rejoining_new_incarnation_receives_current_default_without_old_as
     after = await role_state(c.server_id)
     assert after["access_version"] == before["access_version"] + 1
     assert len(after["outbox"]) == len(before["outbox"]) + 1
-    assert all(row.event_type == "servers.membership_changed.v1" for row in after["outbox"])
+    # Creating the selected role earlier recorded its own live event; the rejoin adds
+    # only the membership event.
+    assert [row.event_type for row in after["outbox"] if row not in before["outbox"]] == [
+        "servers.membership_changed.v1"
+    ]
+    assert {row.event_type for row in after["outbox"]} <= {
+        "servers.membership_changed.v1",
+        "servers.live_dispatch.v1",
+    }

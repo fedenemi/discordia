@@ -69,8 +69,14 @@ async def test_overlapping_equal_name_creates_commit_distinct_complete_tail_role
     for role in created:
         grants = [row.permission for row in after["permissions"] if row.role_id == role.id]
         assert grants == BASELINE
-    for key in ["default_role_id", "access_version", "assignments", "outbox"]:
+    for key in ["default_role_id", "access_version", "assignments"]:
         assert after[key] == before[key]
+    # Each committed create records one live event; the server lock orders them.
+    live = [row for row in after["outbox"] if row not in before["outbox"]]
+    assert len(after["outbox"]) == len(before["outbox"]) + 2
+    assert {row.event_type for row in live} == {"servers.live_dispatch.v1"}
+    assert sorted(row.payload["seq"] for row in live) == ["2", "3"]
+    assert {row.payload["data"]["role"]["id"] for row in live} == {str(role.id) for role in created}
 
 
 @pytest.mark.parametrize(
