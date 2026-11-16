@@ -226,3 +226,5 @@ export * from './messages/gatewayMessageAttachments';
 export * from './messages/attachmentUpload';
 
 export * from './messages/useAttachmentDraft';
+export * from './live/liveGateway';
+export * from './live/LiveGatewayProvider';

@@ -1,4 +1,5 @@
 import { MobilePlatformStatus } from '../features/platformStatus/PlatformStatus';
+import { LiveConnectionBanner } from '../features/live/LiveConnectionBanner';
 import { PublicProfileProvider } from '../features/profile/ConnectedPublicProfile';
 import {
   bindMobilePresenceLifecycle,
@@ -32,6 +33,8 @@ import {
 import {
   useSessionRestoration,
   createGatewayPlatformStatusReader,
+  createLiveGateway,
+  LiveGatewayProvider,
   PresenceProvider,
   createGatewayPresenceAdapter,
   createGatewayPublicProfileAdapter,
@@ -55,6 +58,7 @@ import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
 
 const { apiBaseUrl } = loadMobileConfig();
 const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
+const liveGateway = createLiveGateway(apiBaseUrl, openNativeSocket);
 const presenceAdapter = createGatewayPresenceAdapter(apiBaseUrl, openNativeSocket);
 const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openNativeSocket);
 const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
@@ -91,43 +95,45 @@ export default function RootLayout() {
   return (
     <MotionPreference>
       <ToastProvider>
-        <PresenceProvider
-          adapter={presenceAdapter}
-          createId={randomUUID}
-          bindLifecycle={bindMobilePresenceLifecycle}>
-          <PublicProfileProvider adapter={publicProfileAdapter} routeKey={routeKey}>
-            <MobilePresenceActivity>
-              <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
-                <MobileServerMetadataLifecycle />
-                <MobileProfileLifecycle />
-                <NotificationSessionProvider
-                  adapter={mobileUnreadAdapter}
-                  canAlert={() => AppState.currentState === 'active'}
-                  liveAdapter={mobileUnreadLiveAdapter}>
-                  <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
-                    <MobileUnreadLifecycle />
-                    <ServerDeletionWorkspace>
-                      <DirectMessagesProvider
-                        adapter={directAdapter}
-                        names={directNames}
-                        createId={randomUUID}
-                        bindLifecycle={bindMobileDirectLifecycle}>
-                        <RegistrationEnergyProvider>
-                          <MobilePrivateCalls base={apiBaseUrl} names={directNames}>
-                            <RegistrationNavigation />
-                          </MobilePrivateCalls>
-                        </RegistrationEnergyProvider>
-                        {/* After navigation so a cold-start tap replaces the initial redirect. */}
-                        <MobilePushNotifications />
-                      </DirectMessagesProvider>
-                    </ServerDeletionWorkspace>
-                  </UserBlocksProvider>
-                  <StatusBar style="light" />
-                </NotificationSessionProvider>
-              </ServerMetadataSessionProvider>
-            </MobilePresenceActivity>
-          </PublicProfileProvider>
-        </PresenceProvider>
+        <LiveGatewayProvider gateway={liveGateway}>
+          <PresenceProvider
+            adapter={presenceAdapter}
+            createId={randomUUID}
+            bindLifecycle={bindMobilePresenceLifecycle}>
+            <PublicProfileProvider adapter={publicProfileAdapter} routeKey={routeKey}>
+              <MobilePresenceActivity>
+                <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
+                  <MobileServerMetadataLifecycle />
+                  <MobileProfileLifecycle />
+                  <NotificationSessionProvider
+                    adapter={mobileUnreadAdapter}
+                    canAlert={() => AppState.currentState === 'active'}
+                    liveAdapter={mobileUnreadLiveAdapter}>
+                    <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
+                      <MobileUnreadLifecycle />
+                      <ServerDeletionWorkspace>
+                        <DirectMessagesProvider
+                          adapter={directAdapter}
+                          names={directNames}
+                          createId={randomUUID}
+                          bindLifecycle={bindMobileDirectLifecycle}>
+                          <RegistrationEnergyProvider>
+                            <MobilePrivateCalls base={apiBaseUrl} names={directNames}>
+                              <RegistrationNavigation />
+                            </MobilePrivateCalls>
+                          </RegistrationEnergyProvider>
+                          {/* After navigation so a cold-start tap replaces the initial redirect. */}
+                          <MobilePushNotifications />
+                        </DirectMessagesProvider>
+                      </ServerDeletionWorkspace>
+                    </UserBlocksProvider>
+                    <StatusBar style="light" />
+                  </NotificationSessionProvider>
+                </ServerMetadataSessionProvider>
+              </MobilePresenceActivity>
+            </PublicProfileProvider>
+          </PresenceProvider>
+        </LiveGatewayProvider>
       </ToastProvider>
     </MotionPreference>
   );
@@ -142,6 +148,7 @@ function RegistrationNavigation() {
   }, [path, phase, cancel]);
   return (
     <View style={{ flex: 1 }}>
+      <LiveConnectionBanner />
       <MobilePlatformStatus reader={platformStatusReader} />
       <MotionStack />
     </View>
