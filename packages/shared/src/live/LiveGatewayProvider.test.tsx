@@ -170,3 +170,84 @@ it('publishes the connection status and stays idle without a provider', () => {
   expect(result.current.status).toBe('reconnecting');
   expect(renderHook(() => useLiveStatus()).result.current).toBe('idle');
 });
+
+const event = (name: string, data: Record<string, unknown>): LiveDispatch => ({
+  event: name,
+  serverId,
+  data,
+});
+
+it('applies role edits, reorders, default changes and deletions with the new access revision', async () => {
+  const fake = fakeGateway();
+  const api = adapter();
+  const { result } = mount(fake, api);
+  await waitFor(() => expect(result.current.catalog.loaded).toBe(true));
+  act(() => fake.emit(created({ role: wireRole })));
+  act(() =>
+    fake.emit(
+      event('server.role.updated', {
+        role: { ...wireRole, name: 'Guardia', version: 2 },
+        access_version: '9007199254740993',
+      }),
+    ),
+  );
+  expect(result.current.catalog.roles.at(-1)).toMatchObject({
+    name: 'Guardia',
+    version: 2,
+  });
+  expect(result.current.catalog.accessVersion).toBe('9007199254740993');
+  act(() =>
+    fake.emit(
+      event('server.role.reordered', {
+        roles: [{ id: wireRole.id, hierarchy_position: 0, version: 3 }],
+        access_version: '9007199254740994',
+      }),
+    ),
+  );
+  expect(result.current.catalog.roles[0]).toMatchObject({
+    id: wireRole.id,
+    version: 3,
+  });
+  act(() =>
+    fake.emit(event('server.default_role.selected', { role_id: wireRole.id })),
+  );
+  expect(result.current.catalog.roles.map((item) => item.isDefault)).toEqual([
+    true,
+    false,
+  ]);
+  act(() =>
+    fake.emit(
+      event('server.role.deleted', {
+        role_id: wireRole.id,
+        access_version: '9007199254740995',
+      }),
+    ),
+  );
+  expect(result.current.catalog.roles.map((item) => item.id)).toEqual([
+    role.id,
+  ]);
+  expect(result.current.catalog.accessVersion).toBe('9007199254740995');
+  expect(api.list).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['server.role.updated', { role: { ...wireRole, version: 0 } }],
+  ['server.role.deleted', { role_id: 'not-a-uuid' }],
+  [
+    'server.role.reordered',
+    { roles: [{ id: wireRole.id, hierarchy_position: -1, version: 1 }] },
+  ],
+  ['server.role.updated', { role: wireRole, access_version: '01' }],
+  ['server.default_role.selected', {}],
+])(
+  're-reads the catalog instead of applying an untrusted %s payload',
+  async (name, data) => {
+    const fake = fakeGateway();
+    const api = adapter();
+    const { result } = mount(fake, api);
+    await waitFor(() => expect(result.current.catalog.loaded).toBe(true));
+    await act(async () => fake.emit(event(name, data)));
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(result.current.catalog.roles).toEqual([role]);
+  },
+);
