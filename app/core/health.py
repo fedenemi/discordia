@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0009_platform_incidents"
+EXPECTED_DATABASE_REVISION = "0010_outbox_notify"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -45,6 +45,9 @@ SCHEMA_READINESS_QUERY = """
         AND (SELECT count(*) = 2 FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'profiles'
              AND column_name IN ('activity_preference', 'activity_preference_version'))
+        AND EXISTS (SELECT 1 FROM pg_trigger
+             WHERE tgrelid = to_regclass('public.identity_outbox')
+             AND tgname = 'identity_outbox_notify' AND NOT tgisinternal AND tgenabled = 'O')
         AND (SELECT count(*) = 1 FROM public.user_activity_coverage WHERE id = 1) AS schema_ready
     """
 

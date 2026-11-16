@@ -16,6 +16,7 @@ from app.core.config import GatewayIngressSettings, InternalServiceSettings, Set
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
+from app.db.outbox_wake import OutboxWake, OutboxWakeListener
 from app.db.session import SessionFactory, create_database_engine, create_session_factory
 from app.integrations.datadog import datadog_exporter
 from app.integrations.object_storage.cloudinary_storage import CloudinaryAvatarStorage
@@ -386,6 +387,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 ),
             )
 
+        # One listening connection wakes every publisher when an outbox row commits.
+        outbox_wake = OutboxWake()
+        outbox_listener = None
+        outbox_listener_task = None
+        if identity_event_publisher is not None:
+            outbox_listener = OutboxWakeListener(resolved_settings.database, outbox_wake)
+            outbox_listener_task = asyncio.create_task(
+                outbox_listener.run(), name="identity-outbox-wake-listener"
+            )
+
         recovery_publisher_worker = None
         recovery_publisher_task = None
         if resolved_settings.recovery_publisher.enabled and identity_event_publisher is not None:
@@ -394,6 +405,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 event_publisher=identity_event_publisher,
                 batch_size=resolved_settings.recovery_publisher.batch_size,
                 poll_interval_seconds=(resolved_settings.recovery_publisher.poll_interval_seconds),
+                wake=outbox_wake.subscribe(),
             )
             recovery_publisher_task = asyncio.create_task(
                 recovery_publisher_worker.run(),
@@ -414,6 +426,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 poll_interval_seconds=(
                     resolved_settings.session_revocation_publisher.poll_interval_seconds
                 ),
+                wake=outbox_wake.subscribe(),
             )
             revocation_publisher_task = asyncio.create_task(
                 revocation_publisher_worker.run(),
@@ -428,7 +441,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 repository=ActivityPreferencePublicationRepository(session_factory),
                 event_publisher=identity_event_publisher,
                 batch_size=10,
-                poll_interval_seconds=1,
+                poll_interval_seconds=30,
+                wake=outbox_wake.subscribe(),
             )
             activity_task = asyncio.create_task(
                 activity_worker.run(), name="activity-preference-outbox-publisher"
@@ -444,6 +458,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 yield
         finally:
+            if outbox_listener is not None:
+                outbox_listener.stop()
+            if outbox_listener_task is not None:
+                await outbox_listener_task
             if activity_worker is not None:
                 activity_worker.stop()
             if activity_task is not None:

@@ -16,12 +16,14 @@ import base64
 import binascii
 import json
 import logging
-from contextlib import AbstractAsyncContextManager, suppress
+import time
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
+from app.db.outbox_wake import wait_for_outbox_work
 from app.modules.identity.recovery.service import (
     RECOVERY_ENVELOPE_VERSION,
     RECOVERY_EVENT_TYPE,
@@ -142,17 +144,26 @@ class RecoveryPublisherWorker:
         event_publisher: RecoveryEventPublisher,
         batch_size: int,
         poll_interval_seconds: float,
+        wake: asyncio.Event | None = None,
     ) -> None:
-        """Retain bounded polling policy and one durable repository-to-broker path."""
+        """Retain the safety-sweep policy and one durable repository-to-broker path."""
         self._repository = repository
         self._event_publisher = event_publisher
         self._batch_size = batch_size
         self._poll_interval_seconds = poll_interval_seconds
+        self._wake = wake
+        self._retry_at: float | None = None
         self._stop_requested = asyncio.Event()
 
     async def run(self) -> None:
-        """Poll for due outbox work until the Users application requests shutdown."""
+        """Publish due outbox work until the Users application requests shutdown.
+
+        Between batches the loop sleeps until a committed insert wakes it, its own
+        earliest retry is due, or the safety-sweep interval elapses.
+        """
         while not self._stop_requested.is_set():
+            if self._retry_at is not None and self._retry_at <= time.monotonic():
+                self._retry_at = None
             processed = 0
             try:
                 processed = await self.run_once()
@@ -195,7 +206,10 @@ class RecoveryPublisherWorker:
         try:
             await self._event_publisher.publish(event)
         except Exception as failure:
-            await transaction.reschedule(_retry_delay(attempt_number), RECOVERY_PUBLISH_ERROR)
+            delay = _retry_delay(attempt_number)
+            await transaction.reschedule(delay, RECOVERY_PUBLISH_ERROR)
+            due = time.monotonic() + delay.total_seconds()
+            self._retry_at = due if self._retry_at is None else min(self._retry_at, due)
             logger.warning(
                 "Recovery publication will retry event_id=%s attempt=%d failure_type=%s",
                 publication.event_id,
@@ -206,11 +220,15 @@ class RecoveryPublisherWorker:
         await transaction.mark_published()
 
     async def _wait_for_next_poll(self) -> None:
-        with suppress(TimeoutError):
-            await asyncio.wait_for(
-                self._stop_requested.wait(),
-                timeout=self._poll_interval_seconds,
-            )
+        """Sleep until woken, until this loop's next retry, or for the safety sweep.
+
+        Rescheduling emits no notification, so the earliest retry scheduled here
+        bounds the sleep; retries owned by another process rely on the sweep.
+        """
+        timeout = self._poll_interval_seconds
+        if self._retry_at is not None:
+            timeout = min(timeout, max(self._retry_at - time.monotonic(), 0))
+        await wait_for_outbox_work(self._stop_requested, self._wake, timeout)
 
 
 def serialize_recovery_event(publication: RecoveryPublication) -> SerializedRecoveryEvent:

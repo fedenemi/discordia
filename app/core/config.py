@@ -363,13 +363,14 @@ class RecoveryPublisherSettings(BaseModel):
     """Bound recovery publication without coupling it to request acceptance.
 
     Issuance and publication use separate switches so operators can stop creating new
-    recovery work while allowing already committed outbox rows to drain. Batch size and
-    polling cadence bound one process's background work; retry timing remains a durable
-    outbox policy rather than a configuration-controlled guarantee.
+    recovery work while allowing already committed outbox rows to drain. A committed
+    insert wakes the publisher, so ``poll_interval_seconds`` is only the safety sweep
+    that recovers from a missed notification; batch size bounds one pass. Retry timing
+    remains a durable outbox policy rather than a configuration-controlled guarantee.
     """
 
     enabled: bool = False
-    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    poll_interval_seconds: float = Field(default=30.0, gt=0, le=60)
     batch_size: int = Field(default=10, ge=1, le=100)
 
 
@@ -378,13 +379,14 @@ class SessionRevocationPublisherSettings(BaseModel):
 
     Users commits session state and its outbox row in the logout transaction; Gateway
     therefore rejects new traffic without waiting for RabbitMQ. This worker exists only
-    to evict connections established before that commit. Poll cadence and batch size
-    bound background work, while disabling the publisher leaves durable rows pending
+    to evict connections established before that commit. A committed insert wakes it;
+    ``poll_interval_seconds`` is only the safety sweep for a missed notification and
+    batch size bounds one pass. Disabling the publisher leaves durable rows pending
     rather than changing the session-validity decision.
     """
 
     enabled: bool = False
-    poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    poll_interval_seconds: float = Field(default=30.0, gt=0, le=60)
     batch_size: int = Field(default=10, ge=1, le=100)
 
 
