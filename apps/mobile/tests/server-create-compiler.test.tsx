@@ -62,6 +62,7 @@ function loadCompiledHook(): typeof shared.useCreateServer {
   const dependencies: Record<string, unknown> = {
     react: React,
     '../auth/activeSession': shared,
+    '../live/LiveGatewayProvider': shared,
     './mockServersAdapter': shared,
     './servers': shared,
     './useServerNavigation': { useServerNavigation },

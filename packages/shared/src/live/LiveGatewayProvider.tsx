@@ -76,3 +76,35 @@ export function useLiveStatus(): LiveStatus {
     gateway?.status ?? idle,
   );
 }
+
+/**
+ * Re-read a feature's own data when one of its live events arrives or a resync
+ * is requested. Use this where the data is shaped per viewer (filtered lists,
+ * paginated rosters) and a shared payload cannot be patched in safely. The read
+ * is caused only by the event; nothing here runs on a timer or on focus.
+ * With `serverId`, events and resyncs for other servers are ignored.
+ */
+export function useLiveRefresh(
+  events: readonly string[],
+  refresh: () => void,
+  serverId?: string,
+): void {
+  const gateway = useContext(LiveGatewayContext);
+  const latest = useLatest(refresh);
+  const names = events.join(' ');
+  useEffect(() => {
+    if (!gateway) return undefined;
+    const mine = (id?: string) => serverId === undefined || id === serverId;
+    const stops = names.split(' ').map((name) =>
+      gateway.onEvent(name, (dispatch) => {
+        if (mine(dispatch.serverId)) latest.current();
+      }),
+    );
+    stops.push(
+      gateway.onResync((resync) => {
+        if (!resync.serverId || mine(resync.serverId)) latest.current();
+      }),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [gateway, names, serverId, latest]);
+}

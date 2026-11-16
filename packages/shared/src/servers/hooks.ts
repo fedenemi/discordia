@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import {
   useCallback,
   useEffect,
@@ -229,6 +230,9 @@ export function useServerList(adapter: ServersAdapter = mockServersAdapter) {
   useEffect(() => {
     if (current) state.data.forEach((value) => coordinator?.observe(value));
   }, [coordinator, state.data, current]);
+  useLiveRefresh(['server.joined', 'server.left'], () => {
+    if (key === serverSessionKey()) setAttempt((value) => value + 1);
+  });
   return {
     ...(current ? state : initialServerList),
     data: current ? visibleServers(state.data, observations, terminal) : [],

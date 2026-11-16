@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef } from 'react';
 import { RoleError } from './roles';
 import {
@@ -381,6 +382,15 @@ export function useRoleManagementMembers(
   const loadPage = useRosterLoader(context);
   useRosterLifecycle(loadPage, active, mounted, version);
   const refresh = useCallback(() => loadPage(null, true), [loadPage]);
+  useLiveRefresh(
+    [
+      'server.member.joined',
+      'server.member.removed',
+      'server.member.roles_updated',
+    ],
+    () => void refresh(),
+    serverId,
+  );
   const loadMore = useRosterLoadMore(state, loadPage);
   return rosterHookResult(state, loadMore, refresh);
 }
