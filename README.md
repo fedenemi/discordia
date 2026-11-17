@@ -340,9 +340,15 @@ and [ADR 0006](../discordia-infra/docs/adr/0006-live-unread-notifications.md).
 The publisher sends persistent messages to the durable
 `discordia.notifications.unread` topic exchange using the contract's changed
 and checkpoint routing keys. One Notifications process owns publication at a
-time through a PostgreSQL session advisory lock. A single-threaded 250 ms
-fixed-delay scan loop publishes one due scope per pass, outside the writer
-transaction. A new publisher epoch starts after ownership is reacquired.
+time through a PostgreSQL session advisory lock. A single publisher thread
+publishes one due scope per pass, outside the writer transaction, and keeps
+going while scopes are due. When nothing is due it sleeps until a writer in the
+same process commits a publication, or until its next timed step: the
+two-second checkpoint, or about 300 ms after a failed attempt so the first
+retry is on time. It no longer scans the outbox every 250 ms. A commit made by
+another Notifications process cannot wake the owner, so that scope waits for
+the owner's next checkpoint wake-up, at most two seconds. A new publisher epoch
+starts after ownership is reacquired.
 
 The publisher waits up to two seconds for a correlated RabbitMQ confirmation.
 An ACK without a return is confirmed; the contract also permits the exact

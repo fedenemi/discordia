@@ -11,6 +11,7 @@ import org.discordia.notifications.application.UnreadPublicationCapacityExceptio
 import org.discordia.notifications.application.UnreadPublicationOwnership
 import org.discordia.notifications.application.UnreadPublicationScope
 import org.discordia.notifications.application.UnreadPublicationStore
+import org.discordia.notifications.application.UnreadPublicationWake
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -29,8 +30,10 @@ import org.springframework.transaction.annotation.Transactional
  */
 @Repository
 @Profile("!migration")
-open class PostgresUnreadPublicationStore(private val jdbc: NamedParameterJdbcTemplate) :
-    UnreadPublicationStore {
+open class PostgresUnreadPublicationStore(
+    private val jdbc: NamedParameterJdbcTemplate,
+    private val wake: UnreadPublicationWake = UnreadPublicationWake(),
+) : UnreadPublicationStore {
 
     /** Records or coalesces a scope without separating its invalidation from the writer commit. */
     @Transactional
@@ -56,7 +59,11 @@ open class PostgresUnreadPublicationStore(private val jdbc: NamedParameterJdbcTe
             }
         }
 
-        return jdbc.query(RECORD_SQL, parameters) { result, _ -> result.toPublication() }.single()
+        val recorded =
+            jdbc.query(RECORD_SQL, parameters) { result, _ -> result.toPublication() }.single()
+        // The publisher is told only once this writer commits; a rollback announces nothing.
+        wake.signalAfterCommit()
+        return recorded
     }
 
     /**

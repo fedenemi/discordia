@@ -26,20 +26,52 @@ class UnreadPublicationWorker(
     private var checkpointDueAtNanos = 0L
     private var retentionDueAtNanos = 0L
 
-    /** Performs at most one changed-scope publish and one due checkpoint attempt. */
+    private var attemptedChange = false
+    private var retryHintAtNanos = 0L
+
+    /**
+     * Performs at most one changed-scope publish and one due checkpoint attempt.
+     *
+     * Returns true when a changed scope was attempted, which means another may be waiting and the
+     * caller should run again without sleeping. False means nothing was due: the caller may sleep
+     * until a writer commits or [millisUntilTimedWork] elapses.
+     */
     @Synchronized
-    fun runOnce() {
-        if (!enabled) return
-        if (ownership != null && !hasOwnership()) return
-        if (ownership == null && !acquireOwnership()) return
-        if (!hasOwnership()) return
+    fun runOnce(): Boolean {
+        attemptedChange = false
+        if (!enabled) return false
+        if (ownership != null && !hasOwnership()) return false
+        if (ownership == null && !acquireOwnership()) return false
+        if (!hasOwnership()) return false
 
         retryPendingCheckpointIfDue()
-        if (!hasOwnership()) return
+        if (!hasOwnership()) return false
         val permanentFailureObserved = publishOneDueChange()
-        if (!hasOwnership()) return
+        if (!hasOwnership()) return false
         captureCheckpointIfDue(permanentFailureObserved)
         purgeRetiredIfDue()
+        return attemptedChange
+    }
+
+    /**
+     * How long the caller may sleep before a timed step is due: the next checkpoint or the retry of
+     * a pending one. Checkpoints are a heartbeat the contract requires every two seconds, so this
+     * never exceeds that interval; the same wake-up also re-examines the outbox, which is what
+     * picks up retries whose deadline passed and rows committed by another process.
+     */
+    @Synchronized
+    fun millisUntilTimedWork(): Long {
+        if (!enabled || ownership == null) return IDLE_WAIT_MILLIS
+        var dueAt = pendingCheckpoint?.retryAtNanos ?: checkpointDueAtNanos
+        // The first retry of a failed publication is due sooner than the next checkpoint; later,
+        // longer retries are found by the checkpoint wake-up.
+        if (retryHintAtNanos != 0L) {
+            if (retryHintAtNanos - System.nanoTime() > 0) dueAt = minOf(dueAt, retryHintAtNanos)
+            else retryHintAtNanos = 0L
+        }
+        val remaining =
+            java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(dueAt - System.nanoTime()) + 1
+        return remaining.coerceIn(1, IDLE_WAIT_MILLIS)
     }
 
     /** Retries the existing checkpoint before considering a later checkpoint or changed event. */
@@ -53,12 +85,16 @@ class UnreadPublicationWorker(
         // A true checkpoint describes an empty outbox snapshot; later changes must follow it.
         if (pendingCheckpoint?.event?.payload?.caughtUp == true) return false
         val due = store.findDuePending(PUBLICATIONS_PER_SCAN).firstOrNull() ?: return false
+        attemptedChange = true
         val result = publisher.publishChanged(due)
         if (!hasOwnership()) return false
         when (result) {
             UnreadPublishResult.CONFIRMED,
             UnreadPublishResult.NO_ROUTE -> store.markPublished(due)
-            UnreadPublishResult.RETRYABLE_FAILURE -> store.noteRetry(due)
+            UnreadPublishResult.RETRYABLE_FAILURE -> {
+                store.noteRetry(due)
+                retryHintAtNanos = System.nanoTime() + FIRST_RETRY_NANOS
+            }
             UnreadPublishResult.PERMANENT_SERIALIZATION_FAILURE ->
                 store.noteRetry(due, permanentSerializationFailure = true)
         }
@@ -192,6 +228,8 @@ class UnreadPublicationWorker(
         const val PUBLICATIONS_PER_SCAN = 1
         const val MAX_POISON_SCOPES_PER_CHECKPOINT = 100
         const val RETENTION_PAGE_SIZE = 100
+        const val IDLE_WAIT_MILLIS = 2_000L
+        val FIRST_RETRY_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(300)
         val CHECKPOINT_INTERVAL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(2)
         val RETENTION_INTERVAL_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(60)
     }
