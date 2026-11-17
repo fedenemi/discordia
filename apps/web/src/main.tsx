@@ -3,6 +3,7 @@ import {
   createGatewayPlatformStatusReader,
   createLiveGateway,
   LiveGatewayProvider,
+  LiveProfileRefresh,
 } from '@discordia/shared';
 import { PublicProfileProvider } from './features/profile/ConnectedPublicProfile';
 import { bindWebPresenceLifecycle } from './core/webPresence';
@@ -199,6 +200,7 @@ createRoot(root).render(
       <ToastProvider>
         <LiveGatewayProvider gateway={liveGateway}>
           <LiveConnectionBanner />
+          <LiveProfileRefresh />
           <WebPlatformStatus reader={platformStatusReader} />
           <PresenceProvider
             adapter={presenceAdapter}

@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import {
   createContext,
   useCallback,
@@ -38,6 +39,9 @@ export type UserBlockChangeResult = Readonly<{
   confirmed: boolean;
   blocked: boolean | null;
 }>;
+
+/** Event that Users sends to the blocker's own sessions after a block or unblock. */
+export const USER_BLOCKS_CHANGED = 'user.blocks.changed';
 
 const idleTarget: UserBlockTargetState = {
   phase: 'idle',
@@ -354,6 +358,16 @@ function UserBlocksSession({
       updateTarget,
     ],
   );
+
+  const targetsRef = useRef(targets);
+  targetsRef.current = targets;
+  // Another session of this account blocked or unblocked someone. Re-read what
+  // is on screen; a target with a mutation in flight keeps its own outcome.
+  useLiveRefresh([USER_BLOCKS_CHANGED], () => {
+    if (listRef.current.loaded) void refreshList();
+    for (const [userId, state] of targetsRef.current)
+      if (state.phase === 'ready') void inspect(userId);
+  });
 
   const value = useMemo<ContextValue>(
     () => ({
