@@ -35,6 +35,7 @@ import {
   createGatewayPlatformStatusReader,
   createLiveGateway,
   LiveGatewayProvider,
+  LiveProfileRefresh,
   PresenceProvider,
   createGatewayPresenceAdapter,
   createGatewayPublicProfileAdapter,
@@ -105,6 +106,7 @@ export default function RootLayout() {
                 <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
                   <MobileServerMetadataLifecycle />
                   <MobileProfileLifecycle />
+                  <LiveProfileRefresh />
                   <NotificationSessionProvider
                     adapter={mobileUnreadAdapter}
                     canAlert={() => AppState.currentState === 'active'}

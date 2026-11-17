@@ -111,6 +111,7 @@ export * from './voice/gatewayVoicePresenceAdapter';
 export * from './voice/useVoicePresence';
 export * from './profile/gatewayProfileNames';
 export * from './profile/profileRefresh';
+export * from './profile/LiveProfileRefresh';
 export * from './moderation/moderation';
 export * from './moderation/moderationAudit';
 export * from './moderation/moderationReports';
