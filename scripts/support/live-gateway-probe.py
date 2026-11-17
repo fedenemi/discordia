@@ -59,7 +59,8 @@ async def main() -> None:
     owner = _login("live-owner@example.test")
     outsider = _login("live-outsider@example.test")
     server = _post("/api/v1/servers", {"name": "Live gateway", "request_id": str(uuid4())}, owner)
-    server_id = str(server["id"])
+    # Creation answers with the server and its first channels.
+    server_id = str(server["server"]["id"])
 
     def open_socket(token: str):
         return connect(SOCKET, additional_headers={"Authorization": f"Bearer {token}"})
