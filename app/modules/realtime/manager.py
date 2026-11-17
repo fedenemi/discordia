@@ -454,6 +454,9 @@ class ConnectionManager:
         """
         if self.voice is not None:
             await self.voice.revalidate_user(user_id, server_id)
+        if self.notification_feed is not None:
+            # The channels this user may see in the server can have changed too.
+            await self.notification_feed.refresh_servers({server_id}, user_id)
 
     async def handle_navigation_changed(self, server_id: UUID, access_version: int) -> None:
         """Revalidate local channel resources, then forward a navigation revision hint.
@@ -473,6 +476,10 @@ class ConnectionManager:
             await self.voice.revalidate_server(server_id)
         if self.navigation is not None:
             await self.navigation.invalidate(server_id, access_version)
+        if self.notification_feed is not None:
+            # A channel was added, removed or hidden: unread scopes follow at once
+            # instead of waiting for a periodic recheck.
+            await self.notification_feed.refresh_servers({server_id})
 
     async def _check_channel_access(
         self,

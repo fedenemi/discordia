@@ -152,9 +152,14 @@ visibility. It checks channel activity against the current channel decision; rea
 mark-all events are restricted to the authenticated recipient and current membership
 incarnation. Membership events with an old incarnation are ignored. A channel fence
 is considered only for channels that were in the socket's admitted visibility page.
-Visibility pages are refreshed every 30 seconds, grouped by user and server, with at
+Visibility pages are refreshed when Servers says access may have changed: a
+`servers.permissions_changed.v1` notice rechecks that user's scopes in the server, and a
+navigation notice rechecks every local scope of the server. Nothing is rechecked on an
+interval while scopes are healthy. Refreshes are grouped by user and server, with at
 most eight concurrent Servers requests per process. A timeout fails closed and marks
-the scope degraded; it is not treated as confirmed access loss. Confirmed loss removes
+the scope degraded; it is not treated as confirmed access loss. Degraded scopes, and
+only those, are retried every 30 seconds until Servers answers, because no event
+announces that Servers is reachable again. Confirmed loss removes
 the affected server scope. While a scope is degraded, ordinary invalidations for it
 are suppressed until a fresh visibility page resolves the authorization barrier. A
 current allowed page emits a new invalidation; confirmed loss revokes the scope, and

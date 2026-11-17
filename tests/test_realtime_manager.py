@@ -761,3 +761,17 @@ async def test_connection_manager_close_cancels_channel_listeners():
     assert listener.done()
     assert manager._listener_tasks == {}
     assert manager._subscriptions == {}
+
+
+async def test_access_notices_recheck_unread_visibility_for_the_named_scope():
+    """Unread scopes follow permission and navigation notices instead of a timer."""
+    manager = ConnectionManager(MemoryFanoutAdapter())
+    feed = AsyncMock()
+    manager.notification_feed = feed
+    user_id, server_id = uuid4(), uuid4()
+    await manager.handle_permissions_changed(user_id, server_id)
+    feed.refresh_servers.assert_awaited_once_with({server_id}, user_id)
+    feed.refresh_servers.reset_mock()
+    await manager.handle_navigation_changed(server_id, 2)
+    feed.refresh_servers.assert_awaited_once_with({server_id})
+    await manager.close()
