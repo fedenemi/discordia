@@ -531,6 +531,20 @@ Communications 0013. Run `./gradlew test --tests '*NotificationHistory*' --tests
 --no-daemon`, then the full repository checks and runtime image build. Real PostgreSQL/RabbitMQ and
 installed-device acceptance are distinct evidence.
 
+### Live cue for new history
+
+When a mention inserts a history entry, Notifications publishes
+`notifications.live_dispatch.v1` to `discordia.events` after the transaction
+commits. Communications relays it to that user's connected sessions as
+`notification.history.changed`
+(`discordia-infra/docs/contracts/realtime-gateway-v1.md`), and clients read the
+history endpoint again instead of polling it. The cue names only the recipients
+(at most 20 per message) and carries no entry. A redelivered mention inserts
+nothing and announces nobody. The cue is not stored in an outbox: it has no
+durable consumer, a broker failure is logged and never fails the mention, and a
+lost cue is repaired by the read clients make when their session socket
+reconnects. No migration and no configuration.
+
 ## Push notifications
 
 Apply **one new migration, V8__push_notifications.sql**, outside API startup. It adds
