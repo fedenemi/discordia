@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api/http';
 import { sessionStore } from '../../lib/auth/session';
 import { LoginPage } from '../../pages/LoginPage';
 import { UsersPage } from '../../pages/UsersPage';
+import { captureLiveGateway } from '../../test/live';
 import { browserSessionSupport, deferred, json, sessionBody } from '../../test/session';
 import { SessionGate } from '../auth/SessionGate';
 import { listUsers, type UserSummary } from './directory';
@@ -170,7 +171,8 @@ describe('user directory', () => {
     },
   );
 
-  it('recovers a network failure and refreshes externally changed account state', async () => {
+  it('recovers a network failure and follows an account changed in another staff session', async () => {
+    const live = captureLiveGateway();
     fetchMock
       .mockRejectedValueOnce(new TypeError('offline'))
       .mockResolvedValueOnce(page())
@@ -179,7 +181,8 @@ describe('user directory', () => {
     await screen.findByRole('alert');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText(ada.email);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh users' }));
+    expect(screen.queryByRole('button', { name: 'Refresh users' })).toBeNull();
+    act(() => live.emit('staff.accounts.changed'));
     await screen.findByText('Suspended');
     expect(screen.queryByRole('button', { name: `Suspend ${ada.email}` })).toBeNull();
   });

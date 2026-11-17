@@ -18,12 +18,19 @@ export default defineConfig(({ mode }) => {
                 target: proxyTarget,
                 changeOrigin: true,
               },
+              // The session socket lives beside the API prefix on the Gateway.
+              '/ws': {
+                target: proxyTarget,
+                changeOrigin: true,
+                ws: true,
+              },
             },
           }
         : {}),
     },
     test: {
       environment: 'jsdom',
+      setupFiles: ['src/test/setup.ts'],
     },
   };
 });

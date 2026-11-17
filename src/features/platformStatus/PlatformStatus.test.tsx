@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PlatformStatus } from './PlatformStatus';
 import { apiRequest } from '../../lib/api/client';
 import { ApiError } from '../../lib/api/http';
+import { captureLiveGateway } from '../../test/live';
 import { platformServices } from './contract';
 
 vi.mock('../../lib/api/client', () => ({ apiRequest: vi.fn() }));
@@ -49,7 +50,7 @@ it('requires confirmation and cancellation sends no publication', async () => {
   expect(request).toHaveBeenCalledOnce();
 });
 
-it('retains the same publication ID after an uncertain save and a manual status refresh', async () => {
+it('retains the same publication ID after an uncertain save and shows the current status by itself', async () => {
   const bodies: string[] = [];
   request.mockImplementation(async (_path, options) => {
     if (options?.method !== 'POST') return empty;
@@ -65,8 +66,11 @@ it('retains the same publication ID after an uncertain save and a manual status 
   await review();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm publication' }));
   await screen.findByRole('alert');
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  expect(screen.queryByRole('button', { name: 'Refresh status' })).toBeNull();
   await screen.findByRole('heading', { name: 'Current status: operational' });
+  await waitFor(() =>
+    expect(request.mock.calls.filter(call => call[1]?.method !== 'POST')).toHaveLength(2),
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Retry same publication' }));
   await screen.findByText(
     'Incident published. Clients update on their next status read.',
@@ -88,7 +92,7 @@ it('confirms resolution and distinguishes a saved command from a failed list ref
   expect(request).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Confirm resolution' }));
   await screen.findByText('Incident resolved. Clients update on their next status read.');
-  await screen.findByText('Status unavailable. Try refreshing.');
+  await screen.findByText('Status unavailable.');
   expect(request.mock.calls.filter(call => call[1]?.method === 'POST')).toHaveLength(1);
 });
 
@@ -119,7 +123,31 @@ it('shows a safe unavailable state after an HTTP read failure', async () => {
   await act(async () => {
     fail(new ApiError(503, 'private_backend_detail'));
   });
-  await screen.findByText('Status unavailable. Try refreshing.');
+  await screen.findByText('Status unavailable.');
   expect(screen.queryByText('private_backend_detail')).toBeNull();
   expect(screen.queryByText('Current status: operational')).toBeNull();
+});
+
+it('reads again when another staff session changes the status and offers retry only on failure', async () => {
+  const live = captureLiveGateway();
+  request.mockResolvedValueOnce(empty).mockResolvedValueOnce({
+    ...empty,
+    status: 'degraded',
+    active_count: 1,
+    incidents: [incident],
+  });
+  render(<PlatformStatus />);
+  await screen.findByRole('heading', { name: 'Current status: operational' });
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  act(() => live.emit('platform.status.changed'));
+  await screen.findByRole('heading', { name: 'Current status: degraded' });
+  expect(request).toHaveBeenCalledTimes(2);
+
+  request
+    .mockRejectedValueOnce(new ApiError(503, 'unavailable'))
+    .mockResolvedValue(empty);
+  act(() => live.resync());
+  await screen.findByText('Status unavailable.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByRole('heading', { name: 'Current status: operational' });
 });

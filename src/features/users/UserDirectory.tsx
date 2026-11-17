@@ -1,6 +1,7 @@
 import { useState, type SubmitEvent } from 'react';
 import { Link } from 'react-router-dom';
 
+import { liveEvents, useLiveRefresh } from '../../lib/live/useLiveRefresh';
 import type { UserFilters, UserSummary } from './directory';
 import { UserSuspension } from './UserSuspension';
 import { useUserDirectory } from './useUserDirectory';
@@ -9,19 +10,18 @@ import './users.css';
 export function UserDirectory() {
   const directory = useUserDirectory();
   const [selected, setSelected] = useState<UserSummary | null>(null);
+  // Another staff session changed an account: read this page again, unless a
+  // review is open; closing or confirming it reloads the page anyway.
+  useLiveRefresh([liveEvents.accountsChanged], () => {
+    if (!selected && !directory.loading) directory.retry();
+  });
   return (
     <section className="user-directory" aria-label="User directory">
       <UserSearch disabled={!!selected} onApply={directory.apply} />
       <div className="directory-actions">
-        <button
-          className="secondary-button"
-          disabled={directory.loading || !!selected}
-          onClick={directory.restart}
-        >
-          Refresh users
-        </button>
         <p>
-          Results reflect the last request. Search matches the start of email or name.
+          Results update when an account is suspended or reactivated. Search matches the
+          start of email or name.
         </p>
       </div>
       <DirectoryResults

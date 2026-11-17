@@ -84,7 +84,8 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:18006
 ```
 
 - `VITE_API_BASE_URL` is the path used by the browser.
-- `VITE_API_PROXY_TARGET` is the local Gateway origin used by Vite’s `/api` proxy.
+- `VITE_API_PROXY_TARGET` is the local Gateway origin used by Vite’s `/api` proxy and
+  by its `/ws` proxy for the live-update socket.
   The example targets `http://127.0.0.1:18006`. Production builds do not use this proxy.
 - For a separate HTTPS Gateway, set `VITE_API_BASE_URL=https://<gateway-host>/api`.
   Gateway must allow the exact Backoffice origin in CORS; Users must allow it for cookie mutations.

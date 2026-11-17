@@ -293,6 +293,30 @@ development; production builds retain the official HTTPS Datadog destination che
 The URL still comes from Users after staff authorization and HMAC signing. No new
 client configuration, credential, metrics calculation or persistence is introduced.
 
+## Live updates
+
+`src/lib/live/liveGateway.ts` keeps one session socket per signed-in tab on the
+Gateway's `/ws`, derived from the API prefix, following
+`discordia-infra/docs/contracts/realtime-gateway-v1.md`. `SessionGate` starts it;
+it reconnects with backoff, follows token renewal and closes on logout. The
+client is intentionally smaller than the one in `discordia-app` (no shared code):
+the Backoffice receives only content-free cues, so it keeps no sequences.
+
+| Event                     | Sent by                                          | Screen that reads again         |
+| ------------------------- | ------------------------------------------------ | ------------------------------- |
+| `staff.accounts.changed`  | Users, on suspension or reactivation             | User directory (current page)   |
+| `staff.servers.changed`   | Servers, on suspension or reactivation           | Server directory (current page) |
+| `platform.status.changed` | Users, when an incident is published or resolved | Platform status (current page)  |
+
+Screens subscribe with `useLiveRefresh`; they also read again when the socket
+reports ready after a reconnection. Nothing is read on a timer or on focus. A
+directory does not reload while a review dialog is open or a command is in
+flight; confirming or closing the review reloads it. The "Refresh users" and
+"Refresh status" buttons are gone; a failed status read shows "Retry". After an
+unconfirmed incident command the status is read again automatically so staff can
+judge whether to retry. `staff.*` events reach only sessions whose staff flag
+Gateway asserted at the socket handshake.
+
 ## Declared platform status
 
 The Platform status page publishes and resolves staff notices through Gateway.

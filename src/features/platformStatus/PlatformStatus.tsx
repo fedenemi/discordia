@@ -11,7 +11,7 @@ export function PlatformStatus() {
   const commands = useIncidentCommands(() => {
     setTarget(null);
     page.refresh();
-  });
+  }, page.reload);
   return (
     <div className="platform-status">
       <p>
@@ -20,13 +20,6 @@ export function PlatformStatus() {
       </p>
       {commands.feedback && <p role="status">{commands.feedback}</p>}
       {commands.error && <p role="alert">{commands.error}</p>}
-      <button
-        className="secondary-button"
-        disabled={commands.busy}
-        onClick={page.refresh}
-      >
-        Refresh status
-      </button>
       {page.catalog.length > 0 && (
         <IncidentForm
           services={page.catalog}
@@ -56,7 +49,15 @@ function StatusResults({
   busy: boolean;
   select: (incident: PlatformIncident) => void;
 }) {
-  if (page.readError) return <p role="alert">{page.readError}</p>;
+  if (page.readError)
+    return (
+      <div role="alert">
+        <p>{page.readError}</p>
+        <button className="secondary-button" disabled={busy} onClick={page.reload}>
+          Retry
+        </button>
+      </div>
+    );
   const snapshot = page.snapshot;
   if (!snapshot) return <p role="status">Loading status…</p>;
   return (
