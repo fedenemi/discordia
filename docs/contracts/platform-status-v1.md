@@ -60,15 +60,13 @@ status. No edit, delete, history endpoint or automatic health-probe publication.
 
 ## Clients and rollout
 
-> Superseded in part: [realtime gateway v1](realtime-gateway-v1.md) replaces the
-> 30-second and foreground polls below with `platform.incident.*` events. The
-> HTTP snapshot stays as the first load and the reconnect repair. Polling remains
-> in force until DIS-391 ships.
-
 Web/Android reuse existing session renewal. Read immediately on login, token renewal
-and foreground return, then 30 seconds after each read completes. Reads time out after
-8 seconds; no overlapping polls. Background/logout cancels the loop. Failed reads
-retain an explicitly stale snapshot, or show unavailable when none exists. Pagination
+and foreground return, and when `platform.status.changed` or a resync arrives on the
+session socket ([realtime gateway v1](realtime-gateway-v1.md)). Nothing is read on an
+interval; the 30-second poll of earlier versions was removed in DIS-391. Reads time out
+after 8 seconds and never overlap. A failed read is retried after 2, 5, 15, 30 and 60
+seconds and then waits for the next cause. Background/logout cancels pending work. Failed
+reads retain an explicitly stale snapshot, or show unavailable when none exists. Pagination
 and old notices reset when the login changes. Backoffice writes require explicit review;
 uncertain publication retries keep the same frozen UUID and payload.
 
