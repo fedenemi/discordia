@@ -1,7 +1,10 @@
 """Coordinate presence leases and local observations on authenticated sockets.
 
-MongoDB and Users remain authoritative. Broker messages are only invalidations;
-periodic reconciliation repairs missed notices, expired leases and crashed processes.
+MongoDB and Users remain authoritative. Broker messages are only invalidations.
+Nothing is re-read on an interval: every heartbeat and every departure publishes an
+invalidation, and the two changes that happen with no write at all, an expired lease
+and the idle boundary, are read again at the instant the stored rows say they occur.
+A timer is otherwise used only to retry something that failed.
 Each socket has a lock shared by heartbeats, snapshots and closure so a late renewal
 cannot resurrect a removed lease and a snapshot always precedes its changes.
 """
@@ -24,6 +27,11 @@ from app.modules.realtime.adapter import FanoutPublishError
 
 logger = logging.getLogger(__name__)
 MAX_HINT_LISTENERS = 128
+# Wait before retrying a failed read, listener or lease cleanup, and before re-reading
+# users this process holds no invalidation listener for.
+RETRY_SECONDS = 5.0
+# Read just after a stored deadline so the row has crossed it on the MongoDB clock.
+DEADLINE_GRACE_SECONDS = 0.25
 
 
 class Heartbeat(BaseModel):
@@ -58,6 +66,8 @@ class Observation:
     sequence: int = 0
     statuses: dict[UUID, str] | None = None
     unavailable: bool = False
+    # Event-loop time at which this observation must be read again, if any.
+    due_at: float | None = None
 
 
 @dataclass
@@ -83,6 +93,8 @@ class PresenceCoordinator:
         self.slots = asyncio.Semaphore(16)
         self.preference_versions: OrderedDict[UUID, int] = OrderedDict()
         self.cleanup_tasks: set[asyncio.Task] = set()
+        self._wake = asyncio.Event()
+        self._retry_at: float | None = None
 
     async def start(self):
         await self.adapter.start()
@@ -101,6 +113,8 @@ class PresenceCoordinator:
             state = self.sockets.get(socket)
             if state:
                 state.closing = True
+                # If the cleanup started below fails, the timer loop finishes it.
+                self._retry_soon()
             self.manager.forget_identity(socket)
             task = asyncio.create_task(self._retire_socket(socket))
             self.cleanup_tasks.add(task)
@@ -151,6 +165,8 @@ class PresenceCoordinator:
                 await self._subscribe(socket, state, command)
             else:
                 state.observations.pop(command.subscription_id, None)
+                # Listeners for users nobody observes any more are released by the loop.
+                self._wake.set()
                 await self._write(
                     socket,
                     {
@@ -201,8 +217,11 @@ class PresenceCoordinator:
         """Publish only effective differences; unavailable invalidates the prior baseline."""
         try:
             preferences = await self.preferences.get(list(observation.users))
-            live = await self.repository.activity(list(observation.users), self.idle_seconds)
+            live, change_in = await self.repository.activity_until_change(
+                list(observation.users), self.idle_seconds
+            )
         except (PreferencesUnavailable, PyMongoError, TimeoutError):
+            self._schedule(observation, RETRY_SECONDS)
             if state.closing or self.manager.identity_for(socket) is None:
                 return
             if not observation.unavailable:
@@ -218,6 +237,10 @@ class PresenceCoordinator:
                     },
                 )
             return
+        self._schedule(
+            observation,
+            None if change_in is None else change_in + DEADLINE_GRACE_SECONDS,
+        )
         if state.closing or self.manager.identity_for(socket) is None:
             return
         statuses = self._statuses(observation.users, preferences, live)
@@ -247,6 +270,19 @@ class PresenceCoordinator:
             },
         )
 
+    def _schedule(self, observation, seconds):
+        """Record when this observation must be read again and tell the timer loop.
+
+        Users beyond the listener bound receive no invalidations in this process, so
+        an observation that includes one is also re-read after the retry delay.
+        """
+        if any(user not in self.listeners for user in observation.users):
+            seconds = RETRY_SECONDS if seconds is None else min(seconds, RETRY_SECONDS)
+        observation.due_at = (
+            None if seconds is None else asyncio.get_running_loop().time() + seconds
+        )
+        self._wake.set()
+
     @staticmethod
     def _statuses(users, preferences, live):
         """Mask invisible and absent profiles before considering any connection activity."""
@@ -262,7 +298,7 @@ class PresenceCoordinator:
         }
 
     async def invalidate(self, user_id):
-        """Publish a content-free hint; a missed hint is repaired by reconciliation."""
+        """Publish a content-free hint; a missed one is repaired by the next heartbeat's."""
         with suppress(FanoutPublishError):
             await self.adapter.publish(user_id, "{}")
 
@@ -270,8 +306,8 @@ class PresenceCoordinator:
         """Bound broker resources while reconciliation covers users without a listener.
 
         Each RabbitMQ listener owns a channel and queue. Client-selected UUIDs must
-        not allocate an unbounded number of those resources; a missing hint only
-        delays refresh until the periodic authoritative read.
+        not allocate an unbounded number of those resources; an observation that
+        includes a user without a listener is re-read after the retry delay instead.
         """
         task = self.listeners.get(user_id)
         if task is None and len(self.listeners) >= MAX_HINT_LISTENERS:
@@ -287,8 +323,9 @@ class PresenceCoordinator:
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            # The periodic pass retries this process-owned listener.
             logger.warning("Presence listener failed: %s", type(error).__name__)
+            # Start it again after the retry delay, and re-read what it may have missed.
+            self._retry_soon()
 
     async def preference_changed(self, user_id: UUID, version: int):
         """Ignore older hints, then reread Users; events are not a synchronized snapshot.
@@ -322,37 +359,101 @@ class PresenceCoordinator:
                 if user_id is None or user_id in observation.users:
                     await self._refresh(socket, state, subscription_id, observation)
 
+    def _retry_soon(self):
+        """Ask the timer loop for one maintenance pass after the retry delay."""
+        due = asyncio.get_running_loop().time() + RETRY_SECONDS
+        self._retry_at = due if self._retry_at is None else min(self._retry_at, due)
+        self._wake.set()
+
+    def _next_due_in(self):
+        """Seconds until the earliest deadline or retry, or ``None`` when nothing is timed."""
+        deadlines = [
+            observation.due_at
+            for state in self.sockets.values()
+            if not state.closing
+            for observation in state.observations.values()
+            if observation.due_at is not None
+        ]
+        if self._retry_at is not None:
+            deadlines.append(self._retry_at)
+        if not deadlines:
+            return None
+        return max(min(deadlines) - asyncio.get_running_loop().time(), 0)
+
     async def _reconcile(self):
-        """Repair missed broker hints and clean bindings no longer watched locally."""
+        """Sleep until a deadline, a retry or a change in what is observed; then act.
+
+        With nothing timed this waits indefinitely and performs no I/O. It replaces a
+        loop that re-read every observation every five seconds. Failures inside a pass
+        are retried after the retry delay and never end the loop.
+        """
         while True:
-            await asyncio.sleep(5)
-            for socket, state in tuple(self.sockets.items()):
-                if state.closing:
-                    try:
-                        await self.disconnect(socket)
-                    except PyMongoError:
-                        logger.warning("Presence lease cleanup remains unavailable")
-            users = {
-                user
-                for state in self.sockets.values()
-                if not state.closing
-                for observation in state.observations.values()
-                for user in observation.users
-            }
-            for user in users:
-                self._ensure_listener(user)
-            for user in set(self.listeners) - users:
-                task = self.listeners.pop(user)
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
-                with suppress(FanoutPublishError, RuntimeError, OSError):
-                    await self.adapter.release_subscription(user)
-            await asyncio.gather(
-                *(
-                    self._refresh_socket(socket, state)
-                    for socket, state in tuple(self.sockets.items())
-                )
+            timeout = self._next_due_in()
+            try:
+                async with asyncio.timeout(timeout):
+                    await self._wake.wait()
+            except TimeoutError:
+                pass
+            self._wake.clear()
+            try:
+                await self._maintain()
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                logger.warning("Presence maintenance failed: %s", type(error).__name__)
+                self._retry_soon()
+
+    async def _maintain(self):
+        """Finish failed cleanups, keep listeners matched to observations, read what is due."""
+        now = asyncio.get_running_loop().time()
+        retry_due = self._retry_at is not None and self._retry_at <= now
+        if retry_due:
+            self._retry_at = None
+        # A socket still marked closing here had its cleanup fail; try again only
+        # once the retry delay has passed, not on every wake-up.
+        for socket, state in tuple(self.sockets.items()):
+            if state.closing and retry_due:
+                try:
+                    await self.disconnect(socket)
+                except PyMongoError:
+                    logger.warning("Presence lease cleanup remains unavailable")
+        users = {
+            user
+            for state in self.sockets.values()
+            if not state.closing
+            for observation in state.observations.values()
+            for user in observation.users
+        }
+        for user in users:
+            self._ensure_listener(user)
+        for user in set(self.listeners) - users:
+            task = self.listeners.pop(user)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            with suppress(FanoutPublishError, RuntimeError, OSError):
+                await self.adapter.release_subscription(user)
+        await asyncio.gather(
+            *(
+                self._refresh_due(socket, state, now, everything=retry_due)
+                for socket, state in tuple(self.sockets.items())
             )
+        )
+
+    async def _refresh_due(self, socket, state, now, *, everything):
+        """Read observations whose deadline passed; after a listener failure, all of them."""
+        due = [
+            (subscription_id, observation)
+            for subscription_id, observation in tuple(state.observations.items())
+            if everything or (observation.due_at is not None and observation.due_at <= now)
+        ]
+        if not due:
+            return
+        async with self.slots, state.lock:
+            if state.closing:
+                return
+            for subscription_id, observation in due:
+                if state.observations.get(subscription_id) is observation:
+                    await self._refresh(socket, state, subscription_id, observation)
 
     async def disconnect(self, socket):
         """Fence late renewals before deleting only this socket's lease."""
@@ -362,10 +463,16 @@ class PresenceCoordinator:
         state.closing = True
         async with state.lock:
             if state.registered:
-                await self.repository.remove(state.connection_id)
+                try:
+                    await self.repository.remove(state.connection_id)
+                except PyMongoError:
+                    # The socket stays marked closing; the timer loop tries again.
+                    self._retry_soon()
+                    raise
                 if state.user_id:
                     await self.invalidate(state.user_id)
             self.sockets.pop(socket, None)
+            self._wake.set()
 
     async def close(self):
         if self.task:

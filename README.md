@@ -128,13 +128,17 @@ custom emoji reactions, and repair forward: the older validator rejects custom r
 
 Authenticated sockets use the [presence v1 contract](../discordia-infra/docs/contracts/presence-v1.md)
 for heartbeats and explicit observations. `PRESENCE_IDLE_TIMEOUT_SECONDS` is a
-positive idle threshold (default 300); heartbeat, lease and reconciliation intervals
-are fixed at 10, 30 and 5 seconds. The service reuses `USERS_BASE_URL`, the internal
+positive idle threshold (default 300); the heartbeat and lease intervals are fixed at
+10 and 30 seconds. Observations are not re-read on an interval: every heartbeat and
+departure publishes an invalidation, and an expired lease or the idle boundary is read
+at the instant the stored rows say it occurs. A failed read, listener or lease cleanup
+is retried after 5 seconds. The service reuses `USERS_BASE_URL`, the internal
 service credential and existing RabbitMQ configuration. Provision each instance's
 durable preference-event binding before enabling the Users publisher.
 Production requires `USERS_BASE_URL` so presence can read private preferences.
-Transient hint listeners are limited to 128 users per instance; other observations
-still update through periodic reconciliation.
+Transient hint listeners are limited to 128 users per instance; an observation that
+includes a user beyond that limit receives no invalidations for them and is re-read
+every 5 seconds instead.
 
 Run focused checks with `uv run pytest -q tests/modules/presence` and, on the isolated
 MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.
