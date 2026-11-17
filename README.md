@@ -411,6 +411,26 @@ provisional Servers visibility fixture and configured service credential. The
 real Servers provider and final Gateway identity contract remain pending under
 DIS-150 and DIS-99.
 
+## Background workers
+
+Four workers used to query their tables on a fixed delay for the life of the
+process: push delivery (500 ms) and the recovery-email, channel-deletion and
+server-deletion retries (1 s each). Each now runs on its own thread through
+`SignalledWorkLoop`:
+
+- It keeps its old cadence for 60 seconds after a reason to expect work:
+  process start, an event consumer finishing a message (`WorkSignal`), or, for
+  push and recovery email, a run that did something.
+- Outside that window it sleeps until the next signal and otherwise looks every
+  30 seconds. That sweep finds work queued by another Notifications process and
+  retries whose deadline is long.
+
+A retry whose deadline falls outside the 60-second window can therefore start
+up to 30 seconds late, and a deletion cleanup that needs more than 60 seconds
+of bounded passes continues at the 30-second sweep unless another event
+arrives. Notification-history expiry is retention, not delivery, and still
+runs every 5 seconds. No configuration is involved.
+
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`

@@ -2,6 +2,7 @@ package org.discordia.notifications.messaging
 
 import org.discordia.notifications.application.ChannelDeletionHandler
 import org.discordia.notifications.application.PermanentChannelDeletionException
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.ChannelDeletionTopology
 import org.discordia.notifications.contract.ChannelDeletedEvent
 import org.discordia.notifications.contract.EventTypes
@@ -20,6 +21,7 @@ import tools.jackson.databind.ObjectMapper
 class ChannelDeletionConsumer(
     private val objectMapper: ObjectMapper,
     private val handler: ChannelDeletionHandler,
+    private val work: WorkSignal = WorkSignal(),
 ) {
 
     /** Returns from the listener only after the deletion fence transaction has committed. */
@@ -29,7 +31,12 @@ class ChannelDeletionConsumer(
         containerFactory = "channelDeletionListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     /** Rejects invalid or conflicting requests permanently and retries transient store failures. */
