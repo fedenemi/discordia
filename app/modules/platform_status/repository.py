@@ -1,8 +1,9 @@
 """Persist incidents and read bounded pages with one authoritative aggregate snapshot.
 
 The UUID primary key serializes competing copies of a publication. Resolution locks
-the retained row before checking its state. Each mutation commits before returning;
-no broker publication is required because clients reconcile using authenticated HTTP.
+the retained row before checking its state. Each mutation commits before returning,
+together with a live cue that tells connected clients to read the status again;
+clients still reconcile using authenticated HTTP, so the cue carries no state.
 """
 
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.modules.live.events import platform_status_changed
 from app.modules.platform_status.models import PlatformIncident
 from app.modules.platform_status.schemas import Incident, PublishIncident, StatusSnapshot
 from app.modules.platform_status.service import IncidentConflict, IncidentNotFound, declared_state
@@ -72,11 +74,13 @@ class SqlAlchemyIncidentRepository:
         """
         async with self.session.begin():
             values = command.model_dump()
-            await self.session.execute(
+            inserted = await self.session.execute(
                 insert(PlatformIncident)
                 .values(**values, created_by=actor, created_at=datetime.now(UTC))
                 .on_conflict_do_nothing(index_elements=[PlatformIncident.id])
+                .returning(PlatformIncident.id)
             )
+            created = inserted.first() is not None
             row = (
                 await self.session.scalars(
                     select(PlatformIncident)
@@ -88,6 +92,9 @@ class SqlAlchemyIncidentRepository:
                 getattr(row, key) != value for key, value in values.items()
             ):
                 raise IncidentConflict
+            if created:
+                # A retried publication changes nothing and announces nothing.
+                self.session.add(platform_status_changed(actor))
             result = Incident.model_validate(row)
         return result
 
@@ -106,5 +113,6 @@ class SqlAlchemyIncidentRepository:
             if row.resolved_at is None:
                 row.resolved_at = max(datetime.now(UTC), row.created_at)
                 row.resolved_by = actor
+                self.session.add(platform_status_changed(actor))
             result = Incident.model_validate(row)
         return result

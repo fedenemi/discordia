@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0010_outbox_notify"
+EXPECTED_DATABASE_REVISION = "0011_live_dispatch"
 
 SCHEMA_READINESS_QUERY = """
     SELECT

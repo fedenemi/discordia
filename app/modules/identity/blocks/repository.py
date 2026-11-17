@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.identity.blocks.schemas import BlockedUserSummary
 from app.modules.identity.blocks.service import UserBlockPosition
 from app.modules.identity.models import User, UserBlock
+from app.modules.live.events import blocks_changed
 
 
 class SqlAlchemyUserBlockRepository:
@@ -39,6 +40,8 @@ class SqlAlchemyUserBlockRepository:
                     index_elements=[UserBlock.blocker_user_id, UserBlock.blocked_user_id]
                 )
             )
+            # The blocker's other sessions refresh their list; a repeat is harmless.
+            self._session.add(blocks_changed(blocker_user_id))
         return True
 
     async def remove_block(self, blocker_user_id: UUID, blocked_user_id: UUID) -> None:
@@ -50,6 +53,7 @@ class SqlAlchemyUserBlockRepository:
                     UserBlock.blocked_user_id == blocked_user_id,
                 )
             )
+            self._session.add(blocks_changed(blocker_user_id))
 
     async def contains(self, blocker_user_id: UUID, blocked_user_id: UUID) -> bool:
         """Answer the directed policy question without loading either account."""

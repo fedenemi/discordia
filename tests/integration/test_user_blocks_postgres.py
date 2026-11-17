@@ -14,7 +14,7 @@ from app.core.factory import create_app
 from app.modules.identity.blocks.repository import SqlAlchemyUserBlockRepository
 from app.modules.identity.blocks.schemas import ContactDecisionRequest, UserBlockListQuery
 from app.modules.identity.blocks.service import decide_private_contact, list_user_blocks
-from app.modules.identity.models import User, UserBlock
+from app.modules.identity.models import IdentityOutbox, User, UserBlock
 
 if TYPE_CHECKING:
     from tests.conftest import IntegrationDatabase
@@ -45,6 +45,8 @@ async def _delete_users(engine: AsyncEngine, user_ids: list[UUID]) -> None:
                 | (UserBlock.blocked_user_id.in_(user_ids))
             )
         )
+        # Block changes leave a live cue that references the blocker.
+        await connection.execute(delete(IdentityOutbox).where(IdentityOutbox.user_id.in_(user_ids)))
         await connection.execute(delete(User).where(User.id.in_(user_ids)))
 
 
