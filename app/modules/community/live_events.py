@@ -15,9 +15,10 @@ itself by reconnecting and re-reading, so they are never the source of truth.
 """
 
 import json
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import access_repository
@@ -67,6 +68,114 @@ def record_user_live_event(
                 "audience": {"kind": "users", "user_ids": [str(user_id)]},
                 "event": event,
                 "data": data,
+            },
+        )
+    )
+
+
+async def record_server_live_event(
+    session: AsyncSession,
+    server_id: UUID,
+    audience: dict[str, object],
+    event: str,
+    data: dict[str, object],
+) -> None:
+    """Queue one sequenced live event for a writer that holds no loaded ``Server``.
+
+    Moderation, invitation, report and ownership writers change their rows with
+    SQL statements under the server lock. The sequence is advanced the same
+    way: the ``UPDATE`` takes (or re-enters) the row lock, so values follow
+    commit order exactly as in ``record_live_event``. The event commits or rolls
+    back with the caller's change.
+
+    Events for data only moderators may read name a permission audience and carry
+    no record: Communications asks Servers who holds that permission at delivery
+    time, and each recipient re-reads the list through its own authorized HTTP
+    request.
+    """
+    row = (
+        await session.execute(
+            update(Server)
+            .where(Server.id == server_id)
+            .values(live_seq=Server.live_seq + 1)
+            .returning(Server.live_seq, Server.access_version)
+        )
+    ).one()
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type=LIVE_DISPATCH_EVENT,
+            access_version=row.access_version,
+            payload={
+                "audience": audience,
+                "event": event,
+                "server_id": str(server_id),
+                "seq": str(row.live_seq),
+                "data": data,
+            },
+        )
+    )
+
+
+MUTE_EVENT = "server.member.mute_updated"
+
+
+async def record_mute_live_events(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    mute_id: UUID,
+    user_id: UUID,
+    membership_id: UUID,
+    restricted: bool,
+    effective_until: datetime | None,
+) -> None:
+    """Announce a mute or its end, including the end nobody commands.
+
+    A mute expires by the clock, with no request and therefore no transaction to
+    attach an event to. So when a mute is created, its expiry announcement is
+    written at once with ``available_at`` set to the deadline; the outbox worker
+    publishes it when that instant arrives, without anyone polling for expired
+    mutes. A manual revocation deletes that pending row and announces the end
+    itself, so a client is never told twice.
+
+    The scheduled row carries no sequence: its number would be assigned now but
+    delivered later, behind newer events, and clients treat a sequence that goes
+    backwards as a reason to re-read everything.
+    """
+    data: dict[str, object] = {
+        "mute_id": str(mute_id),
+        "user_id": str(user_id),
+        "membership_id": str(membership_id),
+        "restricted": restricted,
+        "effective_until": effective_until.isoformat() if effective_until else None,
+    }
+    await record_server_live_event(session, server_id, SERVER_MEMBERS, MUTE_EVENT, data)
+    pending_expiry = (
+        CommunityOutbox.server_id == server_id,
+        CommunityOutbox.event_type == LIVE_DISPATCH_EVENT,
+        CommunityOutbox.published_at.is_(None),
+        CommunityOutbox.payload["event"].astext == MUTE_EVENT,
+        CommunityOutbox.payload["data"]["mute_id"].astext == str(mute_id),
+        CommunityOutbox.payload["seq"].astext.is_(None),
+    )
+    if not restricted or effective_until is None:
+        await session.execute(delete(CommunityOutbox).where(*pending_expiry))
+        return
+    access_version = await session.scalar(
+        select(Server.access_version).where(Server.id == server_id)
+    )
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type=LIVE_DISPATCH_EVENT,
+            access_version=access_version,
+            available_at=effective_until,
+            payload={
+                "audience": SERVER_MEMBERS,
+                "event": MUTE_EVENT,
+                "server_id": str(server_id),
+                "data": {**data, "restricted": False, "effective_until": None},
             },
         )
     )
