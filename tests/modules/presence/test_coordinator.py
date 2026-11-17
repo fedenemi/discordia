@@ -60,6 +60,10 @@ class Store:
     async def activity(self, users, idle):
         return {user: self.live[user] for user in users if user in self.live}
 
+    async def activity_until_change(self, users, idle):
+        # No stored deadline in these scenarios; tests/test_presence_coordinator.py covers them.
+        return await self.activity(users, idle), None
+
 
 class Preferences:
     def __init__(self):
