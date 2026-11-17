@@ -100,12 +100,15 @@ export function NotificationCenter({
   onOpen,
   topInset = 0,
   settings,
+  browsingOlder = false,
 }: {
   model: NotificationHistoryModel;
   onOpen: (item: NotificationHistoryItem) => void;
   topInset?: number;
   /** Account notification settings rendered above the history. */
   settings?: ReactNode;
+  /** Older pages are open, so new entries are not being shown as they arrive. */
+  browsingOlder?: boolean;
 }) {
   return (
     <ScrollView
@@ -117,7 +120,13 @@ export function NotificationCenter({
         Notificaciones
       </Text>
       <Text style={{ color: '#cbc7d4' }}>Últimos {NOTIFICATION_HISTORY_DAYS} días</Text>
-      <Button title="Actualizar" press={model.refresh} disabled={model.loading} />
+      {browsingOlder && (
+        <Button
+          title="Ver las más recientes"
+          press={model.refresh}
+          disabled={model.loading}
+        />
+      )}
       {settings}
       <Feedback model={model} />
       {model.items.map(item => (

@@ -46,7 +46,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { randomUUID } from 'expo-crypto';
 import {
   ActivityIndicator,
@@ -132,7 +131,6 @@ function StandaloneServerList(props: ServerListProps) {
     state.data.map(server => server.id),
     props.unreadAdapter,
   );
-  useRefreshAfterFirstFocus(state.retry);
   return <ServerListContent {...props} state={state} unread={unread} />;
 }
 
@@ -334,7 +332,6 @@ function useServerDetailsWorkspace(props: ServerDetailsProps) {
     props.refreshSession,
     visible,
   );
-  useRefreshAfterFirstFocus(state.retry);
   return { state, unread, section, select, deletedIds, setDeletedIds, presence };
 }
 

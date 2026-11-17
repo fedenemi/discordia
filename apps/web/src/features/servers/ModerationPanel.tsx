@@ -109,10 +109,6 @@ function ModerationWorkspace({
     open && section === 'audit',
     props.refreshNavigation,
   );
-  useBanCatalogFocus(
-    open && section === 'bans' && state.available && !state.revoke.selected,
-    state.bans.refresh,
-  );
   const reports = useModerationReports(
     props.serverId,
     props.adapter,
@@ -247,22 +243,6 @@ function ModerationSections({
       )}
     </>
   );
-}
-
-/** A visible catalog recovers on browser focus/visibility without polling or writes. */
-function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void>) {
-  useEffect(() => {
-    if (!visible) return;
-    const read = () => {
-      if (document.visibilityState === 'visible') void refresh();
-    };
-    window.addEventListener('focus', read);
-    document.addEventListener('visibilitychange', read);
-    return () => {
-      window.removeEventListener('focus', read);
-      document.removeEventListener('visibilitychange', read);
-    };
-  }, [visible, refresh]);
 }
 
 function ModerationMembers({

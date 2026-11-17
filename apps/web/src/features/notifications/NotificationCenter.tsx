@@ -71,12 +71,15 @@ export function NotificationCenter({
   onOpen,
   settings,
   origins,
+  browsingOlder = false,
 }: {
   model: NotificationHistoryModel;
   onOpen: (item: NotificationHistoryItem) => void;
   /** Account notification settings rendered above the history. */
   settings?: ReactNode;
   origins?: ReadonlyMap<string, string>;
+  /** Older pages are open, so new entries are not being shown as they arrive. */
+  browsingOlder?: boolean;
 }) {
   return (
     <section
@@ -88,9 +91,15 @@ export function NotificationCenter({
           <h1>Notificaciones</h1>
           <p>Últimos {NOTIFICATION_HISTORY_DAYS} días</p>
         </div>
-        <button type="button" onClick={model.refresh} disabled={model.loading}>
-          Actualizar
-        </button>
+        {browsingOlder && (
+          <button
+            type="button"
+            onClick={model.refresh}
+            disabled={model.loading}
+          >
+            Ver las más recientes
+          </button>
+        )}
       </header>
       {settings}
       <Feedback model={model} />

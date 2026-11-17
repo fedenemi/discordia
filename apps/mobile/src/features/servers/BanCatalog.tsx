@@ -1,8 +1,7 @@
 import { ActivityTextInput as TextInput } from '../../components/ui/ActivityTextInput';
 import { ActionToast } from '../../components/ui/ActionToast';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 import { useServerModeration, type NamedServerBan } from '@discordia/shared';
 import { admin, MemberAvatar } from './AdministrationUI';
 import { ServerButton } from './ServerControls';
@@ -15,30 +14,6 @@ const styles = StyleSheet.create({
   title: { color: '#f5f5fa', fontSize: 20, fontWeight: 'bold' },
   error: { color: '#ffb5be' },
 });
-
-/** Native route focus and foreground restoration trigger only catalog reads.
- * The initial visible read belongs to Shared, so first focus is not duplicated.
- */
-export function useBanCatalogFocus(visible: boolean, refresh: () => Promise<void>) {
-  const focused = useRef(false);
-  const current = useRef({ visible, refresh });
-  useEffect(() => {
-    current.current = { visible, refresh };
-  }, [visible, refresh]);
-  useFocusEffect(
-    useCallback(() => {
-      if (focused.current && current.current.visible) void current.current.refresh();
-      focused.current = true;
-    }, []),
-  );
-  useEffect(() => {
-    if (!visible) return;
-    const subscription = AppState.addEventListener('change', state => {
-      if (state === 'active') void refresh();
-    });
-    return () => subscription.remove();
-  }, [visible, refresh]);
-}
 
 export function BanCatalog({ state }: { state: State }) {
   const [query, setQuery] = useState('');

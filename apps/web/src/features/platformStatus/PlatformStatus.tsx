@@ -97,7 +97,7 @@ function StatusDetails({
         <p>No hay incidentes en esta página.</p>
       )}
       <div className="platform-status-actions">
-        <button onClick={model.refresh}>Actualizar</button>
+        {model.failed && <button onClick={model.refresh}>Reintentar</button>}
         {model.cursor && <button onClick={model.first}>Primera página</button>}
         {snapshot?.next_cursor && (
           <button onClick={model.next}>Siguiente página</button>
