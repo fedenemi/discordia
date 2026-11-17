@@ -1,6 +1,12 @@
+import type { ReactNode } from 'react';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { setActiveSession, clearActiveSession } from '@discordia/shared';
+import {
+  LiveGatewayProvider,
+  setActiveSession,
+  clearActiveSession,
+  type LiveGateway,
+} from '@discordia/shared';
 import { session } from '../../../../../packages/shared/src/notifications/unreadLive.test-support';
 import { useNotificationSeen, useHistoryRefresh } from './notificationSeen';
 const first = {
@@ -63,16 +69,38 @@ it('keeps the last confirmed dot during refresh and isolates another login', () 
   expect(hook.result.current).toBe(false);
 });
 
-it('does not refresh away an older page while the user is browsing it', () => {
+it('refreshes on the live event, never on a timer, and not while older pages are open', () => {
   vi.useFakeTimers();
   const value = model();
+  const handlers = new Set<(dispatch: unknown) => void>();
+  const gateway = {
+    start: () => () => undefined,
+    status: () => 'live',
+    onStatus: () => () => undefined,
+    onEvent(event: string, handler: (dispatch: unknown) => void) {
+      if (event === 'notification.history.changed') handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+    onResync: () => () => undefined,
+  } as unknown as LiveGateway;
+  const announce = () =>
+    act(() =>
+      handlers.forEach((handler) =>
+        handler({ event: 'notification.history.changed', data: {} }),
+      ),
+    );
   const hook = renderHook(({ enabled }) => useHistoryRefresh(value, enabled), {
     initialProps: { enabled: false },
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <LiveGatewayProvider gateway={gateway}>{children}</LiveGatewayProvider>
+    ),
   });
-  act(() => vi.advanceTimersByTime(30000));
+  announce();
   expect(value.refresh).not.toHaveBeenCalled();
   hook.rerender({ enabled: true });
-  act(() => vi.advanceTimersByTime(15000));
+  act(() => vi.advanceTimersByTime(600000));
+  expect(value.refresh).not.toHaveBeenCalled();
+  announce();
   expect(value.refresh).toHaveBeenCalledOnce();
   hook.unmount();
   vi.useRealTimers();

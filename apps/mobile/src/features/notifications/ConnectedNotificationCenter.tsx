@@ -3,6 +3,7 @@ import { AppState, BackHandler, Pressable, Text } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import {
   createGatewayNotificationHistoryAdapter,
+  useLiveHistoryRefresh,
   useNotificationHistory,
   useOptionalDirectSession,
   type NotificationHistoryItem,
@@ -70,7 +71,22 @@ export function ConnectedNotificationCenter({
     [],
   );
   const active = useForeground();
-  const model = useNotificationHistory(adapter, active);
+  const history = useNotificationHistory(adapter, active);
+  // A live refresh replaces the list with its first page, so it waits while the
+  // user is reading older entries and resumes on their next manual refresh.
+  const [browsingOlder, setBrowsingOlder] = useState(false);
+  useLiveHistoryRefresh(history, active && !browsingOlder);
+  const model = {
+    ...history,
+    refresh: () => {
+      setBrowsingOlder(false);
+      history.refresh();
+    },
+    loadMore: () => {
+      setBrowsingOlder(true);
+      history.loadMore();
+    },
+  };
   const direct = useOptionalDirectSession();
   useFocusEffect(
     useCallback(() => {

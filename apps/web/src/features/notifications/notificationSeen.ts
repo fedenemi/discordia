@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   getSessionState,
   subscribeToSession,
+  useLiveHistoryRefresh,
   type NotificationHistoryItem,
   type NotificationHistoryModel,
 } from '@discordia/shared';
@@ -110,25 +111,25 @@ export function useNotificationSeen(
   return retained.current.unseen;
 }
 
-/** Refresh visible history periodically and on foreground return, never while a
- * read is pending. Both the badge and center reuse the existing bounded history
- * adapter; no message/read-progress command is sent by this presentation signal.
+/** Refresh visible history when Notifications announces a new entry and on
+ * foreground return, never while a read is pending and never on a timer. Both
+ * the badge and center reuse the existing bounded history adapter; no
+ * message/read-progress command is sent by this presentation signal.
  */
 export function useHistoryRefresh(
   model: NotificationHistoryModel,
   enabled = true,
 ) {
+  useLiveHistoryRefresh(model, enabled);
   useEffect(() => {
     if (!enabled) return;
     const refresh = () => {
       if (!model.loading && document.visibilityState !== 'hidden')
         model.refresh();
     };
-    const timer = window.setInterval(refresh, 15000);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
-      window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
