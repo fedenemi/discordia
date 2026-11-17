@@ -299,11 +299,16 @@ function CatalogActions({
   const disabled = state.loading || state.loadingMore || editor.rowActionsDisabled;
   return (
     <View style={styles.actions}>
-      <ServerButton
-        title="Actualizar roles"
-        disabled={disabled}
-        onPress={editor.refresh}
-      />
+      {/* The catalog follows live role events. Reading it by hand is offered
+          only while a role is being edited, where it compares the draft with
+          what is saved, or after the catalog read failed. */}
+      {(editor.selected || state.error) && (
+        <ServerButton
+          title="Consultar roles guardados"
+          disabled={disabled}
+          onPress={editor.refresh}
+        />
+      )}
       {state.hasMore && (
         <ServerButton
           title={state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}

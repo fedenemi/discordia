@@ -37,6 +37,9 @@ export type MemberRolesPanelView = {
   chooseMember(id: string): Promise<void>;
   chooseRole(position: number): Promise<void>;
   press(label: string): Promise<void>;
+  /** Read one collection again: its retry button when the panel offers one,
+   * otherwise the live event that makes a healthy collection read again. */
+  reread(collection: 'members' | 'roles' | 'assignments'): Promise<void>;
   pressTwice(label: string): Promise<void>;
   disabled(label: string): boolean;
   memberDisabled(id: string): boolean;
@@ -52,7 +55,6 @@ export type CreateMemberRolesPanelView = (
 const assign = 'Asignar rol';
 const remove = 'Quitar rol';
 const close = 'Cerrar roles de miembros';
-const refresh = 'Actualizar asignaciones';
 const retryName = `Reintentar nombre de ${firstMember.membershipId}`;
 const label = (position: number) =>
   new RegExp(`${role.name}.*posición ${position}`, 'i');
@@ -222,7 +224,7 @@ export function memberRolesPanelContract(
       const fixture = panelFixture();
       const view = await show(fixture);
       await view.chooseMember(firstMember.membershipId);
-      await view.press('Actualizar miembros');
+      await view.reread('members');
       expect(fixture.adapter.listMembers).toHaveBeenNthCalledWith(
         2,
         serverId,
@@ -231,7 +233,7 @@ export function memberRolesPanelContract(
       );
       expect(fixture.adapter.list).toHaveBeenCalledTimes(1);
       expect(fixture.adapter.readMemberRoles).toHaveBeenCalledTimes(1);
-      await view.press('Actualizar roles');
+      await view.reread('roles');
       expect(fixture.adapter.list).toHaveBeenNthCalledWith(
         2,
         serverId,
@@ -239,7 +241,7 @@ export function memberRolesPanelContract(
         expect.any(AbortSignal),
       );
       expect(fixture.adapter.readMemberRoles).toHaveBeenCalledTimes(1);
-      await view.press(refresh);
+      await view.reread('assignments');
       expect(fixture.adapter.readMemberRoles).toHaveBeenNthCalledWith(
         2,
         serverId,
@@ -499,7 +501,7 @@ export function memberRolesPanelContract(
       expect(view.group('Permisos del servidor')).toMatch(
         /Hablar\s*:?\s*(restringido|no permitido)/i,
       );
-      await view.press(refresh);
+      await view.reread('assignments');
       expect(view.group('Permisos del servidor')).toMatch(
         /Hablar\s*:?\s*permitido/i,
       );
@@ -581,7 +583,7 @@ export function memberRolesPanelContract(
       expect(view.group('Roles asignados')).toMatch(/desactualizad/i);
       expect(view.disabled(assign)).toBe(true);
       expect(view.disabled(remove)).toBe(true);
-      await view.press(refresh);
+      await view.reread('assignments');
       expect(view.group('Roles asignados')).toMatch(label(2));
       expect(view.errors()).not.toContain(
         new RoleError('network_error').message,
@@ -637,7 +639,7 @@ export function memberRolesPanelContract(
       expect(view.errors()).toContain(new RoleError('network_error').message);
       expect(view.statuses()).not.toMatch(/(asignación|cambio)\s+confirmad/i);
       expect(view.disabled(assign)).toBe(true);
-      await view.press(refresh);
+      await view.reread('assignments');
       expect(view.group('Roles asignados')).toMatch(label(2));
       expect(view.statuses()).not.toMatch(/(asignación|cambio)\s+confirmad/i);
       expect(fixture.adapter.assignRole).toHaveBeenCalledTimes(1);
@@ -670,7 +672,7 @@ export function memberRolesPanelContract(
         const view = await show(fixture);
         await view.chooseMember(firstMember.membershipId);
         await view.chooseRole(1);
-        await view.press(refresh);
+        await view.reread('assignments');
         expect(view.errors()).toContain(new RoleError(code).message);
         expect(view.text()).not.toContain(presentation.evaluatedAt);
         expect(view.disabled(assign)).toBe(true);
@@ -707,9 +709,9 @@ export function memberRolesPanelContract(
         });
       const view = await show(fixture);
       await view.chooseMember(firstMember.membershipId);
-      await view.press('Actualizar miembros');
+      await view.reread('members');
       expect(view.group('Miembros')).toMatch(/desactualizad/i);
-      await view.press('Actualizar miembros');
+      await view.reread('members');
       expect(view.group('Miembros')).toMatch(/parcial/i);
       expect(view.text()).not.toMatch(
         /miembro.*(eliminado|abandonó|no pertenece)/i,
@@ -747,7 +749,7 @@ export function memberRolesPanelContract(
       await view.chooseMember(firstMember.membershipId);
       await view.chooseRole(2);
       expect(view.disabled(assign)).toBe(false);
-      await view.press('Actualizar miembros');
+      await view.reread('members');
       expect(view.group('Miembros')).not.toContain(firstMember.membershipId);
       expect(view.group('Miembros')).toContain(rejoined.membershipId);
       expect(view.group('Miembros')).toContain(secondMember.membershipId);
@@ -807,7 +809,7 @@ export function memberRolesPanelContract(
         });
       const view = await show(fixture);
       await view.chooseMember(firstMember.membershipId);
-      await view.press('Actualizar miembros');
+      await view.reread('members');
       expect(fixture.profileNamesReader.mock.calls[0][1].aborted).toBe(true);
       expect(
         vi.mocked(fixture.adapter.readMemberRoles).mock.calls[0][3].aborted,

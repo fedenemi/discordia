@@ -105,18 +105,12 @@ describe('no polling or refresh substitutes', () => {
       'apps/mobile/src/features/messages/MessageSearch.tsx',
       // Notification mutes and preferences send no live event yet.
       'apps/mobile/src/features/servers/NotificationMutes.tsx',
-      // Pending: the shared editor contract drives its scenarios through this button.
-      'apps/mobile/src/features/servers/RolePermissionCatalog.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/mobile/src/features/servers/ServerMetricsPanel.tsx',
       // Query results, re-run on demand; not live state.
       'apps/web/src/features/messages/MessageSearch.tsx',
-      // Pending: the shared panel contract drives its scenarios through these buttons.
-      'apps/web/src/features/servers/MemberRolesPanel.tsx',
       // Notification mutes and preferences send no live event yet.
       'apps/web/src/features/servers/NotificationMutes.tsx',
-      // Pending: the shared editor contract drives its scenarios through this button.
-      'apps/web/src/features/servers/RolePermissionCatalog.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/web/src/features/servers/ServerMetricsPanel.tsx',
     ]);

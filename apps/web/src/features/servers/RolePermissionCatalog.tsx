@@ -375,14 +375,19 @@ function CatalogActions({
     state.loading || state.loadingMore || editor.rowActionsDisabled;
   return (
     <div className="roles-panel__catalog-actions">
-      <button
-        className="roles-panel__secondary"
-        type="button"
-        disabled={disabled}
-        onClick={editor.refresh}
-      >
-        Actualizar roles
-      </button>
+      {/* The catalog follows live role events. Reading it by hand is offered
+          only while a role is being edited, where it compares the draft with
+          what is saved, or after the catalog read failed. */}
+      {(editor.selected || state.error) && (
+        <button
+          className="roles-panel__secondary"
+          type="button"
+          disabled={disabled}
+          onClick={editor.refresh}
+        >
+          Consultar roles guardados
+        </button>
+      )}
       {state.hasMore && (
         <button type="button" disabled={disabled} onClick={editor.loadMore}>
           {state.loadingMore ? 'Cargando más roles…' : 'Cargar más roles'}

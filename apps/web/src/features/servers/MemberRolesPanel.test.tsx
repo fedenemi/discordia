@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   act,
@@ -8,6 +9,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  LiveGatewayProvider,
   refreshProfileSummaries,
   clearActiveSession,
   setActiveSession,
@@ -15,7 +17,11 @@ import {
 import { MemberRolesPanel } from './MemberRolesPanel';
 import { PublicProfileProvider } from '../profile/ConnectedPublicProfile';
 import { publicReaderFixture } from '../../../../../packages/shared/src/profile/publicProfile.test-support';
-import { secondMember } from '../../../../../scripts/memberRolesPanel.fixtures';
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
+import {
+  firstMember,
+  secondMember,
+} from '../../../../../scripts/memberRolesPanel.fixtures';
 import {
   memberRolesPanelContract,
   type MemberRolesPanelView,
@@ -65,6 +71,26 @@ async function click(node: HTMLElement) {
     if (!isDisabled(node)) fireEvent.click(node);
   });
 }
+/** What the panel shows after a failed or stale read of each collection. */
+const retryLabels = {
+  members: 'Reintentar miembros',
+  roles: 'Reintentar roles',
+  assignments: 'Reintentar asignaciones',
+} as const;
+/** The live events that make a healthy collection read again. A role event
+ * whose payload cannot be trusted makes the catalog reload instead of patching. */
+const liveCues: Record<
+  keyof typeof retryLabels,
+  [string, Record<string, unknown>][]
+> = {
+  members: [['server.member.joined', {}]],
+  roles: [['server.role.deleted', { role_id: 'untrusted' }]],
+  assignments: [
+    ['server.member.roles_updated', { user_id: firstMember.userId }],
+    ['server.member.roles_updated', { user_id: secondMember.userId }],
+  ],
+};
+let live = fakeLiveGateway();
 async function show(
   fixture: PanelFixture,
   scopeId = serverId,
@@ -81,6 +107,16 @@ async function show(
     chooseMember: (id) => click(member(id)),
     chooseRole: (position) => click(role(position)),
     press: (label) => click(button(label)),
+    reread: async (collection) => {
+      const retry = screen.queryByRole('button', {
+        name: retryLabels[collection],
+      });
+      if (retry) return click(retry);
+      await act(async () => {
+        for (const [event, data] of liveCues[collection])
+          live.emit(event, data, scopeId);
+      });
+    },
     pressTwice: async (label) => {
       const target = button(label);
       await act(async () => {
@@ -106,7 +142,10 @@ async function show(
     },
   };
 }
-beforeEach(() => setActiveSession(session));
+beforeEach(() => {
+  live = fakeLiveGateway();
+  setActiveSession(session);
+});
 afterEach(() => {
   cleanup();
   clearActiveSession();
@@ -190,7 +229,13 @@ describe('DIS-184 Web keyboard and announcements', () => {
 });
 
 function render(ui: Parameters<typeof renderBase>[0]) {
-  return renderBase(ui, { wrapper: ToastProvider });
+  return renderBase(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <LiveGatewayProvider gateway={live.gateway}>
+        <ToastProvider>{children}</ToastProvider>
+      </LiveGatewayProvider>
+    ),
+  });
 }
 
 it.each([false, true])(
@@ -220,3 +265,20 @@ it.each([false, true])(
     expect(fixture.profileNamesReader).not.toHaveBeenCalled();
   },
 );
+
+it('offers no retry while every collection is healthy and one after a failed roster read', async () => {
+  const fixture = panelFixture();
+  vi.mocked(fixture.adapter.listMembers)
+    .mockResolvedValueOnce(roster)
+    .mockRejectedValueOnce(new Error('offline'));
+  const view = await show(fixture);
+  for (const label of Object.values(retryLabels))
+    expect(screen.queryByRole('button', { name: label })).toBeNull();
+  // A member joined elsewhere: the roster reads again by itself, and fails.
+  await view.reread('members');
+  expect(fixture.adapter.listMembers).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByRole('button', { name: retryLabels.members }),
+  ).toBeTruthy();
+  expect(screen.queryByRole('button', { name: retryLabels.roles })).toBeNull();
+});

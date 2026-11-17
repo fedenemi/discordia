@@ -59,7 +59,9 @@ it('announces an empty catalog after a completed read', async () => {
   api.list.mockResolvedValue({ roles: [], nextCursor: null });
   await open(api);
   expect(screen.getByText('Todavía no hay roles.')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Actualizar roles' })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: 'Consultar roles guardados' }),
+  ).toBeNull();
 });
 
 it.each([
