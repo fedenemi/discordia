@@ -81,9 +81,11 @@ export function DeleteChannelConfirmation({
           <button type="button" onClick={cancel} disabled={form.busy}>
             Cancelar
           </button>
-          <button type="button" onClick={refresh} disabled={form.busy}>
-            Actualizar canales
-          </button>
+          {Boolean(form.error) && (
+            <button type="button" onClick={refresh} disabled={form.busy}>
+              Reintentar canales
+            </button>
+          )}
           <button type="submit" className="servers-danger" disabled={form.busy}>
             {form.busy ? 'Eliminando canal…' : 'Eliminar canal'}
           </button>

@@ -1,7 +1,13 @@
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearActiveSession, setActiveSession, ModerationError } from '@discordia/shared';
+import {
+  LiveGatewayProvider,
+  clearActiveSession,
+  setActiveSession,
+  ModerationError,
+} from '@discordia/shared';
 import { AccessibilityInfo } from 'react-native';
 import {
   adapterFixture,
@@ -87,17 +93,21 @@ async function press(root: TestInstance, label: string) {
     if (!target.props.disabled) target.props.onPress();
   });
 }
+/** A session socket the test can use to ask the panel for a re-read. */
+const live = fakeLiveGateway();
 async function show(adapter = adapterFixture(), enabled = true) {
   const view = createRoot({ textComponentTypes: ['Text'] });
   roots.push(view);
   await act(async () =>
     view.render(
-      <ModerationPanel
-        serverId={serverId}
-        adapter={adapter}
-        enabled={enabled}
-        refreshNavigation={refresh}
-      />,
+      <LiveGatewayProvider gateway={live.gateway}>
+        <ModerationPanel
+          serverId={serverId}
+          adapter={adapter}
+          enabled={enabled}
+          refreshNavigation={refresh}
+        />
+      </LiveGatewayProvider>,
     ),
   );
   return { root: view.container, adapter };
@@ -200,7 +210,7 @@ describe('Inline Android moderation', () => {
     await press(root, 'Cancelar');
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
-  it('shows the audit log with TalkBack context and explicit refresh', async () => {
+  it('shows the audit log with TalkBack context and no retry while it is healthy', async () => {
     const { root, adapter } = await show();
     expect(adapter.listAudit).not.toHaveBeenCalled();
     await press(root, 'Registro de auditoría');
@@ -213,7 +223,9 @@ describe('Inline Android moderation', () => {
         String(node.props.accessibilityLabel).includes(auditEntry.actorUserId),
       );
     expect(entry?.props.accessibilityLabel).toContain(auditEntry.targetUserId);
-    expect(button(root, 'Actualizar registro').props.accessibilityRole).toBe('button');
+    expect(
+      texts(root).some(node => node.children.join('') === 'Reintentar registro'),
+    ).toBe(false);
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(
       '1 acciones de moderación visibles.',
     );
@@ -225,7 +237,7 @@ describe('Inline Android moderation', () => {
       .mockRejectedValueOnce(new ModerationError('forbidden'));
     const { root } = await show(adapter);
     await press(root, 'Registro de auditoría');
-    await press(root, 'Actualizar registro');
+    await act(async () => live.resync());
     expect(texts(root).some(node => node.children.join('') === 'Usuario baneado')).toBe(
       false,
     );

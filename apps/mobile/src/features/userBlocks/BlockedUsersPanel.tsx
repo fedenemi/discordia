@@ -34,11 +34,13 @@ export function BlockedUsersPanel({ namesReader }: { namesReader?: ProfileNamesR
             Administrá quién puede iniciar contacto privado con vos.
           </Text>
         </View>
-        <ServerButton
-          title="Actualizar"
-          disabled={list.loading || list.loadingMore}
-          onPress={() => void list.refresh()}
-        />
+        {Boolean(list.error) && (
+          <ServerButton
+            title="Reintentar"
+            disabled={list.loading || list.loadingMore}
+            onPress={() => void list.refresh()}
+          />
+        )}
       </View>
       {list.loading && !list.loaded && (
         <Text accessibilityLiveRegion="polite" style={styles.hint}>

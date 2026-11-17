@@ -1556,7 +1556,7 @@ describe('Server UI journey', () => {
     expect(
       screen.getByRole('button', { name: 'Eliminar canal de texto general' }),
     ).toBeInTheDocument();
-    click('Actualizar canales');
+    click('Reintentar canales');
     await waitFor(() => expect(adapter.open).toHaveBeenCalledTimes(2));
     expect(
       await screen.findByText(

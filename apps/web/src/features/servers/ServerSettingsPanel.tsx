@@ -183,7 +183,7 @@ function SettingsRecovery({
             disabled={form.loading || form.pending}
             onClick={reload}
           >
-            Recargar configuración
+            Cargar configuración vigente
           </button>
         </div>
       )}
@@ -200,7 +200,7 @@ function SettingsRefresh({ form, serverId }: { form: Form; serverId: string }) {
           {form.acknowledged ? 'Los cambios se guardaron. ' : ''}La vista del
           servidor necesita actualizarse.
           <button type="button" onClick={() => coordinator?.retry(serverId)}>
-            Actualizar vista
+            Reintentar vista
           </button>
         </p>
       )}

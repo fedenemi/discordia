@@ -168,13 +168,15 @@ function Editor({ serverId, adapter, allowed, active }: Props) {
             </div>
           )}
           <div className="forbidden-words-actions">
-            <button
-              type="button"
-              disabled={form.loading || form.pending}
-              onClick={() => void form.refresh()}
-            >
-              Actualizar lista
-            </button>
+            {Boolean(form.error) && (
+              <button
+                type="button"
+                disabled={form.loading || form.pending}
+                onClick={() => void form.refresh()}
+              >
+                Reintentar lista
+              </button>
+            )}
             <button
               className="servers-primary"
               type="button"

@@ -114,7 +114,7 @@ export function ChannelGroups({
               reordered();
             }}
           >
-            Actualizar canales
+            Reintentar canales
           </button>
         </p>
       )}

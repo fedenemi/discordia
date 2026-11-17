@@ -70,13 +70,15 @@ function AuditControls({ state }: { state: State }) {
       className="moderation-audit-controls"
       aria-label="Controles del registro"
     >
-      <button
-        type="button"
-        disabled={state.loading}
-        onClick={() => void state.refresh()}
-      >
-        Actualizar registro
-      </button>
+      {(state.error || state.stale) && (
+        <button
+          type="button"
+          disabled={state.loading}
+          onClick={() => void state.refresh()}
+        >
+          Reintentar registro
+        </button>
+      )}
       {state.namesError && (
         <button
           type="button"

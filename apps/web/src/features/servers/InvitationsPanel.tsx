@@ -400,7 +400,7 @@ function InvitationList({
       <InvitationListFeedback list={list} />
       {(list.error || uncertain || revoke.error) && (
         <button onClick={list.refresh} disabled={list.loading || revoke.busy}>
-          Actualizar lista
+          Reintentar lista
         </button>
       )}
       {query.trim() && !matches.length && !list.loading && (

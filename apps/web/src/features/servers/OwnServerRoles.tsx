@@ -31,9 +31,11 @@ export function OwnServerRoles({
         ) : (
           <p>No tenés roles asignados.</p>
         ))}
-      <button type="button" onClick={state.retry} disabled={state.loading}>
-        Actualizar mis roles
-      </button>
+      {Boolean(state.error) && (
+        <button type="button" onClick={state.retry} disabled={state.loading}>
+          Reintentar mis roles
+        </button>
+      )}
     </section>
   );
 }

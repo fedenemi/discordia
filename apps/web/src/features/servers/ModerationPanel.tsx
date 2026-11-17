@@ -297,14 +297,16 @@ function RosterControls({ state }: { state: State }) {
   return (
     <>
       <div className="moderation-actions">
-        <button
-          type="button"
-          data-moderation-refresh
-          disabled={members.loading || locked}
-          onClick={() => void members.refresh()}
-        >
-          Actualizar miembros
-        </button>
+        {(members.error || members.stale) && (
+          <button
+            type="button"
+            data-moderation-refresh
+            disabled={members.loading || locked}
+            onClick={() => void members.refresh()}
+          >
+            Reintentar miembros
+          </button>
+        )}
         {members.namesError && (
           <button
             type="button"

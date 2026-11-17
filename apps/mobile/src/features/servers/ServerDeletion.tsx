@@ -202,7 +202,7 @@ export function ServerDeletionFeedback({ visible = true }: { visible?: boolean }
           <Text accessibilityRole="alert" style={styles.error}>
             No pudimos cargar las referencias de eliminación.
           </Text>
-          <ServerButton title="Volver a cargar referencias" onPress={workspace.reload} />
+          <ServerButton title="Reintentar referencias" onPress={workspace.reload} />
         </View>
       )}
       {workspace.ids.map(id => (

@@ -43,13 +43,15 @@ export function OwnServerRoles({
         ) : (
           <Text style={styles.text}>No tenés roles asignados.</Text>
         ))}
-      <Pressable
-        accessibilityRole="button"
-        style={styles.button}
-        onPress={state.retry}
-        disabled={state.loading}>
-        <Text style={styles.text}>Actualizar mis roles</Text>
-      </Pressable>
+      {Boolean(state.error) && (
+        <Pressable
+          accessibilityRole="button"
+          style={styles.button}
+          onPress={state.retry}
+          disabled={state.loading}>
+          <Text style={styles.text}>Reintentar mis roles</Text>
+        </Pressable>
+      )}
     </View>
   );
 }

@@ -221,13 +221,15 @@ function CatalogActions({
 }) {
   return (
     <div className="server-form-actions">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void catalog.refresh()}
-      >
-        Actualizar catálogo de roles
-      </button>
+      {catalog.error && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void catalog.refresh()}
+        >
+          Reintentar catálogo de roles
+        </button>
+      )}
       {catalog.nextCursor && (
         <button
           type="button"

@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react';
+import { LiveGatewayProvider } from '@discordia/shared';
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
 import { ToastProvider } from '../../components/ui/ActionToast';
 import {
   act,
@@ -40,8 +43,16 @@ function adapter(): RolesAdapter {
     delete: vi.fn<RolesAdapter['delete']>().mockResolvedValue(undefined),
   };
 }
+/** A session socket the test can use to announce a change or ask for a re-read. */
+let live = fakeLiveGateway();
+function LiveWrapper({ children }: { children: ReactNode }) {
+  return (
+    <LiveGatewayProvider gateway={live.gateway}>{children}</LiveGatewayProvider>
+  );
+}
+
 const saveName = 'Guardar rol predeterminado';
-const refreshName = 'Actualizar roles';
+const refreshName = 'Reintentar roles';
 function click(name: string) {
   fireEvent.click(screen.getByRole('button', { name }));
 }
@@ -59,7 +70,10 @@ async function loaded(api = adapter()) {
 function current() {
   return screen.getByText(/Rol predeterminado actual:/);
 }
-beforeEach(() => setActiveSession(session));
+beforeEach(() => {
+  live = fakeLiveGateway();
+  setActiveSession(session);
+});
 afterEach(() => {
   cleanup();
   clearActiveSession();
@@ -139,7 +153,9 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
     expect(
       screen.queryByRole('button', { name: 'Cargar más roles' }),
     ).toBeNull();
-    click(refreshName);
+    // Nothing failed, so no retry is offered; the list follows role events.
+    expect(screen.queryByRole('button', { name: refreshName })).toBeNull();
+    act(() => live.resync());
     await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
   });
 
@@ -173,7 +189,7 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
     expect(
       screen.queryByRole('button', { name: 'Cargar más roles' }),
     ).toBeNull();
-    click(refreshName);
+    act(() => live.resync());
     await waitFor(() =>
       expect(api.list).toHaveBeenNthCalledWith(
         3,
@@ -394,5 +410,11 @@ describe('Web default-role presentation with the real shared hook (DIS-188)', ()
 });
 
 function render(ui: Parameters<typeof renderBase>[0]) {
-  return renderBase(ui, { wrapper: ToastProvider });
+  return renderBase(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <LiveWrapper>
+        <ToastProvider>{children}</ToastProvider>
+      </LiveWrapper>
+    ),
+  });
 }

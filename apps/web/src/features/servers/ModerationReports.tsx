@@ -76,14 +76,16 @@ function ReportControls({ state }: { state: State }) {
       className="moderation-report-controls"
       aria-label="Controles de reportes"
     >
-      <button
-        type="button"
-        data-report-refresh
-        disabled={state.loading || locked}
-        onClick={() => void state.refresh()}
-      >
-        Actualizar reportes
-      </button>
+      {(state.error || state.stale) && (
+        <button
+          type="button"
+          data-report-refresh
+          disabled={state.loading || locked}
+          onClick={() => void state.refresh()}
+        >
+          Reintentar reportes
+        </button>
+      )}
       {state.namesError && (
         <button
           type="button"

@@ -160,7 +160,7 @@ function SettingsRecovery({ form, reload }: { form: Form; reload: () => void }) 
             />
           )}
           <ServerButton
-            title="Recargar configuración"
+            title="Cargar configuración vigente"
             disabled={form.loading || form.pending}
             onPress={reload}
           />
@@ -181,7 +181,7 @@ function SettingsRefresh({ form, serverId }: { form: Form; serverId: string }) {
             necesita actualizarse.
           </Text>
           <ServerButton
-            title="Actualizar vista"
+            title="Reintentar vista"
             onPress={() => coordinator?.retry(serverId)}
           />
         </View>
@@ -271,7 +271,7 @@ function confirmSettingsReload(form: Form, images: ReturnType<typeof useSettings
   };
   if (form.dirty)
     Alert.alert(
-      'Recargar configuración',
+      'Cargar configuración vigente',
       '¿Descartar tus cambios y cargar la configuración actual?',
       [
         { text: 'Seguir editando', style: 'cancel' },

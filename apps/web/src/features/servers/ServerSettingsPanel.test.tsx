@@ -241,7 +241,7 @@ it.each(['conflict', 'uncertain'] as const)(
     h.updateSettings.mockRejectedValueOnce(new ServerSettingsError(code));
     edit();
     save();
-    await screen.findByRole('button', { name: 'Recargar configuración' });
+    await screen.findByRole('button', { name: 'Cargar configuración vigente' });
     expect(
       screen.getByRole('button', { name: 'Guardar cambios' }),
     ).toBeDisabled();
@@ -252,7 +252,7 @@ it.each(['conflict', 'uncertain'] as const)(
     expect(h.updateSettings).toHaveBeenCalledTimes(1);
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(
-      screen.getByRole('button', { name: 'Recargar configuración' }),
+      screen.getByRole('button', { name: 'Cargar configuración vigente' }),
     );
     await ready();
   },
@@ -264,8 +264,8 @@ it('keeps acknowledged success when navigation refresh fails and retries only re
   edit();
   save();
   await screen.findByText('Cambios guardados.');
-  await screen.findByRole('button', { name: 'Actualizar vista' });
-  fireEvent.click(screen.getByRole('button', { name: 'Actualizar vista' }));
+  await screen.findByRole('button', { name: 'Reintentar vista' });
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar vista' }));
   expect(h.updateSettings).toHaveBeenCalledTimes(1);
 });
 it('preserves same-session drafts on token renewal and retires them on replacement login', async () => {

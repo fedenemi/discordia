@@ -66,7 +66,7 @@ export function ChannelManagementBoard(props: Props) {
               props.refresh();
             }}
           >
-            Actualizar canales
+            Reintentar canales
           </button>
         </div>
       )}

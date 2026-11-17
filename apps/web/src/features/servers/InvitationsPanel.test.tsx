@@ -317,7 +317,7 @@ describe('Web invitation management', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(
         new InvitationError(code).message,
       );
-      click('Actualizar lista');
+      click('Reintentar lista');
       await screen.findByText('No hay invitaciones activas para administrar.');
     },
   );

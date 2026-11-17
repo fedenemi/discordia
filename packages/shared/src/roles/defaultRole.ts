@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import {
   RoleError,
   type RolePage,
@@ -694,6 +695,15 @@ function useDefaultRoleLifecycle(
  * selection is uncertain because cancellation cannot undo a Servers commit;
  * only an explicit fresh read that sees one marker clears that guard.
  */
+/** Role changes that can alter the default marker or the list it is chosen from. */
+const DEFAULT_ROLE_EVENTS: readonly string[] = [
+  'server.default_role.selected',
+  'server.role.created',
+  'server.role.updated',
+  'server.role.deleted',
+  'server.role.reordered',
+];
+
 export function useDefaultRole(serverId: string, adapter: RolesAdapter) {
   const scope = useRoleScope(serverId, adapter);
   const { state, stateRef, update } = useScopedDefaultRoleState(scope.scopeRef);
@@ -721,6 +731,17 @@ export function useDefaultRole(serverId: string, adapter: RolesAdapter) {
   const loadPage = useDefaultRolePageLoader(contextRef, version);
   useDefaultRoleLifecycle(contextRef, version, loadPage);
   const actions = useDefaultRoleActions(context, loadPage);
+  // Another member changed the default or the role list: read it again. A save
+  // in flight, or one whose outcome is unknown, is left alone, because the next
+  // read after it is the probe that decides what was actually saved.
+  useLiveRefresh(
+    DEFAULT_ROLE_EVENTS,
+    () => {
+      if (!state.busy && !state.uncertain && !state.loading)
+        void actions.refresh();
+    },
+    serverId,
+  );
   return {
     roles: state.roles,
     accessVersion: state.accessVersion,

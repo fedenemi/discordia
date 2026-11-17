@@ -1,4 +1,8 @@
+import type { ReactNode } from 'react';
+import { LiveGatewayProvider } from '@discordia/shared';
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -40,6 +44,14 @@ afterEach(() => {
   clearActiveSession();
 });
 
+/** A session socket the test can use to announce a change or ask for a re-read. */
+let live = fakeLiveGateway();
+function LiveWrapper({ children }: { children: ReactNode }) {
+  return (
+    <LiveGatewayProvider gateway={live.gateway}>{children}</LiveGatewayProvider>
+  );
+}
+
 function openAudit(adapter = adapterFixture()) {
   render(
     <ModerationPanel
@@ -48,6 +60,7 @@ function openAudit(adapter = adapterFixture()) {
       enabled
       refreshNavigation={refreshNavigation}
     />,
+    { wrapper: LiveWrapper },
   );
   fireEvent.click(screen.getByRole('button', { name: 'Moderación' }));
   fireEvent.click(
@@ -69,10 +82,10 @@ describe('Web moderation audit', () => {
     expect(screen.getByText(auditEntry.actorUserId)).toBeTruthy();
     expect(screen.getByText('Alex')).toBeTruthy();
     expect(screen.getByText(auditEntry.targetUserId)).toBeTruthy();
-    const refresh = screen.getByRole('button', { name: 'Actualizar registro' });
-    expect(refresh).toBeInstanceOf(HTMLButtonElement);
-    refresh.focus();
-    expect(document.activeElement).toBe(refresh);
+    // A healthy log offers no retry; it follows moderation events.
+    expect(
+      screen.queryByRole('button', { name: 'Reintentar registro' }),
+    ).toBeNull();
   });
 
   it('loads explicit continuation and exposes content-free message identifiers', async () => {
@@ -117,9 +130,7 @@ describe('Web moderation audit', () => {
       .mockRejectedValueOnce(new ModerationError('forbidden'));
     openAudit(adapter);
     await screen.findByText('Usuario baneado');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Actualizar registro' }),
-    );
+    act(() => live.resync());
     await screen.findByRole('alert');
     await waitFor(() =>
       expect(screen.queryByText('Usuario baneado')).toBeNull(),

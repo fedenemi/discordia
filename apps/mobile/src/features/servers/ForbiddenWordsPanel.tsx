@@ -142,11 +142,13 @@ function Editor({ serverId, adapter, allowed, active }: Props) {
               )}
             </View>
           )}
-          <ServerButton
-            title="Actualizar lista"
-            disabled={form.loading || form.pending}
-            onPress={() => void form.refresh()}
-          />
+          {Boolean(form.error) && (
+            <ServerButton
+              title="Reintentar lista"
+              disabled={form.loading || form.pending}
+              onPress={() => void form.refresh()}
+            />
+          )}
           <ServerButton
             title={form.pending ? 'Guardando…' : 'Guardar cambios'}
             primary

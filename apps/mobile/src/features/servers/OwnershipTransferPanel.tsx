@@ -153,7 +153,7 @@ export function OwnershipTransferPanel({
                 La última acción necesita reconciliación antes de continuar.
               </Text>
               {button(
-                'Actualizar solicitud',
+                'Reintentar solicitud',
                 () => void transfer.refresh(),
                 transfer.busy,
               )}

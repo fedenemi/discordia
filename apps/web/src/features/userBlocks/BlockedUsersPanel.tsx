@@ -39,14 +39,16 @@ function BlockedUsersHeading({
         </h2>
         <p>Administrá quién puede iniciar contacto privado con vos.</p>
       </div>
-      <button
-        type="button"
-        className="secondary-button"
-        disabled={list.loading || list.loadingMore}
-        onClick={() => void list.refresh()}
-      >
-        Actualizar
-      </button>
+      {Boolean(list.error) && (
+        <button
+          type="button"
+          className="secondary-button"
+          disabled={list.loading || list.loadingMore}
+          onClick={() => void list.refresh()}
+        >
+          Reintentar
+        </button>
+      )}
     </div>
   );
 }
