@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
 import type { ServersAdapter } from './servers';
@@ -70,6 +71,14 @@ export function useForbiddenWords(
     editor.subscribe,
     editor.snapshot,
     editor.snapshot,
+  );
+  // An unsaved draft is never replaced; its save reports the version conflict.
+  useLiveRefresh(
+    ['server.forbidden_words.changed'],
+    () => {
+      if (!dirty(view)) void editor.refresh();
+    },
+    serverId,
   );
   useEffect(() => {
     editor.mount();

@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   defaultInvitationExpiry,
@@ -123,6 +124,7 @@ export function useInvitationList(
   );
   useEffect(() => void load(), [load]);
   const refresh = useCallback(() => void load(), [load]);
+  useLiveRefresh(['server.invitations.changed'], refresh, serverId);
   function remove(id: string) {
     setState((previous) => ({
       ...previous,
