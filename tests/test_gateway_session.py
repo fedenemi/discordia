@@ -332,3 +332,34 @@ async def test_http_audience_reports_every_failure_as_unavailable(response):
     async with _client(lambda _request: response) as client:
         with pytest.raises(LiveAudienceUnavailable):
             await HttpLiveAudience(ServersSettings(), client).scopes(uuid4())
+
+
+def _mute(h, user):
+    return h.event(
+        {"kind": "server_members"},
+        data={"user_id": str(user), "restricted": False},
+    ).replace(b"server.role.created", b"server.member.mute_updated")
+
+
+async def test_mute_event_rechecks_that_members_voice_authority_and_nothing_else():
+    h = Harness()
+    member, user = await h.member()
+    h.manager.voice = SimpleNamespace(revalidate_user=AsyncMock())
+    await h.gateway.deliver(h.event({"kind": "server_members"}))
+    h.manager.voice.revalidate_user.assert_not_awaited()
+    await h.gateway.deliver(_mute(h, user))
+    h.manager.voice.revalidate_user.assert_awaited_once_with(user, h.server)
+    # The client still receives the event unchanged.
+    assert frames(member)[-1]["event"] == "server.member.mute_updated"
+
+
+async def test_malformed_mute_data_or_a_failing_recheck_never_stops_the_relay():
+    h = Harness()
+    member, user = await h.member()
+    h.manager.voice = SimpleNamespace(
+        revalidate_user=AsyncMock(side_effect=RuntimeError("test-only"))
+    )
+    await h.gateway.deliver(_mute(h, user))
+    await h.gateway.deliver(_mute(h, "not-a-uuid"))
+    assert [frame["event"] for frame in frames(member)[1:]] == ["server.member.mute_updated"] * 2
+    assert h.manager.voice.revalidate_user.await_count == 1

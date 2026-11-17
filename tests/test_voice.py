@@ -276,11 +276,14 @@ async def test_role_loss_stops_sender_and_receiver(setup):
     assert alice not in a.participants
 
 
-async def test_maintenance_rechecks_permission_without_new_commands(setup):
+async def test_permission_event_evicts_while_the_lease_timer_asks_servers_nothing(setup):
     _, a, _, _, access, alice, user, _, _, _, server, channel = setup
     await a.join(alice, join_command(server, channel))
     access.moderation_denied.add((user, channel))
+    # The timer only maintains leases; it no longer polls Servers for permissions.
     await a.maintain()
+    assert alice in a.participants
+    await a.revalidate_user(user, server)
     assert not a.participants
     assert alice.events[-1]["reason"] == "access_revoked"
 
@@ -620,7 +623,7 @@ async def test_legacy_clients_keep_strict_speak_admission_and_eviction(setup):
     access.speak_denied.clear()
     await a.join(alice, command)
     access.speak_denied.add((user, channel))
-    await a.maintain()
+    await a.revalidate_user(user, server)
     assert alice not in a.participants and not alice.closed
 
 

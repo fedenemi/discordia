@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 HEARTBEAT_SECONDS = 30
 MAX_EVENT_BYTES = 64 * 1024
+MUTE_EVENT = "server.member.mute_updated"
 _WRITE_SECONDS = 4
 _RESYNC_ALL: dict[str, object] = {"type": "gateway.resync.v1", "all": True}
 
@@ -213,6 +214,31 @@ class GatewaySessions:
             return
         targets = await self._targets(payload)
         await self._broadcast(targets, _frame(payload))
+        await self._revalidate_voice(payload)
+
+    async def _revalidate_voice(self, payload: LiveDispatchPayload) -> None:
+        """Recheck a member's voice authority when their mute starts or ends.
+
+        This is the one event whose meaning Communications acts on itself, because
+        it enforces voice admission. A mute that ends by the clock produces no
+        ``servers.permissions_changed.v1``; Servers announces it only through this
+        scheduled live event. Without the recheck here, a listener whose mute
+        expired would stay unable to speak until they rejoined. The event is only
+        a cue: voice asks Servers for the current decision, so a forged or stale
+        one cannot change anyone's access.
+        """
+        voice = self.manager.voice
+        if payload.event != MUTE_EVENT or payload.server_id is None or voice is None:
+            return
+        try:
+            user_id = UUID(str((payload.data or {}).get("user_id")))
+        except ValueError:
+            return
+        try:
+            await voice.revalidate_user(user_id, payload.server_id)
+        except Exception as error:
+            # The relay must keep delivering; the next join or signal rechecks anyway.
+            logger.warning("Voice revalidation after a mute event failed: %s", type(error).__name__)
 
     async def _targets(self, payload: LiveDispatchPayload) -> list[WebSocket]:
         """Resolve the owner's audience to local sockets at delivery time."""
