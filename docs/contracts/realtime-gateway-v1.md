@@ -240,7 +240,7 @@ revocation and account suspension keep closing every socket as today.
 | `server.ownership_transfer.changed` | `server_id` | users (outgoing owner and candidate) | ownership transfer (re-read) | DIS-389 |
 | `server.reports.changed` | none | server_permission `ban_members` | pending reports, audit log (re-read) | DIS-389 |
 | `server.forbidden_words.changed` | `forbidden_words_version` | server_permission `manage_messages` | forbidden words (re-read unless a draft is unsaved) | DIS-389 |
-| `staff.server.suspension_updated` | `server_id`, `suspended` | staff | Backoffice server suspension and directory | DIS-392 |
+| `staff.servers.changed` | `server_id` | staff | Backoffice server directory (re-read) | DIS-392 (delivered) |
 
 Targets marked "(re-read)" are data that Servers shapes per viewer or serves
 in pages: the channel tree is filtered by each member's grants and carries
@@ -278,8 +278,8 @@ existing deletion flow already evicts that server's sockets.
 | --- | --- | --- | --- | --- |
 | `user.profile.updated` | `user_id` | everyone | name, avatar and status summaries (re-read) | DIS-391 |
 | `user.blocks.changed` | none | users (self) | block list and status (re-read) | DIS-391 |
-| `platform.status.changed` | none | everyone | platform status banner and page (re-read); Backoffice status page pending DIS-392 | DIS-391 |
-| `staff.account.suspended` / `.reactivated` | `user` (directory row) | staff | Backoffice user directory | DIS-392 |
+| `platform.status.changed` | none | everyone | platform status banner and page; Backoffice status page (re-read) | DIS-391, DIS-392 (delivered) |
+| `staff.accounts.changed` | `user_id` | staff | Backoffice user directory (re-read) | DIS-392 (delivered) |
 
 `platform.status.changed` replaces the 30-second client poll of
 [platform status v1](platform-status-v1.md). It is sent when an incident is first
