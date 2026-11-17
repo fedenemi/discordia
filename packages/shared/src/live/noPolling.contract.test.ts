@@ -55,6 +55,27 @@ describe('no polling or refresh substitutes', () => {
     ]);
   });
 
+  it('reads web tab visibility only where visibility itself is the fact', () => {
+    // A hidden tab keeps every connection open, so showing it again reads nothing.
+    const web = filesMatching(/visibilitychange|visibilityState/).filter(
+      (path) => path.startsWith('apps/web/'),
+    );
+    expect(web).toEqual([
+      // Presence is the foreground state itself.
+      'apps/web/src/core/webPresence.ts',
+      // A download may only start from a visible page.
+      'apps/web/src/core/webServerMetricsExport.ts',
+      // Retries an unhealthy unread session on return; reads nothing while it is healthy.
+      'apps/web/src/core/webUnreadLiveAdapter.ts',
+      // A message counts as read only while the page is visible.
+      'apps/web/src/features/messages/useViewedReadProgress.ts',
+      // Entries count as seen only while the page is visible; the list stays live.
+      'apps/web/src/features/notifications/ConnectedNotificationCenter.tsx',
+      // In-page alerts are shown only on a visible page.
+      'apps/web/src/main.tsx',
+    ]);
+  });
+
   it('reacts to mobile foreground or route focus only for lifecycle, never to re-read lists', () => {
     expect(filesMatching(/useFocusEffect|AppState\.addEventListener/)).toEqual([
       // Redirect decision on entry; reads nothing.

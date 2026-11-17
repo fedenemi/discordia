@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   usePlatformStatus,
   type PlatformStatusReader,
@@ -17,15 +17,7 @@ export function WebPlatformStatus({
 }: {
   reader: PlatformStatusReader;
 }) {
-  const [visible, setVisible] = useState(
-    document.visibilityState === 'visible',
-  );
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
-  const model = usePlatformStatus(reader, visible);
+  const model = usePlatformStatus(reader, true);
   return model.authenticated ? (
     <StatusView key={model.sessionKey} model={model} />
   ) : null;

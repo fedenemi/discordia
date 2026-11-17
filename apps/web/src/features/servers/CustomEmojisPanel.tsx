@@ -7,7 +7,6 @@ import {
   type CustomEmojiImage,
   type ServersAdapter,
 } from '@discordia/shared';
-import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 import './custom-emojis.css';
 
 type Props = { serverId: string; adapter: ServersAdapter; active: boolean };
@@ -17,12 +16,7 @@ type Catalog = ReturnType<typeof useCustomEmojis>;
  * Servers reports `can_manage` (CA4). Servers still rechecks every mutation.
  */
 export function CustomEmojisPanel({ serverId, adapter, active }: Props) {
-  const visible = useNavigationVisibility();
-  const emojis = useCustomEmojis(
-    serverId,
-    adapter.customEmojis,
-    active && visible,
-  );
+  const emojis = useCustomEmojis(serverId, adapter.customEmojis, active);
   useActionToastResult(
     emojis.acknowledged,
     emojis.acknowledged?.kind === 'deleted'

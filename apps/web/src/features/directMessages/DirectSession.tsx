@@ -7,16 +7,12 @@ import {
 } from '@discordia/shared';
 import { DirectMessages } from './DirectMessages';
 export function bindWebDirectLifecycle(owner: DirectSession) {
-  const visibility = () =>
-    document.visibilityState === 'hidden' ? owner.suspend() : owner.resume();
-  visibility();
-  document.addEventListener('visibilitychange', visibility);
+  // The direct-message connection stays open while the tab is hidden, so a
+  // background tab keeps receiving and showing it again reads nothing.
+  owner.resume();
   const online = () => owner.start();
   window.addEventListener('online', online);
-  return () => {
-    document.removeEventListener('visibilitychange', visibility);
-    window.removeEventListener('online', online);
-  };
+  return () => window.removeEventListener('online', online);
 }
 function openDirect() {
   window.location.hash = 'direct';

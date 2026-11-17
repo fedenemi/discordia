@@ -19,7 +19,7 @@ afterEach(() => {
   clearActiveSession();
   vi.restoreAllMocks();
 });
-it('suspends hidden feeds, reauthorizes visible scopes on return and reads nothing on window focus', async () => {
+it('keeps the feed open while the tab is hidden and reads nothing when it is shown or focused', async () => {
   setActiveSession(session);
   const detail = {
     id: serverId,
@@ -64,15 +64,12 @@ it('suspends hidden feeds, reauthorizes visible scopes on return and reads nothi
   expect(signals).toHaveLength(1);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   act(() => document.dispatchEvent(new Event('visibilitychange')));
-  expect(signals[0].aborted).toBe(true);
+  expect(signals[0].aborted).toBe(false);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  expect(signals).toHaveLength(2);
-  expect(open).toHaveBeenCalledTimes(1);
-  // Focusing an already visible window is not a reason to read again.
   await act(async () => window.dispatchEvent(new Event('focus')));
-  expect(open).toHaveBeenCalledTimes(1);
-  expect(signals).toHaveLength(2);
+  expect(signals).toHaveLength(1);
+  expect(open).not.toHaveBeenCalled();
   h.unmount();
   expect(signals.at(-1)!.aborted).toBe(true);
 });

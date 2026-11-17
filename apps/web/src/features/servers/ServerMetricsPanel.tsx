@@ -10,7 +10,6 @@ import {
   type ServerIndicator,
   type ServerMetricsAdapter,
 } from '@discordia/shared';
-import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 import { downloadServerMetrics } from '../../core/webServerMetricsExport';
 import './server-metrics.css';
 import { MembershipGrowthChart } from './MembershipGrowthChart';
@@ -26,8 +25,7 @@ export function ServerMetricsPanel({
   adapter?: ServerMetricsAdapter;
   active: boolean;
 }) {
-  const visible = useNavigationVisibility();
-  const model = useServerMetrics(id, adapter, active && visible);
+  const model = useServerMetrics(id, adapter, active);
   const form = useMetricPeriodForm(model.apply);
   return (
     <div className="server-metrics">
@@ -42,7 +40,7 @@ export function ServerMetricsPanel({
         <p role="alert">Ya no tenés acceso a las métricas de este servidor.</p>
       ) : (
         <>
-          <MetricExport model={model} active={active && visible} />
+          <MetricExport model={model} active={active} />
           <MetricContent model={model} />
         </>
       )}

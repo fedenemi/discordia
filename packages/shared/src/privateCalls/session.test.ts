@@ -226,6 +226,7 @@ describe('private-call session and device ownership', () => {
     await flush();
     f.socket.dispatchEvent(new Event('close'));
     expect(f.devices.device.close).toHaveBeenCalledOnce();
+    expect(f.owner.getSnapshot().error).toMatch(/El audio se detuvo/);
     await vi.advanceTimersByTimeAsync(1000);
     f.sockets[1].ready(id(40));
     await flush();
@@ -237,6 +238,17 @@ describe('private-call session and device ownership', () => {
     f.sockets[1].emit({ type: 'call.state.v1', call: active() });
     expect(f.devices.factory).toHaveBeenCalledOnce();
     expect(f.owner.getSnapshot().selected).toBe(false);
+  });
+  it('reconnects silently when the socket is lost with no call on it', async () => {
+    const f = fixture();
+    await flush();
+    f.socket.dispatchEvent(new Event('close'));
+    expect(f.owner.getSnapshot().connection).toBe('disconnected');
+    expect(f.owner.getSnapshot().error).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    f.sockets[1].ready(id(40));
+    expect(f.owner.getSnapshot().connection).toBe('ready');
+    expect(f.owner.getSnapshot().error).toBeNull();
   });
   it('restores an unchanged incoming ring after foreground re-admission without capture', async () => {
     login(other);

@@ -49,7 +49,6 @@ import { DeleteChannelConfirmation } from './DeleteChannelConfirmation';
 import { RolesPanel } from './RolesPanel';
 import { MemberRolesEntry } from './MemberRolesEntry';
 import { ModerationPanel } from './ModerationPanel';
-import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 import { OwnershipTransferPanel } from './OwnershipTransferPanel';
 
 type AdapterProps = { adapter: ServersAdapter };
@@ -245,8 +244,7 @@ export function ServerDetails({
   ownershipTransfersAdapter?: OwnershipTransfersAdapter;
   messageSearchReader?: MessageSearchReader;
 }) {
-  const active = useNavigationVisibility();
-  const state = useServerDetail(id, adapter, { active });
+  const state = useServerDetail(id, adapter, { active: true });
   // Discovery refreshes replace callbacks without representing a new denial.
   const withdraw = useEffectEvent((reason?: string) =>
     unavailable?.(id, reason),
@@ -276,7 +274,7 @@ export function ServerDetails({
   const observeActivity = useServerActivity(
     id,
     adapter.metrics,
-    active,
+    true,
     !!state.data && !state.error,
   );
   const voiceChannelKey = voiceChannelIds.join(',');

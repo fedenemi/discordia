@@ -24,19 +24,18 @@ export function PublicProfileProvider({
 }: PropsWithChildren<{ adapter: PublicProfileAdapter }>) {
   const { session } = useAuthSession();
   const [selection, select] = useState<Selection | null>(null);
-  const [active, setActive] = useState(document.visibilityState !== 'hidden');
   const target =
     selection &&
     selection.userId === session?.identity.userId &&
     selection.sessionId === session?.identity.sessionId
       ? selection.target
       : null;
-  const model = usePublicProfile(adapter, target, active);
+  const model = usePublicProfile(adapter, target, true);
   const presence = usePresence(
     model.status === 'ready' && model.profile ? [model.profile.userId] : [],
   );
   const close = () => select(null);
-  useEffect(() => bindProfileVisibility(setActive, close), []);
+  useEffect(() => bindProfileNavigation(close), []);
   const open = (userId: string) => {
     if (session)
       select({
@@ -58,18 +57,12 @@ export function PublicProfileProvider({
     </Context.Provider>
   );
 }
-function bindProfileVisibility(
-  setActive: (active: boolean) => void,
-  close: () => void,
-) {
-  // A hidden tab retires the profile read and a visible one starts it again.
-  // Window focus alone changes nothing: an open profile follows its live event.
-  const visibility = () => setActive(document.visibilityState !== 'hidden');
-  document.addEventListener('visibilitychange', visibility);
+function bindProfileNavigation(close: () => void) {
+  // Leaving the page closes the profile. Hiding the tab changes nothing: an
+  // open profile follows its live event.
   window.addEventListener('popstate', close);
   window.addEventListener('hashchange', close);
   return () => {
-    document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('popstate', close);
     window.removeEventListener('hashchange', close);
   };
