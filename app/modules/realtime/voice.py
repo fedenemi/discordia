@@ -856,16 +856,20 @@ class VoiceRooms:
             await self._remove(target, "disconnected", notify=False)
 
     async def maintain(self) -> None:
-        """Revalidate local grants and expire remote leases without persisting state.
+        """Expire remote leases and republish discovery without persisting state.
 
         A lost leave or dead instance is repaired within TTL plus a heartbeat tick
-        after its last observed snapshot. Live permissions are polled as well, because
-        role-change events are not part of the current Servers event contract.
+        after its last observed snapshot; that lease is the only thing this timer
+        maintains. Permissions are no longer re-queried here. Every way a
+        participant's authority can change now reaches this process as an event:
+        role, assignment, override and ownership changes and manual mutes arrive as
+        ``servers.permissions_changed.v1`` (``revalidate_server`` /
+        ``revalidate_user``); a mute's natural expiry arrives as the scheduled
+        ``server.member.mute_updated`` live event; membership loss, suspension,
+        deletion and logout evict the socket. Admission and every signal still
+        check current authority with Servers, so a missed event cannot grant access.
         """
         async with self._lock:
-            for participant in list(self.participants.values()):
-                if not await self._authorized(participant):
-                    await self._remove(participant, self._access_loss_reason(participant))
             for channel_id, room in list(self.rooms.items()):
                 now = monotonic()
                 room.remote = {
@@ -880,7 +884,7 @@ class VoiceRooms:
                     await self._fail_room(channel_id)
 
     async def _run_heartbeat(self) -> None:
-        """Refresh discovery and permissions for the lifespan of this process."""
+        """Refresh room discovery and expire leases for the lifespan of this process."""
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
             await self.maintain()

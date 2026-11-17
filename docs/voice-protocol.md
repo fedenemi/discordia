@@ -61,8 +61,10 @@ Communications receives the event on each instance's durable revocation queue,
 validates its envelope, and rechecks current `voice_participation` and `speak` decisions.
 The event is an invalidation hint, never an authorization lease: duplicate, delayed,
 or out-of-order messages cannot make a member admitted or muted locally. Natural
-expiry has no punctual event, so the next join, signal, or periodic maintenance check
-also rechecks Servers.
+expiry sends no permission event; Servers announces it with the scheduled
+`server.member.mute_updated` live event, and the session-socket relay rechecks that
+member's voice authority when it arrives. The next join or signal rechecks Servers
+as well.
 
 If the current participation check denies access, Communications removes the matching local voice
 participant and sends `voice_left` with `reason: "access_revoked"`; its peers receive
@@ -139,7 +141,8 @@ fresh watch. See [ADR 0004](adr/0004-authorized-voice-observers.md).
 Each process uses `voice.<channel-id>` bindings on the existing realtime exchange.
 It broadcasts only its own local participants, with a process UUID and increasing
 sequence. Joining requests snapshots from other processes. Every five seconds,
-maintenance rechecks local authorization, renews presence and requests a snapshot.
+maintenance renews presence and requests a snapshot; it maintains leases only and
+no longer asks Servers about permissions.
 Remote entries expire fifteen seconds after the last accepted snapshot; clients
 observe removal on the next maintenance pass. HTTP checks and client writes add
 bounded delay to that pass. Each socket write has a two-second timeout.
@@ -149,8 +152,10 @@ A failed publish/listener withdraws local voice admission and emits
 Consumers validate broker envelopes and ignore stale sequences and wrong rooms.
 Signals and presence use non-persistent messages and auto-delete queues. They are
 not an outbox or a MongoDB history. Session/membership revocation retains the
-existing separate durable event path. Role changes are caught by current access
-checks and maintenance even without a role-change event. If Servers is unavailable,
+existing separate durable event path. Role, assignment, override and ownership
+changes and manual mutes arrive as `servers.permissions_changed.v1`, which rechecks
+the affected participants; every join and signal also checks current access, so a
+missed event cannot grant anything. If Servers is unavailable,
 voice also fails closed: a current grant cannot be established. This withdraws voice
 admission, not the login session.
 
