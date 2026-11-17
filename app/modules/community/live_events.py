@@ -73,6 +73,35 @@ def record_user_live_event(
     )
 
 
+STAFF_SERVERS_CHANGED = "staff.servers.changed"
+
+
+def record_staff_live_event(
+    session: AsyncSession,
+    *,
+    server_id: UUID,
+    access_version: int,
+    event: str,
+    data: dict[str, object],
+) -> None:
+    """Queue an event for connected platform staff, outside the server sequence.
+
+    Backoffice sessions hold no server scope, so the event carries no sequence
+    and is addressed by the ``staff`` audience, which Communications resolves
+    from the staff flag Gateway asserted at the socket handshake. The payload
+    names only the server: the Backoffice reads the directory row again through
+    its staff-authorized endpoint, so nothing here needs its own access rule.
+    """
+    session.add(
+        CommunityOutbox(
+            server_id=server_id,
+            event_type=LIVE_DISPATCH_EVENT,
+            access_version=access_version,
+            payload={"audience": {"kind": "staff"}, "event": event, "data": data},
+        )
+    )
+
+
 async def record_server_live_event(
     session: AsyncSession,
     server_id: UUID,
