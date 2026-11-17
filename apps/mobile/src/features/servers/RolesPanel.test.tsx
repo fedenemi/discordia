@@ -27,7 +27,7 @@ it('renders the inline catalog with default badges and no obsolete position or r
   const { root } = await open(api);
   expect(root.queryAll(node => node.type === 'Modal')).toHaveLength(0);
   expect(text(root)).toContain('Rol por defecto');
-  expect(text(root)).not.toMatch(/Posición|Actualizar roles|Crear un rol/);
+  expect(text(root)).not.toMatch(/Posición|Consultar roles guardados|Crear un rol/);
   expect(controls(root, 'Crear rol')).toHaveLength(1);
 });
 it('creates from the name keyboard action without a separate submit button', async () => {

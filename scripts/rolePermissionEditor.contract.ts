@@ -359,7 +359,7 @@ export function rolePermissionEditorContract(
       expect(ui.savedText()).toMatch(/versión\s*:?\s*8/i);
       expect(ui.has(new RoleError('network_error').message)).toBe(true);
       expectDraft(ui, savedRole.permissions);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       await ui.click('Cerrar roles');
       await ui.click('Roles');
       expect(ui.savedText()).toMatch(/versión\s*:?\s*8/i);
@@ -397,7 +397,7 @@ export function rolePermissionEditorContract(
         await ui.click('Roles');
         expect(ui.disabled(save)).toBe(true);
         expect(ui.disabled(rebase)).toBe(true);
-        await ui.click('Actualizar roles');
+        await ui.click('Consultar roles guardados');
         expect(ui.disabled(rebase)).toBe(true);
         expectDraft(ui, savedRole.permissions);
         await ui.settle(() =>
@@ -437,7 +437,7 @@ export function rolePermissionEditorContract(
         await ui.select();
         await draft(ui);
         await ui.click(save);
-        await ui.click('Actualizar roles');
+        await ui.click('Consultar roles guardados');
         expect(ui.disabled(rebase)).toBe(false);
         await ui.dismiss();
         expect(ui.editorVisible()).toBe(false);
@@ -470,7 +470,7 @@ export function rolePermissionEditorContract(
       await ui.select();
       await draft(ui);
       await ui.click(save);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       expect(ui.has(new RoleError('network_error').message)).toBe(true);
       expect(ui.disabled(rebase)).toBe(true);
       expect(ui.disabled(save)).toBe(true);
@@ -490,7 +490,7 @@ export function rolePermissionEditorContract(
       const ui = await open(api);
       await ui.select();
       await draft(ui);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       // A read already pending is not a read requested after this uncertain write.
       api.replacePermissions.mockRejectedValueOnce(
         new RoleError('update_uncertain'),
@@ -522,11 +522,11 @@ export function rolePermissionEditorContract(
       const ui = await open(api);
       await ui.select();
       await draft(ui);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       expectDraft(ui, savedRole.permissions);
       expect(ui.disabled(save)).toBe(true);
       expect(ui.disabled(rebase)).toBe(true);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       expect(ui.disabled(rebase)).toBe(false);
       await ui.click(rebase);
       expectDraft(ui, fresh.permissions);
@@ -545,8 +545,8 @@ export function rolePermissionEditorContract(
       const ui = await open(api);
       await ui.select();
       await draft(ui);
-      await ui.click('Actualizar roles');
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
+      await ui.click('Consultar roles guardados');
       expect(ui.disabled(rebase)).toBe(true);
       expect(ui.disabled(save)).toBe(true);
       expectDraft(ui, savedRole.permissions);
@@ -571,7 +571,7 @@ export function rolePermissionEditorContract(
       await ui.select(1);
       await draft(ui);
       await ui.click(save);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       expect(api.list).toHaveBeenCalledTimes(3);
       expect(api.list).toHaveBeenLastCalledWith(
         serverId,
@@ -609,7 +609,7 @@ export function rolePermissionEditorContract(
       const ui = await open(api);
       await ui.select();
       await draft(ui);
-      await ui.click('Actualizar roles');
+      await ui.click('Consultar roles guardados');
       expect(ui.editorVisible()).toBe(true);
       expectDraft(ui, savedRole.permissions);
       await ui.click('Cargar más roles');
@@ -822,7 +822,7 @@ export function rolePermissionEditorContract(
         const ui = await open(api);
         await ui.select();
         await ui.click(save);
-        await ui.click('Actualizar roles');
+        await ui.click('Consultar roles guardados');
         const signal = api.list.mock.calls[1][2];
         const replacement = permissionService([otherRole]);
         if (scope === 'login') {
@@ -885,7 +885,7 @@ export function rolePermissionEditorContract(
         const ui = await open(api);
         await ui.select();
         await draft(ui);
-        await ui.click('Actualizar roles');
+        await ui.click('Consultar roles guardados');
         expect(ui.has(new RoleError(code).message)).toBe(true);
         expect(ui.editorVisible()).toBe(false);
         expect(ui.has(editableRole.name)).toBe(false);

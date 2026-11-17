@@ -365,7 +365,8 @@ function MemberList({
         />
       </ul>
       <CollectionActions
-        refreshLabel="Actualizar miembros"
+        refreshLabel="Reintentar miembros"
+        refreshVisible={Boolean(roster.error || roster.stale)}
         loadMoreLabel="Cargar más miembros"
         loading={roster.loading}
         loadingMore={roster.loadingMore}
@@ -506,7 +507,8 @@ function CatalogSection({
         />
       </ul>
       <CollectionActions
-        refreshLabel="Actualizar roles"
+        refreshLabel="Reintentar roles"
+        refreshVisible={Boolean(state.error)}
         loadMoreLabel="Cargar más roles"
         loading={state.loading}
         loadingMore={state.loadingMore}
@@ -572,6 +574,7 @@ function CatalogRoles({
 
 function CollectionActions({
   refreshLabel,
+  refreshVisible,
   loadMoreLabel,
   loading,
   loadingMore,
@@ -580,6 +583,8 @@ function CollectionActions({
   loadMore,
 }: {
   refreshLabel: string;
+  /** The collection follows live events; a manual read is offered only after a failure. */
+  refreshVisible: boolean;
   loadMoreLabel: string;
   loading: boolean;
   loadingMore: boolean;
@@ -589,14 +594,16 @@ function CollectionActions({
 }): ReactElement {
   return (
     <div className="roles-panel__catalog-actions">
-      <button
-        type="button"
-        className="roles-panel__secondary"
-        disabled={loading || loadingMore}
-        onClick={() => void refresh()}
-      >
-        {refreshLabel}
-      </button>
+      {refreshVisible && (
+        <button
+          type="button"
+          className="roles-panel__secondary"
+          disabled={loading || loadingMore}
+          onClick={() => void refresh()}
+        >
+          {refreshLabel}
+        </button>
+      )}
       {hasMore && (
         <button
           type="button"
@@ -644,7 +651,13 @@ function AssignmentSection({
       <AssignmentFeedback state={assignments} />
       <SelectedMemberNameFeedback name={selectedName} />
       <CollectionActions
-        refreshLabel="Actualizar asignaciones"
+        refreshLabel="Reintentar asignaciones"
+        refreshVisible={Boolean(
+          assignments.error ||
+          assignments.refreshError ||
+          assignments.uncertain ||
+          assignments.stale,
+        )}
         loadMoreLabel="Cargar más asignaciones"
         loading={assignments.loading || assignments.busy}
         loadingMore={assignments.loadingMore || assignments.busy}

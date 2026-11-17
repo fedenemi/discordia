@@ -24,10 +24,16 @@ export function fakeLiveGateway() {
   } as unknown as LiveGateway;
   return {
     gateway,
-    emit: (event: string, data: Record<string, unknown> = {}) =>
+    emit: (
+      event: string,
+      data: Record<string, unknown> = {},
+      serverId?: string,
+    ) =>
       events
         .get(event)
-        ?.forEach((handler) => handler({ event, data } as LiveDispatch)),
+        ?.forEach((handler) =>
+          handler({ event, data, serverId } as LiveDispatch),
+        ),
     resync: () =>
       resyncs.forEach((handler) => handler({ all: true } as LiveResync)),
   };

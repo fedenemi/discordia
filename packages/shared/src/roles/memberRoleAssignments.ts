@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useLiveMemberRoleAssignments } from './liveMemberRoleAssignments';
 import { RoleError } from './roles';
 import {
   compareAccessVersions,
@@ -984,5 +985,6 @@ export function useMemberRoleAssignments(
     controller.context,
     controller.loadPage,
   );
+  useLiveMemberRoleAssignments(serverId, controller.state, reads.refresh);
   return assignmentHookResult(membershipId, controller.state, reads, mutations);
 }
