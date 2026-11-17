@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.live_events import STAFF_SERVERS_CHANGED, record_staff_live_event
 from app.modules.community.models import CommunityOutbox, Server
 from app.modules.community.suspension import SuspensionMutation
 
@@ -64,6 +65,14 @@ class SqlAlchemyServerSuspensionRepository:
                     "acted_at": acted_at.isoformat(),
                 },
             )
+        )
+        # Other staff sessions see the new state without refreshing their directory.
+        record_staff_live_event(
+            self._session,
+            server_id=server.id,
+            access_version=server.access_version,
+            event=STAFF_SERVERS_CHANGED,
+            data={"server_id": str(server.id)},
         )
         await self._session.flush()
         return SuspensionMutation(server=server, acted_at=acted_at, changed=True)

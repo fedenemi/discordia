@@ -196,3 +196,59 @@ async def test_suspend_blocks_member_access_and_invitation_redemption_without_da
             )
             == 2
         )
+
+
+@pytest.mark.asyncio
+async def test_suspension_changes_tell_staff_once_and_repeats_tell_nobody(
+    runtime_engine, fixture_community_cleanup
+):
+    """The Backoffice directory follows a suspension made in another staff session."""
+    session_factory = create_session_factory(runtime_engine)
+    owner, staff = uuid4(), uuid4()
+    acted_at = datetime.now(UTC)
+    async with session_factory.begin() as session:
+        created = await create_server_atomically(
+            session, name="Staff cue", icon_url=None, user_id=owner, request_id=uuid4()
+        )
+        server_id = created.server.id
+        fixture_community_cleanup.add(server_id)
+
+    async def set_state(suspended: bool) -> None:
+        async with session_factory() as session:
+            repository = SqlAlchemyServerSuspensionRepository(session)
+            await repository.set_suspension(
+                server_id=server_id,
+                actor_user_id=staff,
+                suspended=suspended,
+                reason="Pending investigation" if suspended else None,
+                acted_at=acted_at,
+            )
+            await repository.commit()
+
+    await set_state(True)
+    await set_state(True)
+    await set_state(False)
+
+    async with session_factory() as session:
+        payloads = (
+            await session.scalars(
+                select(CommunityOutbox.payload)
+                .where(
+                    CommunityOutbox.server_id == server_id,
+                    CommunityOutbox.event_type == "servers.live_dispatch.v1",
+                    CommunityOutbox.payload["event"].astext == "staff.servers.changed",
+                )
+                .order_by(CommunityOutbox.id)
+            )
+        ).all()
+    assert (
+        payloads
+        == [
+            {
+                "audience": {"kind": "staff"},
+                "event": "staff.servers.changed",
+                "data": {"server_id": str(server_id)},
+            }
+        ]
+        * 2
+    )
