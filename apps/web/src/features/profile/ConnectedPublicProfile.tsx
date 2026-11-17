@@ -62,16 +62,13 @@ function bindProfileVisibility(
   setActive: (active: boolean) => void,
   close: () => void,
 ) {
+  // A hidden tab retires the profile read and a visible one starts it again.
+  // Window focus alone changes nothing: an open profile follows its live event.
   const visibility = () => setActive(document.visibilityState !== 'hidden');
-  const blur = () => setActive(false);
-  window.addEventListener('blur', blur);
-  window.addEventListener('focus', visibility);
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('popstate', close);
   window.addEventListener('hashchange', close);
   return () => {
-    window.removeEventListener('blur', blur);
-    window.removeEventListener('focus', visibility);
     document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('popstate', close);
     window.removeEventListener('hashchange', close);

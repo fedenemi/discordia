@@ -23,9 +23,17 @@ export function NotificationMutes({ server }: { server: ServerDetail }) {
           {state.pending && <p role="status">Guardando…</p>}
           {state.error && <p role="alert">{state.error}</p>}
         </div>
-        <button type="button" disabled={state.pending} onClick={state.refresh}>
-          Actualizar preferencias
-        </button>
+        {/* These settings arrive with the unread snapshot, which follows live
+            invalidations; a manual read is offered only after a failure. */}
+        {state.error && (
+          <button
+            type="button"
+            disabled={state.pending}
+            onClick={state.refresh}
+          >
+            Reintentar preferencias
+          </button>
+        )}
       </div>
     </section>
   );

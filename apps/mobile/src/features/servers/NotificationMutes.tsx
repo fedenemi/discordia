@@ -32,14 +32,18 @@ export function NotificationMutes({ server }: { server: ServerDetail }) {
           <PreferenceControls server={server} state={state} />
         )}
         <NotificationFeedback state={state} />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Actualizar preferencias"
-          disabled={state.pending}
-          onPress={state.refresh}
-          style={{ paddingVertical: 16 }}>
-          <Text style={{ color: '#ABA8FF' }}>Actualizar preferencias</Text>
-        </Pressable>
+        {/* These settings arrive with the unread snapshot, which follows live
+            invalidations; a manual read is offered only after a failure. */}
+        {Boolean(state.error) && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Reintentar preferencias"
+            disabled={state.pending}
+            onPress={state.refresh}
+            style={{ paddingVertical: 16 }}>
+            <Text style={{ color: '#ABA8FF' }}>Reintentar preferencias</Text>
+          </Pressable>
+        )}
       </>
     </View>
   );
