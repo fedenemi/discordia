@@ -180,7 +180,7 @@ The envelope keeps the shared four fields `id`, `type`, `occurred_at`, `payload`
 | `server_permission` | `permission` | Members of `server_id` who currently hold that permission, owners and administrators included | Batched Servers decision for the local members of that server. |
 | `channel_viewers` | `channel_id` | Members who can currently view that channel | Same batched Servers decision. |
 | `users` | `user_ids` (1 to 20) | Exactly those users | Local user-socket index. |
-| `user_observers` | `user_id` | That user and every user currently observing them | Existing presence observations. |
+| `user_observers` | `user_id` | That user and every user currently observing them | Reserved: not implemented by the relay and used by no event. |
 | `staff` | none | Sockets whose handshake carried platform staff | `X-Discordia-Is-Staff` captured at the handshake. |
 | `everyone` | none | Every identified session socket | All local session sockets. |
 
@@ -276,16 +276,25 @@ existing deletion flow already evicts that server's sockets.
 
 | Event | `data` | Audience | Target | Issue |
 | --- | --- | --- | --- | --- |
-| `user.profile.updated` | `user_id`, `name`, `avatar_url`, `description`, `custom_status` | user_observers | own profile, public profile, name and avatar summaries | DIS-391 |
-| `user.block.created` / `.removed` | `blocked_user_id` | users (self) | block list and status | DIS-391 |
-| `user.activity_preference.updated` | `activity_preference`, `activity_preference_version` | users (self) | activity preference | DIS-391 |
-| `platform.incident.published` / `.resolved` | `incident`, `status`, `active_count` | everyone | platform status banner and page; Backoffice status page | DIS-391, DIS-392 |
+| `user.profile.updated` | `user_id` | everyone | name, avatar and status summaries (re-read) | DIS-391 |
+| `user.blocks.changed` | none | users (self) | block list and status (re-read) | DIS-391 |
+| `platform.status.changed` | none | everyone | platform status banner and page (re-read); Backoffice status page pending DIS-392 | DIS-391 |
 | `staff.account.suspended` / `.reactivated` | `user` (directory row) | staff | Backoffice user directory | DIS-392 |
 
-`platform.incident.*` replaces the 30-second client poll of
-[platform status v1](platform-status-v1.md); the HTTP snapshot remains the first
-load and the reconnect repair. Incident payloads keep that contract's rule that
-clients never receive author or resolver identifiers.
+`platform.status.changed` replaces the 30-second client poll of
+[platform status v1](platform-status-v1.md). It is sent when an incident is first
+published or first resolved; a retried publication sends nothing. The HTTP
+snapshot remains the first load, the foreground-return read and the reconnect
+repair, and a failed read is retried with backoff.
+
+The Users events carry no state. `user.profile.updated` names only the account,
+because Users does not know who shares a server or a conversation with it and
+its profile reads apply their own visibility rules; a client re-reads the
+summaries it is showing. `user.blocks.changed` reaches only the blocker's own
+sessions, so the blocked account is never told. The activity preference keeps
+its existing `users.activity_preference_changed.v1` event and has no client
+event here. Users publishes live rows without mandatory routing, deletes them
+once the broker confirms, and drops them after five failed attempts.
 
 ### Notifications
 

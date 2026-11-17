@@ -1,8 +1,9 @@
 # Platform status ownership and updates
 
 Status: accepted; the polling choice is superseded by
-[ADR 0008](0008-payload-dispatch-live-updates.md). Users ownership stands. Clients
-keep polling as described here until DIS-391 ships.
+[ADR 0008](0008-payload-dispatch-live-updates.md) and was removed from Web and
+Android in DIS-391, which also added the `platform.status.changed` live event.
+Users ownership stands. The Backoffice status page is unchanged until DIS-392.
 
 ## Decision
 
