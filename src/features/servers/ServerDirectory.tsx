@@ -1,3 +1,4 @@
+import { liveEvents, useLiveRefresh } from '../../lib/live/useLiveRefresh';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -177,6 +178,11 @@ export function ServerDirectory() {
     setNotice(message);
     directory.retry();
   }
+  // Another staff session suspended or reactivated a server: read this page
+  // again, unless a review is open or a command is in flight here.
+  useLiveRefresh([liveEvents.serversChanged], () => {
+    if (!selected && !busy && !directory.loading) directory.retry();
+  });
   return (
     <section className="server-directory" aria-label="Server directory">
       <SearchForm search={directory.search} disabled={busy} />
