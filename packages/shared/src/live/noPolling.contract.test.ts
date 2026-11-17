@@ -48,12 +48,10 @@ describe('no polling or refresh substitutes', () => {
 
   it('listens to window focus only where focus itself is the fact', () => {
     expect(filesMatching(/addEventListener\(\s*'focus'/)).toEqual([
-      // Unread checkpoint protocol; replaced together with unread counts (DIS-391 remainder).
+      // Retries an unhealthy unread session on return; reads nothing while it is healthy.
       'apps/web/src/core/webUnreadLiveAdapter.ts',
       // A message counts as read only while the window is focused: focus is the input.
       'apps/web/src/features/messages/useViewedReadProgress.ts',
-      // Pending: an open public profile has no live event of its own yet.
-      'apps/web/src/features/profile/ConnectedPublicProfile.tsx',
     ]);
   });
 
@@ -65,7 +63,7 @@ describe('no polling or refresh substitutes', () => {
       'apps/mobile/src/core/MobilePresence.tsx',
       // Closes the metadata feed in background and reopens it in foreground.
       'apps/mobile/src/core/MobileServerMetadataLifecycle.tsx',
-      // Unread checkpoint protocol; replaced together with unread counts.
+      // Suspends the unread session in background and resumes it in foreground.
       'apps/mobile/src/core/mobileUnreadLiveAdapter.ts',
       // Suspends the direct-message socket in background; Back handling.
       'apps/mobile/src/features/directMessages/DirectSession.tsx',
@@ -79,7 +77,7 @@ describe('no polling or refresh substitutes', () => {
       'apps/mobile/src/features/platformStatus/PlatformStatus.tsx',
       // Ends or hides a call when the app leaves the foreground.
       'apps/mobile/src/features/privateCalls/PrivateCalls.tsx',
-      // Pending: an open public profile has no live event of its own yet.
+      // Retires the open profile's read in background; it follows its live event otherwise.
       'apps/mobile/src/features/profile/ConnectedPublicProfile.tsx',
       // Pauses the deletion status read in background.
       'apps/mobile/src/features/servers/ServerDeletion.tsx',
@@ -103,14 +101,10 @@ describe('no polling or refresh substitutes', () => {
     expect(filesMatching(refreshLabel)).toEqual([
       // Query results, re-run on demand; not live state.
       'apps/mobile/src/features/messages/MessageSearch.tsx',
-      // Notification mutes and preferences send no live event yet.
-      'apps/mobile/src/features/servers/NotificationMutes.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/mobile/src/features/servers/ServerMetricsPanel.tsx',
       // Query results, re-run on demand; not live state.
       'apps/web/src/features/messages/MessageSearch.tsx',
-      // Notification mutes and preferences send no live event yet.
-      'apps/web/src/features/servers/NotificationMutes.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/web/src/features/servers/ServerMetricsPanel.tsx',
     ]);

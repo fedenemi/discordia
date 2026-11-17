@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { subscribeToSession } from '../auth/activeSession';
+import { useLiveEvent, useLiveResync } from '../live/LiveGatewayProvider';
 import type { PublicProfileAdapter } from './publicProfile';
 import {
   PublicProfileController,
@@ -33,6 +34,15 @@ export function usePublicProfile(
     controller.refresh();
     return controller.retire;
   }, [controller]);
+  // The profile being shown was edited, or the session socket asks for a
+  // re-read: read it again. Edits to other accounts are ignored.
+  useLiveEvent('user.profile.updated', (dispatch) => {
+    if (active && target && dispatch.data.user_id === target)
+      controller.refresh();
+  });
+  useLiveResync(() => {
+    if (active && target) controller.refresh();
+  });
   return {
     ...state,
     refresh: controller.refresh,
