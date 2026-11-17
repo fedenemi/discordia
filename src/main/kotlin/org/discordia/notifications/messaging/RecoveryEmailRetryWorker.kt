@@ -1,14 +1,16 @@
 package org.discordia.notifications.messaging
 
+import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
 import org.discordia.notifications.application.PermanentRecoveryEmailException
 import org.discordia.notifications.application.RecoveryEmailRetryHandler
+import org.discordia.notifications.application.WorkSignal
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Profile
-import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
-/** Periodically drains a bounded amount of PostgreSQL-owned recovery-email retry work. */
+/** Drains a bounded amount of PostgreSQL-owned recovery-email retry work when signalled. */
 @Component
 @Profile("!migration")
 @ConditionalOnBean(RecoveryEmailRetryHandler::class)
@@ -17,12 +19,26 @@ import org.springframework.stereotype.Component
     name = ["enabled"],
     havingValue = "true",
 )
-class RecoveryEmailRetryWorker(private val handler: RecoveryEmailRetryHandler) {
+class RecoveryEmailRetryWorker(
+    private val handler: RecoveryEmailRetryHandler,
+    work: WorkSignal = WorkSignal(),
+) {
+
+    private val loop =
+        SignalledWorkLoop("recovery-email-retry", work, POLL_INTERVAL_MILLIS) { processDueWork() }
+
+    @PostConstruct fun start() = loop.start()
+
+    @PreDestroy fun stop() = loop.stop()
 
     /** Processes due jobs without allowing one terminal delivery to stop later scheduled runs. */
-    @Scheduled(fixedDelay = POLL_INTERVAL_MILLIS)
-    fun processDueWork() {
-        repeat(MAX_JOBS_PER_RUN) { if (!processOne()) return }
+    fun processDueWork(): Boolean {
+        var processed = false
+        repeat(MAX_JOBS_PER_RUN) {
+            if (!processOne()) return processed
+            processed = true
+        }
+        return processed
     }
 
     /** Returns false only when the durable queue currently contains no actionable job. */

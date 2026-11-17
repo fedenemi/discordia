@@ -3,6 +3,7 @@ package org.discordia.notifications.messaging
 import java.util.UUID
 import org.discordia.notifications.application.DirectMessagePush
 import org.discordia.notifications.application.PushRegistrationStore
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.PushTopology
 import org.discordia.notifications.contract.DirectMessageCreatedEvent
 import org.discordia.notifications.contract.EventTypes
@@ -33,6 +34,7 @@ import tools.jackson.databind.ObjectMapper
 class DirectMessagePushConsumer(
     private val mapper: ObjectMapper,
     private val handler: DirectMessagePush,
+    private val work: WorkSignal = WorkSignal(),
 ) {
     @RabbitListener(
         id = PushTopology.DIRECT_MESSAGES_LISTENER_ID,
@@ -40,7 +42,12 @@ class DirectMessagePushConsumer(
         containerFactory = "directMessagesListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     fun consume(body: ByteArray): Int = handler.handle(parse(body))

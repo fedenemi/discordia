@@ -2,6 +2,7 @@ package org.discordia.notifications.messaging
 
 import org.discordia.notifications.application.MentionIdentityConflictException
 import org.discordia.notifications.application.MessageMentions
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.MessageMentionsTopology
 import org.discordia.notifications.contract.EventTypes
 import org.discordia.notifications.contract.MessageMentionsCreatedEvent
@@ -22,6 +23,7 @@ import tools.jackson.databind.ObjectMapper
 class MessageMentionsConsumer(
     private val mapper: ObjectMapper,
     private val handler: MessageMentions,
+    private val work: WorkSignal = WorkSignal(),
 ) {
     @RabbitListener(
         id = MessageMentionsTopology.LISTENER_ID,
@@ -29,7 +31,12 @@ class MessageMentionsConsumer(
         containerFactory = "messageMentionsListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     fun consume(body: ByteArray): Int {
