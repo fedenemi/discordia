@@ -302,7 +302,7 @@ once the broker confirms, and drops them after five failed attempts.
 | --- | --- | --- | --- | --- |
 | `notification.unread.updated` | `server_id`, `channel_id`, `unread`, optional `mentioned` | channel_viewers | unread and mention indicators | DIS-391 |
 | `notification.read.updated` | `server_id`, optional `channel_id`, `all_read` | users (self) | indicators on the user's other devices | DIS-391 |
-| `notification.history.created` | `entry` | users (self) | notification center | DIS-391 |
+| `notification.history.changed` | none | users (recipients, at most 20 per event) | notification center and its badge (re-read) | DIS-391 (delivered) |
 | `notification.mute.updated` | `server_id`, optional `channel_id`, `muted` | users (self) | mute state | DIS-391 |
 | `notification.preference.updated` | `server_id`, optional `channel_id`, `mode` | users (self) | preferences | DIS-391 |
 
