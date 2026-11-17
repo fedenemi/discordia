@@ -83,6 +83,7 @@ function show(channelId = context.channelId) {
       serverName="Comunidad"
       channelName="general"
       adapter={webChannelMessagesAdapter}
+      reconnectDelaysMs={[]}
       back={vi.fn()}
     />,
   );
@@ -230,9 +231,7 @@ describe('browser Gateway messaging', () => {
     expect(
       screen.getByRole('textbox', { name: 'Mensaje para #general' }),
     ).toHaveValue('Borrador incierto');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar conexión' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     const next = BrowserSocket.instances[1];
     await act(async () => {
       next.emit({ type: 'connected' });
@@ -259,6 +258,7 @@ describe('browser Gateway messaging', () => {
         serverName="Comunidad"
         channelName="otro"
         adapter={webChannelMessagesAdapter}
+        reconnectDelaysMs={[]}
         back={vi.fn()}
       />,
     );

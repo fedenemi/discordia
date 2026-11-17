@@ -16,7 +16,27 @@ import type {
   ChannelReactionUpdate,
   SetChannelReaction,
 } from './channelReactions';
-import { useChannelMessages } from './useChannelMessages';
+import { useChannelMessages as useReconnectingChannelMessages } from './useChannelMessages';
+
+/**
+ * These tests pin what a single connection does when it ends. Automatic
+ * reconnection would replace that connection underneath them, so it is turned
+ * off here and covered by useChannelReconnect.test.tsx.
+ */
+const useChannelMessages: typeof useReconnectingChannelMessages = (
+  serverId,
+  channelId,
+  adapter,
+  generateClientMessageId,
+  options,
+) =>
+  useReconnectingChannelMessages(
+    serverId,
+    channelId,
+    adapter,
+    generateClientMessageId,
+    { reconnectDelaysMs: [], ...options },
+  );
 
 const emoji = { kind: 'unicode', value: '👍' } as const;
 const unusual = { kind: 'unicode', value: '👩🏽‍🚀' } as const;

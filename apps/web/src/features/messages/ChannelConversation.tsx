@@ -73,6 +73,8 @@ type Props = Readonly<{
   customEmojisAdapter?: CustomEmojisAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
+  /** Waits before each automatic reconnection; defaults to the shared schedule. */
+  reconnectDelaysMs?: readonly number[];
   back?: () => void;
 }>;
 
@@ -101,6 +103,7 @@ export function ChannelConversation({
   customEmojisAdapter,
   canManageMessages = false,
   refreshNavigation,
+  reconnectDelaysMs,
   back,
 }: Props) {
   const conversation = useChannelMessages(
@@ -108,7 +111,7 @@ export function ChannelConversation({
     channelId,
     adapter,
     undefined,
-    { canManageMessages, refreshNavigation },
+    { canManageMessages, refreshNavigation, reconnectDelaysMs },
   );
   const attachments = useAttachmentDraft(
     channelId,
@@ -257,7 +260,9 @@ export function ChannelConversation({
             className={`messages-status messages-status--${conversation.status}`}
             role="status"
           >
-            {statusText[conversation.status]}
+            {conversation.reconnecting
+              ? 'Reconectando…'
+              : statusText[conversation.status]}
           </span>
         </header>
 
@@ -282,7 +287,7 @@ export function ChannelConversation({
                 conversation.status === 'closed' ||
                 conversation.forbidden) && (
                 <button type="button" onClick={conversation.retry}>
-                  Reintentar conexión
+                  Reintentar
                 </button>
               )}
             </div>

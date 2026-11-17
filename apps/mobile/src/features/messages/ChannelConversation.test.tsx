@@ -136,6 +136,7 @@ describe('Mobile channel conversation', () => {
           channelTopic="Un tema que no debe ocupar el chat"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -201,6 +202,7 @@ describe('Mobile channel conversation', () => {
             channelName="general"
             channelId="channel-1"
             adapter={adapter}
+            reconnectDelaysMs={[]}
             back={vi.fn()}
           />,
         );
@@ -238,6 +240,7 @@ describe('Mobile channel conversation', () => {
           channelTopic="Charlas sin tema fijo"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -299,6 +302,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -335,6 +339,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -375,6 +380,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -401,10 +407,10 @@ describe('Mobile channel conversation', () => {
       .queryAll(node => typeof node.props.onPress === 'function')
       .find(node => node.props.accessibilityLabel === 'Enviar mensaje');
     expect(sendButton?.props.disabled).toBe(true);
-    expect(text(view.container, 'Reintentar conexión')).toBeDefined();
+    expect(text(view.container, 'Reintentar')).toBeDefined();
     await settle(() => press(view.container, 'Enviar mensaje'));
     expect(send).toHaveBeenCalledOnce();
-    await settle(() => press(view.container, 'Reintentar conexión'));
+    await settle(() => press(view.container, 'Reintentar'));
     expect(connect).toHaveBeenCalledTimes(2);
     expect(input(view.container).props.editable).toBe(true);
     const reconnectedSendButton = view.container
@@ -435,6 +441,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -487,6 +494,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -539,6 +547,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -623,6 +632,7 @@ describe('Mobile channel conversation', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       );
@@ -657,7 +667,7 @@ describe('Mobile channel conversation', () => {
     );
     expect(text(view.container, 'private upstream detail')).toBeUndefined();
 
-    await settle(() => press(view.container, 'Reintentar conexión'));
+    await settle(() => press(view.container, 'Reintentar'));
     expect(connect).toHaveBeenCalledTimes(2);
     await settle(() => press(view.container, 'Enviar mensaje'));
     expect(send.mock.calls[2]?.[0].clientMessageId).toBe(secondClientMessageId);
@@ -696,6 +706,7 @@ describe('Android message editing controls', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       ),
@@ -799,6 +810,7 @@ describe('Android message editing controls', () => {
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       ),
@@ -901,6 +913,7 @@ it('selects an existing reaction and preserves the message composer', async () =
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           back={vi.fn()}
         />,
       ),
@@ -972,6 +985,7 @@ it('renders member avatar and display name when summaries reader resolves them',
           channelName="general"
           channelId="channel-1"
           adapter={adapter}
+          reconnectDelaysMs={[]}
           profileSummariesReader={summariesReader}
           back={vi.fn()}
         />,

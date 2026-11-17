@@ -23,6 +23,7 @@ import {
 } from './channelMessages';
 import { mockChannelMessagesAdapter } from './mockChannelMessagesAdapter';
 import { useChannelHistory } from './useChannelHistory';
+import { useChannelReconnect } from './useChannelReconnect';
 import type { ChannelReactionUpdate } from './channelReactions';
 
 function createClientMessageId(): string {
@@ -66,6 +67,7 @@ function createTerminalTransition(args: {
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
   setForbidden: (forbidden: boolean) => void;
+  setRetryable: (retryable: boolean) => void;
 }): TerminalTransition {
   return (status, failure) => {
     if (!args.isCurrent() || args.lifecycle.terminal) return;
@@ -82,6 +84,12 @@ function createTerminalTransition(args: {
     ) {
       args.setForbidden(true);
     }
+    // Only a lost transport is worth reconnecting by itself; a refusal or a
+    // missing channel would be refused again.
+    args.setRetryable(
+      failure instanceof ChannelMessagesError &&
+        (failure.code === 'connection' || failure.code === 'delivery_failed'),
+    );
     closeCurrentConnection(args.connection);
   };
 }
@@ -139,6 +147,7 @@ type LifecycleConfig = {
   setStatus: (status: ChannelConnectionStatus) => void;
   setError: (error: string) => void;
   setForbidden: (forbidden: boolean) => void;
+  setRetryable: (retryable: boolean) => void;
 };
 type LifecycleRuntime = {
   lifecycle: ConnectionLifecycle;
@@ -162,6 +171,7 @@ function initializeConnectionLifecycle(
   args.setStatus('connecting');
   args.setError('');
   args.setForbidden(false);
+  args.setRetryable(false);
   args.invalidateSend();
 
   const isCurrent = () =>
@@ -174,6 +184,7 @@ function initializeConnectionLifecycle(
     setStatus: args.setStatus,
     setError: args.setError,
     setForbidden: args.setForbidden,
+    setRetryable: args.setRetryable,
   });
   args.terminalRef.current = terminate;
   const publishReady = () => {
@@ -293,6 +304,7 @@ function useChannelConnection(
   const [status, setStatus] = useState<ChannelConnectionStatus>('connecting');
   const [error, setError] = useState('');
   const [forbidden, setForbidden] = useState(false);
+  const [retryable, setRetryable] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const connection = useRef<ChannelMessagesConnection | undefined>(undefined);
   const lifecycleRef = useRef<ConnectionLifecycle | undefined>(undefined);
@@ -316,6 +328,7 @@ function useChannelConnection(
         setStatus,
         setError,
         setForbidden,
+        setRetryable,
       }),
     [
       adapter,
@@ -344,6 +357,7 @@ function useChannelConnection(
     status,
     error,
     forbidden,
+    retryable,
     retry,
     ...feedback,
   };
@@ -661,6 +675,8 @@ export function useChannelMessages(
   options: Readonly<{
     canManageMessages?: boolean;
     refreshNavigation?: () => void;
+    /** Waits before each automatic reconnection; empty disables them. */
+    reconnectDelaysMs?: readonly number[];
   }> = {},
 ) {
   const session = useSyncExternalStore(
@@ -687,6 +703,12 @@ export function useChannelMessages(
     messages.receiveReaction,
     attempt.invalidate,
   );
+  const reconnect = useChannelReconnect(
+    channel,
+    serverId,
+    destination,
+    options.reconnectDelaysMs,
+  );
   const history = useChannelHistory({
     serverId,
     channelId,
@@ -712,7 +734,8 @@ export function useChannelMessages(
     refreshHistory: history.refreshHistory,
     receiveReaction: messages.receiveReaction,
     generateRequestId: generateClientMessageId,
-    ...options,
+    canManageMessages: options.canManageMessages,
+    refreshNavigation: options.refreshNavigation,
   });
   const send = useChannelMessageSender(
     serverId,
@@ -735,8 +758,10 @@ export function useChannelMessages(
     mentionComposer: draft,
     setDraft: draft.setDraft,
     draftError: draft.draftError,
-    error: channel.error,
-    status: channel.status,
+    error: reconnect.error,
+    status: reconnect.status,
+    /** A lost connection is being retried without the user's intervention. */
+    reconnecting: reconnect.reconnecting,
     sending: attempt.sending,
     forbidden: channel.forbidden,
     loadingHistory: history.loadingHistory,
@@ -748,6 +773,6 @@ export function useChannelMessages(
     send: () => (actions.isMutating() ? Promise.resolve() : send()),
     sendAttachments: (upload: MessageAttachmentUpload) =>
       actions.isMutating() ? Promise.resolve() : send(upload),
-    retry: channel.retry,
+    retry: reconnect.retry,
   };
 }
