@@ -201,6 +201,7 @@ export * from './presence/presentation.fixtures';
 export * from './notifications/notificationPreferences';
 export * from './notifications/notificationHistory';
 export * from './notifications/useNotificationHistory';
+export * from './notifications/useLiveHistoryRefresh';
 export * from './notifications/gatewayNotificationHistory';
 export * from './notifications/pushNotifications';
 export * from './notifications/usePushSettings';
