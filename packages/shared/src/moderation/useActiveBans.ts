@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ModerationError,
@@ -71,6 +72,13 @@ export function useActiveBans(
     [scope, ref, update, accessLost],
   );
   useCatalogLifetime(reader, visible, refresh);
+  useLiveRefresh(
+    ['server.bans.changed'],
+    () => {
+      if (visible) void refresh();
+    },
+    scope.serverId,
+  );
   const loadMore = () => {
     if (state.nextCursor && !pending.current)
       void readCatalog(reader, state.nextCursor);

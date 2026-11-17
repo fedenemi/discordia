@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ModerationError,
@@ -77,6 +78,20 @@ export function useModerationAudit(
     [scope.scope, scope.ref, update, accessLost],
   );
   useAuditLifetime(reader, visible, refresh);
+  // Every moderation action appends an audit entry, so each of their events
+  // is also the audit log's cue.
+  useLiveRefresh(
+    [
+      'server.bans.changed',
+      'server.member.mute_updated',
+      'server.member.removed',
+      'server.reports.changed',
+    ],
+    () => {
+      if (visible) void refresh();
+    },
+    serverId,
+  );
   return {
     ...state,
     refresh,

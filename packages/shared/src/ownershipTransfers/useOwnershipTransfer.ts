@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import {
   useCallback,
   useEffect,
@@ -119,6 +120,8 @@ export function useOwnershipTransfer(
       }
     }
   }, [adapter, serverId, version]);
+  // Addressed to the two participants only; the payload names the server.
+  useLiveRefresh(['server.ownership_transfer.changed'], () => void refresh());
 
   useEffect(() => {
     void refresh();
