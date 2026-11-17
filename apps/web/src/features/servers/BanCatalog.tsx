@@ -145,7 +145,7 @@ function CatalogControls({ state, locked }: { state: State; locked: boolean }) {
           disabled={bans.loading || locked}
           onClick={() => void bans.refresh()}
         >
-          Actualizar baneos
+          Reintentar baneos
         </button>
       )}
       {bans.namesError && (

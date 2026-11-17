@@ -134,7 +134,7 @@ export function ServerDeletionFeedback() {
         <p role="alert">
           No pudimos cargar las referencias de eliminación.
           <button type="button" onClick={workspace.reload}>
-            Volver a cargar referencias
+            Reintentar referencias
           </button>
         </p>
       )}

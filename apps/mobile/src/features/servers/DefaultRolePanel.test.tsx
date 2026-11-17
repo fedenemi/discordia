@@ -1,8 +1,10 @@
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
 import { ToastProvider } from '../../components/ui/ActionToast';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { createRoot, type Root, type TestInstance } from 'test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  LiveGatewayProvider,
   clearActiveSession,
   setActiveSession,
   RoleError,
@@ -49,7 +51,7 @@ vi.mock('react-native', async () => {
 
 const roots: Root[] = [];
 const saveName = 'Guardar rol predeterminado';
-const refreshName = 'Actualizar roles';
+const refreshName = 'Reintentar roles';
 function adapter(): RolesAdapter {
   return {
     list: vi
@@ -104,14 +106,18 @@ async function choose(root: TestInstance, position = 2) {
     if (!target.props.disabled) target.props.onPress();
   });
 }
+/** A session socket the test can use to ask the panel for a re-read. */
+let live = fakeLiveGateway();
 async function show(api = adapter()) {
   const view = createRoot({ textComponentTypes: ['Text'] });
   roots.push(view);
   await act(async () =>
     view.render(
-      <ToastProvider>
-        <DefaultRolePanel serverId={serverId} adapter={api} />
-      </ToastProvider>,
+      <LiveGatewayProvider gateway={live.gateway}>
+        <ToastProvider>
+          <DefaultRolePanel serverId={serverId} adapter={api} />
+        </ToastProvider>
+      </LiveGatewayProvider>,
     ),
   );
   return { api, view, root: view.container };
@@ -119,7 +125,10 @@ async function show(api = adapter()) {
 function hasText(root: TestInstance, pattern: RegExp) {
   return texts(root).some(node => pattern.test(node.children.join('')));
 }
-beforeEach(() => setActiveSession(session));
+beforeEach(() => {
+  live = fakeLiveGateway();
+  setActiveSession(session);
+});
 afterEach(async () => {
   await act(async () => {
     roots.splice(0).forEach(view => view.unmount());
@@ -180,12 +189,7 @@ describe('Android default-role presentation with the real shared hook (DIS-188)'
   it('allows native text scaling and gives role/save/recovery controls 48-point minimum touch targets', async () => {
     const { root } = await show();
     expect(texts(root).every(node => node.props.allowFontScaling !== false)).toBe(true);
-    for (const target of [
-      radio(root, 1),
-      radio(root, 2),
-      button(root, saveName),
-      button(root, refreshName),
-    ]) {
+    for (const target of [radio(root, 1), radio(root, 2), button(root, saveName)]) {
       const style =
         typeof target.props.style === 'function'
           ? target.props.style({ pressed: false })
@@ -212,7 +216,9 @@ describe('Android default-role presentation with the real shared hook (DIS-188)'
     expect(root.queryAll(node => node.props.accessibilityRole === 'radio')).toHaveLength(
       0,
     );
-    await press(root, refreshName);
+    // Nothing failed, so no retry is offered; the list follows role events.
+    expect(hasText(root, new RegExp(`^${refreshName}$`))).toBe(false);
+    await act(async () => live.resync());
     expect(api.list).toHaveBeenCalledTimes(2);
   });
 
@@ -240,7 +246,7 @@ describe('Android default-role presentation with the real shared hook (DIS-188)'
     await act(async () => next.resolve({ roles: [defaultRole], nextCursor: null }));
     text(root, /Rol predeterminado actual:.*posición 1/);
     expect(hasText(root, /^Cargar más roles$/)).toBe(false);
-    await press(root, refreshName);
+    await act(async () => live.resync());
     expect(api.list).toHaveBeenNthCalledWith(3, serverId, null, expect.any(AbortSignal));
   });
 

@@ -235,13 +235,18 @@ function RoleActions({ state }: { state: RoleSetting }): React.JSX.Element {
       >
         Guardar rol predeterminado
       </button>
-      <button
-        type="button"
-        disabled={reading || state.busy}
-        onClick={() => void state.refresh()}
-      >
-        Actualizar roles
-      </button>
+      {(state.catalogError ||
+        state.refreshError ||
+        state.error ||
+        state.uncertain) && (
+        <button
+          type="button"
+          disabled={reading || state.busy}
+          onClick={() => void state.refresh()}
+        >
+          Reintentar roles
+        </button>
+      )}
       {state.hasMore && (
         <button
           type="button"

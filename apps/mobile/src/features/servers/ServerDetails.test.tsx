@@ -700,7 +700,7 @@ describe('Mobile server details, categories, and channel administration', () => 
     await enterName(view.container, 'general');
     await press(view.container, 'Eliminar canal');
     adapter.open.mockResolvedValue({ ...detail, channels: [] });
-    await press(view.container, 'Actualizar canales');
+    await press(view.container, 'Reintentar canales');
     expect(adapter.deleteChannel).toHaveBeenCalledTimes(1);
     expect(findText(view.container, 'general')).toBeUndefined();
     expect(view.container.queryAll(node => node.type === 'Modal')).toHaveLength(0);

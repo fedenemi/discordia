@@ -319,11 +319,13 @@ function InvitationList({
         <InvitationRow key={invitation.id} invitation={invitation} revoke={revoke} />
       ))}
       <View style={styles.formActions}>
-        <ServerButton
-          title="Actualizar lista"
-          disabled={list.loading || revoke.busy}
-          onPress={list.refresh}
-        />
+        {Boolean(list.error || revoke.error) && (
+          <ServerButton
+            title="Reintentar lista"
+            disabled={list.loading || revoke.busy}
+            onPress={list.refresh}
+          />
+        )}
         {list.nextCursor ? (
           <ServerButton
             title="Cargar más invitaciones"

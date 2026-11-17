@@ -82,11 +82,13 @@ function AuditFeedback({ state }: { state: State }) {
 function AuditControls({ state }: { state: State }) {
   return (
     <View style={styles.controls} accessibilityLabel="Controles del registro">
-      <ServerButton
-        title="Actualizar registro"
-        disabled={state.loading}
-        onPress={() => void state.refresh()}
-      />
+      {(state.error || state.stale) && (
+        <ServerButton
+          title="Reintentar registro"
+          disabled={state.loading}
+          onPress={() => void state.refresh()}
+        />
+      )}
       {state.namesError && (
         <ServerButton
           title="Reintentar nombres"

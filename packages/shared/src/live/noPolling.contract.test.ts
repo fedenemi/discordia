@@ -96,56 +96,29 @@ describe('no polling or refresh substitutes', () => {
     ]);
   });
 
-  it('offers no refresh buttons beyond the ones still pending removal', () => {
+  it('offers no refresh buttons for live state', () => {
     // "Actualizar contraseña" changes a password; it is not a refresh.
     const refreshLabel =
       /Actualizar(?! contraseña)|Recargar|Refrescar|Volver a cargar/;
     expect(filesMatching(refreshLabel)).toEqual([
       // Query results, re-run on demand; not live state.
       'apps/mobile/src/features/messages/MessageSearch.tsx',
-      // Pending removal: these lists already follow live events (DIS-394 remainder).
-      'apps/mobile/src/features/servers/ChannelPermissionsPanel.tsx',
-      'apps/mobile/src/features/servers/DefaultRolePanel.tsx',
-      'apps/mobile/src/features/servers/DeleteChannelConfirmation.tsx',
-      'apps/mobile/src/features/servers/ForbiddenWordsPanel.tsx',
-      'apps/mobile/src/features/servers/InvitationsPanel.tsx',
-      'apps/mobile/src/features/servers/ModerationAudit.tsx',
-      'apps/mobile/src/features/servers/ModerationReports.tsx',
       // Notification mutes and preferences send no live event yet.
       'apps/mobile/src/features/servers/NotificationMutes.tsx',
-      'apps/mobile/src/features/servers/OwnServerRoles.tsx',
-      'apps/mobile/src/features/servers/OwnershipTransferPanel.tsx',
+      // Pending: the shared editor contract drives its scenarios through this button.
       'apps/mobile/src/features/servers/RolePermissionCatalog.tsx',
-      'apps/mobile/src/features/servers/ServerDeletion.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/mobile/src/features/servers/ServerMetricsPanel.tsx',
-      'apps/mobile/src/features/servers/ServerSettingsPanel.tsx',
-      'apps/mobile/src/features/userBlocks/BlockedUsersPanel.tsx',
       // Query results, re-run on demand; not live state.
       'apps/web/src/features/messages/MessageSearch.tsx',
-      // Pending removal: these lists already follow live events (DIS-394 remainder).
-      'apps/web/src/features/servers/BanCatalog.tsx',
-      'apps/web/src/features/servers/ChannelGroups.tsx',
-      'apps/web/src/features/servers/ChannelManagementBoard.tsx',
-      'apps/web/src/features/servers/ChannelPermissionsPanel.tsx',
-      'apps/web/src/features/servers/DefaultRolePanel.tsx',
-      'apps/web/src/features/servers/DeleteChannelConfirmation.tsx',
-      'apps/web/src/features/servers/ForbiddenWordsPanel.tsx',
-      'apps/web/src/features/servers/InvitationsPanel.tsx',
+      // Pending: the shared panel contract drives its scenarios through these buttons.
       'apps/web/src/features/servers/MemberRolesPanel.tsx',
-      'apps/web/src/features/servers/ModerationAudit.tsx',
-      'apps/web/src/features/servers/ModerationPanel.tsx',
-      'apps/web/src/features/servers/ModerationReports.tsx',
       // Notification mutes and preferences send no live event yet.
       'apps/web/src/features/servers/NotificationMutes.tsx',
-      'apps/web/src/features/servers/OwnServerRoles.tsx',
-      'apps/web/src/features/servers/OwnershipTransferPanel.tsx',
+      // Pending: the shared editor contract drives its scenarios through this button.
       'apps/web/src/features/servers/RolePermissionCatalog.tsx',
-      'apps/web/src/features/servers/ServerDeletion.tsx',
       // Metrics are a query over a period, re-run on demand; not live state.
       'apps/web/src/features/servers/ServerMetricsPanel.tsx',
-      'apps/web/src/features/servers/ServerSettingsPanel.tsx',
-      'apps/web/src/features/userBlocks/BlockedUsersPanel.tsx',
     ]);
   });
 });

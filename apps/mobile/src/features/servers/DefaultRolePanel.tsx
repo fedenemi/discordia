@@ -203,11 +203,13 @@ function RoleActions({ state }: { state: RoleSetting }): React.JSX.Element {
         disabled={cannotSave}
         onPress={() => void state.submit()}
       />
-      <ServerButton
-        title="Actualizar roles"
-        disabled={reading || state.busy}
-        onPress={() => void state.refresh()}
-      />
+      {(state.catalogError || state.refreshError || state.error || state.uncertain) && (
+        <ServerButton
+          title="Reintentar roles"
+          disabled={reading || state.busy}
+          onPress={() => void state.refresh()}
+        />
+      )}
       {state.hasMore && (
         <ServerButton
           title="Cargar más roles"

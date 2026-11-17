@@ -263,11 +263,13 @@ function RoleCatalogControls({ model: { catalog, selectionLocked } }: { model: M
         <Text style={admin.muted}>No hay roles disponibles.</Text>
       )}
       <View style={admin.wrap}>
-        <ServerButton
-          title="Actualizar roles"
-          disabled={selectionLocked || catalog.loading || catalog.loadingMore}
-          onPress={catalog.refresh}
-        />
+        {catalog.error && (
+          <ServerButton
+            title="Reintentar roles"
+            disabled={selectionLocked || catalog.loading || catalog.loadingMore}
+            onPress={catalog.refresh}
+          />
+        )}
         {!!catalog.nextCursor && (
           <ServerButton
             title="Cargar más roles"

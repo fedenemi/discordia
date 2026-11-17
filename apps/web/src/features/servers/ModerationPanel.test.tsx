@@ -1,3 +1,6 @@
+import type { ReactNode } from 'react';
+import { LiveGatewayProvider } from '@discordia/shared';
+import { fakeLiveGateway } from '../../../../../packages/shared/src/live/liveGateway.test-support';
 import {
   act,
   cleanup,
@@ -50,6 +53,14 @@ async function open(adapter = adapterFixture()) {
 }
 const select = () =>
   fireEvent.click(screen.getByRole('button', { name: 'Banear a Alex' }));
+/** A session socket the test can use to announce a change or ask for a re-read. */
+let live = fakeLiveGateway();
+function LiveWrapper({ children }: { children: ReactNode }) {
+  return (
+    <LiveGatewayProvider gateway={live.gateway}>{children}</LiveGatewayProvider>
+  );
+}
+
 describe('Web moderation panel', () => {
   it('reloads a retained empty roster when inline moderation becomes visible', async () => {
     const adapter = adapterFixture();
@@ -80,14 +91,14 @@ describe('Web moderation panel', () => {
         refreshNavigation={refresh}
         inline
       />,
+      { wrapper: LiveWrapper },
     );
     await screen.findByText('No hay miembros en la página cargada.');
     fireEvent.change(screen.getByLabelText('Buscar miembro para moderar'), {
       target: { value: 'Alex' },
     });
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Actualizar miembros' }),
-    );
+    // The join arrives as a live event; no button is needed to see the new member.
+    act(() => live.resync());
     fireEvent.click(await screen.findByRole('button', { name: /^Alex/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Expulsar a Alex' }));
     expect(

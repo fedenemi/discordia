@@ -310,7 +310,7 @@ it.each(['conflict', 'uncertain'] as const)(
     expect(button('Guardar cambios').props.disabled).toBe(true);
     if (code === 'uncertain') await press('Consultar estado');
     expect(h.updateSettings).toHaveBeenCalledTimes(1);
-    await press('Recargar configuración');
+    await press('Cargar configuración vigente');
     const actions = platform.alert.mock.calls.at(-1)?.[2] as { onPress?: () => void }[];
     await act(async () => actions.at(-1)?.onPress?.());
     expect(input().props.value).toBe('Group');
@@ -336,7 +336,7 @@ it('keeps acknowledged success when navigation refresh fails', async () => {
   await edit();
   await press('Guardar cambios');
   expect(text('Cambios guardados.')).toBe(true);
-  await press('Actualizar vista');
+  await press('Reintentar vista');
   expect(h.updateSettings).toHaveBeenCalledTimes(1);
 });
 it('preserves dirty/rejected draft when another member saves a newer revision', async () => {

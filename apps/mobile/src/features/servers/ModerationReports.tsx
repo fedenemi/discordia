@@ -85,11 +85,13 @@ function ReportControls({ state }: { state: State }) {
   const locked = Boolean(state.resolution.selected);
   return (
     <View style={styles.controls} accessibilityLabel="Controles de reportes">
-      <ServerButton
-        title="Actualizar reportes"
-        disabled={state.loading || locked}
-        onPress={() => void state.refresh()}
-      />
+      {(state.error || state.stale) && (
+        <ServerButton
+          title="Reintentar reportes"
+          disabled={state.loading || locked}
+          onPress={() => void state.refresh()}
+        />
+      )}
       {state.namesError && (
         <ServerButton
           title="Reintentar nombres"

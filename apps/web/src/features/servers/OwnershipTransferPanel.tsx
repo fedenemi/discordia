@@ -143,7 +143,7 @@ export function OwnershipTransferPanel({
               disabled={transfer.busy}
               onClick={() => void transfer.refresh()}
             >
-              Actualizar solicitud
+              Reintentar solicitud
             </button>
             <button
               type="button"

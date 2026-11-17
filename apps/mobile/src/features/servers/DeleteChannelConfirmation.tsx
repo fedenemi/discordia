@@ -73,7 +73,9 @@ export function DeleteChannelConfirmation(props: Props) {
         </Text>
       )}
       <ServerButton title="Cancelar" disabled={form.busy} onPress={cancel} />
-      <ServerButton title="Actualizar canales" disabled={form.busy} onPress={refresh} />
+      {Boolean(form.error) && (
+        <ServerButton title="Reintentar canales" disabled={form.busy} onPress={refresh} />
+      )}
       <ServerButton
         title={form.busy ? 'Eliminando canal…' : 'Eliminar canal'}
         destructive
