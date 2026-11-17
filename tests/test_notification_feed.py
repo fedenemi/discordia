@@ -307,16 +307,20 @@ async def test_visibility_refresh_groups_sessions_and_bounds_http_concurrency(ha
     harness.authority.calls.clear()
     harness.authority.max_active = 0
     harness.authority.gate.clear()
+    refresh = asyncio.create_task(harness.feed.refresh_servers(scopes))
     try:
-        await clock.advance(30.01)
+        # Nothing is rechecked by the clock alone any more.
+        await clock.advance(120)
         assert 1 <= harness.authority.active <= 8
         harness.authority.gate.set()
         await settle()
         pages = [body for body in harness.authority.calls if "limit" in body]
         assert len(pages) == len(scopes)
         assert harness.authority.max_active <= 8
+        await refresh
     finally:
         harness.authority.gate.set()
+        refresh.cancel()
 
 
 async def test_subscription_refuses_incomplete_or_inconsistent_visibility(harness):
@@ -471,3 +475,25 @@ async def test_degraded_scope_cannot_resume_activity_before_visibility_recovers(
         harness.authority.visibility_gate.set()
         activity.cancel()
         await asyncio.gather(activity, return_exceptions=True)
+
+
+async def test_healthy_scopes_are_never_rechecked_by_the_clock(harness, monkeypatch):
+    clock = LoopClock(monkeypatch)
+    socket = harness.socket()
+    await harness.subscribe(socket, [SERVER])
+    harness.authority.calls.clear()
+    await clock.advance(3600)
+    assert harness.authority.calls == []
+
+
+async def test_a_notice_rechecks_only_the_named_server_and_user(harness):
+    other = uuid4()
+    socket = harness.socket()
+    await harness.subscribe(socket, [SERVER, other])
+    harness.authority.calls.clear()
+    await harness.feed.refresh_servers({SERVER}, uuid4())
+    assert harness.authority.calls == []
+    await harness.feed.refresh_servers({SERVER})
+    pages = [body for body in harness.authority.calls if "limit" in body]
+    assert len(pages) == 1
+    assert str(SERVER) in str(pages[0]) and str(other) not in str(pages[0])
