@@ -17,7 +17,10 @@ PROFILE_UPDATED = "user.profile.updated"
 BLOCKS_CHANGED = "user.blocks.changed"
 PLATFORM_STATUS_CHANGED = "platform.status.changed"
 
+STAFF_ACCOUNTS_CHANGED = "staff.accounts.changed"
+
 EVERYONE: dict[str, object] = {"kind": "everyone"}
+STAFF: dict[str, object] = {"kind": "staff"}
 
 
 def only_user(user_id: UUID) -> dict[str, object]:
@@ -66,3 +69,15 @@ def blocks_changed(blocker_user_id: UUID) -> IdentityOutbox:
 def platform_status_changed(actor_user_id: UUID) -> IdentityOutbox:
     """Tell every connected client that the declared platform status changed."""
     return live_event(actor_user_id, EVERYONE, PLATFORM_STATUS_CHANGED)
+
+
+def staff_accounts_changed(actor_user_id: UUID, user_id: UUID) -> IdentityOutbox:
+    """Tell connected platform staff that an account was suspended or reactivated.
+
+    Communications resolves the staff audience from the flag Gateway asserted at
+    the socket handshake, so ordinary users never receive it. Only the account
+    identifier travels; the Backoffice reads the directory again through its
+    staff-authorized endpoint. The affected account itself is told nothing here:
+    suspension already revokes its sessions through the existing event.
+    """
+    return live_event(actor_user_id, STAFF, STAFF_ACCOUNTS_CHANGED, {"user_id": str(user_id)})

@@ -29,6 +29,7 @@ from app.modules.identity.metrics.models import ActivityCoverage, UserActivityDa
 from app.modules.identity.models import AccountAction, Profile, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.sessions.revocation import new_session_revocation_event
+from app.modules.live.events import staff_accounts_changed
 
 
 class SqlAlchemyAdministrativeUserRepository:
@@ -226,6 +227,7 @@ class SqlAlchemyAccountReactivationRepository:
                 created_at=changed_at,
             )
         )
+        self._session.add(staff_accounts_changed(actor_id, user_id))
 
     def add_revocation_event(self, user_id: UUID, session_id: UUID, revoked_at: datetime) -> None:
         """Reuse the existing outbox contract for each newly revoked session."""
@@ -299,6 +301,7 @@ class SqlAlchemyAccountSuspensionTransaction:
                 created_at=created_at,
             )
         )
+        self._session.add(staff_accounts_changed(actor_user_id, user_id))
 
     def add_session_revocation_event(
         self, *, user_id: UUID, session_id: UUID, revoked_at: datetime

@@ -74,6 +74,10 @@ async def suspended_account(runtime_engine, integration_database):
             async with cleanup_engine.begin() as connection:
                 for model in (IdentityOutbox, AccountAction, LoginSession):
                     await connection.execute(delete(model).where(model.user_id == target_id))
+                # The staff cue for a reactivation is owned by the acting staff account.
+                await connection.execute(
+                    delete(IdentityOutbox).where(IdentityOutbox.user_id == actor_id)
+                )
                 await connection.execute(delete(User).where(User.id.in_([actor_id, target_id])))
         finally:
             await cleanup_engine.dispose()
