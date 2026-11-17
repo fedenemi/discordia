@@ -14,6 +14,7 @@ from app.modules.live.events import (
     blocks_changed,
     platform_status_changed,
     profile_updated,
+    staff_accounts_changed,
 )
 from app.modules.live.publisher import (
     MAX_ATTEMPTS,
@@ -71,6 +72,17 @@ def test_platform_status_cue_does_not_disclose_the_staff_actor():
         "audience": {"kind": "everyone"},
         "event": "platform.status.changed",
         "data": {},
+    }
+
+
+def test_account_cue_reaches_staff_only_and_names_just_the_account():
+    actor, target = uuid4(), uuid4()
+    row = staff_accounts_changed(actor, target)
+    assert row.user_id == actor
+    assert row.payload == {
+        "audience": {"kind": "staff"},
+        "event": "staff.accounts.changed",
+        "data": {"user_id": str(target)},
     }
 
 
