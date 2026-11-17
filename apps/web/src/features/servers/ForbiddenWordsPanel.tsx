@@ -6,7 +6,6 @@ import {
   useForbiddenWords,
   type ServersAdapter,
 } from '@discordia/shared';
-import { useNavigationVisibility } from '../../core/useNavigationVisibility';
 import './forbidden-words.css';
 
 const login = () => {
@@ -26,8 +25,7 @@ export function ForbiddenWordsPanel(props: Props) {
   );
 }
 function Editor({ serverId, adapter, allowed, active }: Props) {
-  const visible = useNavigationVisibility();
-  const form = useForbiddenWords(serverId, adapter, allowed, active && visible);
+  const form = useForbiddenWords(serverId, adapter, allowed, active);
   const [word, setWord] = useState('');
   useActionToastResult(form.acknowledged, 'Palabras prohibidas guardadas.');
   if (!allowed) return null;

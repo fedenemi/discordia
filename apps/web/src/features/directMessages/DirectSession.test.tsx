@@ -31,20 +31,19 @@ afterEach(() => {
   window.location.hash = '';
   vi.restoreAllMocks();
 });
-it('binds hidden/visible and online events and removes all lifecycle handlers', () => {
+it('stays connected while the tab is hidden and restarts only when the network returns', () => {
   const owner = { suspend: vi.fn(), resume: vi.fn(), start: vi.fn() };
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   const dispose = bindWebDirectLifecycle(owner as unknown as DirectSession);
-  expect(owner.suspend).toHaveBeenCalledOnce();
+  expect(owner.resume).toHaveBeenCalledOnce();
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   document.dispatchEvent(new Event('visibilitychange'));
-  window.dispatchEvent(new Event('online'));
+  expect(owner.suspend).not.toHaveBeenCalled();
   expect(owner.resume).toHaveBeenCalledOnce();
+  window.dispatchEvent(new Event('online'));
   expect(owner.start).toHaveBeenCalledOnce();
   dispose();
-  document.dispatchEvent(new Event('visibilitychange'));
   window.dispatchEvent(new Event('online'));
-  expect(owner.resume).toHaveBeenCalledOnce();
   expect(owner.start).toHaveBeenCalledOnce();
 });
 it('starts from account identity, sends through Shared and hides tombstone actions', async () => {

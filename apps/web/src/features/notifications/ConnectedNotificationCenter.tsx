@@ -84,7 +84,8 @@ export function ConnectedNotificationCenter({
     document.addEventListener('visibilitychange', visibility);
     return () => document.removeEventListener('visibilitychange', visibility);
   }, []);
-  const model = useNotificationHistory(adapter, active);
+  // Visibility only gates marking entries as seen; the list stays live while hidden.
+  const model = useNotificationHistory(adapter, true);
   const direct = useOptionalDirectSession();
   const origins = useNotificationOrigins(model.items);
   // A live refresh replaces the list with its first page, so it waits while the
