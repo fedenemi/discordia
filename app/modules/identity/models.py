@@ -424,7 +424,7 @@ class IdentityOutbox(Base):
         CheckConstraint(
             "event_type IN ('users.account_security_changed.v1', "
             "'users.session_revoked.v1', 'users.password_recovery_requested.v1', "
-            "'users.activity_preference_changed.v1')",
+            "'users.activity_preference_changed.v1', 'users.live_dispatch.v1')",
             name="event_type",
         ),
         Index(

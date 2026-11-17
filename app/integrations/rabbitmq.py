@@ -87,7 +87,8 @@ class RabbitMqIdentityEventPublisher:
                         app_id="discordia-users",
                     ),
                     routing_key=event.event_type,
-                    mandatory=True,
+                    # A live cue has no durable queue; with no relay connected it is dropped.
+                    mandatory=getattr(event, "mandatory", True),
                     timeout=self._publish_timeout_seconds,
                 )
                 if not confirmation:

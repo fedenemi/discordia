@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from app.core.factory import create_app
 from app.integrations.object_storage.ports import AvatarStorage, AvatarUploadError, UploadedAvatar
-from app.modules.identity.models import Profile, User
+from app.modules.identity.models import IdentityOutbox, Profile, User
 from app.modules.profile.contracts import ProfileSummary
 from app.modules.profile.repository import ProfileRepository
 from app.modules.profile.service import ProfileNotFoundError, ProfileService
@@ -71,6 +71,8 @@ async def _seed_user_and_profile(
 
 async def _cleanup_user_and_profile(engine: AsyncEngine, user_id: UUID) -> None:
     async with engine.begin() as connection:
+        # Profile edits leave a live cue that references the account.
+        await connection.execute(delete(IdentityOutbox).where(IdentityOutbox.user_id == user_id))
         await connection.execute(delete(Profile).where(Profile.user_id == user_id))
         await connection.execute(delete(User).where(User.id == user_id))
 

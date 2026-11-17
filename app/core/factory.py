@@ -180,6 +180,7 @@ from app.modules.identity.two_factor.service import (
     TwoFactorUnavailableError,
     TwoFactorVerificationService,
 )
+from app.modules.live.publisher import LiveDispatchPublisherWorker, LivePublicationRepository
 from app.modules.platform_status.router import router as platform_status_router
 from app.modules.profile.internal_router import router as activity_preferences_router
 from app.modules.profile.publisher import (
@@ -448,6 +449,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 activity_worker.run(), name="activity-preference-outbox-publisher"
             )
 
+        live_worker = None
+        live_task = None
+        if identity_event_publisher is not None:
+            live_worker = LiveDispatchPublisherWorker(
+                repository=LivePublicationRepository(session_factory),
+                event_publisher=identity_event_publisher,
+                batch_size=10,
+                poll_interval_seconds=30,
+                wake=outbox_wake.subscribe(),
+            )
+            live_task = asyncio.create_task(live_worker.run(), name="live-outbox-publisher")
+
         try:
             async with datadog_exporter(
                 resolved_settings.datadog,
@@ -466,6 +479,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 activity_worker.stop()
             if activity_task is not None:
                 await activity_task
+            if live_worker is not None:
+                live_worker.stop()
+            if live_task is not None:
+                await live_task
             if revocation_publisher_worker is not None:
                 revocation_publisher_worker.stop()
             if recovery_publisher_worker is not None:

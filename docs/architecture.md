@@ -485,6 +485,29 @@ Current authenticated accounts read; current platform staff publish and resolve.
 Apply `0009_platform_incidents` before starting this version; readiness expects that
 head. Runtime cannot delete incidents; rollback preserves retained records.
 
+## Live cues to connected clients
+
+Revision `0011_live_dispatch` lets `identity_outbox` hold `users.live_dispatch.v1`
+rows (it only widens the event-type check). Users writes one in the same
+transaction as the change it announces, and `app/modules/live` publishes it to
+`discordia.events`; Communications relays it over the session socket
+(`discordia-infra/docs/contracts/realtime-gateway-v1.md`).
+
+| Client event | Written when | Audience | Data |
+| --- | --- | --- | --- |
+| `user.profile.updated` | name, description, avatar or custom status is edited | everyone | `user_id` |
+| `user.blocks.changed` | the account blocks or unblocks someone | the blocker's own sessions | none |
+| `platform.status.changed` | an incident is first published or first resolved | everyone | none |
+
+Every cue tells clients to read again through the existing endpoints; none
+carries state, so visibility rules stay in those reads and a lost or repeated
+cue cannot leave wrong data on screen. The blocked account is never told. Live
+rows are published without mandatory routing, deleted once RabbitMQ confirms
+them, and dropped after five failed attempts, because a late cue is old news
+and clients re-read on reconnection. Apply `0011_live_dispatch` before starting
+this version: readiness expects that head. The downgrade deletes pending live
+rows and restores the previous check.
+
 ## Outbox wake-on-commit
 
 Revision `0010_outbox_notify` adds a statement-level `AFTER INSERT` trigger on
