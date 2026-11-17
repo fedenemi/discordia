@@ -80,6 +80,8 @@ type Props = Readonly<{
   unreadAdapter?: UnreadAdapter;
   canManageMessages?: boolean;
   refreshNavigation?: () => void;
+  /** Waits before each automatic reconnection; defaults to the shared schedule. */
+  reconnectDelaysMs?: readonly number[];
   back: () => void;
   topInset?: number;
   observeReading?: () => void;
@@ -111,6 +113,7 @@ export function ChannelConversation({
   unreadAdapter,
   canManageMessages = false,
   refreshNavigation,
+  reconnectDelaysMs,
   back,
   topInset = 0,
   observeReading,
@@ -138,7 +141,7 @@ export function ChannelConversation({
     channelId,
     adapter,
     Crypto.randomUUID,
-    { canManageMessages, refreshNavigation },
+    { canManageMessages, refreshNavigation, reconnectDelaysMs },
   );
   const attachments = useAttachmentDraft(
     channelId,
@@ -235,7 +238,9 @@ export function ChannelConversation({
           name={channelName}
           topic={channelTopic}
           server={serverName}
-          status={statusText[conversation.status]}
+          status={
+            conversation.reconnecting ? 'Reconectando…' : statusText[conversation.status]
+          }
           connected={conversation.status === 'connected'}
           back={back}
         />
@@ -468,8 +473,10 @@ export function ChannelConversation({
               <Text accessibilityRole="alert" style={styles.error}>
                 {conversation.error}
               </Text>
-              {(conversation.status === 'error' || conversation.forbidden) && (
-                <ServerButton title="Reintentar conexión" onPress={conversation.retry} />
+              {(conversation.status === 'error' ||
+                conversation.status === 'closed' ||
+                conversation.forbidden) && (
+                <ServerButton title="Reintentar" onPress={conversation.retry} />
               )}
             </View>
           )}

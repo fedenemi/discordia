@@ -48,6 +48,7 @@ it('opens the message author public account without confusing message/channel id
         channelName="general"
         channelId={context.channelId}
         adapter={adapter}
+        reconnectDelaysMs={[]}
         back={vi.fn()}
       />
     </PublicProfileProvider>,
@@ -95,6 +96,7 @@ function show(adapter: ChannelMessagesWithHistoryAdapter) {
       channelName="general"
       channelId={context.channelId}
       adapter={adapter}
+      reconnectDelaysMs={[]}
       back={vi.fn()}
     />,
   );
@@ -171,7 +173,7 @@ describe('channel conversation', () => {
     expect(
       await screen.findByText('Desconectado', { selector: '[role="status"]' }),
     ).toHaveTextContent('Desconectado');
-    const retry = screen.getByRole('button', { name: 'Reintentar conexión' });
+    const retry = screen.getByRole('button', { name: 'Reintentar' });
     retry.focus();
     expect(retry).toHaveFocus();
     fireEvent.click(retry);
@@ -217,7 +219,7 @@ describe('channel conversation', () => {
         ),
     };
     show(adapter);
-    await screen.findByRole('button', { name: 'Reintentar conexión' });
+    await screen.findByRole('button', { name: 'Reintentar' });
     const draft = screen.getByLabelText('Mensaje para #general');
     fireEvent.change(draft, { target: { value: 'No borrar' } });
 
@@ -227,9 +229,7 @@ describe('channel conversation', () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('private handshake detail')).toBeNull();
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar conexión' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await screen.findByText('Conectado');
     expect(draft).toHaveValue('No borrar');
   });
@@ -325,9 +325,7 @@ describe('channel conversation', () => {
     act(() => listeners[0].onStatus('closed'));
     expect(draft).toBeEnabled();
     expect(draft).toHaveValue('Reintentar tras el cierre');
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar conexión' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await waitFor(() => expect(adapter.connect).toHaveBeenCalledTimes(2));
     await screen.findByText('Conectado');
     fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
@@ -393,9 +391,7 @@ describe('channel conversation', () => {
       expect(await screen.findByText(feedback)).toBeInTheDocument();
       expect(draft).toHaveValue('Conservar este borrador');
       if (code === 'forbidden') {
-        fireEvent.click(
-          screen.getByRole('button', { name: 'Reintentar conexión' }),
-        );
+        fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
         await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
         expect(await screen.findByText('Conectado')).toBeInTheDocument();
         expect(draft).toBeEnabled();
@@ -603,6 +599,7 @@ it('refreshes represented author photos on reconnect while retaining the draft',
         {...context}
         channelName="general"
         adapter={adapter}
+        reconnectDelaysMs={[]}
         profileSummariesReader={reader}
       />,
     );
@@ -626,9 +623,7 @@ it('refreshes represented author photos on reconnect while retaining the draft',
       ]),
     );
     act(() => listeners[0].onStatus('closed'));
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Reintentar conexión' }),
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await waitFor(() =>
       expect(
         view.container
