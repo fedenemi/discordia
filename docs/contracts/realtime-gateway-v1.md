@@ -234,14 +234,12 @@ revocation and account suspension keep closing every socket as today.
 | `server.member.joined` | `user_id`, `membership_id` | server_members | member lists (re-read) | DIS-388 |
 | `server.member.removed` | `user_id`, `membership_id` | server_members | member lists (re-read) | DIS-388 |
 | `server.emojis.changed` | none | server_members | emoji catalog (re-read) | DIS-388 |
-| `server.ban.created` / `.revoked` | `ban` or `user_id` | server_permission `ban_members` | active bans | DIS-389 |
-| `server.member.mute_updated` | `user_id`, `restricted`, `permissions`, `effective_until` | server_members | mute state, composer, voice | DIS-389 |
-| `server.invitation.created` / `.revoked` | `invitation` or `invitation_id` | server_permission `create_invites` | invitation list | DIS-389 |
-| `server.ownership_transfer.updated` | `transfer` | users (owner and candidate) | ownership transfer | DIS-389 |
-| `server.report.created` / `.resolved` | `report` | server_permission `ban_members` | moderation reports | DIS-389 |
-| `server.audit.appended` | `entry` | server_permission `ban_members` | moderation audit | DIS-389 |
-| `server.forbidden_words.updated` | `words` | server_permission `manage_messages` | forbidden words | DIS-389 |
-| `server.deletion.updated` | `state` | server_members | deletion status | DIS-389 |
+| `server.bans.changed` | none | server_permission `ban_members` | active bans, audit log (re-read) | DIS-389 |
+| `server.member.mute_updated` | `mute_id`, `user_id`, `membership_id`, `restricted`, `effective_until` | server_members | audit log (re-read); composer and voice pending DIS-390 | DIS-389 |
+| `server.invitations.changed` | none | server_permission `create_invites` | invitation list (re-read) | DIS-389 |
+| `server.ownership_transfer.changed` | `server_id` | users (outgoing owner and candidate) | ownership transfer (re-read) | DIS-389 |
+| `server.reports.changed` | none | server_permission `ban_members` | pending reports, audit log (re-read) | DIS-389 |
+| `server.forbidden_words.changed` | `forbidden_words_version` | server_permission `manage_messages` | forbidden words (re-read unless a draft is unsaved) | DIS-389 |
 | `staff.server.suspension_updated` | `server_id`, `suspended` | staff | Backoffice server suspension and directory | DIS-392 |
 
 Targets marked "(re-read)" are data that Servers shapes per viewer or serves
@@ -265,7 +263,14 @@ learns of it this way, since they were not a viewer when it was created.
 A mute's natural expiry is published without a timer: when a mute is created,
 Servers also writes the expiry `server.member.mute_updated` row with its outbox
 availability time set to `effective_until`, and deletes that row if the mute is
-revoked first.
+revoked first. The scheduled row carries no `seq`, because its number would be
+assigned at creation but delivered behind newer events.
+
+There is no audit-specific event. Every moderation action appends an audit
+entry, so the audit log treats `server.bans.changed`,
+`server.member.mute_updated`, `server.member.removed` and
+`server.reports.changed` as its cue. Server deletion sends no live event: the
+existing deletion flow already evicts that server's sockets.
 
 ### Users
 
