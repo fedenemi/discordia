@@ -1418,6 +1418,25 @@ every device; it carries no server sequence, because the recipient may not hold
 that server's scope. Creating a server records `server.joined` for its creator.
 Emoji uploads and deletions record `server.emojis.changed` with no data.
 
+Moderation and administration record content-free events for the readers of
+each list, so a recipient re-reads it through its own authorized request:
+
+| Event | Audience | Recorded when |
+| --- | --- | --- |
+| `server.bans.changed` | permission `ban_members` | A ban is created or revoked |
+| `server.reports.changed` | permission `ban_members` | A report is created or resolved |
+| `server.invitations.changed` | permission `create_invites` | An invitation is created or revoked |
+| `server.forbidden_words.changed` | permission `manage_messages` | The list really changes |
+| `server.ownership_transfer.changed` | the outgoing owner and the candidate only | A proposal is created, cancelled, rejected or accepted |
+| `server.member.mute_updated` | every member | A mute starts or ends |
+
+An accepted transfer also records `server.navigation.changed`, because every
+member's tree shows the owner. A mute's natural expiry has no request to attach
+an event to, so creating a mute also stores its expiry announcement with
+`available_at` set to the deadline; the outbox worker publishes it when due and
+a manual revocation deletes it. That scheduled row carries no sequence, since
+its number would be assigned now but delivered behind newer events.
+
 `role` is the same object the HTTP role endpoints return. A command that changes
 nothing (a repeated assignment, an already-selected default, an already-satisfied
 order) records no event. `access_version` is the server revision after the

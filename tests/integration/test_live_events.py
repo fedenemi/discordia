@@ -1,5 +1,6 @@
 """Live sequence ordering and delivery-time audience decisions in PostgreSQL."""
 
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -352,3 +353,109 @@ async def test_kick_records_the_same_pair_once(assignment_client, role_community
     assert kicked.status_code in (200, 204), kicked.text
     rows = await _all_live(runtime_engine, c.server_id)
     assert sorted(row["event"] for row in rows[1:]) == ["server.left", "server.member.removed"]
+
+
+async def _events_after_bootstrap(runtime_engine, server_id):
+    """Return live payloads recorded after the fixture server's own creation row."""
+    return (await _all_live(runtime_engine, server_id))[1:]
+
+
+async def test_forbidden_words_change_reaches_only_message_moderators(
+    assignment_client, role_community, runtime_engine
+):
+    c = role_community
+    url = f"/api/v1/servers/{c.server_id}/forbidden-words"
+    saved = await assignment_client.put(
+        url, json={"words": ["spoiler"], "forbidden_words_version": "1"}, headers=identity(c.owner)
+    )
+    assert saved.status_code == 200, saved.text
+    # Saving the same list again changes nothing and records nothing.
+    again = await assignment_client.put(
+        url,
+        json={
+            "words": ["spoiler"],
+            "forbidden_words_version": saved.json()["forbidden_words_version"],
+        },
+        headers=identity(c.owner),
+    )
+    assert again.status_code == 200, again.text
+    events = await _events_after_bootstrap(runtime_engine, c.server_id)
+    assert events == [
+        {
+            "audience": {"kind": "server_permission", "permission": "manage_messages"},
+            "event": "server.forbidden_words.changed",
+            "server_id": str(c.server_id),
+            "seq": "2",
+            "data": {"forbidden_words_version": saved.json()["forbidden_words_version"]},
+        }
+    ]
+
+
+async def test_invitation_creation_and_revocation_reach_only_invitation_readers(
+    invitation_client, role_community, runtime_engine
+):
+    c = role_community
+    base = f"/api/v1/servers/{c.server_id}/invitations"
+    created = await invitation_client.post(base, json={}, headers=identity(c.owner))
+    assert created.status_code == 201, created.text
+    body = created.json()
+    invitation_id = body.get("invitation", body)["id"]
+    revoked = await invitation_client.delete(f"{base}/{invitation_id}", headers=identity(c.owner))
+    assert revoked.status_code in (200, 204), revoked.text
+    events = await _events_after_bootstrap(runtime_engine, c.server_id)
+    assert [event["event"] for event in events] == ["server.invitations.changed"] * 2
+    assert [event["seq"] for event in events] == ["2", "3"]
+    assert all(
+        event["audience"] == {"kind": "server_permission", "permission": "create_invites"}
+        and event["data"] == {}
+        for event in events
+    )
+
+
+async def test_mute_schedules_its_own_expiry_and_revocation_withdraws_it(
+    assignment_client, role_community, runtime_engine
+):
+    c = role_community
+    membership = c.memberships[c.member]
+    base = f"/api/v1/servers/{c.server_id}/members/{membership}/mutes"
+    muted = await assignment_client.post(
+        base,
+        json={
+            "request_id": str(uuid4()),
+            "expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat(),
+        },
+        headers=identity(c.owner),
+    )
+    assert muted.status_code in (200, 201), muted.text
+    async with create_session_factory(runtime_engine)() as session:
+        rows = (
+            await session.execute(
+                select(CommunityOutbox.payload, CommunityOutbox.available_at).where(
+                    CommunityOutbox.server_id == c.server_id,
+                    CommunityOutbox.event_type == "servers.live_dispatch.v1",
+                    CommunityOutbox.payload["event"].astext == "server.member.mute_updated",
+                )
+            )
+        ).all()
+    now, later = sorted(rows, key=lambda row: "seq" not in row.payload)
+    assert now.payload["seq"] == "2" and now.payload["data"]["restricted"] is True
+    assert now.payload["data"]["user_id"] == str(c.member)
+    # The expiry announcement is already stored, due exactly at the deadline.
+    assert "seq" not in later.payload and later.payload["data"]["restricted"] is False
+    assert later.available_at == datetime.fromisoformat(now.payload["data"]["effective_until"])
+    assert later.payload["data"]["mute_id"] == now.payload["data"]["mute_id"]
+
+    revoked = await assignment_client.delete(
+        f"{base}/{now.payload['data']['mute_id']}", headers=identity(c.owner)
+    )
+    assert revoked.status_code in (200, 204), revoked.text
+    events = [
+        event
+        for event in await _events_after_bootstrap(runtime_engine, c.server_id)
+        if event["event"] == "server.member.mute_updated"
+    ]
+    # The scheduled row is gone; the manual end is announced once, now.
+    assert [("seq" in event, event["data"]["restricted"]) for event in events] == [
+        (True, True),
+        (True, False),
+    ]

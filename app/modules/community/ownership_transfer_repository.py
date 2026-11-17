@@ -13,6 +13,11 @@ from uuid import UUID
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.live_events import (
+    SERVER_MEMBERS,
+    record_server_live_event,
+    record_user_live_event,
+)
 from app.modules.community.models import (
     CommunityOutbox,
     Membership,
@@ -135,7 +140,37 @@ class SqlAlchemyOwnershipTransferRepository:
         await self._session.flush([transfer])
         source = await self.find_member_by_user(server_id, from_user_id)
         source_id = source.membership_id if source is not None else None
+        await self._announce(transfer)
         return _transfer_details(transfer, source_id)
+
+    async def _announce(self, transfer: OwnershipTransfer) -> None:
+        """Tell only the outgoing owner and the candidate that the proposal changed.
+
+        A pending transfer is private to its two participants, so the event is
+        addressed to those users and names no other member. An accepted transfer
+        also changes who owns the server, which every member's channel tree
+        shows, so acceptance additionally announces a navigation change.
+        """
+        access_version = await self._session.scalar(
+            select(Server.access_version).where(Server.id == transfer.server_id)
+        )
+        for user_id in (transfer.from_user_id, transfer.to_user_id):
+            record_user_live_event(
+                self._session,
+                server_id=transfer.server_id,
+                access_version=access_version,
+                user_id=user_id,
+                event="server.ownership_transfer.changed",
+                data={"server_id": str(transfer.server_id)},
+            )
+        if transfer.status == "accepted":
+            await record_server_live_event(
+                self._session,
+                transfer.server_id,
+                SERVER_MEMBERS,
+                "server.navigation.changed",
+                {},
+            )
 
     async def cancel_transfer(
         self, transfer: OwnershipTransferDetails, resolved_at: datetime
@@ -246,6 +281,7 @@ class SqlAlchemyOwnershipTransferRepository:
         )
         assert updated is not None
         await self._session.flush()
+        await self._announce(updated)
         return _transfer_details(updated, transfer.from_membership_id)
 
     async def _base_role_id(self, server_id: UUID) -> UUID:
