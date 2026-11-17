@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuthSession } from '../auth/hooks';
+import { useLiveEvent, useLiveResync } from '../live/LiveGatewayProvider';
 import {
   readMockProfile,
   type OwnProfile,
@@ -19,13 +20,22 @@ type Result = {
   state: ProfileState;
 };
 
-/** Scope results to the current identity and discard late reads after cleanup. */
+/** Scope results to the current identity and discard late reads after cleanup.
+ * The profile is read again when Users announces that this account's profile
+ * changed (an edit here or on another device) and when the session socket asks
+ * for a re-read; other accounts' edits are ignored. */
 export function useOwnProfile(reader: ProfileReader = readMockProfile) {
   const { user, session } = useAuthSession();
   const sessionId = session?.identity.sessionId;
   const identityKey = session?.identity.userId ?? user?.email;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result>();
+  const ownUserId = session?.identity.userId;
+  useLiveEvent('user.profile.updated', (dispatch) => {
+    if (ownUserId && dispatch.data.user_id === ownUserId)
+      setAttempt((value) => value + 1);
+  });
+  useLiveResync(() => setAttempt((value) => value + 1));
 
   useEffect(() => {
     setResult(undefined);

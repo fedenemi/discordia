@@ -114,6 +114,7 @@ export function ConnectedNotificationCenter({
       model={model}
       onOpen={open}
       topInset={topInset}
+      browsingOlder={browsingOlder}
       settings={<MobilePushSettings />}
     />
   );

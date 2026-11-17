@@ -246,12 +246,12 @@ describe('Inline Android moderation', () => {
       banResult().id,
     ]);
   });
-  it('recovers the active ban catalog on foreground without a mutation', async () => {
+  it('reads the ban catalog once and not again when the app returns to the foreground', async () => {
     const { root, adapter } = await show();
     await press(root, 'Baneos activos');
     const initial = vi.mocked(adapter.listBans).mock.calls.length;
     await act(async () => nativeEvents.foreground?.('active'));
-    expect(vi.mocked(adapter.listBans).mock.calls.length).toBeGreaterThan(initial);
+    expect(vi.mocked(adapter.listBans).mock.calls.length).toBe(initial);
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
 });

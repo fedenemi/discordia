@@ -104,7 +104,7 @@ function StatusDetails({
       {snapshot && !snapshot.incidents.length && (
         <Text style={s.text}>No hay incidentes en esta página.</Text>
       )}
-      <Action title="Actualizar" press={model.refresh} />
+      {model.failed && <Action title="Reintentar" press={model.refresh} />}
       {model.cursor && <Action title="Primera página" press={model.first} />}
       {snapshot?.next_cursor && <Action title="Siguiente página" press={model.next} />}
     </>

@@ -10,7 +10,6 @@ import { randomUUID } from 'expo-crypto';
 import { bindMobileDirectLifecycle } from '../features/directMessages/DirectSession';
 import { openNativeSocket } from '../core/mobileChannelMessagesAdapter';
 import { loadMobileConfig } from '../core/config';
-import { MobileProfileLifecycle } from '../core/MobileProfileLifecycle';
 import { MotionPreference } from '../components/ui/motion';
 import { ToastProvider } from '../components/ui/ActionToast';
 import { MotionStack } from '../components/ui/MotionStack';
@@ -105,7 +104,6 @@ export default function RootLayout() {
               <MobilePresenceActivity>
                 <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
                   <MobileServerMetadataLifecycle />
-                  <MobileProfileLifecycle />
                   <LiveProfileRefresh />
                   <NotificationSessionProvider
                     adapter={mobileUnreadAdapter}

@@ -641,7 +641,7 @@ describe('Mobile unread indicators', () => {
     await act(async () => view.unmount());
   });
 
-  it('refreshes Servers on focus without redundant unread GETs (T5 / AC4)', async () => {
+  it('reads Servers once and nothing again on route focus (T5 / AC4)', async () => {
     const unreadAdapter: UnreadAdapter = {
       readServer: vi.fn(async id => snapshot(id, false)),
     };
@@ -654,13 +654,13 @@ describe('Mobile unread indicators', () => {
     expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await settle(() => focus.callbacks.forEach(callback => callback()));
-    expect(adapters.servers.list).toHaveBeenCalledTimes(2);
+    expect(adapters.servers.list).toHaveBeenCalledTimes(1);
     expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await act(async () => view.unmount());
   });
 
-  it('refreshes server details after they regain focus without duplicating the entry read', async () => {
+  it('reads server details once and nothing again when they regain focus', async () => {
     const unreadAdapter: UnreadAdapter = {
       readServer: vi.fn(async id => snapshot(id, false)),
     };
@@ -673,7 +673,7 @@ describe('Mobile unread indicators', () => {
     expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await settle(() => focus.callbacks.forEach(callback => callback()));
-    expect(adapters.servers.open).toHaveBeenCalledTimes(2);
+    expect(adapters.servers.open).toHaveBeenCalledTimes(1);
     expect(unreadAdapter.readServer).toHaveBeenCalledTimes(1);
 
     await act(async () => view.unmount());

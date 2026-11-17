@@ -19,7 +19,7 @@ afterEach(() => {
   clearActiveSession();
   vi.restoreAllMocks();
 });
-it('suspends hidden feeds and reauthorizes visible scopes after return and focus', async () => {
+it('suspends hidden feeds, reauthorizes visible scopes on return and reads nothing on window focus', async () => {
   setActiveSession(session);
   const detail = {
     id: serverId,
@@ -69,8 +69,10 @@ it('suspends hidden feeds and reauthorizes visible scopes after return and focus
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   expect(signals).toHaveLength(2);
   expect(open).toHaveBeenCalledTimes(1);
+  // Focusing an already visible window is not a reason to read again.
   await act(async () => window.dispatchEvent(new Event('focus')));
-  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(signals).toHaveLength(2);
   h.unmount();
   expect(signals.at(-1)!.aborted).toBe(true);
 });

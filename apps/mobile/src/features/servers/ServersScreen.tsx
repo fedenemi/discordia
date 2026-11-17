@@ -7,7 +7,6 @@ import { MotionView } from '../../components/ui/MotionView';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { BackHandler, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { ServerRail } from './ServerRail';
-import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { useServerRail } from './useServerRail';
 import { styles as railStyles } from './serverRail.styles';
 import { mobileServersAdapter } from '../../core/mobileServersAdapter';
@@ -140,7 +139,6 @@ export function ServersScreen({
       params: { server: undefined, channel: undefined, view: undefined },
     });
   };
-  useRefreshAfterFirstFocus(list.retry);
   const unread = useServerUnreadSnapshots(
     list.data.map(item => item.id),
     unreadAdapter,

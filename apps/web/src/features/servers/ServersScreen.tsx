@@ -23,7 +23,6 @@ import {
   type MemberRolesAdapter,
   type ProfileNamesReader,
   type ProfileSummariesReader,
-  refreshProfileSummaries,
   type ModerationAdapter,
   type InvitationsAdapter,
   type UnreadAdapter,
@@ -163,17 +162,6 @@ function useServerNavigation(
 }
 
 export function ServersScreen(props: Props) {
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState === 'visible') refreshProfileSummaries();
-    };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, []);
   const navigation = useServerNavigation(
     props.initialServerId,
     props.rememberServer,

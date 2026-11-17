@@ -15,7 +15,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { getMobileModerationAdapter } from '../../core/mobileModerationAdapter';
 import { ServerButton } from './ServerControls';
 import { admin, MemberAvatar } from './AdministrationUI';
-import { BanCatalog, useBanCatalogFocus } from './BanCatalog';
+import { BanCatalog } from './BanCatalog';
 import { ModerationAudit } from './ModerationAudit';
 import { ModerationReports } from './ModerationReports';
 
@@ -54,10 +54,6 @@ function ModerationWorkspace({
     props.enabled && state.available,
     section === 'audit',
     props.refreshNavigation,
-  );
-  useBanCatalogFocus(
-    section === 'bans' && state.available && !state.revoke.selected,
-    state.bans.refresh,
   );
   const reports = useModerationReports(
     props.serverId,

@@ -2,7 +2,6 @@ import { DirectMessagesEntry } from '../directMessages/DirectSession';
 import { NotificationCenterEntry } from '../notifications/ConnectedNotificationCenter';
 import Animated from 'react-native-reanimated';
 import { useRailTransform } from './railMotion';
-import { useRefreshAfterFirstFocus } from './useRefreshAfterFirstFocus';
 import { useState } from 'react';
 import { Image, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
@@ -154,8 +153,7 @@ function RailAccount({
   profile,
   reader,
 }: Pick<Props, 'user' | 'rail' | 'profile' | 'reader'>) {
-  const { state, retry } = useOwnProfile(reader);
-  useRefreshAfterFirstFocus(retry);
+  const { state } = useOwnProfile(reader);
   const { fontScale = 1 } = useWindowDimensions();
   const height = 56 * Math.max(1, fontScale);
   const name = state.status === 'ready' ? state.profile.displayName : user.displayName;

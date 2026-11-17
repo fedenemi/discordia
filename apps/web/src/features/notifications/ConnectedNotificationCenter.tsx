@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   createGatewayNotificationHistoryAdapter,
   createGatewayPushNotificationsAdapter,
@@ -87,16 +87,18 @@ export function ConnectedNotificationCenter({
   const model = useNotificationHistory(adapter, active);
   const direct = useOptionalDirectSession();
   const origins = useNotificationOrigins(model.items);
-  const browsingOlder = useRef(false);
-  useHistoryRefresh(model, !browsingOlder.current);
+  // A live refresh replaces the list with its first page, so it waits while the
+  // user is reading older entries.
+  const [browsingOlder, setBrowsingOlder] = useState(false);
+  useHistoryRefresh(model, !browsingOlder);
   const viewModel = {
     ...model,
     refresh: () => {
-      browsingOlder.current = false;
+      setBrowsingOlder(false);
       model.refresh();
     },
     loadMore: () => {
-      browsingOlder.current = true;
+      setBrowsingOlder(true);
       model.loadMore();
     },
   };
@@ -116,6 +118,7 @@ export function ConnectedNotificationCenter({
     <NotificationCenter
       model={viewModel}
       origins={origins}
+      browsingOlder={browsingOlder}
       onOpen={open}
       settings={
         <PushNotificationSettings adapter={push.adapter} config={push.config} />

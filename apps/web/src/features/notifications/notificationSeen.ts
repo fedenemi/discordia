@@ -111,27 +111,14 @@ export function useNotificationSeen(
   return retained.current.unseen;
 }
 
-/** Refresh visible history when Notifications announces a new entry and on
- * foreground return, never while a read is pending and never on a timer. Both
- * the badge and center reuse the existing bounded history adapter; no
- * message/read-progress command is sent by this presentation signal.
+/** Refresh visible history when Notifications announces a new entry, never while
+ * a read is pending and never on a timer or on window focus. Both the badge and
+ * center reuse the existing bounded history adapter; no message/read-progress
+ * command is sent by this presentation signal.
  */
 export function useHistoryRefresh(
   model: NotificationHistoryModel,
   enabled = true,
 ) {
   useLiveHistoryRefresh(model, enabled);
-  useEffect(() => {
-    if (!enabled) return;
-    const refresh = () => {
-      if (!model.loading && document.visibilityState !== 'hidden')
-        model.refresh();
-    };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [model.loading, model.refresh, enabled]);
 }

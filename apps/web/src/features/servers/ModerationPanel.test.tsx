@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -341,7 +342,7 @@ describe('Web active bans', () => {
       ).toBeNull(),
     );
   });
-  it('shows an empty catalog and refreshes it on focus without dispatching writes', async () => {
+  it('shows an empty catalog and reads nothing again on window focus', async () => {
     const adapter = adapterFixture();
     vi.mocked(adapter.listBans).mockResolvedValue({
       serverId,
@@ -352,7 +353,9 @@ describe('Web active bans', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Baneos activos' }));
     await screen.findByText(/No hay baneos activos/);
     fireEvent(window, new Event('focus'));
-    await waitFor(() => expect(adapter.listBans).toHaveBeenCalledTimes(2));
+    fireEvent(document, new Event('visibilitychange'));
+    await act(async () => {});
+    expect(adapter.listBans).toHaveBeenCalledTimes(1);
     expect(adapter.revokeBan).not.toHaveBeenCalled();
   });
 });
