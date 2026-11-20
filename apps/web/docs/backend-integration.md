@@ -13,7 +13,7 @@ chooses the delivery mode, supplies browser-only pieces and injects the result.
 | Register | `createGatewayRegistration(…, 'cookie')`            | A Gateway `504` is treated by the shared client as uncertain and followed by one recovery login.                                                                |
 | Restore  | `createProfileAwareRestore` (`platform/restore.ts`) | Refresh with the cookie, then read the profile for the display name. The profile read is best-effort: if it fails the session stays valid with a neutral label. |
 | Refresh  | `createSessionRefresh` from shared                  | Scheduled one minute before the access token expires, single-flight. A rejected credential clears the session; any other failure backs off and retries.         |
-| Logout   | `logOut()`                                          | Removes this browser's push device, revokes best-effort, then always clears the local session.                                                                  |
+| Logout   | `logOut()`                                          | Revokes best-effort, then always clears the local session.                                                                                                      |
 
 Restoration rejects both when there is no saved login and when the server
 cannot be reached, and the two cannot be told apart from the page (the cookie is
@@ -55,8 +55,8 @@ the shared session store when it connects, so a token refresh needs no rewiring.
   live, invitation redemption, channel messages, attachments, message search,
   mention options, profile names, moderation.
 - `social`: direct messages, presence, blocks, public profiles, own profile
-  reader/updater, notification history, push settings, two-factor, voice room
-  options, voice presence, private-call options.
+  reader/updater, notification history, two-factor, voice room options, voice
+  presence, private-call options.
 - `admin`: roles, channel role overrides, ownership transfers, invitations.
   Settings, forbidden words, custom emojis, metrics and deletion hang off the
   servers adapter.
@@ -102,34 +102,16 @@ is only known after the challenge request. Only the ID token leaves the module.
 
 ## Push
 
-Notifications owns delivery and the account-wide switch (`usePushSettings`, in
-account settings). `platform/push.ts` (`createWebPush`, exposed as
-`social.webPush`) only handles this browser:
-
-- It is available when all five `VITE_FIREBASE_*` values are set and the browser
-  supports service workers, Push and Notification. Otherwise the control says
-  the browser cannot receive push.
-- "Activar en este navegador" asks for the browser permission (only from that
-  button, never on load), registers `public/push-sw.js`, obtains an FCM token
-  and registers the device with a per-profile installation id stored under
-  `discordia.pushInstallation`. Firebase is imported dynamically, so a build
-  without push configuration never downloads it.
-- After sign-in `resume()` registers again silently when permission was already
-  granted; failures are swallowed because push must never block sign-in.
-- The service worker shows a notice only when no app window is visible and
-  posts the clicked notification's data to the page, which validates it with the
-  shared parser before navigating.
-- `logOut()` removes the device before revoking the session, while the token is
-  still valid.
-
-Checked in DIS-395 against the local stack and a real Firebase project: the
-browser registers its device, and a direct message sent while the window is
-hidden arrives as a notification. Clicking the notification was not checked.
+Web does not use push. It is an Android-only capability: the browser registers
+no service worker, never asks for notification permission, does not call the
+Notifications push routes and has no push switch in account settings. A user
+manages push from the Android app; on Web, mentions and direct messages are
+visible only through the in-app indicators and the notification centre.
 
 ## Failure handling to rely on
 
-- A `503` from an optional feature (2FA, push) surfaces as an "unavailable,
-  retry" message in that section; a `404` from push hides its control.
+- A `503` from an optional feature (2FA) surfaces as an "unavailable, retry"
+  message in that section.
 - Version conflicts and uncertain outcomes are owned by the shared hooks. The UI
   never resends a command whose result is unknown; it offers a read
   ("Comprobar") instead.

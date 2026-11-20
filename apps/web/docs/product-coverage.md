@@ -55,7 +55,7 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Presence dots and the own activity preference.
 - Account settings: profile (name, description, avatar), activity, security
   (2FA set-up with a locally rendered QR, recovery codes, disable), blocked
-  users, notices (account push switch and enabling push in this browser).
+  users.
 - Notification centre: recent mentions and direct messages; a row opens its
   channel or conversation.
 
@@ -67,10 +67,6 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - A dock strip that keeps the room controls visible while browsing elsewhere.
 - Private audio calls from a direct conversation: ring, accept, reject, cancel,
   hang up; the call layer sits above every other surface.
-- Background ringing: with push enabled in this browser and no Discordia window
-  visible, an incoming call shows a _Llamada entrante_ notification that stays
-  until the call stops ringing; a missed call leaves _Llamada perdida_. See
-  [background ringing](../../../docs/private-calls.md#background-ringing).
 - Camera and screen sharing in a connected private call. The toggles sit in the
   call bar; a video area opens under it only while some video is visible (the
   other person's screen or camera large, the rest as thumbnails, own camera
@@ -116,6 +112,9 @@ Client decisions:
 - Jumping to a search result. A result opens its channel at the newest message.
 - An author filter in search.
 - A ringtone for incoming calls in an open window; the call is visual only there.
+- Push notifications. They are Android-only: Web has no service worker, no
+  browser permission prompt, no push switch in account settings and no
+  background ringing, so a call rings on Web only while a window is open.
 - Adding members from the role view. Members are removed there and added from
   the Members section.
 - Listing mutes for members that are not loaded.
@@ -145,10 +144,8 @@ Session and environment:
   stays in the address bar.
 - The pending server-deletion locator is kept in `localStorage`
   (`discordia.serverDeletions`).
-- 2FA and push answer `503` on a stack where the feature is off; their sections
-  show "unavailable, retry".
-- Web push needs the `VITE_FIREBASE_*` build values; without them the browser
-  control reports that push is unavailable.
+- 2FA answers `503` on a stack where the feature is off; its section shows
+  "unavailable, retry".
 
 ## Verification status
 
@@ -162,10 +159,7 @@ Session and environment:
   voice channel, including a participant who joins while a camera is on.
 - Not checked: video in a voice channel with three or more participants (only
   unit-tested).
-- Checked against a real Firebase project on the local stack: the browser
-  registers for push and a direct message sent while the window is hidden
-  arrives as a notification. Google sign-in with a real client id opens a
+- Checked on the local stack: Google sign-in with a real client id opens a
   session.
 - Not checked: a two-browser voice or call with real audio, linking Google to
-  an existing password account, clicking a push notification, the production
-  Docker image.
+  an existing password account, the production Docker image.

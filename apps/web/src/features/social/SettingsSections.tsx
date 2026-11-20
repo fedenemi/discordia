@@ -6,7 +6,6 @@ import {
   useAuthSession,
   useOwnProfile,
   useProfileEditor,
-  usePushSettings,
   useTwoFactorManagement,
   useUserBlock,
   useUserBlockList,
@@ -335,86 +334,6 @@ export function BlockedSection() {
           Ver más
         </Button>
       ) : null}
-    </>
-  );
-}
-
-/**
- * The account-wide push switch. It is hidden when the deployment has push
- * turned off, which the backend signals with "not found" rather than an error.
- */
-export function PushSection({ social }: Section) {
-  const push = usePushSettings(social.push);
-  if (push.status === 'hidden') {
-    return (
-      <p className="ui-modal__hint">
-        Las notificaciones push no están disponibles en esta instalación.
-      </p>
-    );
-  }
-  if (push.status === 'loading') return <Skeleton width="60%" />;
-  if (push.status === 'error') {
-    return <Notice text={push.error} onRetry={push.retry} />;
-  }
-  return (
-    <div className="ui-form">
-      <label className="settings__switch">
-        <input
-          type="checkbox"
-          checked={push.enabled}
-          disabled={push.pending}
-          onChange={(event) => push.setEnabled(event.target.checked)}
-        />
-        Recibir notificaciones push de menciones y mensajes directos
-      </label>
-      <BrowserPush push={social.webPush} />
-    </div>
-  );
-}
-
-/**
- * This browser's own registration. The permission prompt is only ever opened
- * from this button, never on load, and a blocked permission is explained
- * because only the browser's site settings can undo it.
- */
-function BrowserPush({ push }: { push: SocialServices['webPush'] }) {
-  const [permission, setPermission] = useState(push.permission());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  if (!push.available) {
-    return (
-      <p className="ui-modal__hint">
-        Este navegador no puede recibir notificaciones push.
-      </p>
-    );
-  }
-  async function enable() {
-    setBusy(true);
-    setError('');
-    try {
-      await push.enable();
-    } catch {
-      setError('No pudimos activar las notificaciones en este navegador.');
-    } finally {
-      setPermission(push.permission());
-      setBusy(false);
-    }
-  }
-  if (permission === 'granted') {
-    return <p className="ui-modal__hint">Este navegador ya está activado.</p>;
-  }
-  return (
-    <>
-      <Button variant="ghost" busy={busy} onClick={() => void enable()}>
-        Activar en este navegador
-      </Button>
-      {permission === 'denied' ? (
-        <p className="ui-modal__hint">
-          El navegador tiene bloqueadas las notificaciones para este sitio.
-          Permitilas desde la configuración del sitio y volvé a intentar.
-        </p>
-      ) : null}
-      {error ? <Notice text={error} /> : null}
     </>
   );
 }

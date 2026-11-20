@@ -12,7 +12,7 @@ the wiring between the two.
 apps/web/src/
   main.tsx        entry: applies the theme, reads link fragments, mounts <App>
   app/            root gate, signed-in provider tree, workspace frame, dev preview
-  platform/       browser-only adapters: session wiring, services, WebRTC, push, Google proof
+  platform/       browser-only adapters: session wiring, services, WebRTC, Google proof
   design/         token binding, primitives, overlays, icons, motion presets
   shell/          the four-column frame and its panes (rail, channel list, dock)
   features/
@@ -119,7 +119,7 @@ rebuilt on every render, and an unconditional state update would loop.
   adapters, quiet unread state, and no social or admin services.
 
 `useServices()` reads them from context. `social` (direct messages, presence,
-profiles, blocks, history, push, 2FA, voice, calls) and `admin` (roles,
+profiles, blocks, history, 2FA, voice, calls) and `admin` (roles,
 overrides, ownership transfers, invitations) are optional; components that need
 them render nothing or hide their entry point when they are absent. This is how
 tests and the development preview run without a Gateway.
@@ -134,6 +134,5 @@ and is not shipped: the branch is behind `import.meta.env.DEV`.
 ## Build and delivery
 
 `apps/web/Dockerfile` builds the static bundle and serves it with the
-configuration in `deploy/nginx.conf`. `public/push-sw.js` is the Web push
-service worker; it has no fetch handler or cache. Public build values are listed in `.env.example`; none of
-them is a secret.
+configuration in `deploy/nginx.conf`. The app ships no service worker. Public
+build values are listed in `.env.example`; none of them is a secret.

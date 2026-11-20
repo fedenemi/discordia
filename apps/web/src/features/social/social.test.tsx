@@ -45,14 +45,6 @@ function fakeSocial(overrides: Partial<SocialServices> = {}): SocialServices {
     voiceRoom: {} as SocialServices['voiceRoom'],
     voicePresence: { watch: () => undefined },
     calls: {} as SocialServices['calls'],
-    webPush: {
-      available: true,
-      permission: () => 'default',
-      enable: vi.fn(async () => true),
-      resume: vi.fn(async () => undefined),
-      forget: vi.fn(async () => undefined),
-      onOpen: () => () => undefined,
-    },
     presence: {} as SocialServices['presence'],
     blocks: {
       list: vi.fn(async () => ({
@@ -93,12 +85,6 @@ function fakeSocial(overrides: Partial<SocialServices> = {}): SocialServices {
         nextCursor: null,
         lookbackDays: 30,
       })),
-    },
-    push: {
-      readSettings: vi.fn(async () => ({ pushEnabled: false })),
-      writeSettings: vi.fn(async (pushEnabled: boolean) => ({ pushEnabled })),
-      registerDevice: vi.fn(async () => undefined),
-      deleteDevice: vi.fn(async () => undefined),
     },
     twoFactor: {
       read: vi.fn(async () => ({ enabled: false })),
@@ -344,7 +330,7 @@ describe('settings', () => {
     expect(social.twoFactor.confirm).toHaveBeenCalledWith('123456');
   });
 
-  it('unblocks from the blocked list and toggles push', async () => {
+  it('unblocks from the blocked list and offers no push tab', async () => {
     const social = fakeSocial();
     await openTab(social, 'Bloqueos');
     await user.click(
@@ -352,19 +338,8 @@ describe('settings', () => {
     );
     await waitFor(() => expect(social.blocks.unblock).toHaveBeenCalled());
 
-    await user.click(screen.getByRole('radio', { name: 'Avisos' }));
-    const toggle = await screen.findByRole('checkbox');
-    await user.click(toggle);
-    await waitFor(() =>
-      expect(social.push.writeSettings).toHaveBeenCalledWith(
-        true,
-        expect.anything(),
-      ),
-    );
-    await user.click(
-      screen.getByRole('button', { name: 'Activar en este navegador' }),
-    );
-    expect(social.webPush.enable).toHaveBeenCalled();
+    // Push is Android-only: the browser has no switch to manage it.
+    expect(screen.queryByRole('radio', { name: 'Avisos' })).toBeNull();
   });
 });
 

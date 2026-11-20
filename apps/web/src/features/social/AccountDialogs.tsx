@@ -15,19 +15,17 @@ import {
   ActivitySection,
   BlockedSection,
   ProfileSection,
-  PushSection,
   SecuritySection,
 } from './SettingsSections';
 import './social.css';
 
-type Tab = 'profile' | 'activity' | 'security' | 'blocked' | 'push';
+type Tab = 'profile' | 'activity' | 'security' | 'blocked';
 
 const TABS: readonly { value: Tab; label: string }[] = [
   { value: 'profile', label: 'Perfil' },
   { value: 'activity', label: 'Estado' },
   { value: 'security', label: 'Seguridad' },
   { value: 'blocked', label: 'Bloqueos' },
-  { value: 'push', label: 'Avisos' },
 ];
 
 type DialogProps = { social: SocialServices; onClose: () => void };
@@ -47,7 +45,6 @@ export function SettingsDialog({ social, onClose }: DialogProps) {
         {tab === 'activity' ? <ActivitySection social={social} /> : null}
         {tab === 'security' ? <SecuritySection social={social} /> : null}
         {tab === 'blocked' ? <BlockedSection /> : null}
-        {tab === 'push' ? <PushSection social={social} /> : null}
       </div>
     </Modal>
   );
