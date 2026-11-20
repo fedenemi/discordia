@@ -86,9 +86,8 @@ flowchart TB
     payments["Mercado Pago (ARS) and PayPal (USD)<br/>Selected providers; owner integration pending;<br/>opt-in local Compose mocks"]
   end
   notifications -->|Local recovery email delivery| smtp
-  fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
+  fcm["Firebase Cloud Messaging<br/>Android push · opt-in"]
   notifications -. "Content-free push notices<br/>gate defaults off" .-> fcm
-  fcm -. "OS notification" .-> web
   fcm -. "OS notification" .-> mobile
   communications -->|Channel and server-metrics access decisions| servers
   servers -->|Exact message report target metadata| communications
