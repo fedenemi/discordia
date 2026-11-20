@@ -214,9 +214,16 @@ def create_flow():
         second["channels"], key=lambda channel: channel["id"]
     )
     after_concurrent = asyncio.run(database_snapshot())
-    expected = {"servers": 1, "memberships": 1, "roles": 1, "membership_roles": 1, "channels": 2, "community_outbox": 1}
+    # Two requests sharing one request id must leave exactly one server graph.
+    # Servers stages two outbox rows per created server in that transaction: the
+    # owner's servers.membership_changed.v1 projection for Notifications and the
+    # servers.live_dispatch.v1 "server.joined" event for the creator's own
+    # sockets (docs/contracts/realtime-gateway-v1.md). A third or fourth row
+    # would mean the replay staged events for a server it did not create.
+    expected = {"servers": 1, "memberships": 1, "roles": 1, "membership_roles": 1, "channels": 2, "community_outbox": 2}
     for table, delta in expected.items():
-        assert after_concurrent[table] - before_concurrent[table] == delta, table
+        actual = after_concurrent[table] - before_concurrent[table]
+        assert actual == delta, f"{table}: expected +{delta}, observed +{actual}"
     before_invalid = asyncio.run(database_snapshot())
     assert multipart(token, uuid4(), b"corrupt")[0] == 422
     assert asyncio.run(database_snapshot()) == before_invalid
