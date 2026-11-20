@@ -1,10 +1,8 @@
 package org.discordia.notifications.config
 
-import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.TimeUnit
 import org.discordia.notifications.application.UnreadPublicationPublisher
 import org.discordia.notifications.application.UnreadPublicationStore
+import org.discordia.notifications.application.UnreadPublicationWake
 import org.discordia.notifications.application.UnreadPublicationWorker
 import org.discordia.notifications.contract.UnreadEventCodec
 import org.slf4j.LoggerFactory
@@ -48,71 +46,91 @@ class UnreadPublicationConfiguration {
         name = ["enabled"],
         havingValue = "true",
     )
-    fun unreadPublicationRuntime(worker: UnreadPublicationWorker): UnreadPublicationRuntime =
-        UnreadPublicationRuntime(worker)
+    fun unreadPublicationRuntime(
+        worker: UnreadPublicationWorker,
+        wake: UnreadPublicationWake,
+    ): UnreadPublicationRuntime = UnreadPublicationRuntime(worker, wake)
 }
 
 /**
- * One bounded daemon loop owns publication and releases its reserved database session on shutdown.
+ * One daemon thread owns publication and releases its reserved database session on shutdown.
+ *
+ * The thread no longer scans the outbox on a fixed 250 ms delay. It publishes while there is work,
+ * then sleeps until a writer in this process commits a publication ([UnreadPublicationWake]) or the
+ * worker's next timed step is due. A burst therefore drains without pauses between scopes, and an
+ * idle service touches the database only for the two-second checkpoint the contract requires. After
+ * a failed scan it waits before trying again so a broken dependency is not hammered.
  */
-class UnreadPublicationRuntime(private val worker: UnreadPublicationWorker) : AutoCloseable {
+class UnreadPublicationRuntime(
+    private val worker: UnreadPublicationWorker,
+    private val wake: UnreadPublicationWake,
+) : AutoCloseable {
     private val monitor = Any()
-    private var executor: ScheduledExecutorService? = null
-    private var closed = false
+    private var thread: Thread? = null
+    @Volatile private var closed = false
 
     fun start() {
         synchronized(monitor) {
-            if (closed || executor != null) return
-            val scheduler = Executors.newSingleThreadScheduledExecutor { task ->
-                Thread(task, "unread-publication").also { it.isDaemon = true }
-            }
-            executor = scheduler
-            scheduler.scheduleWithFixedDelay(
-                ::runSafely,
-                INITIAL_DELAY_MILLIS,
-                SCAN_INTERVAL_MILLIS,
-                TimeUnit.MILLISECONDS,
-            )
+            if (closed || thread != null) return
+            thread =
+                Thread(::run, "unread-publication").also {
+                    it.isDaemon = true
+                    it.start()
+                }
         }
     }
 
     override fun close() {
-        val scheduler =
+        val running =
             synchronized(monitor) {
                 if (closed) return
                 closed = true
-                executor.also { executor = null }
+                thread.also { thread = null }
             }
-        scheduler?.shutdown()
+        wake.signal()
         try {
-            if (
-                scheduler != null &&
-                    !scheduler.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)
-            ) {
-                scheduler.shutdownNow()
-                scheduler.awaitTermination(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)
+            running?.join(SHUTDOWN_WAIT_MILLIS)
+            if (running?.isAlive == true) {
+                running.interrupt()
+                running.join(SHUTDOWN_WAIT_MILLIS)
             }
         } catch (_: InterruptedException) {
-            scheduler?.shutdownNow()
+            running?.interrupt()
             Thread.currentThread().interrupt()
         } finally {
             worker.close()
         }
     }
 
-    private fun runSafely() {
+    private fun run() {
+        while (!closed) {
+            val moreMayBeWaiting = runSafely()
+            if (closed) return
+            if (moreMayBeWaiting == true) continue
+            try {
+                wake.await(
+                    if (moreMayBeWaiting == null) FAILURE_WAIT_MILLIS
+                    else worker.millisUntilTimedWork()
+                )
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    /** Null means the scan failed; the durable outbox keeps the work for the next attempt. */
+    private fun runSafely(): Boolean? =
         try {
             worker.runOnce()
         } catch (_: Exception) {
             // Do not log broker payloads, connection details, or database error text.
             logger.warn("Unread publication scan failed; the durable outbox will be retried")
+            null
         }
-    }
 
     private companion object {
-        const val INITIAL_DELAY_MILLIS = 0L
-        const val SCAN_INTERVAL_MILLIS = 250L
-        const val SHUTDOWN_WAIT_SECONDS = 3L
+        const val FAILURE_WAIT_MILLIS = 250L
+        const val SHUTDOWN_WAIT_MILLIS = 3_000L
         val logger = LoggerFactory.getLogger(UnreadPublicationRuntime::class.java)
     }
 }

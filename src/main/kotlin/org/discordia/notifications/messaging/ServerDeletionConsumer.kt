@@ -2,6 +2,7 @@ package org.discordia.notifications.messaging
 
 import org.discordia.notifications.application.PermanentServerDeletionException
 import org.discordia.notifications.application.ServerDeletionHandler
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.ServerDeletionTopology
 import org.discordia.notifications.contract.EventTypes
 import org.discordia.notifications.contract.ServerDeletedEvent
@@ -18,6 +19,7 @@ import tools.jackson.databind.ObjectMapper
 class ServerDeletionConsumer(
     private val objectMapper: ObjectMapper,
     private val handler: ServerDeletionHandler,
+    private val work: WorkSignal = WorkSignal(),
 ) {
     @RabbitListener(
         id = ServerDeletionTopology.LISTENER_ID,
@@ -25,7 +27,12 @@ class ServerDeletionConsumer(
         containerFactory = "serverDeletionListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     /** Rejects malformed and conflicting requests permanently while transient failures retry. */

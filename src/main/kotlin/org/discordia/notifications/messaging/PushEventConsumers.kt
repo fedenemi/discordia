@@ -2,10 +2,15 @@ package org.discordia.notifications.messaging
 
 import java.util.UUID
 import org.discordia.notifications.application.DirectMessagePush
+import org.discordia.notifications.application.PrivateCallPush
 import org.discordia.notifications.application.PushRegistrationStore
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.PushTopology
 import org.discordia.notifications.contract.DirectMessageCreatedEvent
+import org.discordia.notifications.contract.EventEnvelope
 import org.discordia.notifications.contract.EventTypes
+import org.discordia.notifications.contract.PrivateCallRingEndedPayload
+import org.discordia.notifications.contract.PrivateCallRingingPayload
 import org.springframework.amqp.AmqpRejectAndDontRequeueException
 import org.springframework.amqp.ImmediateRequeueAmqpException
 import org.springframework.amqp.core.Message
@@ -33,6 +38,7 @@ import tools.jackson.databind.ObjectMapper
 class DirectMessagePushConsumer(
     private val mapper: ObjectMapper,
     private val handler: DirectMessagePush,
+    private val work: WorkSignal = WorkSignal(),
 ) {
     @RabbitListener(
         id = PushTopology.DIRECT_MESSAGES_LISTENER_ID,
@@ -40,7 +46,12 @@ class DirectMessagePushConsumer(
         containerFactory = "directMessagesListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     fun consume(body: ByteArray): Int = handler.handle(parse(body))
@@ -58,6 +69,61 @@ class DirectMessagePushConsumer(
     private companion object {
         const val MAX_EVENT_BYTES = 16 * 1024
         val EVENT_TYPE = object : TypeReference<DirectMessageCreatedEvent>() {}
+    }
+}
+
+/**
+ * Turns the two Communications private-call ringing facts into push work.
+ *
+ * Both event types arrive on one queue so the ringing and ended facts of a call are normally
+ * consumed in the order Communications published them; the handlers still tolerate the opposite
+ * order and redelivery. The envelope type selects the payload contract before it is bound, and
+ * anything else on the queue is a contract violation. Malformed events are dead-lettered at once;
+ * transient database failures use the shared bounded retry, which at worst loses a best-effort
+ * notice whose call has stopped ringing by then.
+ */
+@Component
+@Profile("!migration")
+class PrivateCallPushConsumer(
+    private val mapper: ObjectMapper,
+    private val handler: PrivateCallPush,
+) {
+    @RabbitListener(
+        id = PushTopology.PRIVATE_CALLS_LISTENER_ID,
+        queues = [PushTopology.PRIVATE_CALLS_QUEUE],
+        containerFactory = "directMessagesListenerContainerFactory",
+    )
+    fun consumeMessage(body: ByteArray) {
+        consume(body)
+    }
+
+    fun consume(body: ByteArray): Int =
+        when (val payload = parse(body)) {
+            is PrivateCallRingingPayload -> handler.ringing(payload)
+            is PrivateCallRingEndedPayload -> handler.ringEnded(payload)
+            else -> error("unreachable: parse returns only the two call payloads")
+        }
+
+    private fun parse(body: ByteArray): Any =
+        try {
+            require(body.size <= MAX_EVENT_BYTES)
+            val type = mapper.readTree(body).get("type")?.takeIf(JsonNode::isString)?.asString()
+            val event: EventEnvelope<*> =
+                when (type) {
+                    EventTypes.PRIVATE_CALL_RINGING -> mapper.readValue(body, RINGING_TYPE)
+                    EventTypes.PRIVATE_CALL_RING_ENDED -> mapper.readValue(body, RING_ENDED_TYPE)
+                    else -> throw IllegalArgumentException("Unexpected private-call event type")
+                }
+            requireNotNull(event.payload)
+        } catch (failure: Exception) {
+            throw AmqpRejectAndDontRequeueException("Malformed private-call event", failure)
+        }
+
+    private companion object {
+        const val MAX_EVENT_BYTES = 16 * 1024
+        val RINGING_TYPE = object : TypeReference<EventEnvelope<PrivateCallRingingPayload>>() {}
+        val RING_ENDED_TYPE =
+            object : TypeReference<EventEnvelope<PrivateCallRingEndedPayload>>() {}
     }
 }
 

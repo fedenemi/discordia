@@ -1,9 +1,10 @@
 # discordia-notifications
 
-Notifications contains the V1–V8 PostgreSQL persistence model, strict versioned
+Notifications contains the V1–V9 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
-password-recovery email delivery, FCM push notices for mentions and direct messages,
+password-recovery email delivery, FCM push notices for mentions, direct messages and
+ringing private calls,
 and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
 before bounded cleanup and durable completion acknowledgements.
 
@@ -340,9 +341,15 @@ and [ADR 0006](../discordia-infra/docs/adr/0006-live-unread-notifications.md).
 The publisher sends persistent messages to the durable
 `discordia.notifications.unread` topic exchange using the contract's changed
 and checkpoint routing keys. One Notifications process owns publication at a
-time through a PostgreSQL session advisory lock. A single-threaded 250 ms
-fixed-delay scan loop publishes one due scope per pass, outside the writer
-transaction. A new publisher epoch starts after ownership is reacquired.
+time through a PostgreSQL session advisory lock. A single publisher thread
+publishes one due scope per pass, outside the writer transaction, and keeps
+going while scopes are due. When nothing is due it sleeps until a writer in the
+same process commits a publication, or until its next timed step: the
+two-second checkpoint, or about 300 ms after a failed attempt so the first
+retry is on time. It no longer scans the outbox every 250 ms. A commit made by
+another Notifications process cannot wake the owner, so that scope waits for
+the owner's next checkpoint wake-up, at most two seconds. A new publisher epoch
+starts after ownership is reacquired.
 
 The publisher waits up to two seconds for a correlated RabbitMQ confirmation.
 An ACK without a return is confirmed; the contract also permits the exact
@@ -405,14 +412,34 @@ provisional Servers visibility fixture and configured service credential. The
 real Servers provider and final Gateway identity contract remain pending under
 DIS-150 and DIS-99.
 
+## Background workers
+
+Four workers used to query their tables on a fixed delay for the life of the
+process: push delivery (500 ms) and the recovery-email, channel-deletion and
+server-deletion retries (1 s each). Each now runs on its own thread through
+`SignalledWorkLoop`:
+
+- It keeps its old cadence for 60 seconds after a reason to expect work:
+  process start, an event consumer finishing a message (`WorkSignal`), or, for
+  push and recovery email, a run that did something.
+- Outside that window it sleeps until the next signal and otherwise looks every
+  30 seconds. That sweep finds work queued by another Notifications process and
+  retries whose deadline is long.
+
+A retry whose deadline falls outside the 60-second window can therefore start
+up to 30 seconds late, and a deletion cleanup that needs more than 60 seconds
+of bounded passes continues at the 30-second sweep unless another event
+arrives. Notification-history expiry is retention, not delivery, and still
+runs every 5 seconds. No configuration is involved.
+
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 8 succeeded, all fifteen
+only when the process is live, Flyway versions 1 through 9 succeeded, all fifteen
 application tables, unread-outbox/server-deletion index pairs, mute/mention cleanup and push indexes are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, server-deletion, membership, mention, direct-message and
-session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
+channel-activity, channel-deletion, server-deletion, membership, mention, direct-message,
+private-call and session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
@@ -531,6 +558,20 @@ Communications 0013. Run `./gradlew test --tests '*NotificationHistory*' --tests
 --no-daemon`, then the full repository checks and runtime image build. Real PostgreSQL/RabbitMQ and
 installed-device acceptance are distinct evidence.
 
+### Live cue for new history
+
+When a mention inserts a history entry, Notifications publishes
+`notifications.live_dispatch.v1` to `discordia.events` after the transaction
+commits. Communications relays it to that user's connected sessions as
+`notification.history.changed`
+(`discordia-infra/docs/contracts/realtime-gateway-v1.md`), and clients read the
+history endpoint again instead of polling it. The cue names only the recipients
+(at most 20 per message) and carries no entry. A redelivered mention inserts
+nothing and announces nobody. The cue is not stored in an outbox: it has no
+durable consumer, a broker failure is logged and never fails the mention, and a
+lost cue is repaired by the read clients make when their session socket
+reconnects. No migration and no configuration.
+
 ## Push notifications
 
 Apply **one new migration, V8__push_notifications.sql**, outside API startup. It adds
@@ -551,6 +592,29 @@ failures after 5 s, 30 s and 2 min. `UNREGISTERED`, `INVALID_ARGUMENT` and `SEND
 remove the registration. `users.session_revoked.v1` (queue
 `discordia.notifications.session-revocations.v1`) removes devices of the revoked session. Both
 listeners run while push is disabled; intake then records nothing.
+
+### Private-call ringing
+
+Apply **one new migration, V9__private_call_push.sql**, outside API startup. It lets
+`push_deliveries` hold the kinds `call` and `call_ended` and adds the nullable `call_outcome` and
+`expires_at` columns; it adds no table, index or grant. Readiness then also requires V9 and the
+private-call listener.
+
+Communications publishes `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1`; both are bound to the single queue
+`discordia.notifications.private-calls.v1`, so one call's events normally arrive in order. Ringing
+queues one notice per registered callee device when the account switch is on, keyed by device and
+call ID, and the row is discarded once `ring_deadline` has passed. Ring ended **replaces** that row
+with the ended notice, which also cancels a ring that was never sent; a ringing event arriving
+after its ended notice is ignored. The worker completes or retries a row only for the attempt and
+kind it claimed, so a ring request still in flight cannot remove the notice that replaced it.
+
+FCM receives `Llamada entrante` on the Android channel `discordia-calls` with a 30-second lifetime,
+then `Llamada perdida` (cancelled, no answer, caller disconnected) or `Llamada finalizada`
+(answered or rejected elsewhere) on the silent `discordia-call-status` channel. Both use the call
+ID as tag, so the device replaces the ringing notice itself, even with the app closed. Web gets
+the same facts as data-only messages. Notifications never decides call state and adds no
+environment variable; the existing `PUSH_NOTIFICATIONS_ENABLED` gate applies.
 
 The canonical [push contract](../discordia-infra/docs/contracts/push-notifications-v1.md) defines
 routes, payloads, FCM message shapes, policy and rollout. Focused verification uses real

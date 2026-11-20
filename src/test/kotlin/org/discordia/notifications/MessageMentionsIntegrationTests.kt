@@ -80,6 +80,24 @@ class MessageMentionsIntegrationTests {
     }
 
     @Test
+    fun liveCueNamesOnlyUsersWhoseHistoryEntryThisDeliveryInserted() = database { db ->
+        val announced = mutableListOf<List<UUID>>()
+        val store =
+            PostgresMessageMentionsStore(
+                db.namedJdbc,
+                PostgresUnreadPublicationStore(db.namedJdbc),
+                NO_PUSH,
+                HistoryLiveCues { users -> announced += users.toList() },
+            )
+        // History keeps only recent mentions, so the event must be inside the retention window.
+        val event = payload(5).copy(occurredAt = java.time.Instant.now().minusSeconds(60))
+        db.transaction { store.record(event) }
+        // A redelivered event inserts no entry, so it announces nobody.
+        db.transaction { store.record(event) }
+        assertEquals(listOf(listOf(USER), emptyList()), announced)
+    }
+
+    @Test
     fun missingProjectionsRollBackTheWholeAudienceAndDeparturesDoNotTransferToRejoins() =
         database { db ->
             val store =
@@ -256,7 +274,7 @@ class MessageMentionsIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(4, db.migrate())
+            assertEquals(5, db.migrate())
             assertEquals(
                 Status.UP,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,

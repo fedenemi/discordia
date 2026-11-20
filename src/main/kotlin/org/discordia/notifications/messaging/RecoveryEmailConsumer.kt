@@ -3,6 +3,7 @@ package org.discordia.notifications.messaging
 import org.discordia.notifications.application.PermanentRecoveryEmailException
 import org.discordia.notifications.application.RecoveryEmailHandler
 import org.discordia.notifications.application.RecoveryEmailOutcome
+import org.discordia.notifications.application.WorkSignal
 import org.discordia.notifications.config.RecoveryEmailTopology
 import org.discordia.notifications.contract.EventTypes
 import org.discordia.notifications.contract.PasswordRecoveryRequestedEvent
@@ -25,6 +26,7 @@ import tools.jackson.databind.ObjectMapper
 class RecoveryEmailConsumer(
     private val objectMapper: ObjectMapper,
     private val handler: RecoveryEmailHandler,
+    private val work: WorkSignal = WorkSignal(),
 ) {
 
     /**
@@ -37,7 +39,12 @@ class RecoveryEmailConsumer(
         containerFactory = "recoveryEmailListenerContainerFactory",
     )
     fun consumeMessage(body: ByteArray) {
-        consume(body)
+        try {
+            consume(body)
+        } finally {
+            // Handling may have queued background work; let its worker look now.
+            work.signal()
+        }
     }
 
     /** Parses and dispatches one event, translating permanent work to explicit broker rejection. */

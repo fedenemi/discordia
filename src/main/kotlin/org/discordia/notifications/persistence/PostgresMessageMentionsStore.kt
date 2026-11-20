@@ -1,6 +1,7 @@
 package org.discordia.notifications.persistence
 
 import java.util.UUID
+import org.discordia.notifications.application.HistoryLiveCues
 import org.discordia.notifications.application.MentionIdentityConflictException
 import org.discordia.notifications.application.MentionProjectionLagException
 import org.discordia.notifications.application.MessageMentionsStore
@@ -30,6 +31,7 @@ class PostgresMessageMentionsStore(
     private val jdbc: NamedParameterJdbcTemplate,
     private val publications: UnreadPublicationStore,
     private val push: PushDeliveryRecorder,
+    private val live: HistoryLiveCues = HistoryLiveCues.NONE,
 ) : MessageMentionsStore {
     /**
      * Enlists in the application transaction before any lock or write. Every recipient identity is
@@ -57,6 +59,9 @@ class PostgresMessageMentionsStore(
         if (activity == null || activity.sequence < payload.sequence)
             throw MentionProjectionLagException()
         val recorded = recordHistory(parameters)
+        val users = payload.recipients.associate { it.membershipId to it.userId }
+        // Only users whose entry this delivery inserted are told, so a replay announces nothing.
+        live.historyChanged(recorded.map(users::getValue))
         push.recordMentions(
             payload.serverId,
             payload.channelId,
@@ -69,7 +74,6 @@ class PostgresMessageMentionsStore(
             jdbc.query(UPSERT, parameters) { row, _ ->
                 row.getObject("membership_id", UUID::class.java)
             }
-        val users = payload.recipients.associate { it.membershipId to it.userId }
         changed.forEach { membership ->
             publications.record(
                 UnreadPublicationScope(

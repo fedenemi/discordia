@@ -110,7 +110,7 @@ class NotificationMuteIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(5, db.migrate())
+            assertEquals(6, db.migrate())
             assertEquals(
                 Status.UP,
                 SchemaHealthIndicator(db.dataSource, DatabaseProperties()).health().status,

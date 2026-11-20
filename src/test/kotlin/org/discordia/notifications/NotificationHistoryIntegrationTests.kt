@@ -121,7 +121,7 @@ class NotificationHistoryIntegrationTests {
             )
             val health = SchemaHealthIndicator(db.dataSource, DatabaseProperties())
             assertEquals(Status.DOWN, health.health().status)
-            assertEquals(2, db.migrate())
+            assertEquals(3, db.migrate())
             assertEquals(Status.UP, health.health().status)
             assertEquals(
                 "mentions",

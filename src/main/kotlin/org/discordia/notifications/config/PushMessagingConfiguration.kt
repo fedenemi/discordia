@@ -20,7 +20,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.annotation.Profile
 
-/** Stable RabbitMQ resource names for the two push-related projections. */
+/** Stable RabbitMQ resource names for the push-related projections. */
 object PushTopology {
     /** Listener container ID used by the direct-message readiness check. */
     const val DIRECT_MESSAGES_LISTENER_ID = "directMessagesListener"
@@ -37,6 +37,25 @@ object PushTopology {
     /** Routing key used to send failed direct-message deliveries to their dead-letter queue. */
     const val DIRECT_MESSAGES_DEAD_LETTER_ROUTING_KEY =
         "discordia.notifications.direct-messages.v1.failed"
+
+    /** Listener container ID used by the private-call readiness check. */
+    const val PRIVATE_CALLS_LISTENER_ID = "privateCallsListener"
+
+    /** Routing key of the Communications-owned fact that a private call started ringing. */
+    const val PRIVATE_CALL_RINGING_ROUTING_KEY = "communications.private_call_ringing.v1"
+
+    /** Routing key of the Communications-owned fact that a private call stopped ringing. */
+    const val PRIVATE_CALL_RING_ENDED_ROUTING_KEY = "communications.private_call_ring_ended.v1"
+
+    /** Durable queue receiving both ringing facts, which keeps one call's events in order. */
+    const val PRIVATE_CALLS_QUEUE = "discordia.notifications.private-calls.v1"
+
+    /** Durable queue retaining malformed or exhausted private-call deliveries. */
+    const val PRIVATE_CALLS_DEAD_LETTER_QUEUE = "discordia.notifications.private-calls.v1.dlq"
+
+    /** Routing key used to send failed private-call deliveries to their dead-letter queue. */
+    const val PRIVATE_CALLS_DEAD_LETTER_ROUTING_KEY =
+        "discordia.notifications.private-calls.v1.failed"
 
     /** Listener container ID used by the session-revocation readiness check. */
     const val SESSION_REVOCATIONS_LISTENER_ID = "sessionRevocationsListener"
@@ -57,13 +76,14 @@ object PushTopology {
 }
 
 /**
- * Declares the durable direct-message and session-revocation queues.
+ * Declares the durable direct-message, private-call and session-revocation queues.
  *
- * Both listeners run even while push delivery is disabled. The revocation consumer must always be
- * able to withdraw registrations, and declaring the direct-message queue lets Communications route
- * its mandatory event; the direct-message handler simply records nothing while push is off. Both
- * reuse the shared bounded retry schedule (1 s, 2 s, 4 s). Exhausted direct-message deliveries are
- * dead-lettered; revocations requeue on database failure because losing one is a security issue.
+ * All listeners run even while push delivery is disabled. The revocation consumer must always be
+ * able to withdraw registrations, and declaring the direct-message and private-call queues lets
+ * Communications route its mandatory events; their handlers simply record nothing while push is
+ * off. All reuse the shared bounded retry schedule (1 s, 2 s, 4 s). Exhausted direct-message and
+ * private-call deliveries are dead-lettered; revocations requeue on database failure because losing
+ * one is a security issue.
  */
 @Configuration(proxyBeanMethods = false)
 @Profile("!migration")
@@ -99,6 +119,44 @@ class PushMessagingConfiguration {
             .with(PushTopology.DIRECT_MESSAGES_DEAD_LETTER_ROUTING_KEY)
 
     @Bean
+    fun privateCallsQueue(): Queue =
+        durableQueue(
+            PushTopology.PRIVATE_CALLS_QUEUE,
+            PushTopology.PRIVATE_CALLS_DEAD_LETTER_ROUTING_KEY,
+        )
+
+    @Bean
+    fun privateCallRingingBinding(
+        privateCallsQueue: Queue,
+        @Qualifier("eventsExchange") eventsExchange: TopicExchange,
+    ): Binding =
+        BindingBuilder.bind(privateCallsQueue)
+            .to(eventsExchange)
+            .with(PushTopology.PRIVATE_CALL_RINGING_ROUTING_KEY)
+
+    @Bean
+    fun privateCallRingEndedBinding(
+        privateCallsQueue: Queue,
+        @Qualifier("eventsExchange") eventsExchange: TopicExchange,
+    ): Binding =
+        BindingBuilder.bind(privateCallsQueue)
+            .to(eventsExchange)
+            .with(PushTopology.PRIVATE_CALL_RING_ENDED_ROUTING_KEY)
+
+    @Bean
+    fun privateCallsDeadLetterQueue(): Queue =
+        Queue(PushTopology.PRIVATE_CALLS_DEAD_LETTER_QUEUE, true, false, false)
+
+    @Bean
+    fun privateCallsDeadLetterBinding(
+        privateCallsDeadLetterQueue: Queue,
+        @Qualifier("deadLetterExchange") deadLetterExchange: DirectExchange,
+    ): Binding =
+        BindingBuilder.bind(privateCallsDeadLetterQueue)
+            .to(deadLetterExchange)
+            .with(PushTopology.PRIVATE_CALLS_DEAD_LETTER_ROUTING_KEY)
+
+    @Bean
     fun sessionRevocationsQueue(): Queue =
         durableQueue(
             PushTopology.SESSION_REVOCATIONS_QUEUE,
@@ -127,7 +185,7 @@ class PushMessagingConfiguration {
             .to(deadLetterExchange)
             .with(PushTopology.SESSION_REVOCATIONS_DEAD_LETTER_ROUTING_KEY)
 
-    /** Direct messages: three bounded retries, then the dead-letter queue. */
+    /** Direct messages and private calls: three bounded retries, then their dead-letter queue. */
     @Bean
     fun directMessagesListenerContainerFactory(
         connectionFactory: ConnectionFactory,

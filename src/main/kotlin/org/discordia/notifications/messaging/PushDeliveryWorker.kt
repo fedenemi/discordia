@@ -1,11 +1,13 @@
 package org.discordia.notifications.messaging
 
+import jakarta.annotation.PostConstruct
+import jakarta.annotation.PreDestroy
 import org.discordia.notifications.application.PushDelivery
+import org.discordia.notifications.application.WorkSignal
 import org.slf4j.LoggerFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Profile
 import org.springframework.dao.DataAccessException
-import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
 /**
@@ -18,20 +20,33 @@ import org.springframework.stereotype.Component
 @Component
 @Profile("!migration")
 @ConditionalOnProperty(prefix = "discordia.push", name = ["enabled"], havingValue = "true")
-class PushDeliveryWorker(private val delivery: PushDelivery) {
+class PushDeliveryWorker(private val delivery: PushDelivery, work: WorkSignal = WorkSignal()) {
+
+    private val loop =
+        SignalledWorkLoop("push-delivery", work, POLL_INTERVAL_MILLIS) { deliverDueWork() }
+
+    @PostConstruct fun start() = loop.start()
+
+    @PreDestroy fun stop() = loop.stop()
+
     private val logger = LoggerFactory.getLogger(PushDeliveryWorker::class.java)
 
-    @Scheduled(fixedDelay = POLL_INTERVAL_MILLIS)
-    fun deliverDueWork() {
+    /** Returns true when at least one notice was attempted, so the loop stays attentive. */
+    fun deliverDueWork(): Boolean {
+        var attempted = false
         try {
-            repeat(MAX_DELIVERIES_PER_RUN) { if (!delivery.deliverNext()) return }
+            repeat(MAX_DELIVERIES_PER_RUN) {
+                if (!delivery.deliverNext()) return attempted
+                attempted = true
+            }
         } catch (failure: DataAccessException) {
             logger.warn("Push delivery run stopped: {}", failure.javaClass.simpleName)
         }
+        return attempted
     }
 
     private companion object {
-        /** Keeps notices prompt without a busy loop when the queue is empty. */
+        /** Cadence while work is expected; an idle worker waits for a signal instead. */
         const val POLL_INTERVAL_MILLIS: Long = 500
 
         /** Bounds one run so a burst cannot monopolize the scheduler thread. */

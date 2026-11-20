@@ -8,6 +8,7 @@ import kotlin.test.*
 import org.discordia.notifications.config.AmqpTopology
 import org.discordia.notifications.config.PushTopology
 import org.discordia.notifications.health.DirectMessagesListenerHealthIndicator
+import org.discordia.notifications.health.PrivateCallsListenerHealthIndicator
 import org.discordia.notifications.health.SessionRevocationsListenerHealthIndicator
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeEach
@@ -33,7 +34,8 @@ import tools.jackson.databind.json.JsonMapper
 
 /**
  * End to end through the real broker, PostgreSQL, HTTP routes, worker and a loopback FCM stub:
- * registration, direct-message intake, delivery, session revocation and dead-lettering.
+ * registration, direct-message and private-call intake, delivery, session revocation and
+ * dead-lettering.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -45,11 +47,13 @@ class PushRabbitIntegrationTests {
     @Autowired private lateinit var mvc: MockMvc
     @Autowired private lateinit var directMessages: DirectMessagesListenerHealthIndicator
     @Autowired private lateinit var revocations: SessionRevocationsListenerHealthIndicator
+    @Autowired private lateinit var privateCalls: PrivateCallsListenerHealthIndicator
 
     @BeforeEach
     fun reset() {
         admin.purgeQueue(PushTopology.DIRECT_MESSAGES_DEAD_LETTER_QUEUE, false)
         admin.purgeQueue(PushTopology.SESSION_REVOCATIONS_DEAD_LETTER_QUEUE, false)
+        admin.purgeQueue(PushTopology.PRIVATE_CALLS_DEAD_LETTER_QUEUE, false)
         database.clear()
         fcm.requests.clear()
     }
@@ -77,6 +81,36 @@ class PushRabbitIntegrationTests {
         publish(PushTopology.DIRECT_MESSAGES_ROUTING_KEY, directMessage())
         Thread.sleep(1_500)
         assertEquals(1, fcm.sends().size)
+    }
+
+    @Test
+    fun aRingingCallRingsTheDeviceAndItsEndReplacesTheNotice() {
+        assertEquals(Status.UP, privateCalls.health().status)
+        register()
+        val call = UUID.randomUUID()
+        publish(PushTopology.PRIVATE_CALL_RINGING_ROUTING_KEY, callEvent(call, ringing = true))
+        awaitUnread("ring", Duration.ofSeconds(20)) { fcm.sends().size == 1 }
+        publish(PushTopology.PRIVATE_CALL_RING_ENDED_ROUTING_KEY, callEvent(call, ringing = false))
+        awaitUnread("ring end", Duration.ofSeconds(20)) { fcm.sends().size == 2 }
+        val (ring, ended) =
+            fcm.sends().map { JsonMapper.builder().build().readTree(it.body)["message"] }
+        assertEquals("call", ring["data"]["type"].asString())
+        assertEquals("discordia-calls", ring["android"]["notification"]["channel_id"].asString())
+        assertEquals("call_ended", ended["data"]["type"].asString())
+        assertEquals("rejected", ended["data"]["outcome"].asString())
+        assertEquals("Llamada finalizada", ended["notification"]["body"].asString())
+        listOf(ring, ended).forEach {
+            assertEquals(call.toString(), it["android"]["notification"]["tag"].asString())
+            assertEquals(call.toString(), it["data"]["call_id"].asString())
+        }
+        awaitUnread("delivery completion") { count("push_deliveries") == 0 }
+
+        publish(
+            PushTopology.PRIVATE_CALL_RINGING_ROUTING_KEY,
+            callEvent(UUID.randomUUID(), ringing = true).replace("\"callee_id\"", "\"callee\""),
+        )
+        assertNotNull(template.receive(PushTopology.PRIVATE_CALLS_DEAD_LETTER_QUEUE, 10_000))
+        assertEquals(0, count("push_deliveries"))
     }
 
     @Test
@@ -113,6 +147,20 @@ class PushRabbitIntegrationTests {
             """"occurred_at":"$now","payload":{"conversation_id":"${UUID.randomUUID()}",""" +
             """"message_id":"${UUID.randomUUID()}","author_id":"${UUID.randomUUID()}",""" +
             """"recipient_id":"$RECIPIENT","sequence":"1","created_at":"$now"}}"""
+    }
+
+    private fun callEvent(call: UUID, ringing: Boolean): String {
+        val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+        val ids =
+            """"call_id":"$call","conversation_id":"${UUID.randomUUID()}",""" +
+                """"caller_id":"${UUID.randomUUID()}","callee_id":"$RECIPIENT","""
+        val (type, facts) =
+            if (ringing)
+                "private_call_ringing" to
+                    """"started_at":"$now","ring_deadline":"${now.plusSeconds(30)}""""
+            else "private_call_ring_ended" to """"outcome":"rejected","ended_at":"$now""""
+        return """{"id":"${UUID.randomUUID()}","type":"communications.$type.v1",""" +
+            """"occurred_at":"$now","payload":{$ids$facts}}"""
     }
 
     private fun publish(routingKey: String, json: String) =

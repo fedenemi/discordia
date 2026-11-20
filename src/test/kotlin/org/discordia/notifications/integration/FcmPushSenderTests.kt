@@ -15,6 +15,7 @@ import org.discordia.notifications.application.PushNotice
 import org.discordia.notifications.application.PushPlatform
 import org.discordia.notifications.application.PushSendResult
 import org.discordia.notifications.config.PushProperties
+import org.discordia.notifications.contract.PrivateCallRingOutcome
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
@@ -94,6 +95,61 @@ class FcmPushSenderTests {
             ),
             web["data"].properties().associate { it.key to it.value.asString() },
         )
+    }
+
+    @Test
+    fun aRingingCallRingsOnItsOwnChannelAndItsEndedNoticeReplacesItQuietly() {
+        val sender = sender()
+        sender.send(call(PushPlatform.ANDROID, PushKind.CALL))
+        sender.send(
+            call(PushPlatform.ANDROID, PushKind.CALL_ENDED, PrivateCallRingOutcome.NO_ANSWER)
+        )
+        sender.send(
+            call(PushPlatform.ANDROID, PushKind.CALL_ENDED, PrivateCallRingOutcome.ANSWERED)
+        )
+        sender.send(call(PushPlatform.WEB, PushKind.CALL))
+        sender.send(call(PushPlatform.WEB, PushKind.CALL_ENDED, PrivateCallRingOutcome.CANCELLED))
+        val (ring, missed, handled, webRing, webEnded) =
+            fcm.sends().map { mapper.readTree(it.body)["message"] }
+        val ids =
+            mapOf(
+                "call_id" to MESSAGE.toString(),
+                "conversation_id" to CONVERSATION.toString(),
+                "caller_id" to AUTHOR.toString(),
+            )
+
+        assertEquals("Llamada entrante", ring["notification"]["body"].asString())
+        assertEquals("discordia-calls", ring["android"]["notification"]["channel_id"].asString())
+        assertEquals(MESSAGE.toString(), ring["android"]["notification"]["tag"].asString())
+        assertEquals("30s", ring["android"]["ttl"].asString())
+        assertEquals("HIGH", ring["android"]["priority"].asString())
+        assertEquals(mapOf("type" to "call") + ids, strings(ring["data"]))
+
+        listOf(missed to "Llamada perdida", handled to "Llamada finalizada").forEach { (it, text) ->
+            assertEquals(text, it["notification"]["body"].asString())
+            assertEquals(
+                "discordia-call-status",
+                it["android"]["notification"]["channel_id"].asString(),
+            )
+            assertEquals(MESSAGE.toString(), it["android"]["notification"]["tag"].asString())
+            assertEquals("600s", it["android"]["ttl"].asString())
+        }
+        assertEquals(
+            mapOf("type" to "call_ended") + ids + ("outcome" to "no_answer"),
+            strings(missed["data"]),
+        )
+
+        assertNull(webRing["notification"])
+        assertEquals("30", webRing["webpush"]["headers"]["TTL"].asString())
+        assertEquals(
+            mapOf("type" to "call") +
+                ids +
+                mapOf("title" to "Discordia", "body" to "Llamada entrante"),
+            strings(webRing["data"]),
+        )
+        assertEquals("600", webEnded["webpush"]["headers"]["TTL"].asString())
+        assertEquals("cancelled", webEnded["data"]["outcome"].asString())
+        assertEquals("Llamada perdida", webEnded["data"]["body"].asString())
     }
 
     @Test
@@ -183,6 +239,25 @@ class FcmPushSenderTests {
             conversationId = CONVERSATION.takeIf { kind == PushKind.DIRECT_MESSAGE },
             authorId = AUTHOR.takeIf { kind == PushKind.DIRECT_MESSAGE },
         )
+
+    private fun call(
+        platform: PushPlatform,
+        kind: PushKind,
+        outcome: PrivateCallRingOutcome? = null,
+    ) =
+        PushNotice(
+            installationId = UUID.randomUUID(),
+            messageId = MESSAGE,
+            platform = platform,
+            token = "${platform.wire}-token",
+            kind = kind,
+            conversationId = CONVERSATION,
+            authorId = AUTHOR,
+            callOutcome = outcome,
+        )
+
+    private fun strings(node: tools.jackson.databind.JsonNode) =
+        node.properties().associate { it.key to it.value.asString() }
 
     private companion object {
         val MESSAGE: UUID = UUID.fromString("78000000-0000-4000-8000-000000000003")

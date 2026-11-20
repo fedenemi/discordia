@@ -21,7 +21,7 @@ class SchemaHealthIndicator(
     private val properties: DatabaseProperties,
 ) : HealthIndicator {
 
-    /** Returns `UP` only when V1-V8 and every required runtime table and index are present. */
+    /** Returns `UP` only when V1-V9 and every required runtime table and index are present. */
     override fun health(): Health =
         runCatching {
                 dataSource.connection.use { connection ->
@@ -35,7 +35,7 @@ class SchemaHealthIndicator(
 }
 
 /**
- * Checks Flyway V1-V8 history, every runtime table, and required cleanup/outbox/push indexes in one
+ * Checks Flyway V1-V9 history, every runtime table, and required cleanup/outbox/push indexes in one
  * bounded query so readiness stays down for partially migrated schemas.
  *
  * @param queryTimeoutSeconds positive JDBC query timeout in whole seconds.
@@ -66,6 +66,7 @@ private val SCHEMA_READINESS_SQL =
             AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '6' AND success)
             AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '7' AND success)
             AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '8' AND success)
+            AND EXISTS (SELECT 1 FROM flyway_schema_history WHERE version = '9' AND success)
             AND (SELECT count(*) = 6 FROM pg_indexes WHERE schemaname = 'public' AND indexname IN (
                 'ix_push_devices_user', 'ix_push_devices_session', 'ix_push_deliveries_due',
                 'ix_push_deliveries_user', 'ix_push_deliveries_membership', 'ix_push_deliveries_channel'))

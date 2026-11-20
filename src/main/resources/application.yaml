@@ -130,7 +130,7 @@ management:
         liveness:
           include: livenessState
         readiness:
-          include: readinessState,schema,rabbit,mail,channelActivityListener,channelDeletionListener,serverDeletionListener,membershipListener,messageMentionsListener,directMessagesListener,sessionRevocationsListener,recoveryEmailListener
+          include: readinessState,schema,rabbit,mail,channelActivityListener,channelDeletionListener,serverDeletionListener,membershipListener,messageMentionsListener,directMessagesListener,privateCallsListener,sessionRevocationsListener,recoveryEmailListener
   health:
     db:
       enabled: false

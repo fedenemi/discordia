@@ -5,6 +5,9 @@ import java.time.Instant
 import java.util.UUID
 import org.discordia.notifications.contract.DirectMessageCreatedEvent
 import org.discordia.notifications.contract.DirectMessageCreatedPayload
+import org.discordia.notifications.contract.PrivateCallRingEndedPayload
+import org.discordia.notifications.contract.PrivateCallRingOutcome
+import org.discordia.notifications.contract.PrivateCallRingingPayload
 import org.springframework.context.annotation.Profile
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Service
@@ -34,6 +37,12 @@ enum class PushPlatform(val wire: String) {
 enum class PushKind(val wire: String) {
     MENTION("mention"),
     DIRECT_MESSAGE("direct_message"),
+
+    /** A private call is ringing. The notice is useless once the call's ring deadline passed. */
+    CALL("call"),
+
+    /** A private call stopped ringing; this notice replaces the ringing one on the device. */
+    CALL_ENDED("call_ended"),
 }
 
 /** One installation's current FCM token, bound to the authenticated user and session. */
@@ -79,9 +88,20 @@ interface PushDeliveryRecorder {
     ): Int
 
     fun recordDirectMessage(payload: DirectMessageCreatedPayload): Int
+
+    /** Queues a ringing notice per callee device, unless the call already has a delivery. */
+    fun recordCallRinging(payload: PrivateCallRingingPayload): Int
+
+    /** Replaces each callee device's delivery for the call with its ring-ended notice. */
+    fun recordCallRingEnded(payload: PrivateCallRingEndedPayload): Int
 }
 
-/** Content-free description of one FCM request for one device. */
+/**
+ * Content-free description of one FCM request for one device.
+ *
+ * For the two call kinds [messageId] holds the call ID (the replace tag shared by the ringing
+ * notice and the one that ends it), [authorId] the caller and [callOutcome] why ringing stopped.
+ */
 data class PushNotice(
     val installationId: UUID,
     val messageId: UUID,
@@ -92,6 +112,7 @@ data class PushNotice(
     val channelId: UUID? = null,
     val conversationId: UUID? = null,
     val authorId: UUID? = null,
+    val callOutcome: PrivateCallRingOutcome? = null,
 )
 
 /** Result of trying to claim the next due delivery. */
@@ -143,6 +164,25 @@ fun interface PushSender {
 class DirectMessagePush(private val recorder: PushDeliveryRecorder) {
     @Transactional
     fun handle(event: DirectMessageCreatedEvent): Int = recorder.recordDirectMessage(event.payload)
+}
+
+/**
+ * Records private-call ringing push work, one transaction per event, committed before the AMQP
+ * listener acknowledges the delivery.
+ *
+ * Communications already decided that the call may exist (conversation membership and the Users
+ * contact decision), so a blocked caller never reaches this point. Notifications only applies the
+ * callee's account push switch, the ring deadline and the registered devices. It never learns or
+ * decides call state: accepting and rejecting stay on the authenticated Communications socket.
+ */
+@Service
+@Profile("!migration")
+class PrivateCallPush(private val recorder: PushDeliveryRecorder) {
+    @Transactional
+    fun ringing(payload: PrivateCallRingingPayload): Int = recorder.recordCallRinging(payload)
+
+    @Transactional
+    fun ringEnded(payload: PrivateCallRingEndedPayload): Int = recorder.recordCallRingEnded(payload)
 }
 
 /**

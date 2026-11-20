@@ -131,6 +131,73 @@ class PushStoreIntegrationTests {
     }
 
     @Test
+    fun aRingingCallIsReplacedInPlaceWhenRingingEnds() = database { db ->
+        register(db, INSTALLATION, "token")
+        val store = deliveries(db)
+        val call = UUID.randomUUID()
+        assertEquals(1, ringing(db, call))
+        assertEquals(0, ringing(db, call), "a redelivered ringing event queues nothing")
+        val ring = assertIs<PushClaim.Ready>(store.claimNext(Duration.ofSeconds(30)))
+        assertEquals(PushKind.CALL, ring.notice.kind)
+        assertEquals(call, ring.notice.messageId)
+        assertEquals(CALLER, ring.notice.authorId)
+        assertNull(ring.notice.callOutcome)
+
+        assertEquals(1, ringEnded(db, call, "answered"), "the leased ring row is replaced")
+        assertEquals(1, pending(db))
+        store.complete(ring.notice, ring.attempt) // The in-flight ring cannot erase its successor.
+        store.retry(ring.notice, ring.attempt, Duration.ofMinutes(5))
+        val ended = assertIs<PushClaim.Ready>(store.claimNext(Duration.ofSeconds(30)))
+        assertEquals(PushKind.CALL_ENDED, ended.notice.kind)
+        assertEquals(PrivateCallRingOutcome.ANSWERED, ended.notice.callOutcome)
+        assertEquals(1, ended.attempt, "a replacing notice starts its own attempts")
+        assertEquals(0, ringEnded(db, call, "answered"), "replay leaves the ended row alone")
+        assertEquals(
+            1,
+            db.jdbc.queryForObject("SELECT attempt_count FROM push_deliveries", Int::class.java),
+        )
+        assertEquals(0, ringing(db, call), "an ended call is never turned back into a ring")
+        store.complete(ended.notice, ended.attempt)
+        assertEquals(0, pending(db))
+
+        val unseen = UUID.randomUUID()
+        assertEquals(1, ringEnded(db, unseen, "no_answer"), "ended may arrive without a ring")
+        val missed = assertIs<PushClaim.Ready>(store.claimNext(Duration.ofSeconds(30)))
+        assertEquals(PrivateCallRingOutcome.NO_ANSWER, missed.notice.callOutcome)
+    }
+
+    @Test
+    fun aRingingNoticeIsNeverQueuedOrSentAfterItsDeadline() = database { db ->
+        register(db, INSTALLATION, "token")
+        val store = deliveries(db)
+        val now = Instant.now()
+        assertEquals(0, ringing(db, started = now.minusSeconds(31)), "deadline already passed")
+        assertEquals(1, ringing(db))
+        db.jdbc.update("UPDATE push_deliveries SET expires_at = now() - interval '1 second'")
+        assertEquals(PushClaim.Discarded, store.claimNext(Duration.ofSeconds(30)), "expired")
+        assertEquals(0, pending(db))
+
+        assertEquals(0, ringing(db, push = false), "feature flag off records nothing")
+        assertEquals(0, ringEnded(db, UUID.randomUUID(), "cancelled", push = false))
+        PostgresPushRegistrationStore(db.namedJdbc).setEnabled(USER, false)
+        assertEquals(0, ringing(db), "account switch off")
+        assertEquals(0, ringEnded(db, UUID.randomUUID(), "cancelled"))
+        PostgresPushRegistrationStore(db.namedJdbc).setEnabled(USER, true)
+        assertEquals(1, ringing(db))
+        PostgresPushRegistrationStore(db.namedJdbc).setEnabled(USER, false)
+        assertEquals(0, pending(db), "switching off removes a queued ring")
+        assertEquals(0, ringing(db, callee = UUID.randomUUID()), "no device for another user")
+    }
+
+    @Test
+    fun readinessRequiresTheCallPushMigration() = database { db ->
+        val health = SchemaHealthIndicator(db.dataSource, DatabaseProperties())
+        assertEquals(Status.UP, health.health().status)
+        db.jdbc.update("UPDATE flyway_schema_history SET success = false WHERE version = '9'")
+        assertEquals(Status.DOWN, health.health().status)
+    }
+
+    @Test
     fun deletionCleanupAndDepartureNeverLeavePendingMentionNotices() = database { db ->
         register(db, INSTALLATION, "token")
         assertEquals(1, mention(db, 1))
@@ -206,6 +273,47 @@ class PushStoreIntegrationTests {
                     UUID.randomUUID(),
                     USER,
                     1,
+                    Instant.now(),
+                )
+            )
+    }
+
+    /** Records a ringing fact and returns how many rows it inserted. */
+    private fun ringing(
+        db: UnreadPublicationDatabase,
+        call: UUID = UUID.randomUUID(),
+        started: Instant = Instant.now(),
+        push: Boolean = true,
+        callee: UUID = USER,
+    ): Int = db.transaction {
+        deliveries(db, push)
+            .recordCallRinging(
+                PrivateCallRingingPayload(
+                    call,
+                    CONVERSATION,
+                    CALLER,
+                    callee,
+                    started,
+                    started.plusSeconds(30),
+                )
+            )
+    }
+
+    /** Records a ring-ended fact and returns how many rows it inserted or replaced. */
+    private fun ringEnded(
+        db: UnreadPublicationDatabase,
+        call: UUID,
+        outcome: String,
+        push: Boolean = true,
+    ): Int = db.transaction {
+        deliveries(db, push)
+            .recordCallRingEnded(
+                PrivateCallRingEndedPayload(
+                    call,
+                    CONVERSATION,
+                    CALLER,
+                    USER,
+                    outcome,
                     Instant.now(),
                 )
             )
@@ -291,5 +399,7 @@ class PushStoreIntegrationTests {
     private companion object {
         val INSTALLATION: UUID = UUID.fromString("78000000-0000-4000-8000-0000000000a1")
         val SESSION: UUID = UUID.fromString("78000000-0000-4000-8000-0000000000a2")
+        val CONVERSATION: UUID = UUID.fromString("39600000-0000-4000-8000-0000000000a3")
+        val CALLER: UUID = UUID.fromString("39600000-0000-4000-8000-0000000000a4")
     }
 }
