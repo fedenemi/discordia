@@ -17,6 +17,9 @@ ModeratorMessageDeletedEventType = Literal["communications.message_deleted_by_mo
 HistoryDeletedEventType = Literal["communications.channel_history_deleted.v1"]
 ServerHistoryDeletedEventType = Literal["communications.server_history_deleted.v1"]
 DirectMessageCreatedEventType = Literal["communications.direct_message_created.v1"]
+PrivateCallRingEventType = Literal[
+    "communications.private_call_ringing.v1", "communications.private_call_ring_ended.v1"
+]
 OutboxEventType = (
     MessageEventType
     | MessageMentionsCreatedEventType
@@ -24,6 +27,7 @@ OutboxEventType = (
     | HistoryDeletedEventType
     | ServerHistoryDeletedEventType
     | DirectMessageCreatedEventType
+    | PrivateCallRingEventType
 )
 OutboxStatus = Literal["pending", "published", "failed"]
 PUBLISHED_OUTBOX_RETENTION = timedelta(days=7)
@@ -162,12 +166,31 @@ class DirectMessageCreatedPayload(TypedDict):
     created_at: datetime
 
 
+class PrivateCallRingPayload(TypedDict):
+    """Identify one ringing transition of a private call without call-control state.
+
+    Ringing rows carry ``started_at`` and ``ring_deadline``; ring-ended rows carry
+    ``outcome`` and ``ended_at``. Endpoint IDs, leases and the start ``request_id``
+    stay in ``private_calls``; the strict outbox validator rejects them here.
+    """
+
+    call_id: UUID
+    conversation_id: UUID
+    caller_id: UUID
+    callee_id: UUID
+    started_at: NotRequired[datetime]
+    ring_deadline: NotRequired[datetime]
+    outcome: NotRequired[str]
+    ended_at: NotRequired[datetime]
+
+
 class MessageOutboxDocument(TypedDict):
     """Represent a durable publication attempt and its terminal state.
 
     Community events carry ``server_id`` (and channel events ``channel_id``) so
-    deletion purges can find them. Direct-message events carry neither, which keeps
-    private rows outside every server/channel purge and acknowledgement scope.
+    deletion purges can find them. Direct-message and private-call events carry
+    neither, which keeps private rows outside every server/channel purge and
+    acknowledgement scope.
     """
 
     _id: UUID
@@ -181,6 +204,7 @@ class MessageOutboxDocument(TypedDict):
         | ChannelHistoryDeletedPayload
         | ServerHistoryDeletedPayload
         | DirectMessageCreatedPayload
+        | PrivateCallRingPayload
     )
     created_at: datetime
     status: OutboxStatus
