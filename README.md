@@ -1,9 +1,10 @@
 # discordia-notifications
 
-Notifications contains the V1–V8 PostgreSQL persistence model, strict versioned
+Notifications contains the V1–V9 PostgreSQL persistence model, strict versioned
 event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
 and membership event projections, monotonic per-channel read progress, protected
-password-recovery email delivery, FCM push notices for mentions and direct messages,
+password-recovery email delivery, FCM push notices for mentions, direct messages and
+ringing private calls,
 and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
 before bounded cleanup and durable completion acknowledgements.
 
@@ -408,11 +409,11 @@ DIS-150 and DIS-99.
 ## Health
 
 `/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 8 succeeded, all fifteen
+only when the process is live, Flyway versions 1 through 9 succeeded, all fifteen
 application tables, unread-outbox/server-deletion index pairs, mute/mention cleanup and push indexes are
 present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, server-deletion, membership, mention, direct-message and
-session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
+channel-activity, channel-deletion, server-deletion, membership, mention, direct-message,
+private-call and session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
 enabled—the SMTP greeting/quit exchange succeeds. Dependency,
 schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
 Probe resources close on every outcome.
@@ -551,6 +552,29 @@ failures after 5 s, 30 s and 2 min. `UNREGISTERED`, `INVALID_ARGUMENT` and `SEND
 remove the registration. `users.session_revoked.v1` (queue
 `discordia.notifications.session-revocations.v1`) removes devices of the revoked session. Both
 listeners run while push is disabled; intake then records nothing.
+
+### Private-call ringing
+
+Apply **one new migration, V9__private_call_push.sql**, outside API startup. It lets
+`push_deliveries` hold the kinds `call` and `call_ended` and adds the nullable `call_outcome` and
+`expires_at` columns; it adds no table, index or grant. Readiness then also requires V9 and the
+private-call listener.
+
+Communications publishes `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1`; both are bound to the single queue
+`discordia.notifications.private-calls.v1`, so one call's events normally arrive in order. Ringing
+queues one notice per registered callee device when the account switch is on, keyed by device and
+call ID, and the row is discarded once `ring_deadline` has passed. Ring ended **replaces** that row
+with the ended notice, which also cancels a ring that was never sent; a ringing event arriving
+after its ended notice is ignored. The worker completes or retries a row only for the attempt and
+kind it claimed, so a ring request still in flight cannot remove the notice that replaced it.
+
+FCM receives `Llamada entrante` on the Android channel `discordia-calls` with a 30-second lifetime,
+then `Llamada perdida` (cancelled, no answer, caller disconnected) or `Llamada finalizada`
+(answered or rejected elsewhere) on the silent `discordia-call-status` channel. Both use the call
+ID as tag, so the device replaces the ringing notice itself, even with the app closed. Web gets
+the same facts as data-only messages. Notifications never decides call state and adds no
+environment variable; the existing `PUSH_NOTIFICATIONS_ENABLED` gate applies.
 
 The canonical [push contract](../discordia-infra/docs/contracts/push-notifications-v1.md) defines
 routes, payloads, FCM message shapes, policy and rollout. Focused verification uses real
