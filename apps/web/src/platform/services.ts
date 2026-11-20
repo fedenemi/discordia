@@ -14,7 +14,6 @@ import {
   createGatewayProfileSummariesReader,
   createGatewayProfileUpdater,
   createGatewayPublicProfileAdapter,
-  createGatewayPushNotificationsAdapter,
   createGatewayTwoFactorAdapter,
   createGatewayUserBlocksAdapter,
   type DirectAdapter,
@@ -24,7 +23,6 @@ import {
   type ProfileSummariesReader,
   type ProfileUpdater,
   type PublicProfileAdapter,
-  type PushNotificationsAdapter,
   type TwoFactorAdapter,
   type UserBlocksAdapter,
   createGatewayChannelMessagesAdapter,
@@ -57,13 +55,15 @@ import {
   type LiveGateway,
 } from '@discordia/shared';
 
-import { createWebPush, type WebPush } from './push';
 import { createCallAudio, createVoiceRoomMedia } from './webrtc';
 
 /**
  * People-facing services: direct messages, presence, profiles, blocks, the
- * notification history, push settings and two-factor management. They all need
- * the Gateway, so the in-memory preview runs without them.
+ * notification history and two-factor management. They all need the Gateway,
+ * so the in-memory preview runs without them.
+ *
+ * Push is deliberately absent: it is an Android-only capability, so the browser
+ * neither registers as a push device nor exposes the account's push switch.
  */
 export type SocialServices = {
   directs: DirectAdapter;
@@ -74,9 +74,6 @@ export type SocialServices = {
   readProfile: ProfileReader;
   updateProfile: ProfileUpdater;
   history: NotificationHistoryAdapter;
-  push: PushNotificationsAdapter;
-  /** Browser push registration for this installation. */
-  webPush: WebPush;
   twoFactor: TwoFactorAdapter;
   voiceRoom: VoiceRoomOptions;
   voicePresence: VoicePresenceAdapter;
@@ -128,7 +125,6 @@ function createSocialServices(
   refresh: () => Promise<void>,
 ): SocialServices {
   const createId = () => crypto.randomUUID();
-  const push = createGatewayPushNotificationsAdapter({ apiBaseUrl });
   return {
     directs: createGatewayDirectAdapter(apiBaseUrl, openSocket),
     presence: createGatewayPresenceAdapter(apiBaseUrl, openSocket),
@@ -138,8 +134,6 @@ function createSocialServices(
     readProfile: createGatewayProfileReader(apiBaseUrl),
     updateProfile: createGatewayProfileUpdater(apiBaseUrl),
     history: createGatewayNotificationHistoryAdapter({ apiBaseUrl }),
-    push,
-    webPush: createWebPush(push),
     twoFactor: createGatewayTwoFactorAdapter({ apiBaseUrl }),
     voiceRoom: {
       base: apiBaseUrl,

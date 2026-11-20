@@ -595,15 +595,13 @@ or environment variable is added. See the [Notifications contract](../discordia-
 
 ## Push notifications
 
-Web and Android receive content-free FCM notices for mentions and direct messages while
+Android receives content-free FCM notices for mentions and direct messages while
 the app is not in the foreground, with an account-wide **Notificaciones push** switch in
-the Notificaciones destination. See [push notifications](docs/push-notifications.md)
+the Notificaciones destination. Web has no push: it registers no device and shows no
+switch. See [push notifications](docs/push-notifications.md)
 for Firebase setup, registration, logout and the separate device acceptance.
-Web takes optional public build values `VITE_FIREBASE_API_KEY`,
-`VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`,
-`VITE_FIREBASE_APP_ID` and `VITE_FIREBASE_VAPID_KEY`; Android takes the build-time
-`GOOGLE_SERVICES_JSON` path. Missing values hide push. New dependencies: `@firebase/app`
-and `@firebase/messaging` (Web) and `expo-notifications` (Android). App migrations: None.
+Android takes the build-time `GOOGLE_SERVICES_JSON` path; a missing value hides push.
+Dependency: `expo-notifications` (Android). App migrations: None.
 
 ## Recent notification center
 

@@ -8,7 +8,7 @@ import {
   type ThemeName,
 } from '@discordia/shared';
 import { AnimatePresence } from 'motion/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Menu, type MenuAnchor } from '../design/overlays';
 import { neighbour, railServers } from '../features/servers/navigation';
@@ -418,40 +418,7 @@ function useDestinations(state: ReturnType<typeof useWorkspaceState>) {
     setFocus(target);
     select(target.serverId);
   }
-  usePushDestinations(openTarget);
   return { people, openTarget, focus };
-}
-
-/**
- * Re-register this browser for push after sign-in (silently, only if the user
- * allowed it before) and follow a clicked notification to its destination.
- */
-function usePushDestinations(open: (target: NotificationTarget) => void) {
-  const push = useServices().social?.webPush;
-  const latest = useRef(open);
-  latest.current = open;
-  useEffect(() => {
-    if (!push) return;
-    void push.resume();
-    return push.onOpen((target) =>
-      latest.current(
-        target.kind === 'mention'
-          ? {
-              kind: 'channel',
-              serverId: target.serverId,
-              channelId: target.channelId,
-            }
-          : {
-              kind: 'direct',
-              // A call notice opens the caller's conversation; the incoming
-              // call itself is shown by the call session while it still rings.
-              userId:
-                target.kind === 'call' ? target.callerId : target.authorId,
-              name: 'Usuario',
-            },
-      ),
-    );
-  }, [push]);
 }
 
 export function Workspace({ invitationToken, ...dockActions }: WorkspaceProps) {

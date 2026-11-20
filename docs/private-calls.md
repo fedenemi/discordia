@@ -77,16 +77,16 @@ rejects or proves a call.
 ```mermaid
 sequenceDiagram
   participant Push as Notifications / FCM
-  participant OS as Android or service worker
-  participant App as Web / Android app
+  participant OS as Android
+  participant App as Android app
   participant Calls as Login-owned call state
   Push-->>OS: type=call, tag = call id ("Llamada entrante")
-  Note over OS: Rings while no app window is in the foreground
-  OS->>App: Tap / click opens the caller's conversation
+  Note over OS: Rings while the app is not in the foreground
+  OS->>App: Tap opens the caller's conversation
   App->>Calls: Socket reconnects, reads current call
   Calls-->>App: Incoming controls while the call still rings
   Push-->>OS: type=call_ended, same tag
-  Note over OS: Ring replaced (Android) or closed (Web)
+  Note over OS: Ring replaced
 ```
 
 - **Android.** The system shows the FCM notification itself, so it rings with the app
@@ -104,13 +104,11 @@ sequenceDiagram
   A cold start has whatever is left of the 30 seconds; after that the user lands on
   the conversation. When the app shows a call it removes that call's notices from the
   tray (`dismissCallNotices`), so a ring never keeps sounding over the in-app screen.
-- **Web.** `public/push-sw.js` shows **Llamada entrante** with `requireInteraction`
-  only when no Discordia window is visible, closes it on `call_ended`, and leaves
-  **Llamada perdida** for a missed call. A click focuses or opens the app; an open
-  page already has the call from its own socket.
+- **Web.** There is no background ringing: Web has no push, so a call rings only in
+  an open page, which has it from its own socket.
 - Limits: the notice does not name the caller and has no answer buttons; there is no
-  system call screen or lock-screen answering; a force-stopped Android app and a
-  browser that is not running receive nothing; the user can change or silence the
+  system call screen or lock-screen answering; a force-stopped Android app receives
+  nothing; the user can change or silence the
   channel in Android's settings, and the sound cannot be changed by an update once
   the channel exists. The foreground still has no ringtone: an open app shows the
   call silently, as before. The device that answers can also receive the quiet
@@ -122,8 +120,7 @@ sequenceDiagram
   playing 22 seconds into the ring, cancel and no-answer replace it with
   _Llamada perdida_ and stop the sound, and tapping it (also from a cold start)
   opens the incoming-call screen, where rejecting and answering both reached the
-  caller. **Not checked:** a physical device, the lock screen, the Web notification
-  in a real browser (covered only by the service-worker tests), and two callee
+  caller. **Not checked:** a physical device, the lock screen, and two callee
   devices at once.
 
 ## Camera and screen

@@ -68,9 +68,6 @@ export const sessionRefresh = createSessionRefresh({
  */
 export async function logOut(): Promise<void> {
   try {
-    // While the session is still valid: afterwards the device could not be
-    // removed, and this browser would keep receiving the account's pushes.
-    await workspace.social?.webPush.forget();
     await revoke();
   } catch {
     // Revocation is best-effort; clearing below is what the user observes.
