@@ -152,9 +152,14 @@ visibility. It checks channel activity against the current channel decision; rea
 mark-all events are restricted to the authenticated recipient and current membership
 incarnation. Membership events with an old incarnation are ignored. A channel fence
 is considered only for channels that were in the socket's admitted visibility page.
-Visibility pages are refreshed every 30 seconds, grouped by user and server, with at
+Visibility pages are refreshed when Servers says access may have changed: a
+`servers.permissions_changed.v1` notice rechecks that user's scopes in the server, and a
+navigation notice rechecks every local scope of the server. Nothing is rechecked on an
+interval while scopes are healthy. Refreshes are grouped by user and server, with at
 most eight concurrent Servers requests per process. A timeout fails closed and marks
-the scope degraded; it is not treated as confirmed access loss. Confirmed loss removes
+the scope degraded; it is not treated as confirmed access loss. Degraded scopes, and
+only those, are retried every 30 seconds until Servers answers, because no event
+announces that Servers is reachable again. Confirmed loss removes
 the affected server scope. While a scope is degraded, ordinary invalidations for it
 are suppressed until a fresh visibility page resolves the authorization barrier. A
 current allowed page emits a new invalidation; confirmed loss revokes the scope, and
@@ -217,6 +222,33 @@ The fixed [v1 contract](https://github.com/discordia-is2/discordia-infra/blob/ae
 defines the wire fields, complete recipient rules, recovery timelines, and bounds.
 The [accepted ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
 records why the path reuses the authenticated socket and a dedicated exchange.
+
+### Session socket and owner live events
+
+A signed-in client opens one session socket on the same `/ws` route and sends
+`gateway.identify.v1`. `GatewaySessions` (`modules/realtime/gateway_session.py`)
+asks Servers for the user's server scopes, answers `gateway.ready.v1`, and from
+then on relays `gateway.dispatch.v1` frames. The payload is built by the owning
+service and forwarded unchanged; Communications decides only which local sockets
+receive it. Server-wide audiences use the local scope registry, kept current from
+`servers.membership_changed.v1`. Permission and channel audiences are decided by
+Servers for the locally connected members at delivery time; if Servers cannot
+answer, nobody receives the payload and those members get `gateway.resync.v1`.
+
+`RabbitMQLiveEventConsumer` (`integrations/live_events.py`) binds one exclusive,
+auto-delete queue per process, `discordia.communications.live.v1.<uuid>`, to the
+three `*.live_dispatch.v1` keys and the membership key on `discordia.events`. It
+is separate from the durable revocation queue so a malformed presentation event
+cannot delay an eviction, and it always acknowledges: the owner's outbox is the
+durable record.
+
+There is no resume or replay. Every break ends in a client re-read: a failed or
+slow write closes the socket (1011); regaining the broker after a loss closes all
+session sockets (1012); an oversized, malformed or unknown-audience event becomes
+a resync for every local socket; an event arriving while a socket is still
+identifying becomes a resync right after its ready frame. The contract is
+[realtime gateway v1](../../discordia-infra/docs/contracts/realtime-gateway-v1.md).
+The existing navigation, settings and unread controls are unchanged.
 
 ### Notifications exact-sequence validation
 
@@ -379,7 +411,7 @@ query plans using runtime read privileges without listing indexes.
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 complete ordered migration history from `0001_message_storage` through
-`0016_custom_emoji_reactions` within a
+`0017_private_call_ring_events` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
@@ -425,6 +457,20 @@ An asynchronous background worker (`OutboxProcessor`) runs continuously during t
   unauditable. Mention and direct-message push events use mandatory routing and also
   stay pending, so a missing Notifications queue delays rather than drops them.
   Permanently malformed rows fail without retrying forever.
+
+The processor no longer polls the outbox every second. `OutboxCommitListener`
+(`app/db/outbox_wake.py`) is registered on the MongoDB client and watches the
+driver's own commands: when a transaction that inserted into `message_outbox`
+reports a successful `commitTransaction`, it sets the processor's wake event.
+The signal therefore cannot run ahead of the commit, a read-only or aborted
+transaction raises none, and no repository has to signal by hand. Only session
+and transaction identifiers are tracked, never command documents.
+
+The signal is in-process and only a hint. `OUTBOX_POLL_INTERVAL_SECONDS` now sets
+a safety sweep (default 30 seconds) that recovers rows written by the other
+instance, leases abandoned by a crash, and any missed signal; the processor also
+wakes for the earliest retry it scheduled itself. Change streams were not used,
+in line with [infra ADR 0005](../../discordia-infra/docs/adr/0005-local-multi-instance-channel-messaging.md).
 
 ### Moderator deletion audit boundary
 

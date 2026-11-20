@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -33,6 +34,9 @@ from app.modules.messages.schemas import (
     MessageCreatedNotificationPayload,
     MessageMentionsCreatedNotificationPayload,
     ModeratorMessageDeletedNotificationPayload,
+    PrivateCallRingEndedNotificationPayload,
+    PrivateCallRingingNotificationPayload,
+    PrivateCallRingNotificationPayload,
     ServerHistoryDeletedNotificationPayload,
 )
 
@@ -44,19 +48,29 @@ DURABLE_RETRY_EVENT_TYPES = frozenset(
         "communications.message_deleted_by_moderator.v1",
         "communications.message_mentions_created.v1",
         "communications.direct_message_created.v1",
+        "communications.private_call_ringing.v1",
+        "communications.private_call_ring_ended.v1",
     }
 )
 # Push-producing events are published with mandatory routing: if Notifications'
 # durable queue is not bound yet, RabbitMQ returns the event and the row stays
 # pending (durable retry above) instead of being silently dropped by the exchange.
 # Notifications discards push work older than ten minutes, so a late publication
-# after an outage cannot produce a stale OS notification.
+# after an outage cannot produce a stale OS notification. A ringing event is
+# discarded even sooner, at its ring deadline; its ring-ended event must still
+# arrive so a device that did ring stops, hence both are retried durably.
 MANDATORY_EVENT_TYPES = frozenset(
     {
         "communications.message_mentions_created.v1",
         "communications.direct_message_created.v1",
+        "communications.private_call_ringing.v1",
+        "communications.private_call_ring_ended.v1",
     }
 )
+PRIVATE_CALL_PAYLOADS: dict[str, type[PrivateCallRingNotificationPayload]] = {
+    "communications.private_call_ringing.v1": PrivateCallRingingNotificationPayload,
+    "communications.private_call_ring_ended.v1": PrivateCallRingEndedNotificationPayload,
+}
 
 
 def _notification_payload(
@@ -68,6 +82,7 @@ def _notification_payload(
     | ChannelHistoryDeletedNotificationPayload
     | ServerHistoryDeletedNotificationPayload
     | DirectMessageCreatedNotificationPayload
+    | PrivateCallRingNotificationPayload
 ):
     """Validate the payload variant selected by the persisted event discriminator."""
     if event_type == "communications.message_created.v1":
@@ -123,6 +138,8 @@ def _notification_payload(
         )
     if event_type == "communications.direct_message_created.v1":
         return _direct_message_payload(payload)
+    if event_type in PRIVATE_CALL_PAYLOADS:
+        return _private_call_payload(event_type, payload)
     raise ValueError(f"Unsupported outbox event type: {event_type}")
 
 
@@ -137,6 +154,24 @@ def _direct_message_payload(payload: dict[str, Any]) -> DirectMessageCreatedNoti
         **{name: require_standard_uuid(payload[name], field=name) for name in identifiers},
         sequence=payload["sequence"],
         created_at=payload["created_at"],
+    )
+
+
+def _private_call_payload(
+    event_type: str, payload: dict[str, Any]
+) -> PrivateCallRingNotificationPayload:
+    """Rebuild a ringing fact from BSON, requiring standard UUID subtype 4.
+
+    Only the fields of the selected contract model are read, so a corrupt row
+    holding endpoint IDs or negotiation data could not leak them into the event.
+    A missing field, an unknown outcome or equal participants raise and leave the
+    row unpublished instead of emitting an event the consumer would dead-letter.
+    """
+    model = PRIVATE_CALL_PAYLOADS[event_type]
+    identifiers = ("call_id", "conversation_id", "caller_id", "callee_id")
+    return model(
+        **{name: require_standard_uuid(payload[name], field=name) for name in identifiers},
+        **{name: payload[name] for name in model.model_fields if name not in identifiers},
     )
 
 
@@ -158,7 +193,10 @@ def serialize_outbox_event(doc: MessageOutboxDocument) -> bytes:
 
 
 class OutboxProcessor:
-    """Poll, lease, and publish pending outbox events with bounded retry backoff."""
+    """Lease and publish pending outbox events with bounded retry backoff.
+
+    A commit signal wakes the processor; polling remains only as a safety sweep.
+    """
 
     def __init__(
         self,
@@ -170,6 +208,7 @@ class OutboxProcessor:
         lease_duration_seconds: float = 30.0,
         batch_size: int = 50,
         max_attempts: int = 5,
+        wake: asyncio.Event | None = None,
     ) -> None:
         self._database = database
         self._publisher = publisher
@@ -178,6 +217,8 @@ class OutboxProcessor:
         self._lease_duration_seconds = lease_duration_seconds
         self._batch_size = batch_size
         self._max_attempts = max_attempts
+        self._wake = wake
+        self._retry_at: float | None = None
         self._running = False
         self._task: asyncio.Task[None] | None = None
 
@@ -270,6 +311,8 @@ class OutboxProcessor:
                 backoff_exp = max(0, min(attempt_count - 1, 16))
                 backoff_seconds = min(60.0, float(2**backoff_exp))
                 retry_available_at = datetime.now(UTC) + timedelta(seconds=backoff_seconds)
+                due = time.monotonic() + backoff_seconds
+                self._retry_at = due if self._retry_at is None else min(self._retry_at, due)
                 await self._database.message_outbox.update_one(
                     {"_id": outbox_id, "lease_id": lease_id},
                     {
@@ -297,17 +340,42 @@ class OutboxProcessor:
         return count
 
     async def run_loop(self) -> None:
-        """Continuously poll and process pending outbox events."""
+        """Publish pending events, sleeping until there may be more to do.
+
+        Between batches the loop waits for the commit signal, for the earliest
+        retry it scheduled itself, or for the configured interval. That interval
+        is only a safety sweep: it recovers rows whose signal was missed, rows
+        written by another process, and leases abandoned by a crash, so an idle
+        process no longer queries the outbox every second.
+        """
         while self._running:
             try:
+                if self._retry_at is not None and self._retry_at <= time.monotonic():
+                    self._retry_at = None
                 processed_count = await self.process_batch()
                 if processed_count == 0:
-                    await asyncio.sleep(self._poll_interval_seconds)
+                    await self._idle()
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 logger.error("Unexpected error in outbox processor loop: %s", exc)
                 await asyncio.sleep(self._poll_interval_seconds)
+
+    async def _idle(self) -> None:
+        """Wait for a wake signal, bounded by the next own retry and the sweep.
+
+        Clearing the signal after the wait keeps one raised while the following
+        batch runs, so a commit landing mid-batch is not lost before the next sleep.
+        """
+        timeout = self._poll_interval_seconds
+        if self._retry_at is not None:
+            timeout = min(timeout, max(self._retry_at - time.monotonic(), 0))
+        if self._wake is None:
+            await asyncio.sleep(timeout)
+            return
+        with suppress(TimeoutError):
+            await asyncio.wait_for(self._wake.wait(), timeout=timeout)
+        self._wake.clear()
 
     def start(self) -> asyncio.Task[None]:
         """Start the outbox background processing task."""

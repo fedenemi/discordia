@@ -333,6 +333,67 @@ class DirectMessageCreatedNotificationPayload(BaseModel):
         return self
 
 
+# How ringing stopped. ``answered`` is the only outcome that leaves the call alive;
+# ``hung_up`` is absent because it only ever ends a call that was already answered.
+PrivateCallRingOutcome = Literal[
+    "answered", "rejected", "cancelled", "no_answer", "disconnected", "transport_unavailable"
+]
+
+
+class PrivateCallRingNotificationPayload(BaseModel):
+    """Share the identifiers of both ringing events published for Notifications push.
+
+    The wire shape is fixed by the cross-service push-notifications v1 contract.
+    These events leave the call boundary through the broker, so they carry only
+    who is calling whom in which conversation. Endpoint IDs, leases, the start
+    ``request_id`` and negotiation data stay in ``private_calls``: anyone able to
+    read the queue must not learn socket identities or be able to replay a start.
+    The payload grants nothing by itself. Notifications decides delivery from the
+    callee's current push switch and devices, and accepting or rejecting the call
+    still requires an authenticated socket checked by ``PrivateCalls``. It lives
+    with the other outbox payloads rather than the call socket schemas because the
+    outbox publisher, not the socket protocol, is its only producer.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    call_id: UUID
+    conversation_id: UUID
+    caller_id: UUID
+    callee_id: UUID
+
+    @model_validator(mode="after")
+    def validate_distinct_participants(self) -> "PrivateCallRingNotificationPayload":
+        """Turn a corrupt outbox row into a publication failure, not a malformed event."""
+        if self.caller_id == self.callee_id:
+            raise ValueError("Private-call caller and callee must differ")
+        return self
+
+
+class PrivateCallRingingNotificationPayload(PrivateCallRingNotificationPayload):
+    """Announce that a newly created call rings until ``ring_deadline``.
+
+    Notifications never sends a ringing notice after the deadline, which is why
+    the deadline travels with the fact instead of being recomputed by the consumer.
+    """
+
+    started_at: AwareDatetime
+    ring_deadline: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_deadline(self) -> "PrivateCallRingingNotificationPayload":
+        if self.ring_deadline <= self.started_at:
+            raise ValueError("Private-call ring deadline must follow its start")
+        return self
+
+
+class PrivateCallRingEndedNotificationPayload(PrivateCallRingNotificationPayload):
+    """Announce that ringing stopped, so the callee's other devices stop ringing too."""
+
+    outcome: PrivateCallRingOutcome
+    ended_at: AwareDatetime
+
+
 class ChannelHistoryDeletedNotificationPayload(BaseModel):
     """Describe the channel history deletion payload for external notifications."""
 

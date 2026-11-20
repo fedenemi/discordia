@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
@@ -29,9 +31,12 @@ from app.modules.realtime.notification_schemas import (
     parse_unread_event,
 )
 
-_VISIBILITY_REFRESH_SECONDS = 30.0
+# How long a scope whose visibility check failed waits before the check is retried.
+_VISIBILITY_RETRY_SECONDS = 30.0
 _MAX_VISIBILITY_REQUESTS = 8
 _FEED_WRITE_SECONDS = 4.0
+
+logger = logging.getLogger(__name__)
 
 
 class _FeedWriteFailure(RuntimeError):
@@ -57,6 +62,11 @@ class NotificationFeed:
     caused by events concurrent with authorization. Each socket then owns a bounded
     :class:`NotificationDelivery`; the process consumer remains serial, while current
     visibility refresh groups sessions and limits provider concurrency to eight.
+
+    Visibility is rechecked when Servers says it may have changed (a permission or
+    navigation notice for that server), not on an interval. The only timer left
+    retries a check that failed, so a scope blocked by a Servers outage recovers by
+    itself; with every scope healthy the feed makes no periodic request.
     """
 
     def __init__(self, manager: ConnectionManager, access_verifier: ChannelAccessVerifier) -> None:
@@ -71,14 +81,15 @@ class NotificationFeed:
         self._latest_revision: dict[tuple[object, ...], int] = {}
         self._partial_delivery: dict[tuple[tuple[object, ...], int], set[object]] = {}
         self._refresh_task: asyncio.Task[None] | None = None
+        self._degraded = asyncio.Event()
         self._closed = False
         self.manager.notification_feed = self
 
     async def start(self) -> None:
-        """Start periodic current-access refresh after the process consumer is wired."""
+        """Start the retry of failed visibility checks after the process consumer is wired."""
         if self._closed or self._refresh_task is not None:
             return
-        self._refresh_task = asyncio.create_task(self._refresh_loop())
+        self._refresh_task = asyncio.create_task(self._retry_degraded_loop())
 
     async def close(self) -> None:
         """Stop refresh and delivery tasks before the factory closes shared resources."""
@@ -585,6 +596,7 @@ class NotificationFeed:
         if state.delivery is None:
             return
         state.degraded_servers.add(server_id)
+        self._degraded.set()
         state.delivery.set_degraded("provider_unavailable", True)
         await state.delivery.recover({server_id}, reason="provider_unavailable")
 
@@ -637,20 +649,54 @@ class NotificationFeed:
         if first_error is not None:
             raise first_error
 
-    async def _refresh_loop(self) -> None:
-        """Recheck each distinct local user/server visibility page every 30 seconds."""
-        try:
-            while not self._closed:
-                await asyncio.sleep(_VISIBILITY_REFRESH_SECONDS)
-                if not self._closed:
-                    await self._refresh_visibility()
-        except asyncio.CancelledError:
-            raise
+    async def refresh_servers(
+        self, server_ids: Iterable[UUID], user_id: UUID | None = None
+    ) -> None:
+        """Recheck visibility for local subscriptions of these servers, now.
 
-    async def _refresh_visibility(self) -> None:
-        """Refresh grouped scopes with at most eight concurrent Servers requests."""
+        Called when Servers announces that access in a server may have changed: a
+        permission notice (one user) or a navigation notice (every member). The
+        notice is only a cue; each affected scope asks Servers for its current page,
+        so a duplicate or late notice cannot restore access that was withdrawn.
+        """
+        wanted = set(server_ids)
+        await self._refresh_visibility(
+            lambda owner, server_id, _state: (
+                server_id in wanted and (user_id is None or owner == user_id)
+            )
+        )
+
+    async def _retry_degraded_loop(self) -> None:
+        """Retry failed visibility checks; sleep with no work while every scope is healthy.
+
+        A scope is degraded when Servers could not answer for it, and it stays blocked
+        until a fresh page arrives. No event announces that Servers is reachable again,
+        so this is the one place a delay is the trigger: after a failure, wait, then
+        ask again for the degraded scopes only.
+        """
+        while not self._closed:
+            await self._degraded.wait()
+            await asyncio.sleep(_VISIBILITY_RETRY_SECONDS)
+            if self._closed:
+                return
+            # Cleared before the read: a scope that fails again sets it for the next round.
+            self._degraded.clear()
+            try:
+                await self._refresh_visibility(
+                    lambda _owner, server_id, state: server_id in state.degraded_servers
+                )
+            except Exception as error:
+                self._degraded.set()
+                logger.warning("Unread visibility retry failed: %s", type(error).__name__)
+
+    async def _refresh_visibility(
+        self, selected: Callable[[UUID, UUID, _SocketFeed], bool]
+    ) -> None:
+        """Refresh the selected scopes with at most eight concurrent Servers requests."""
         async with self._lock:
-            groups = self._visibility_groups()
+            groups = self._visibility_groups(selected)
+        if not groups:
+            return
 
         async def fetch(
             key: tuple[UUID, UUID],
@@ -668,14 +714,17 @@ class NotificationFeed:
             for key, sessions, page, failure in results:
                 await self._apply_visibility_result(key[1], sessions, page, failure)
 
-    def _visibility_groups(self) -> dict[tuple[UUID, UUID], list[tuple[object, _SocketFeed]]]:
-        """Group active socket scopes so repeated sessions share one current-page call."""
+    def _visibility_groups(
+        self, selected: Callable[[UUID, UUID, _SocketFeed], bool]
+    ) -> dict[tuple[UUID, UUID], list[tuple[object, _SocketFeed]]]:
+        """Group selected socket scopes so repeated sessions share one current-page call."""
         groups: defaultdict[tuple[UUID, UUID], list[tuple[object, _SocketFeed]]] = defaultdict(list)
         for socket, state in self._sockets.items():
             if state.delivery is None or socket in self._write_failed_sockets:
                 continue
             for server_id in state.delivery.server_ids:
-                groups[(state.user_id, server_id)].append((socket, state))
+                if selected(state.user_id, server_id, state):
+                    groups[(state.user_id, server_id)].append((socket, state))
         return dict(groups)
 
     async def _apply_visibility_result(

@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0016_custom_emoji_reactions` and every owned collection.
+ordered history through `0017_private_call_ring_events` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -118,6 +118,12 @@ scope; community events still require `server_id`. It rewrites no data and needs
 new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
 for rollout order (Notifications first).
 
+Version `0017_private_call_ring_events` widens only the `message_outbox` validator so
+a call write can stage the content-free `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1` push events. It rewrites no data and needs
+no new runtime grant. See [background ringing](docs/private-calls.md#background-ringing-events)
+for rollout order (Notifications first).
+
 Version `0016_custom_emoji_reactions` widens only the `message_reactions` validator.
 Custom memberships (`emoji_key` `custom:<uuid>`) must carry the captured `emoji_name`;
 Unicode memberships must not, so existing rows stay valid without a backfill. Indexes
@@ -128,13 +134,17 @@ custom emoji reactions, and repair forward: the older validator rejects custom r
 
 Authenticated sockets use the [presence v1 contract](../discordia-infra/docs/contracts/presence-v1.md)
 for heartbeats and explicit observations. `PRESENCE_IDLE_TIMEOUT_SECONDS` is a
-positive idle threshold (default 300); heartbeat, lease and reconciliation intervals
-are fixed at 10, 30 and 5 seconds. The service reuses `USERS_BASE_URL`, the internal
+positive idle threshold (default 300); the heartbeat and lease intervals are fixed at
+10 and 30 seconds. Observations are not re-read on an interval: every heartbeat and
+departure publishes an invalidation, and an expired lease or the idle boundary is read
+at the instant the stored rows say it occurs. A failed read, listener or lease cleanup
+is retried after 5 seconds. The service reuses `USERS_BASE_URL`, the internal
 service credential and existing RabbitMQ configuration. Provision each instance's
 durable preference-event binding before enabling the Users publisher.
 Production requires `USERS_BASE_URL` so presence can read private preferences.
-Transient hint listeners are limited to 128 users per instance; other observations
-still update through periodic reconciliation.
+Transient hint listeners are limited to 128 users per instance; an observation that
+includes a user beyond that limit receives no invalidations for them and is re-read
+every 5 seconds instead.
 
 Run focused checks with `uv run pytest -q tests/modules/presence` and, on the isolated
 MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.

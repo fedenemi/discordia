@@ -66,10 +66,10 @@ from app.db.migrations.versions.v0014_message_attachments import (
 from app.db.migrations.versions.v0014_message_attachments import (
     VALIDATOR as ATTACHMENT_VALIDATOR,
 )
-from app.db.migrations.versions.v0015_direct_message_events import (
+from app.db.migrations.versions.v0016_custom_emoji_reactions import REACTIONS_VALIDATOR
+from app.db.migrations.versions.v0017_private_call_ring_events import (
     MESSAGE_OUTBOX_VALIDATOR as AUDITED_OUTBOX_VALIDATOR,
 )
-from app.db.migrations.versions.v0016_custom_emoji_reactions import REACTIONS_VALIDATOR
 from app.modules.messages import MessageRepository, SendMessageCommand
 from app.modules.messages.documents import published_purge_after
 from app.modules.messages.schemas import (

@@ -78,3 +78,44 @@ class PresenceRepository:
         ]
         cursor = await self.collection.aggregate(pipeline)
         return {row["_id"]: bool(row["recent"]) async for row in cursor}
+
+    async def activity_until_change(
+        self, user_ids: list[UUID], idle_seconds: int
+    ) -> tuple[dict[UUID, bool], float | None]:
+        """Return :meth:`activity` plus the seconds until time alone can change it.
+
+        Presence changes without any write in two cases: a lease runs out (the client
+        stopped renewing, for example because its process died) and a live connection
+        crosses the idle boundary. Both instants are known from the stored rows, so the
+        caller can read again exactly then instead of re-reading on an interval. The
+        earliest lease expiry among live connections is used, not the latest: a
+        connection that ends early can take the user's only recent interaction with it.
+        ``None`` means nothing here will change until someone writes, which always
+        comes with an invalidation. All arithmetic uses the MongoDB clock.
+        """
+        idle_ms = idle_seconds * 1000
+        pipeline = [
+            {"$match": {"user_id": {"$in": user_ids}, "$expr": {"$gt": ["$expires_at", "$$NOW"]}}},
+            {
+                "$group": {
+                    "_id": "$user_id",
+                    "lease_ms": {"$min": {"$subtract": ["$expires_at", "$$NOW"]}},
+                    "recent_ms": {
+                        "$max": {
+                            "$subtract": [{"$add": ["$last_interaction_at", idle_ms]}, "$$NOW"]
+                        }
+                    },
+                }
+            },
+        ]
+        cursor = await self.collection.aggregate(pipeline)
+        live: dict[UUID, bool] = {}
+        deadlines: list[float] = []
+        async for row in cursor:
+            recent_ms = row.get("recent_ms")
+            recent = recent_ms is not None and recent_ms > 0
+            live[row["_id"]] = recent
+            deadlines.append(row["lease_ms"])
+            if recent:
+                deadlines.append(recent_ms)
+        return live, (max(min(deadlines), 0) / 1000 if deadlines else None)

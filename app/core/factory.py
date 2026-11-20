@@ -1,5 +1,6 @@
 """Construct the Communications application and own its process resources."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -16,6 +17,7 @@ from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.core.internal_service_auth import InternalServiceAuthMiddleware
 from app.db.client import create_mongo_client
+from app.db.outbox_wake import OutboxCommitListener
 from app.integrations.activity_preferences import HttpActivityPreferences
 from app.integrations.channel_access import (
     ChannelAccessVerifier,
@@ -25,6 +27,8 @@ from app.integrations.channel_access import (
 )
 from app.integrations.datadog import datadog_exporter
 from app.integrations.fanout import RabbitMQFanoutAdapter
+from app.integrations.live_audience import HttpLiveAudience
+from app.integrations.live_events import MemoryLiveEventConsumer, RabbitMQLiveEventConsumer
 from app.integrations.rabbitmq import (
     EventPublisher,
     MemoryEventConsumer,
@@ -68,6 +72,7 @@ from app.modules.messages.server_metrics_router import router as server_metrics_
 from app.modules.presence.repository import PresenceRepository
 from app.modules.realtime.adapter import FanoutAdapter, MemoryFanoutAdapter
 from app.modules.realtime.direct import DirectMessaging
+from app.modules.realtime.gateway_session import GatewaySessions
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.navigation import NavigationWatches
 from app.modules.realtime.notification_feed import NotificationFeed
@@ -80,7 +85,12 @@ from app.modules.realtime.voice import VoiceRooms
 
 def _configure_mongodb(application: FastAPI, settings: Settings) -> None:
     """Create the shared lazy client and majority-read/write database handle."""
-    client = create_mongo_client(settings.mongodb)
+    # The processor sleeps until a transaction that wrote an outbox row commits.
+    application.state.outbox_wake = asyncio.Event()
+    client = create_mongo_client(
+        settings.mongodb,
+        event_listeners=[OutboxCommitListener("message_outbox", application.state.outbox_wake.set)],
+    )
     database = client.get_database(
         settings.mongodb.name,
         read_preference=ReadPreference.PRIMARY,
@@ -124,6 +134,7 @@ def _configure_message_runtime(application: FastAPI, settings: Settings) -> None
         lease_duration_seconds=settings.outbox.lease_duration_seconds,
         batch_size=settings.outbox.batch_size,
         max_attempts=settings.outbox.max_attempts,
+        wake=application.state.outbox_wake,
     )
     repository = MessageRepository(
         database=application.state.mongo_database,
@@ -180,12 +191,18 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
     manager.voice = VoiceRooms(voice_adapter, application.state.channel_access_verifier, manager)
     application.state.voice_adapter = voice_adapter
     feed = NotificationFeed(manager, application.state.channel_access_verifier)
+    manager.gateway = GatewaySessions(
+        manager, HttpLiveAudience(settings.servers, application.state.http_client)
+    )
     if settings.rabbitmq is not None:
         unread_consumer = RabbitMQUnreadConsumer(settings.rabbitmq, feed=feed)
         revocation_consumer = RabbitMQRevocationConsumer(settings.rabbitmq, handler=manager)
+        live_consumer = RabbitMQLiveEventConsumer(settings.rabbitmq, manager.gateway)
     else:
         unread_consumer = MemoryUnreadConsumer(feed=feed)
         revocation_consumer = MemoryRevocationConsumer(handler=manager)
+        live_consumer = MemoryLiveEventConsumer(manager.gateway)
+    application.state.live_consumer = live_consumer
     application.state.fanout_adapter = adapter
     _configure_direct_runtime(application, settings, manager)
     application.state.connection_manager = manager
@@ -254,12 +271,14 @@ async def _start_runtime(application: FastAPI) -> None:
     await application.state.event_consumer.start()
     await application.state.unread_consumer.start()
     await application.state.notification_feed.start()
+    await application.state.live_consumer.start()
 
 
 async def _stop_runtime(application: FastAPI) -> None:
     """Stop callbacks before their shared sockets, brokers, HTTP client, and database."""
     stops = (
         application.state.attachment_cleanup.stop,
+        application.state.live_consumer.stop,
         application.state.unread_consumer.stop,
         application.state.event_consumer.stop,
         application.state.revocation_consumer.stop,
