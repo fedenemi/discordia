@@ -17,6 +17,18 @@ class DirectMessagesListenerHealthIndicator(private val registry: RabbitListener
 }
 
 /**
+ * Reports whether the private-call push listener is consuming. Communications publishes its ringing
+ * events with mandatory routing, so a stopped listener leaves them queued while calls ring
+ * unannounced on hidden devices.
+ */
+@Component("privateCallsListener")
+@Profile("!migration")
+class PrivateCallsListenerHealthIndicator(private val registry: RabbitListenerEndpointRegistry) :
+    HealthIndicator {
+    override fun health(): Health = registry.consuming(PushTopology.PRIVATE_CALLS_LISTENER_ID)
+}
+
+/**
  * Reports whether the session-revocation listener is consuming. Readiness depends on it because a
  * stopped listener would let revoked sessions keep receiving push notices.
  */
