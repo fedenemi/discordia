@@ -10,6 +10,7 @@ import {
 import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { Logo } from '../design/Logo';
 import { Menu, type MenuAnchor } from '../design/overlays';
 import { neighbour, railServers } from '../features/servers/navigation';
 import {
@@ -136,7 +137,7 @@ function Home({ rail, dock, name }: HomeProps) {
         <DirectConversationView model={directs} />
       ) : (
         <div className="empty-state">
-          <span className="empty-state__orb" aria-hidden="true" />
+          <Logo className="empty-state__logo" size={88} />
           <h2>¡Hola, {name}!</h2>
           <p>Elegí un servidor o una conversación para empezar.</p>
         </div>

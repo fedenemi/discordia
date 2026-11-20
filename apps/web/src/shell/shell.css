@@ -170,10 +170,6 @@
   width: 100%;
   height: 100%;
 }
-.rail-item__glyph--home {
-  background: var(--accent-gradient);
-  color: var(--on-accent);
-}
 .rail-item__glyph--create {
   color: var(--success);
 }
@@ -392,6 +388,12 @@
 .empty-state h2 {
   color: var(--text-strong);
   font-size: 1.5em;
+}
+.empty-state__logo {
+  filter: drop-shadow(
+    0 24px 30px color-mix(in srgb, var(--accent-mid) 40%, transparent)
+  );
+  animation: empty-float 5s ease-in-out infinite;
 }
 .empty-state__orb {
   width: 88px;

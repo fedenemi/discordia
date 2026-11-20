@@ -46,12 +46,10 @@
   letter-spacing: -0.02em;
 }
 .auth__logo {
-  width: 36px;
-  height: 36px;
-  border-radius: 34%;
-  background: var(--accent-gradient);
-  background-size: 200% 200%;
-  animation: ui-gradient-drift 6s ease-in-out infinite alternate;
+  flex: none;
+  filter: drop-shadow(
+    0 6px 14px color-mix(in srgb, var(--accent-mid) 45%, transparent)
+  );
 }
 .auth__lead {
   margin: var(--space-sm) 0 var(--space-lg);
@@ -132,14 +130,7 @@
   color: var(--text-muted);
 }
 .splash__logo {
-  width: 64px;
-  height: 64px;
-  border-radius: 34%;
-  background: var(--accent-gradient);
-  background-size: 200% 200%;
-  animation:
-    ui-gradient-drift 3s ease-in-out infinite alternate,
-    splash-pulse 1.6s ease-in-out infinite;
+  animation: splash-pulse 1.6s ease-in-out infinite;
 }
 @keyframes splash-pulse {
   50% {

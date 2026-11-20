@@ -152,3 +152,26 @@ export const motion = {
 } as const;
 
 export type SpringName = keyof typeof motion.spring;
+
+/**
+ * The Discordia brand mark: a white speech bubble holding a sideways ":D"
+ * smiley — two stacked eyes and an upright "D" mouth, with a small white "D"
+ * inside it. It sits on a squircle tile filled with the accent gradient (which
+ * shows through the eyes and mouth), the same 34% corner the avatars use.
+ *
+ * Geometry lives here, as plain data, so the Web logo, the favicon, the Android
+ * logo and the exported launcher/splash PNGs all draw the identical shape.
+ * Coordinates are in a 128-unit square; the mark path uses the even-odd rule,
+ * so the eyes and mouth cut through the bubble and the small "D" fills back in.
+ */
+export const brandMark = {
+  viewBox: 128,
+  /** Tile corner radius: 34% of the side, matching squircle avatars. */
+  tileRadius: 43.5,
+  path:
+    'M48 26H80A22 22 0 0 1 102 48V66A22 22 0 0 1 80 88H62L43.6 100.6C40.6 102.6 36.8 100.6 37 97L37.6 87.2A22 22 0 0 1 26 66V48A22 22 0 0 1 48 26Z' +
+    'M46.5 41.5A5.5 5.5 0 1 0 46.51 41.5Z' +
+    'M46.5 61.5A5.5 5.5 0 1 0 46.51 61.5Z' +
+    'M57 40H69A17 17 0 0 1 69 74H57Z' +
+    'M67 51H70A6 6 0 0 1 70 63H67Z',
+} as const;

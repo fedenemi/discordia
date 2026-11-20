@@ -18,6 +18,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { Logo } from '../../design/Logo';
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
 import { LoginView } from './LoginView';
@@ -103,10 +104,9 @@ export function AuthScreen(props: AuthScreenProps) {
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.center, { padding: spacing.lg }]}>
-          <Animated.View
-            entering={ZoomIn.springify()}
-            style={[styles.logo, { backgroundColor: colors.accentMid }]}
-          />
+          <Animated.View entering={ZoomIn.springify()}>
+            <Logo size={64} />
+          </Animated.View>
           <Animated.View
             entering={FadeInDown.delay(80).springify()}
             layout={LinearTransition.springify().damping(30)}
@@ -145,5 +145,4 @@ export function AuthScreen(props: AuthScreenProps) {
 const styles = StyleSheet.create({
   fill: { flex: 1 },
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
-  logo: { width: 64, height: 64, borderRadius: 64 * 0.34 },
 });

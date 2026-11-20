@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 
 import { Icon } from '../design/icons';
+import { Logo } from '../design/Logo';
 import { spring } from '../design/motion';
 import type { MenuAnchor } from '../design/overlays';
 import { MentionBadge, Tooltip } from '../design/primitives';
@@ -105,9 +106,7 @@ export function ServerRail({
         selected={selected === 'home'}
         onClick={() => onSelect('home')}
       >
-        <span className="rail-item__glyph rail-item__glyph--home">
-          <Icon name="message" size={20} />
-        </span>
+        <Logo size={40} />
       </RailItem>
       <li className="rail__divider" aria-hidden="true" />
       {servers.map((server) => (
