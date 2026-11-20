@@ -194,11 +194,17 @@ class FcmAccessTokens(
  * Android receives a `notification` message on the `discordia-activity` channel so the system can
  * show it while the app is closed. Web receives a data-only message that the service worker shows
  * only without a visible app window. Both carry the message ID as replace tag, which turns an
- * at-least-once resend into an in-place update. The adapter classifies FCM's documented error codes
- * rather than HTTP statuses: only `UNREGISTERED`, `INVALID_ARGUMENT` and `SENDER_ID_MISMATCH` mark
- * the token invalid, so a misconfigured project (for example a wrong project ID returning 404
- * without an FCM error code) is retried instead of deleting every registration. Tokens, access
- * tokens and response bodies are never logged.
+ * at-least-once resend into an in-place update.
+ *
+ * A ringing call uses the same two shapes on the `discordia-calls` channel, whose sound is the
+ * ringtone, with a 30-second lifetime so FCM never delivers it to a device that comes back online
+ * after the ring. Its ended notice goes to the silent `discordia-call-status` channel with the same
+ * call ID as tag: Android then replaces the ringing notification itself, which stops the ring even
+ * when the app is closed and no application code can run. Neither names the caller. The adapter
+ * classifies FCM's documented error codes rather than HTTP statuses: only `UNREGISTERED`,
+ * `INVALID_ARGUMENT` and `SENDER_ID_MISMATCH` mark the token invalid, so a misconfigured project
+ * (for example a wrong project ID returning 404 without an FCM error code) is retried instead of
+ * deleting every registration. Tokens, access tokens and response bodies are never logged.
  */
 class FcmPushSender(
     account: FcmServiceAccount,
@@ -261,46 +267,97 @@ class FcmPushSender(
         }
 
     private fun body(notice: PushNotice): Map<String, Any> {
-        val id = notice.messageId.toString()
-        val text = if (notice.kind == PushKind.MENTION) MENTION_TEXT else DIRECT_MESSAGE_TEXT
-        val data = linkedMapOf("type" to notice.kind.wire, "message_id" to id)
-        if (notice.kind == PushKind.MENTION) {
-            data["server_id"] = notice.serverId.toString()
-            data["channel_id"] = notice.channelId.toString()
-        } else {
-            data["conversation_id"] = notice.conversationId.toString()
-            data["author_id"] = notice.authorId.toString()
-        }
+        val shape = shape(notice)
+        val data = data(notice)
         val message: Map<String, Any> =
             when (notice.platform) {
                 PushPlatform.ANDROID ->
                     mapOf(
                         "token" to notice.token,
-                        "notification" to mapOf("title" to TITLE, "body" to text),
+                        "notification" to mapOf("title" to TITLE, "body" to shape.text),
                         "data" to data,
                         "android" to
                             mapOf(
                                 "priority" to "HIGH",
-                                "ttl" to "600s",
+                                "ttl" to "${shape.ttlSeconds}s",
                                 "notification" to
-                                    mapOf("channel_id" to ANDROID_CHANNEL, "tag" to id),
+                                    mapOf(
+                                        "channel_id" to shape.androidChannel,
+                                        "tag" to notice.messageId.toString(),
+                                    ),
                             ),
                     )
                 PushPlatform.WEB ->
                     mapOf(
                         "token" to notice.token,
-                        "data" to data + mapOf("title" to TITLE, "body" to text),
-                        "webpush" to mapOf("headers" to mapOf("TTL" to "600", "Urgency" to "high")),
+                        "data" to data + mapOf("title" to TITLE, "body" to shape.text),
+                        "webpush" to
+                            mapOf(
+                                "headers" to
+                                    mapOf("TTL" to "${shape.ttlSeconds}", "Urgency" to "high")
+                            ),
                     )
             }
         return mapOf("message" to message)
     }
+
+    /** Identifiers only: the client navigates with them and its own owners authorize the view. */
+    private fun data(notice: PushNotice): Map<String, String> {
+        val id = notice.messageId.toString()
+        val data = linkedMapOf("type" to notice.kind.wire)
+        when (notice.kind) {
+            PushKind.MENTION -> {
+                data["message_id"] = id
+                data["server_id"] = notice.serverId.toString()
+                data["channel_id"] = notice.channelId.toString()
+            }
+            PushKind.DIRECT_MESSAGE -> {
+                data["message_id"] = id
+                data["conversation_id"] = notice.conversationId.toString()
+                data["author_id"] = notice.authorId.toString()
+            }
+            PushKind.CALL,
+            PushKind.CALL_ENDED -> {
+                data["call_id"] = id
+                data["conversation_id"] = notice.conversationId.toString()
+                data["caller_id"] = notice.authorId.toString()
+                notice.callOutcome?.let { data["outcome"] = it.wire }
+            }
+        }
+        return data
+    }
+
+    private fun shape(notice: PushNotice): Shape =
+        when (notice.kind) {
+            PushKind.MENTION -> Shape(MENTION_TEXT, ANDROID_CHANNEL, NOTICE_TTL_SECONDS)
+            PushKind.DIRECT_MESSAGE ->
+                Shape(DIRECT_MESSAGE_TEXT, ANDROID_CHANNEL, NOTICE_TTL_SECONDS)
+            PushKind.CALL -> Shape(CALL_TEXT, CALLS_CHANNEL, RING_TTL_SECONDS)
+            PushKind.CALL_ENDED ->
+                Shape(
+                    if (notice.callOutcome?.missed == true) MISSED_CALL_TEXT else ENDED_CALL_TEXT,
+                    CALL_STATUS_CHANNEL,
+                    NOTICE_TTL_SECONDS,
+                )
+        }
+
+    /** What differs between notice kinds: visible text, Android channel and provider lifetime. */
+    private data class Shape(val text: String, val androidChannel: String, val ttlSeconds: Int)
 
     private companion object {
         const val TITLE = "Discordia"
         const val MENTION_TEXT = "Nueva mención"
         const val DIRECT_MESSAGE_TEXT = "Nuevo mensaje directo"
         const val ANDROID_CHANNEL = "discordia-activity"
+        const val CALL_TEXT = "Llamada entrante"
+        const val MISSED_CALL_TEXT = "Llamada perdida"
+        const val ENDED_CALL_TEXT = "Llamada finalizada"
+        const val CALLS_CHANNEL = "discordia-calls"
+        const val CALL_STATUS_CHANNEL = "discordia-call-status"
+        const val NOTICE_TTL_SECONDS = 600
+
+        /** Matches the fixed Communications ring deadline: a later ring announces nothing. */
+        const val RING_TTL_SECONDS = 30
         const val MAX_RESPONSE_BYTES = 64 * 1024
         val INVALID_TOKEN_CODES = setOf("UNREGISTERED", "INVALID_ARGUMENT", "SENDER_ID_MISMATCH")
     }

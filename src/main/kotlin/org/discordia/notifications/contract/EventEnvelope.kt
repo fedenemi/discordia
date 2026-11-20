@@ -31,6 +31,8 @@ data class EventEnvelope<T>(
             when (payload) {
                 is MessageMentionsCreatedPayload -> EventTypes.MESSAGE_MENTIONS_CREATED
                 is DirectMessageCreatedPayload -> EventTypes.DIRECT_MESSAGE_CREATED
+                is PrivateCallRingingPayload -> EventTypes.PRIVATE_CALL_RINGING
+                is PrivateCallRingEndedPayload -> EventTypes.PRIVATE_CALL_RING_ENDED
                 is MessageCreatedPayload -> EventTypes.MESSAGE_CREATED
                 is MembershipChangedPayload -> EventTypes.MEMBERSHIP_CHANGED
                 is ChannelDeletedPayload -> EventTypes.CHANNEL_DELETED
@@ -52,6 +54,12 @@ object EventTypes {
 
     /** A new private message was committed by the communications service. */
     const val DIRECT_MESSAGE_CREATED = "communications.direct_message_created.v1"
+
+    /** Communications reserved a private call that is now ringing. */
+    const val PRIVATE_CALL_RINGING = "communications.private_call_ringing.v1"
+
+    /** A private call stopped ringing: answered, rejected, cancelled or expired. */
+    const val PRIVATE_CALL_RING_ENDED = "communications.private_call_ring_ended.v1"
 
     /** Users revoked one authenticated session (logout, suspension or security action). */
     const val SESSION_REVOKED = "users.session_revoked.v1"

@@ -13,6 +13,9 @@ import org.discordia.notifications.application.PushNotice
 import org.discordia.notifications.application.PushPlatform
 import org.discordia.notifications.config.PushProperties
 import org.discordia.notifications.contract.DirectMessageCreatedPayload
+import org.discordia.notifications.contract.PrivateCallRingEndedPayload
+import org.discordia.notifications.contract.PrivateCallRingOutcome
+import org.discordia.notifications.contract.PrivateCallRingingPayload
 import org.springframework.context.annotation.Profile
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -31,6 +34,12 @@ import org.springframework.transaction.annotation.Transactional
  * `none` blocks mention notices. The account switch and a 10-minute freshness bound apply to every
  * kind. Rows disappear after success, a permanent failure, discard or the fourth attempt, so this
  * table is a queue, not a delivery history.
+ *
+ * A private call owns one row per device, keyed by the call ID. The ringing row carries the ring
+ * deadline and is discarded, not sent, after it. When ringing stops the row is replaced in place by
+ * the ended notice, which also cancels a ring that was never sent. Outcomes are recorded only for
+ * the attempt and kind a worker claimed, so a ringing request that was still in flight when the row
+ * was replaced cannot complete or retry the ended notice that took its place.
  */
 @Repository
 @Profile("!migration")
@@ -81,6 +90,42 @@ class PostgresPushDeliveryStore(
     }
 
     /**
+     * Queues one ringing notice per registered callee device while the ring deadline is still
+     * ahead. An existing row for the call is left alone: it is either a duplicate of this event or
+     * the ended notice that overtook it, and neither may be turned back into a ring.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun recordCallRinging(payload: PrivateCallRingingPayload): Int {
+        if (!properties.enabled) return 0
+        val parameters =
+            parameters(payload.callId, payload.startedAt)
+                .addValue("recipient", payload.calleeId)
+                .addValue("conversation", payload.conversationId)
+                .addValue("author", payload.callerId)
+                .addValue("expires", payload.ringDeadline.atOffset(ZoneOffset.UTC))
+        return jdbc.update(INSERT_CALL_RINGING_SQL, parameters)
+    }
+
+    /**
+     * Queues the ended notice for every registered callee device, replacing a ringing row that is
+     * still pending or leased. Replacing resets the attempt counter because it is a different
+     * notice. A redelivered ended event leaves an existing ended row untouched; after that row
+     * completed it can queue one more quiet notice, which the shared call tag replaces on the
+     * device.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    override fun recordCallRingEnded(payload: PrivateCallRingEndedPayload): Int {
+        if (!properties.enabled) return 0
+        val parameters =
+            parameters(payload.callId, payload.endedAt)
+                .addValue("recipient", payload.calleeId)
+                .addValue("conversation", payload.conversationId)
+                .addValue("author", payload.callerId)
+                .addValue("outcome", payload.outcome)
+        return jdbc.update(UPSERT_CALL_ENDED_SQL, parameters)
+    }
+
+    /**
      * Locks the oldest due row with `SKIP LOCKED`, so concurrent workers never claim the same row,
      * then re-evaluates freshness, attempts and policy. Ineligible rows are deleted. Eligible rows
      * receive the next attempt number and a lease that hides them until the worker reports back or
@@ -116,10 +161,10 @@ class PostgresPushDeliveryStore(
         return PushClaim.Ready(candidate.notice, attempt)
     }
 
-    /** Deletes the row only if no newer attempt has taken it over after this lease. */
+    /** Deletes the row only if no newer attempt or replacing notice took it over meanwhile. */
     @Transactional
     override fun complete(notice: PushNotice, attempt: Int) {
-        jdbc.update("$DELETE_SQL AND attempt_count = :attempt", key(notice, attempt))
+        jdbc.update("$DELETE_SQL AND $SAME_CLAIM", key(notice, attempt))
     }
 
     /** Schedules the next attempt for the same claimed attempt only. */
@@ -127,7 +172,7 @@ class PostgresPushDeliveryStore(
     override fun retry(notice: PushNotice, attempt: Int, delay: Duration) {
         jdbc.update(
             """UPDATE push_deliveries SET next_attempt_at = clock_timestamp() + make_interval(secs => :delay)
-            WHERE installation_id = :installation AND message_id = :message AND attempt_count = :attempt""",
+            WHERE installation_id = :installation AND message_id = :message AND $SAME_CLAIM""",
             key(notice, attempt).addValue("delay", delay.toSeconds()),
         )
     }
@@ -154,6 +199,7 @@ class PostgresPushDeliveryStore(
         MapSqlParameterSource("installation", notice.installationId)
             .addValue("message", notice.messageId)
             .addValue("attempt", attempt)
+            .addValue("kind", notice.kind.wire)
 
     private fun candidate(row: java.sql.ResultSet, @Suppress("UNUSED_PARAMETER") index: Int) =
         Candidate(
@@ -167,6 +213,7 @@ class PostgresPushDeliveryStore(
                 channelId = row.getObject("channel_id", UUID::class.java),
                 conversationId = row.getObject("conversation_id", UUID::class.java),
                 authorId = row.getObject("author_id", UUID::class.java),
+                callOutcome = row.getString("call_outcome")?.let(PrivateCallRingOutcome::fromWire),
             ),
             row.getInt("attempt_count"),
             row.getBoolean("permitted"),
@@ -218,6 +265,35 @@ class PostgresPushDeliveryStore(
                 AND ${accountEnabled("d.user_id")}
             ON CONFLICT (installation_id, message_id) DO NOTHING"""
 
+        /** A ringing notice exists only while its deadline is ahead of the database clock. */
+        val INSERT_CALL_RINGING_SQL =
+            """INSERT INTO push_deliveries(installation_id, message_id, user_id, kind,
+                conversation_id, author_id, occurred_at, expires_at, next_attempt_at)
+            SELECT d.installation_id, :message, d.user_id, 'call', :conversation, :author,
+                :occurred, :expires, CURRENT_TIMESTAMP
+            FROM push_devices d
+            WHERE d.user_id = :recipient AND CAST(:expires AS timestamptz) > CURRENT_TIMESTAMP
+                AND CAST(:occurred AS timestamptz) $FRESH
+                AND ${accountEnabled("d.user_id")}
+            ON CONFLICT (installation_id, message_id) DO NOTHING"""
+
+        /** Only a ringing row is replaced, so replaying the ended event resets nothing. */
+        val UPSERT_CALL_ENDED_SQL =
+            """INSERT INTO push_deliveries(installation_id, message_id, user_id, kind,
+                conversation_id, author_id, call_outcome, occurred_at, next_attempt_at)
+            SELECT d.installation_id, :message, d.user_id, 'call_ended', :conversation, :author,
+                :outcome, :occurred, CURRENT_TIMESTAMP
+            FROM push_devices d
+            WHERE d.user_id = :recipient AND CAST(:occurred AS timestamptz) $FRESH
+                AND ${accountEnabled("d.user_id")}
+            ON CONFLICT (installation_id, message_id) DO UPDATE SET kind = EXCLUDED.kind,
+                call_outcome = EXCLUDED.call_outcome, occurred_at = EXCLUDED.occurred_at,
+                expires_at = NULL, attempt_count = 0, next_attempt_at = EXCLUDED.next_attempt_at
+            WHERE push_deliveries.kind = 'call'"""
+
+        /** Matches only the attempt and notice kind the reporting worker claimed. */
+        const val SAME_CLAIM = "attempt_count = :attempt AND kind = :kind"
+
         const val DUE_SQL =
             """SELECT installation_id, message_id FROM push_deliveries
             WHERE next_attempt_at <= clock_timestamp()
@@ -226,9 +302,11 @@ class PostgresPushDeliveryStore(
 
         val CANDIDATE_SQL =
             """SELECT pd.installation_id, pd.message_id, pd.kind, pd.server_id, pd.channel_id,
-                pd.conversation_id, pd.author_id, pd.attempt_count, d.platform, d.token,
+                pd.conversation_id, pd.author_id, pd.call_outcome, pd.attempt_count, d.platform,
+                d.token,
                 (pd.occurred_at $FRESH AND ${accountEnabled("pd.user_id")}
-                    AND (pd.kind = 'direct_message' OR (
+                    AND (pd.expires_at IS NULL OR pd.expires_at > clock_timestamp())
+                    AND (pd.kind <> 'mention' OR (
                         EXISTS (SELECT 1 FROM membership_read_scopes m
                             WHERE m.membership_id = pd.membership_id AND m.is_active)
                         AND NOT EXISTS (SELECT 1 FROM server_deletions sd WHERE sd.server_id = pd.server_id)

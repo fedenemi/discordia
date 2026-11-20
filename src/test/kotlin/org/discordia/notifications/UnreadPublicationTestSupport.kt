@@ -7,6 +7,8 @@ import kotlin.test.assertTrue
 import org.discordia.notifications.application.PushDeliveryRecorder
 import org.discordia.notifications.application.UnreadPublicationScope
 import org.discordia.notifications.contract.DirectMessageCreatedPayload
+import org.discordia.notifications.contract.PrivateCallRingEndedPayload
+import org.discordia.notifications.contract.PrivateCallRingingPayload
 import org.flywaydb.core.Flyway
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -143,6 +145,10 @@ internal val NO_PUSH =
         ) = 0
 
         override fun recordDirectMessage(payload: DirectMessageCreatedPayload) = 0
+
+        override fun recordCallRinging(payload: PrivateCallRingingPayload) = 0
+
+        override fun recordCallRingEnded(payload: PrivateCallRingEndedPayload) = 0
     }
 
 internal fun activityScope(channelId: UUID = CHANNEL): UnreadPublicationScope =
