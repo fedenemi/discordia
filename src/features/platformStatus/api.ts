@@ -59,10 +59,10 @@ export function statusError(error: unknown) {
   if (error instanceof ApiError && error.status === 403)
     return 'Current staff permission is required.';
   if (error instanceof ApiError && error.status === 409)
-    return 'This publication ID was already used. Refresh status before starting another notice.';
+    return 'This publication ID was already used. Check the current status before starting another notice.';
   if (error instanceof ApiError && error.status === 422)
     return 'Check the title, description and selected services.';
   if (error instanceof ApiError && error.status === 404)
-    return 'This incident no longer exists. Refresh status.';
-  return 'The result could not be confirmed. Refresh status or explicitly retry the same command.';
+    return 'This incident no longer exists.';
+  return 'The result could not be confirmed. Check the current status below or explicitly retry the same command.';
 }

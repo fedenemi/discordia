@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { liveEvents, useLiveRefresh } from '../../lib/live/useLiveRefresh';
 import { readStatus, statusError } from './api';
 import type { PlatformIncident, PlatformSnapshot } from './contract';
 
-/** A failed refresh does not discard the publication form or its retained retry ID. */
+/** A failed read does not discard the publication form or its retained retry ID.
+ * The page is read again when Users announces a published or resolved incident,
+ * so a change made in another staff session appears without a refresh control. */
 export function useStatusPage() {
   const [result, setResult] = useState<{
     key: string;
@@ -23,8 +26,7 @@ export function useStatusPage() {
           setCatalog(value.services);
         }
       } catch {
-        if (!controller.signal.aborted)
-          setResult({ key, error: 'Status unavailable. Try refreshing.' });
+        if (!controller.signal.aborted) setResult({ key, error: 'Status unavailable.' });
       }
     }
     void read();
@@ -34,6 +36,9 @@ export function useStatusPage() {
     setCursor(null);
     setRevision(value => value + 1);
   };
+  /** Read the page being shown again, keeping the staff member's place. */
+  const reload = () => setRevision(value => value + 1);
+  useLiveRefresh([liveEvents.platformStatusChanged], reload);
   const current = result?.key === key ? result : undefined;
   return {
     snapshot: current?.snapshot,
@@ -42,12 +47,13 @@ export function useStatusPage() {
     setCursor,
     readError: current?.error,
     refresh,
+    reload,
   };
 }
 
 /** Serialize user-confirmed commands and report writes separately from later reads.
  * Cancellation stops client work but cannot promise that a server commit was undone. */
-export function useIncidentCommands(refresh: () => void) {
+export function useIncidentCommands(refresh: () => void, reload: () => void) {
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,7 +82,12 @@ export function useIncidentCommands(refresh: () => void) {
       refresh();
       return true;
     } catch (failure) {
-      if (!signal.aborted) setError(statusError(failure));
+      if (!signal.aborted) {
+        setError(statusError(failure));
+        // The command may have been saved: show the current status so the staff
+        // member can judge whether to retry, without leaving the form.
+        reload();
+      }
       return false;
     } finally {
       pending.current = false;
