@@ -51,7 +51,7 @@ flowchart TB
   servers -->|Committed membership joins| broker
   servers -->|Permission-change invalidation| broker
   servers -->|Channel / server deletion request| broker
-  communications -->|Message activity, direct-message created,<br/>history-purge receipt| broker
+  communications -->|Message activity, direct-message created,<br/>private-call ringing, history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient channel/personal realtime fan-out| broker
@@ -60,12 +60,17 @@ flowchart TB
   communications -->|Unread controls over existing /ws| gateway
   gateway -->|Existing /ws route; unread controls| web
   gateway -->|Existing /ws route; unread controls| mobile
+  servers -. "Live dispatch events<br/>planned, realtime gateway v1" .-> broker
+  users -. "Live dispatch events · planned" .-> broker
+  notifications -. "Live dispatch events · planned" .-> broker
+  broker -. "Exclusive live queue per process · planned" .-> communications
+  communications -. "Session socket payload dispatch<br/>over existing /ws · planned" .-> gateway
   broker -->|Membership access projection| notifications
   broker -->|Password-recovery email work| notifications
   broker -->|Channel / server deletion request| notifications
   broker -->|Channel / server deletion request| communications
   broker -->|Session-revocation events| communications
-  broker -->|Mentions, direct messages, session revocations<br/>for push| notifications
+  broker -->|Mentions, direct messages, private-call ringing,<br/>session revocations for push| notifications
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
 
@@ -81,9 +86,8 @@ flowchart TB
     payments["Mercado Pago (ARS) and PayPal (USD)<br/>Selected providers; owner integration pending;<br/>opt-in local Compose mocks"]
   end
   notifications -->|Local recovery email delivery| smtp
-  fcm["Firebase Cloud Messaging<br/>Web and Android push · opt-in"]
+  fcm["Firebase Cloud Messaging<br/>Android push · opt-in"]
   notifications -. "Content-free push notices<br/>gate defaults off" .-> fcm
-  fcm -. "OS notification" .-> web
   fcm -. "OS notification" .-> mobile
   communications -->|Channel and server-metrics access decisions| servers
   servers -->|Exact message report target metadata| communications
@@ -414,6 +418,10 @@ projects, consumes a new content-free `communications.direct_message_created.v1`
 withdraws registrations on the existing `users.session_revoked.v1`. App registers Web/Android FCM
 tokens through the existing Gateway prefix and suppresses OS notices in the foreground. Gateway,
 Users and Servers are unchanged. The `PUSH_NOTIFICATIONS_ENABLED` gate defaults off.
+Communications also stages content-free `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1` outbox events with each call transition; Notifications
+turns them into a ringing notice and its replacement for the callee's devices, so a call can ring
+while the app is hidden or closed. Call state, admission and media stay in Communications.
 
 ## Declared platform status
 
@@ -422,3 +430,18 @@ permission, and authenticated Web/Android clients poll through Gateway. The
 [contract](contracts/platform-status-v1.md) owns the cross-client flow and rollout.
 The [decision](adr/0007-platform-status-ownership-and-polling.md) explains ownership,
 polling and the limitation during Users/Gateway outages.
+
+## Live updates
+
+Planned, not yet implemented: the [realtime gateway contract](contracts/realtime-gateway-v1.md)
+and [ADR 0008](adr/0008-payload-dispatch-live-updates.md) replace hint-plus-re-read
+delivery, focus-driven reads, manual refresh controls and the platform-status poll
+with payload events. Servers, Users and Notifications each write a
+`<owner>.live_dispatch.v1` outbox event that carries the client payload and names its
+audience. Every Communications process consumes it on its own exclusive queue,
+resolves the audience to local sockets (asking Servers for permission and channel
+audiences) and relays it on one session socket over the existing Gateway `/ws`.
+Clients patch local state; HTTP remains the first load and the repair after a
+reconnect. No service, broker, Gateway route or environment variable is added.
+The navigation, unread and platform-status contracts stay in force until the
+DIS-385 phase that replaces each one ships.

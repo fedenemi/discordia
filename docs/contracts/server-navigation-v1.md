@@ -5,6 +5,13 @@ invalidation hints over the existing Gateway-authenticated `/ws` route. Web and
 Android then read the existing protected Servers HTTP endpoint. There is no
 client polling, permission snapshot in an event, or new broker topology.
 
+> Superseded in part: [realtime gateway v1](realtime-gateway-v1.md) and
+> [ADR 0008](../adr/0008-payload-dispatch-live-updates.md) replace the
+> invalidation watch, its socket controls and the manual refresh described below
+> with payload events on the session socket. The authoritative navigation read
+> and the Servers ownership rules stand. This contract remains in force until
+> DIS-388 ships.
+
 ## Authoritative navigation
 
 `GET /api/v1/servers/{server_id}` keeps its existing response fields and

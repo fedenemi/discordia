@@ -1,6 +1,9 @@
 # Platform status ownership and updates
 
-Status: accepted.
+Status: accepted; the polling choice is superseded by
+[ADR 0008](0008-payload-dispatch-live-updates.md) and was removed from Web and
+Android in DIS-391, which also added the `platform.status.changed` live event.
+Users ownership stands. The Backoffice status page is unchanged until DIS-392.
 
 ## Decision
 

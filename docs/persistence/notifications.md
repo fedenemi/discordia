@@ -41,7 +41,7 @@ The owning code is the source of exact column mappings:
 | `notification_history` | Content-free recent mention creation facts | Unique user/message, exact source identity, current visibility/incarnation and bounded expiry/purge |
 | `push_settings` | Account-wide push switch | Absent row means enabled; turning off deletes pending deliveries |
 | `push_devices` | Installation bound to user, Gateway session and FCM token | One account per installation and token; at most 10 per user; session revocation deletes |
-| `push_deliveries` | Short-lived per-device notice queue | Device and membership cascade; leased claims; dropped after 10 minutes or four attempts |
+| `push_deliveries` | Short-lived per-device notice queue | Device and membership cascade; leased claims; dropped after 10 minutes or four attempts. A ringing private call (V9) owns one row per device that expires at its ring deadline and is replaced in place when ringing ends |
 
 Personal muting uses the existing current-visibility provider, server/membership locks and unread
 invalidation path. Channel deletion purges mutes before acknowledging, while membership/server
