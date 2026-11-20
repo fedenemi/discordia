@@ -1,6 +1,7 @@
 # Push notifications v1
 
-Notifications owns OS push delivery for Web and Android. It sends a content-free notice for a
+Notifications owns OS push delivery. Android is the only client that registers devices; the Web
+client does not use push (see [Clients](#clients)). It sends a content-free notice for a
 channel mention, a direct message or a ringing private call to the recipient's registered devices
 through Firebase Cloud Messaging (FCM) HTTP v1. Communications owns the committed message and call
 facts; Users owns sessions;
@@ -9,7 +10,7 @@ its existing `/api/v1/notifications` prefix route and identity headers; it adds 
 
 ```mermaid
 sequenceDiagram
-    participant A as Web / Android
+    participant A as Android
     participant G as Gateway
     participant C as Communications
     participant R as RabbitMQ
@@ -258,20 +259,19 @@ event types in the strict `message_outbox` validator.
   (`getDevicePushTokenAsync`) and re-register on token refresh. Foreground notifications are not
   shown. Tapping opens the mentioned channel or the direct conversation. The build needs a fixed
   `android.package` and the Firebase `google-services.json` supplied at build time (not committed).
-- **Web** (Firebase JS SDK `getToken` with the app's service worker and VAPID key): ask for browser
-  permission only from a user action in notification settings, then register. The service worker
-  shows data messages only without a visible app window. Firebase Web configuration is public build
-  configuration (`VITE_FIREBASE_*`); when it is absent the Web push controls are hidden.
-- Both: the settings switch reads and writes `push_enabled`; logout deletes the installation's
+- **Web**: not implemented by the current Web client (DIS-398). It ships no service worker or
+  Firebase code, registers no device and shows no push switch, so push is managed only from
+  Android. Notifications still accepts a Web registration and still builds the Web data-only
+  message described above; no maintained client uses that path.
+- Android: the settings switch reads and writes `push_enabled`; logout deletes the installation's
   registration before revoking the session.
 - **Calls, Android**: create `discordia-calls` (maximum importance, vibration, the bundled ring
   sound, which lasts at most the 30-second ring) and `discordia-call-status` (low importance,
   silent). Tapping either notice opens the caller's conversation; the calls socket reconnects and
   the existing incoming-call controls appear while the call still rings. The app removes call
   notices when it returns to the foreground. A new sound resource means a rebuilt binary.
-- **Calls, Web**: the service worker shows `Llamada entrante` with `requireInteraction` only without
-  a visible app window. `call_ended` closes it; a missed outcome leaves `Llamada perdida` and a
-  handled one leaves nothing. Clicking focuses or opens the app on the caller's conversation.
+- **Calls, Web**: no background ringing. Without push, a call rings on Web only in an open page,
+  through its calls socket.
 
 ## Configuration and rollout
 
@@ -279,7 +279,6 @@ event types in the strict `message_outbox` validator.
 | --- | --- | --- |
 | Notifications | `PUSH_NOTIFICATIONS_ENABLED` | Default `false`. Enables the routes, delivery recording and the FCM worker |
 | Notifications | `FCM_SERVICE_ACCOUNT_BASE64` | Runtime-only secret: Base64 of the Firebase service-account JSON. Required when enabled; never logged |
-| Web build | `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_VAPID_KEY` | Public Firebase Web app configuration |
 | Android build | `GOOGLE_SERVICES_JSON` | Build-time path to the Firebase Android `google-services.json` |
 
 Rollout: apply Notifications V8, deploy Notifications (it declares the direct-message queue), then
@@ -290,5 +289,5 @@ Communications keeps the event pending with durable retry; Notifications drops i
 stay) and keep V8. Call ringing follows the same order: Notifications V9 and deploy (it declares the
 private-call queue), then Communications `0017` and deploy, then the clients (Android needs a new
 binary). It adds no environment variable and uses the same gate; keep V9 and `0017` on rollback. Communications can keep publishing; Notifications acknowledges the event without
-delivery while push is disabled. Installed-device and browser acceptance with the real Firebase
+delivery while push is disabled. Installed-device acceptance with the real Firebase
 project are separate from automated tests, which use local FCM and token stubs.
