@@ -51,7 +51,7 @@ flowchart TB
   servers -->|Committed membership joins| broker
   servers -->|Permission-change invalidation| broker
   servers -->|Channel / server deletion request| broker
-  communications -->|Message activity, direct-message created,<br/>history-purge receipt| broker
+  communications -->|Message activity, direct-message created,<br/>private-call ringing, history-purge receipt| broker
   notifications -->|Channel-state purge receipt| broker
   broker -->|Message-created channel activity| notifications
   communications <-->|Transient channel/personal realtime fan-out| broker
@@ -65,7 +65,7 @@ flowchart TB
   broker -->|Channel / server deletion request| notifications
   broker -->|Channel / server deletion request| communications
   broker -->|Session-revocation events| communications
-  broker -->|Mentions, direct messages, session revocations<br/>for push| notifications
+  broker -->|Mentions, direct messages, private-call ringing,<br/>session revocations for push| notifications
   broker -->|Purge receipts| servers
   broker -->|Durable permission-change invalidation| communications
 
@@ -414,6 +414,10 @@ projects, consumes a new content-free `communications.direct_message_created.v1`
 withdraws registrations on the existing `users.session_revoked.v1`. App registers Web/Android FCM
 tokens through the existing Gateway prefix and suppresses OS notices in the foreground. Gateway,
 Users and Servers are unchanged. The `PUSH_NOTIFICATIONS_ENABLED` gate defaults off.
+Communications also stages content-free `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1` outbox events with each call transition; Notifications
+turns them into a ringing notice and its replacement for the callee's devices, so a call can ring
+while the app is hidden or closed. Call state, admission and media stay in Communications.
 
 ## Declared platform status
 
