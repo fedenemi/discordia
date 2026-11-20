@@ -7,6 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import SessionFactory
 from app.modules.identity.models import IdentityOutbox, Profile, User
+from app.modules.live.events import profile_updated
 from app.modules.profile.contracts import (
     ProfileReadUnavailableError,
     ProfileSummary,
@@ -157,6 +158,9 @@ class ProfileRepository:
                 profile.activity_preference_version += 1
                 session.add(_preference_event(profile))
             profile.version += 1
+            if any(value is not None for value in (display_name, bio, avatar_url, custom_status)):
+                # Other people see these fields; the activity preference has its own event.
+                session.add(profile_updated(user_id))
             registered_at = await session.scalar(select(User.created_at).where(User.id == user_id))
             result = ProfileRecord(
                 user_id=user_id,
