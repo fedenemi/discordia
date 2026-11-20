@@ -34,6 +34,9 @@ from app.modules.messages.schemas import (
     MessageCreatedNotificationPayload,
     MessageMentionsCreatedNotificationPayload,
     ModeratorMessageDeletedNotificationPayload,
+    PrivateCallRingEndedNotificationPayload,
+    PrivateCallRingingNotificationPayload,
+    PrivateCallRingNotificationPayload,
     ServerHistoryDeletedNotificationPayload,
 )
 
@@ -45,19 +48,29 @@ DURABLE_RETRY_EVENT_TYPES = frozenset(
         "communications.message_deleted_by_moderator.v1",
         "communications.message_mentions_created.v1",
         "communications.direct_message_created.v1",
+        "communications.private_call_ringing.v1",
+        "communications.private_call_ring_ended.v1",
     }
 )
 # Push-producing events are published with mandatory routing: if Notifications'
 # durable queue is not bound yet, RabbitMQ returns the event and the row stays
 # pending (durable retry above) instead of being silently dropped by the exchange.
 # Notifications discards push work older than ten minutes, so a late publication
-# after an outage cannot produce a stale OS notification.
+# after an outage cannot produce a stale OS notification. A ringing event is
+# discarded even sooner, at its ring deadline; its ring-ended event must still
+# arrive so a device that did ring stops, hence both are retried durably.
 MANDATORY_EVENT_TYPES = frozenset(
     {
         "communications.message_mentions_created.v1",
         "communications.direct_message_created.v1",
+        "communications.private_call_ringing.v1",
+        "communications.private_call_ring_ended.v1",
     }
 )
+PRIVATE_CALL_PAYLOADS: dict[str, type[PrivateCallRingNotificationPayload]] = {
+    "communications.private_call_ringing.v1": PrivateCallRingingNotificationPayload,
+    "communications.private_call_ring_ended.v1": PrivateCallRingEndedNotificationPayload,
+}
 
 
 def _notification_payload(
@@ -69,6 +82,7 @@ def _notification_payload(
     | ChannelHistoryDeletedNotificationPayload
     | ServerHistoryDeletedNotificationPayload
     | DirectMessageCreatedNotificationPayload
+    | PrivateCallRingNotificationPayload
 ):
     """Validate the payload variant selected by the persisted event discriminator."""
     if event_type == "communications.message_created.v1":
@@ -124,6 +138,8 @@ def _notification_payload(
         )
     if event_type == "communications.direct_message_created.v1":
         return _direct_message_payload(payload)
+    if event_type in PRIVATE_CALL_PAYLOADS:
+        return _private_call_payload(event_type, payload)
     raise ValueError(f"Unsupported outbox event type: {event_type}")
 
 
@@ -138,6 +154,24 @@ def _direct_message_payload(payload: dict[str, Any]) -> DirectMessageCreatedNoti
         **{name: require_standard_uuid(payload[name], field=name) for name in identifiers},
         sequence=payload["sequence"],
         created_at=payload["created_at"],
+    )
+
+
+def _private_call_payload(
+    event_type: str, payload: dict[str, Any]
+) -> PrivateCallRingNotificationPayload:
+    """Rebuild a ringing fact from BSON, requiring standard UUID subtype 4.
+
+    Only the fields of the selected contract model are read, so a corrupt row
+    holding endpoint IDs or negotiation data could not leak them into the event.
+    A missing field, an unknown outcome or equal participants raise and leave the
+    row unpublished instead of emitting an event the consumer would dead-letter.
+    """
+    model = PRIVATE_CALL_PAYLOADS[event_type]
+    identifiers = ("call_id", "conversation_id", "caller_id", "callee_id")
+    return model(
+        **{name: require_standard_uuid(payload[name], field=name) for name in identifiers},
+        **{name: payload[name] for name in model.model_fields if name not in identifiers},
     )
 
 

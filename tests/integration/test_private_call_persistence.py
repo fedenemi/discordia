@@ -35,6 +35,17 @@ async def call_world(runtime_database, migration_database):
     await migration.private_calls.delete_many(
         {"participants": {"$in": [world.alice.user, world.bob.user]}}
     )
+    await migration.message_outbox.delete_many({"payload.caller_id": world.alice.user})
+
+
+async def ring_events(world, call):
+    """Read the staged ringing facts of one call in insertion order."""
+    rows = (
+        await world.database.message_outbox.find({"payload.call_id": call.id})
+        .sort("created_at", 1)
+        .to_list(length=10)
+    )
+    return [(row["event_type"].split(".")[1], row["payload"].get("outcome")) for row in rows]
 
 
 async def test_concurrent_attempts_reserve_both_users_and_release_on_end(call_world):
@@ -157,3 +168,84 @@ async def test_runtime_cannot_remove_call_history_or_change_indexes(call_world):
         with pytest.raises(OperationFailure) as failure:
             await operation
         assert failure.value.code == 13
+
+
+async def test_each_ringing_transition_stages_exactly_one_content_free_event(call_world):
+    w = call_world
+    command = start_command(w.pair.id)
+    call = await w.service.start(w.alice, command)
+    await w.service.start(w.alice, command)
+    assert await ring_events(w, call) == [("private_call_ringing", None)]
+    row = await w.database.message_outbox.find_one({"payload.call_id": call.id})
+    assert row["status"] == "pending" and "server_id" not in row
+    assert set(row["payload"]) == {
+        "call_id",
+        "conversation_id",
+        "caller_id",
+        "callee_id",
+        "started_at",
+        "ring_deadline",
+    }
+
+    await w.service.act(w.bob, action("accept", call.id))
+    await w.service.act(w.alice, action("end", call.id))
+    assert await ring_events(w, call) == [
+        ("private_call_ringing", None),
+        ("private_call_ring_ended", "answered"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("who", "kind", "outcome"),
+    [("bob", "reject", "rejected"), ("alice", "end", "cancelled")],
+)
+async def test_decided_ring_end_stages_its_outcome(call_world, who, kind, outcome):
+    w = call_world
+    call = await w.service.start(w.alice, start_command(w.pair.id))
+    await w.service.act(getattr(w, who), action(kind, call.id))
+    await w.service.act(getattr(w, who), action(kind, call.id))
+    assert (await ring_events(w, call))[1:] == [("private_call_ring_ended", outcome)]
+
+
+async def test_unanswered_ring_stages_no_answer_once_across_workers(call_world):
+    w = call_world
+    call = await w.service.start(w.alice, start_command(w.pair.id))
+    for _ in range(2):
+        w.clock.advance(10)
+        await w.service.renew(w.alice)
+    w.clock.advance(10)
+    await asyncio.gather(*(w.service.current(w.alice.user, call.id) for _ in range(4)))
+    assert (await ring_events(w, call))[1:] == [("private_call_ring_ended", "no_answer")]
+
+
+async def test_racing_answer_and_rejection_stage_one_ring_end(call_world):
+    w = call_world
+    call = await w.service.start(w.alice, start_command(w.pair.id))
+    await asyncio.gather(
+        w.service.act(w.bob, action("accept", call.id)),
+        w.service.act(actor(w.bob.user), action("reject", call.id)),
+        return_exceptions=True,
+    )
+    events = await ring_events(w, call)
+    assert len(events) == 2 and events[1][1] in {"answered", "rejected"}
+    final = await w.service.store.get(call.id, w.bob.user)
+    assert (events[1][1] == "answered") == (final.state == "active")
+
+
+async def test_busy_start_and_outbox_rejection_leave_no_call_or_event(call_world):
+    w = call_world
+    call = await w.service.start(w.alice, start_command(w.pair.id))
+    with pytest.raises(CallError, match="busy"):
+        await w.service.start(w.bob, start_command(w.pair.id))
+    assert await w.database.message_outbox.count_documents({"payload.caller_id": w.bob.user}) == 0
+    await w.service.act(w.alice, action("end", call.id))
+
+    repository = w.service.store
+    original = repository.outbox
+    repository.outbox = w.database["private_calls"]  # rejects the outbox row shape
+    try:
+        with pytest.raises(CallError, match="unavailable"):
+            await w.service.start(w.alice, start_command(w.pair.id))
+    finally:
+        repository.outbox = original
+    assert await w.service.store.active(w.alice.user) is None

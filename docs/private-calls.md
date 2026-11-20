@@ -3,6 +3,8 @@
 Communications coordinates calls between the two participants of an existing DM.
 It carries no media. Client UI, audio capture, foreground/background behavior and
 audible WebRTC acceptance belong to the separate Web/Android integration.
+Ringing a device whose app is hidden or closed belongs to Notifications push, fed by
+the [background ringing events](#background-ringing-events) below.
 
 ## Admission and ownership
 
@@ -101,6 +103,38 @@ Community membership loss preserves private-only sockets. Dispatching a communit
 command, including notifications, marks a mixed socket before admission awaits;
 it keeps the existing community eviction policy until disconnect. Session revocation
 still closes both kinds. Clients should keep private calls on their own socket.
+
+## Background ringing events
+
+Ringing reaches only open sockets. So that Notifications can ring the callee's other
+devices through push, each write that starts or stops ringing also inserts one outbox
+row, in the same MongoDB transaction as the call document:
+
+| Event (`discordia.events`, type as routing key) | Staged when | Payload besides `call_id`, `conversation_id`, `caller_id`, `callee_id` |
+| --- | --- | --- |
+| `communications.private_call_ringing.v1` | `call.start.v1` creates a new call | `started_at`, `ring_deadline` |
+| `communications.private_call_ring_ended.v1` | the call leaves `ringing` | `ended_at`, `outcome` |
+
+`outcome` is `answered` for an acceptance and otherwise the end reason: `rejected`,
+`cancelled`, `no_answer`, `disconnected` or `transport_unavailable`. Ending an already
+active call stages nothing, and a start retry that recovers the retained call stages
+nothing. Admission is unchanged: the event exists only for a call that passed DM
+membership and the Users contact decision, so a blocked caller never rings a device.
+
+The transaction only pairs the two documents; the unique reservation index and the
+revision predicate still decide races. A losing concurrent transition is aborted by
+MongoDB, retried, and then observes the winner exactly as before, so every call has
+one ringing event and at most one ring-ended event. The existing outbox worker
+publishes both with confirms, mandatory routing and durable retry. Payloads carry no
+endpoint ID, lease, `request_id`, SDP or ICE. The canonical examples live in
+`tests/fixtures/dis-396`, and the consumer rules are in the
+[push contract](../../discordia-infra/docs/contracts/push-notifications-v1.md#private-call-ringing-events).
+
+Apply **one new Communications migration**, `0017_private_call_ring_events`, before
+deploying this version: it admits both event types in the strict `message_outbox`
+validator, and without it the call write would abort with its event. Deploy
+Notifications first so the mandatory-routed events have a queue. No environment
+variable, package, index or runtime grant is added.
 
 ## Migration, rollout and verification
 

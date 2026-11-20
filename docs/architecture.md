@@ -411,7 +411,7 @@ query plans using runtime read privileges without listing indexes.
 the unread, revocation, and domain-event consumer bindings, and a writable replica-set
 primary, required collection names and the expected
 complete ordered migration history from `0001_message_storage` through
-`0016_custom_emoji_reactions` within a
+`0017_private_call_ring_events` within a
 deadline. It additionally verifies the two search indexes through hinted query
 plans, without auditing collection validators or unrelated indexes. An
 optional configured replica-set name pins its identity; omitting the name permits
