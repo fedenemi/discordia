@@ -19,11 +19,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource
 @Timeout(60)
 class UnreadMigrationIntegrationTests {
     @Test
-    fun cleanInstallCreatesFifteenTablesThroughV8AndRequiredIndexes() {
+    fun cleanInstallCreatesFifteenTablesThroughV9AndRequiredIndexes() {
         UnreadPublicationDatabase().use { database ->
             database.start()
             assertEquals(
-                setOf("1", "2", "3", "4", "5", "6", "7", "8"),
+                setOf("1", "2", "3", "4", "5", "6", "7", "8", "9"),
                 database.jdbc
                     .queryForList(
                         "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL",
@@ -142,7 +142,7 @@ class UnreadMigrationIntegrationTests {
                 Status.DOWN,
                 SchemaHealthIndicator(database.dataSource, DatabaseProperties()).health().status,
             )
-            assertEquals(7, database.migrate())
+            assertEquals(8, database.migrate())
             assertEquals(0, database.migrate())
             originals.forEach { (table, rows) ->
                 assertEquals(

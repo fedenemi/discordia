@@ -7,7 +7,11 @@ import kotlin.test.*
 import org.discordia.notifications.application.*
 import org.discordia.notifications.config.JacksonConfiguration
 import org.discordia.notifications.contract.DirectMessageCreatedPayload
+import org.discordia.notifications.contract.PrivateCallRingEndedPayload
+import org.discordia.notifications.contract.PrivateCallRingOutcome
+import org.discordia.notifications.contract.PrivateCallRingingPayload
 import org.discordia.notifications.messaging.DirectMessagePushConsumer
+import org.discordia.notifications.messaging.PrivateCallPushConsumer
 import org.discordia.notifications.messaging.SessionRevocationConsumer
 import org.junit.jupiter.api.Test
 import org.springframework.amqp.AmqpRejectAndDontRequeueException
@@ -60,6 +64,68 @@ class PushContractTests {
                     consumer.consume(body.toByteArray())
                 }
             }
+    }
+
+    @Test
+    fun canonicalPrivateCallFixturesAreRoutedByTheirEventType() {
+        val calls = mutableListOf<Any>()
+        val consumer =
+            PrivateCallPushConsumer(mapper, PrivateCallPush(recorder(mutableListOf(), calls)))
+        consumer.consume(fixture(RINGING).toByteArray())
+        consumer.consume(fixture(RING_ENDED).toByteArray())
+        val ids = (2..5).map { UUID.fromString("39600000-0000-4000-8000-00000000000$it") }
+        assertEquals(
+            listOf(
+                PrivateCallRingingPayload(
+                    ids[0],
+                    ids[1],
+                    ids[2],
+                    ids[3],
+                    Instant.parse("2026-11-19T12:00:00Z"),
+                    Instant.parse("2026-11-19T12:00:30Z"),
+                ),
+                PrivateCallRingEndedPayload(
+                    ids[0],
+                    ids[1],
+                    ids[2],
+                    ids[3],
+                    "answered",
+                    Instant.parse("2026-11-19T12:00:12Z"),
+                ),
+            ),
+            calls,
+        )
+        assertEquals(
+            listOf("cancelled", "no_answer", "disconnected", "transport_unavailable"),
+            PrivateCallRingOutcome.entries.filter { it.missed }.map { it.wire },
+        )
+    }
+
+    @Test
+    fun incompatiblePrivateCallEventsAreDeadLettered() {
+        val calls = mutableListOf<Any>()
+        val consumer =
+            PrivateCallPushConsumer(mapper, PrivateCallPush(recorder(mutableListOf(), calls)))
+        val caller = "39600000-0000-4000-8000-000000000004"
+        listOf(
+                fixture(RINGING).replace("39600000-0000-4000-8000-000000000005", caller),
+                fixture(RINGING).replace("12:00:30Z", "12:00:00Z"),
+                fixture(RINGING).replace("\"ring_deadline\"", "\"deadline\""),
+                fixture(RINGING).replace("private_call_ringing", "private_call_ring_ended"),
+                fixture(RINGING).replace("private_call_ringing", "direct_message_created"),
+                fixture(RINGING).replace("\"type\": \"communications", "\"type\": \"users"),
+                fixture(RING_ENDED).replace("\"answered\"", "\"hung_up\""),
+                fixture(RING_ENDED).replace("\"answered\"", "null"),
+                fixture(RING_ENDED).replace("12:00:12Z\"\n  }", "12:00:12+00:00\"\n  }"),
+                fixture(RING_ENDED).replace("private_call_ring_ended", "private_call_ringing"),
+                "[]",
+            )
+            .forEach { body ->
+                assertFailsWith<AmqpRejectAndDontRequeueException>(body) {
+                    consumer.consume(body.toByteArray())
+                }
+            }
+        assertEquals(emptyList(), calls)
     }
 
     @Test
@@ -128,8 +194,21 @@ class PushContractTests {
         assertFalse(delivery.deliverNext())
     }
 
-    private fun recorder(recorded: MutableList<DirectMessageCreatedPayload>) =
+    private fun recorder(
+        recorded: MutableList<DirectMessageCreatedPayload>,
+        calls: MutableList<Any> = mutableListOf(),
+    ) =
         object : PushDeliveryRecorder {
+            override fun recordCallRinging(payload: PrivateCallRingingPayload): Int {
+                calls += payload
+                return 1
+            }
+
+            override fun recordCallRingEnded(payload: PrivateCallRingEndedPayload): Int {
+                calls += payload
+                return 1
+            }
+
             override fun recordMentions(
                 serverId: UUID,
                 channelId: UUID,
@@ -157,7 +236,11 @@ class PushContractTests {
         override fun revokeSession(userId: UUID, sessionId: UUID) = 0
     }
 
-    private fun fixture() =
-        checkNotNull(javaClass.getResource("/contracts/dis-78/direct-message-created.json"))
-            .readText()
+    private fun fixture(name: String = "dis-78/direct-message-created.json") =
+        checkNotNull(javaClass.getResource("/contracts/$name")).readText()
+
+    private companion object {
+        const val RINGING = "dis-396/private-call-ringing.json"
+        const val RING_ENDED = "dis-396/private-call-ring-ended.json"
+    }
 }
