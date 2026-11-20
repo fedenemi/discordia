@@ -1,5 +1,13 @@
 # Camera and screen contract for Web and Android
 
+> **DIS-395 note.** The Shared rules and contracts here are current. The
+> platform UI passages predate the DIS-395 rebuild. The rebuilt Web and Android
+> clients capture and render camera and screen video in private calls
+> (`PrivateCallVideo`) and in voice channels (`VoiceRoomVideo`); both use one
+> `VoiceVideoLink` per peer connection for lanes, state and remote tracks. See the
+> [Web](../apps/web/docs/product-coverage.md) and
+> [Android](../apps/mobile/docs/product-coverage.md) coverage.
+
 Shared exports the rules from `packages/shared/src/voice/voiceVideo.ts`. Both
 room adapters prepare the video lanes and peer state channel. Camera controls,
 capture adapters and video rendering belong to the platform features. Web

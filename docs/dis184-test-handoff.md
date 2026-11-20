@@ -1,5 +1,12 @@
 # DIS-184 member-role implementation and verification handoff
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 This work implements member-role management in Shared, Web, and Mobile, with
 active lifecycle and platform tests. The panel displays resolved member names,
 uses membership IDs for selection and mutations, reads Servers' permission

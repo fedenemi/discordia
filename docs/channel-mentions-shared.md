@@ -89,6 +89,11 @@ Exported from `@discordia/shared`:
 
 ## Web and Mobile UI integration (Part 2)
 
+> **DIS-395 note.** This section describes the mention UI that DIS-395 replaced;
+> the `MentionSelector.tsx` files no longer exist. The picker now lives in
+> `apps/web/src/features/messages/Composer.tsx` and
+> `apps/mobile/src/features/messages/Composer.tsx`.
+
 ### 1. Mention Selector (`MentionSelector.tsx`)
 
 Both Web and Android present an accessible suggestions popup triggered when typing `@` in the message composer.

@@ -1,5 +1,9 @@
 import { useLiveStatus } from '@discordia/shared';
-import { StyleSheet, Text, View } from 'react-native';
+import { View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Text } from '../../design/text';
+import { useTheme } from '../../design/theme';
 
 /**
  * Tell the user the screen may be behind while the session socket is down.
@@ -7,22 +11,23 @@ import { StyleSheet, Text, View } from 'react-native';
  * is information only: it offers no refresh control.
  */
 export function LiveConnectionBanner() {
-  return useLiveStatus() === 'reconnecting' ? (
+  const { colors, spacing, fontSize } = useTheme();
+  const insets = useSafeAreaInsets();
+  if (useLiveStatus() !== 'reconnecting') return null;
+  return (
     <View
       accessibilityLiveRegion="polite"
       accessibilityRole="alert"
-      style={styles.banner}>
-      <Text style={styles.text}>Reconectando…</Text>
+      style={{
+        alignItems: 'center',
+        backgroundColor: colors.surface3,
+        paddingTop: insets.top + spacing.xs,
+        paddingBottom: spacing.xs,
+        paddingHorizontal: spacing.md,
+      }}>
+      <Text style={{ color: colors.textStrong, fontSize: fontSize('caption') }}>
+        Reconectando…
+      </Text>
     </View>
-  ) : null;
+  );
 }
-
-const styles = StyleSheet.create({
-  banner: {
-    alignItems: 'center',
-    backgroundColor: '#51487A',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  text: { color: '#E9E8F2', fontSize: 12 },
-});

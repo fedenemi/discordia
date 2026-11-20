@@ -1,31 +1,135 @@
-import { useCallback, useState } from 'react';
-import { Redirect, useFocusEffect } from 'expo-router';
+import {
+  parseInvitationToken,
+  parseRecoveryCredentials,
+  useAuthSession,
+  useSessionRestoration,
+  type PinAccountReference,
+} from '@discordia/shared';
+import { useURL } from 'expo-linking';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 
-import { useAuthSession } from '@discordia/shared';
+import { Button } from '../design/primitives';
+import { Text } from '../design/text';
+import { useTheme } from '../design/theme';
+import { AuthScreen, type AuthServices } from '../features/auth/AuthScreen';
+import {
+  gatewaySession,
+  googleLogin,
+  logOut,
+  readPlatformStatus,
+  recovery,
+} from '../platform/session';
+import { forgetPushDevice } from '../platform/push';
+import { Workspace } from '../shell/Workspace';
 
-import { mobileGoogleLogin } from '../core/mobileGoogleLogin';
-import { mobileGatewaySession } from '../core/mobileGatewaySession';
-import { destinationAfterAuthentication } from '../core/nativeInvitation';
-import { AuthScreen } from '../features/auth/AuthScreen';
+const authServices: AuthServices = {
+  login: gatewaySession.login,
+  register: gatewaySession.register,
+  loginWithPin: gatewaySession.loginWithPin,
+  recovery,
+  googleLogin,
+};
 
-export default function LoginRoute() {
-  const { user } = useAuthSession();
-  const [active, setActive] = useState(true);
-  useFocusEffect(
-    useCallback(() => {
-      setActive(true);
-      return () => setActive(false);
-    }, []),
+const pin = {
+  readAccount: gatewaySession.readPinAccount,
+  enroll: gatewaySession.enrollPin,
+  remove: gatewaySession.clearPinCredential,
+};
+
+function Centered({ children }: { children: React.ReactNode }) {
+  const { colors, spacing } = useTheme();
+  return (
+    <View
+      style={{
+        flex: 1,
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: spacing.md,
+        padding: spacing.xl,
+        backgroundColor: colors.surface0,
+      }}>
+      {children}
+    </View>
   );
-  if (user) return <Redirect href={destinationAfterAuthentication()} />;
+}
+
+/**
+ * The account linked to this device's PIN, re-read whenever the session ends so
+ * a PIN configured during the last session is offered on the next sign-in.
+ * `undefined` while unknown; `null` when there is none.
+ */
+function usePinAccount(signedIn: boolean) {
+  const [account, setAccount] = useState<PinAccountReference | null>();
+  useEffect(() => {
+    if (signedIn) return;
+    let current = true;
+    gatewaySession
+      .readPinAccount()
+      .then(found => current && setAccount(found ?? null))
+      .catch(() => current && setAccount(null));
+    return () => {
+      current = false;
+    };
+  }, [signedIn]);
+  return account;
+}
+
+/**
+ * Entry route. Protected content stays closed until the saved login has been
+ * checked once. "Unavailable" means the check could not be completed (no
+ * network, server down): the stored credential is kept and the user may retry,
+ * instead of being sent to sign-in as if the login had been rejected.
+ *
+ * The workspace opens only once the signed-in user is known, not as soon as a
+ * session exists: a sign-in publishes its session before it has finished, and
+ * unmounting the sign-in view at that point cancels the attempt, which the
+ * shared session owner answers by discarding the new session.
+ */
+export default function Home() {
+  const { colors } = useTheme();
+  const { session, user } = useAuthSession();
+  const signedIn = Boolean(session && user);
+  const restoration = useSessionRestoration(gatewaySession.restore);
+  const pinAccount = usePinAccount(signedIn);
+  const url = useURL();
+  const resetCredentials = url ? parseRecoveryCredentials(url) : undefined;
+
+  if (signedIn) {
+    return (
+      <Workspace
+        onLogOut={() => void forgetPushDevice().then(logOut)}
+        readPlatformStatus={readPlatformStatus}
+        pin={pin}
+        invitationToken={url ? parseInvitationToken(url) : undefined}
+      />
+    );
+  }
+  if (restoration.status === 'unavailable' && !resetCredentials) {
+    return (
+      <Centered>
+        <Text style={{ color: colors.text, textAlign: 'center' }}>
+          No pudimos comprobar tu sesión. Revisá tu conexión.
+        </Text>
+        <Button label="Reintentar" onPress={restoration.retry} />
+      </Centered>
+    );
+  }
+  if (restoration.status === 'restoring' || pinAccount === undefined) {
+    return (
+      <Centered>
+        <ActivityIndicator color={colors.accent} />
+        <Text style={{ color: colors.textMuted }}>Conectando…</Text>
+      </Centered>
+    );
+  }
   return (
     <AuthScreen
-      active={active}
-      clearPinCredential={mobileGatewaySession.clearPinCredential}
-      googleLogin={mobileGoogleLogin}
-      login={mobileGatewaySession.login}
-      loginWithPin={mobileGatewaySession.loginWithPin}
-      readPinAccount={mobileGatewaySession.readPinAccount}
+      // A link opened while the screen is visible must switch to the reset view.
+      key={resetCredentials ? 'reset' : 'auth'}
+      services={authServices}
+      pinAccount={pinAccount ?? undefined}
+      resetCredentials={resetCredentials}
     />
   );
 }

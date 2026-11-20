@@ -16,8 +16,8 @@ Business rules, types, validation, form state, mock services and session state
 belong in `../../packages/shared`, imported as `@discordia/shared`.
 Do not copy shared behavior into platform screens or import the other UI.
 
-`docs/maqueta web.pdf` is a visual reference, not implementation evidence.
-The current authentication flow is simulated; do not enable a real backend,
-add dependencies or introduce contracts without an authorized task.
+The app talks to the real Gateway (`VITE_API_BASE_URL`); the in-memory services
+exist only for tests and the development preview. Do not add dependencies or
+introduce backend contracts without an authorized task.
 Run commands from the workspace root. Follow explicit user limits on testing,
 emulators, commits, pushes and deployment.

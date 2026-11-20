@@ -1,119 +1,149 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
-import { router } from 'expo-router';
-
 import type {
   GoogleLoginHandler,
   LoginHandler,
+  PasswordRecoveryAdapter,
   PinAccountReference,
   PinLoginHandler,
+  RecoveryCredentials,
+  RegisterHandler,
 } from '@discordia/shared';
+import { useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, StyleSheet } from 'react-native';
+import Animated, {
+  FadeInDown,
+  FadeInRight,
+  FadeOutLeft,
+  LinearTransition,
+  ZoomIn,
+} from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { theme } from '../../components/ui/theme';
-import { destinationAfterAuthentication } from '../../core/nativeInvitation';
-import { AuthLayout } from './components/AuthLayout';
-import { PasswordLoginPanel } from './PasswordLoginPanel';
-import { PinLoginPanel } from './PinLoginPanel';
+import { Text } from '../../design/text';
+import { useTheme } from '../../design/theme';
+import { LoginView } from './LoginView';
+import { PinLoginView } from './PinViews';
+import { RecoveryView, ResetView } from './RecoveryViews';
+import { RegisterView } from './RegisterView';
 
-type AuthScreenProps = Readonly<{
-  active?: boolean;
-  clearPinCredential?: () => Promise<void>;
-  googleLogin?: GoogleLoginHandler;
+export type AuthServices = {
   login: LoginHandler;
-  loginWithPin?: PinLoginHandler;
-  readPinAccount?: () => Promise<PinAccountReference | undefined>;
-}>;
+  register: RegisterHandler;
+  recovery: PasswordRecoveryAdapter;
+  loginWithPin: PinLoginHandler;
+  /** Absent when no Google client is configured; the button is then hidden. */
+  googleLogin?: GoogleLoginHandler;
+};
 
-export function AuthScreen({
-  active = true,
-  clearPinCredential,
-  googleLogin,
-  login,
-  loginWithPin,
-  readPinAccount,
-}: AuthScreenProps) {
-  const [pinAccount, setPinAccount] = useState<PinAccountReference>();
-  const [pinStorageError, setPinStorageError] = useState('');
-  const [pinReady, setPinReady] = useState(!readPinAccount);
-  const [mode, setMode] = useState<'password' | 'pin'>('password');
+export type AuthView = 'login' | 'register' | 'recovery' | 'reset' | 'pin';
 
-  useEffect(() => {
-    if (!readPinAccount || !loginWithPin) return;
-    let current = true;
-    void readPinAccount()
-      .then(account => {
-        if (!current) return;
-        setPinAccount(account);
-        if (account) setMode('pin');
-      })
-      .catch(() => {
-        if (current) {
-          setPinStorageError(
-            'No pudimos acceder a la vinculación segura. Ingresá con correo y contraseña.',
-          );
-        }
-      })
-      .finally(() => {
-        if (current) setPinReady(true);
-      });
-    return () => {
-      current = false;
-    };
-  }, [loginWithPin, readPinAccount]);
+const LEADS: Record<AuthView, string> = {
+  login: '¡Qué bueno verte de nuevo!',
+  register: 'Creá tu cuenta en un minuto',
+  recovery: 'Recuperá el acceso a tu cuenta',
+  reset: 'Elegí una contraseña nueva',
+  pin: 'Entrá con tu PIN',
+};
 
-  const authenticated = () => router.replace(destinationAfterAuthentication());
-  if (!pinReady) return <PinAvailabilityPending />;
-  if (mode === 'pin' && pinAccount && loginWithPin) {
+type AuthScreenProps = {
+  services: AuthServices;
+  /** The account linked to this device's PIN, when one is saved. */
+  pinAccount?: PinAccountReference;
+  /** Proof read from a recovery link; opens the reset view directly. */
+  resetCredentials?: RecoveryCredentials;
+};
+
+function initialView({ pinAccount, resetCredentials }: AuthScreenProps): AuthView {
+  if (resetCredentials) return 'reset';
+  return pinAccount ? 'pin' : 'login';
+}
+
+function content(props: AuthScreenProps, view: AuthView, go: (view: AuthView) => void) {
+  const { services, pinAccount, resetCredentials } = props;
+  if (view === 'register') {
+    return <RegisterView register={services.register} onNavigate={go} />;
+  }
+  if (view === 'recovery') {
+    return <RecoveryView adapter={services.recovery} onNavigate={go} />;
+  }
+  if (view === 'reset' && resetCredentials) {
     return (
-      <PinLoginPanel
-        account={pinAccount}
-        clearCredential={clearPinCredential}
-        login={loginWithPin}
-        onAuthenticated={authenticated}
-        onForgotten={() => {
-          setPinAccount(undefined);
-          setMode('password');
-        }}
-        onStorageError={message => {
-          setPinStorageError(message);
-          setMode('password');
-        }}
-        usePassword={() => setMode('password')}
+      <ResetView
+        adapter={services.recovery}
+        credentials={resetCredentials}
+        onNavigate={go}
       />
     );
   }
+  if (view === 'pin' && pinAccount) {
+    return (
+      <PinLoginView account={pinAccount} login={services.loginWithPin} onNavigate={go} />
+    );
+  }
   return (
-    <PasswordLoginPanel
-      active={active}
-      googleLogin={googleLogin}
-      login={login}
-      onAuthenticated={authenticated}
-      pinAccount={pinAccount}
-      pinStorageError={pinStorageError}
-      usePin={() => setMode('pin')}
+    <LoginView
+      login={services.login}
+      googleLogin={services.googleLogin}
+      pinAvailable={Boolean(pinAccount)}
+      onNavigate={go}
     />
   );
 }
 
-function PinAvailabilityPending() {
+/**
+ * Signed-out frame for touch: logo, card and the switch between sign-in, PIN,
+ * registration and recovery. Each view owns one shared form hook, so validation
+ * and error text are identical on Web.
+ */
+export function AuthScreen(props: AuthScreenProps) {
+  const { colors, radius, spacing, fontSize } = useTheme();
+  const [view, setView] = useState<AuthView>(() => initialView(props));
   return (
-    <AuthLayout subtitle="Preparando el acceso seguro…" title="Tu gente te espera.">
-      <View accessibilityLiveRegion="polite" style={styles.pinLoading}>
-        <ActivityIndicator color="#ABA8FF" />
-        <Text style={styles.loadingText}>Buscando acceso por PIN…</Text>
-      </View>
-    </AuthLayout>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
+      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[styles.center, { padding: spacing.lg }]}>
+          <Animated.View
+            entering={ZoomIn.springify()}
+            style={[styles.logo, { backgroundColor: colors.accentMid }]}
+          />
+          <Animated.View
+            entering={FadeInDown.delay(80).springify()}
+            layout={LinearTransition.springify().damping(30)}
+            style={{
+              alignSelf: 'stretch',
+              gap: spacing.md,
+              marginTop: spacing.lg,
+              padding: spacing.lg,
+              borderRadius: radius.lg,
+              backgroundColor: colors.surface1,
+            }}>
+            <Text
+              accessibilityRole="header"
+              style={{
+                color: colors.textStrong,
+                fontSize: fontSize('display'),
+                fontWeight: '800',
+              }}>
+              Discordia
+            </Text>
+            <Text style={{ color: colors.textMuted }}>{LEADS[view]}</Text>
+            <Animated.View
+              key={view}
+              entering={FadeInRight.duration(180)}
+              exiting={FadeOutLeft.duration(120)}
+              style={{ gap: spacing.md }}>
+              {content(props, view, setView)}
+            </Animated.View>
+          </Animated.View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  pinLoading: {
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 96,
-  },
-  loadingText: {
-    color: theme.colors.muted,
-    fontSize: 15,
-  },
+  fill: { flex: 1 },
+  center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 64, height: 64, borderRadius: 64 * 0.34 },
 });

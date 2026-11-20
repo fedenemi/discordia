@@ -1,15 +1,14 @@
 .live-connection-banner {
   position: fixed;
-  top: 12px;
+  top: var(--space-md);
   left: 50%;
   z-index: 36;
   margin: 0;
-  padding: 8px 14px;
+  padding: var(--space-xs) var(--space-md);
   transform: translateX(-50%);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 12px;
-  box-shadow: var(--shadow-panel);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface3);
+  color: var(--text-strong);
+  font-weight: 600;
 }

@@ -1,333 +1,154 @@
-# Product Coverage - Mobile
+# Android product coverage
 
-DIS-184 member-role management is implemented for Mobile with active Shared
-name, native panel, and server-navigation coverage. The focused suites and full
-repository validation pass. Corrected release and bundled local-acceptance APKs
-now build with JDK 17 and short CMake staging. Corrected Android 16/API 36
-Pixel 7 emulator checks pass grant/removal, overlapping grants, denial, partial
-replacement, native restart persistence, Back/Close focus, scrolling and 200%
-text. A scoped heading-wrap correction fixes the large-text defect found on
-device. TalkBack keyboard traversal, states and captured synthesized speech
-were verified. TalkBack hardware touch exploration, double-tap member/role
-activation, two-finger scrolling and touch Back/Close focus return also pass.
-Physical-device checks remain pending.
-See the
-[implementation handoff](../../../docs/dis184-test-handoff.md).
+What the rebuilt Android client (DIS-395) covers, by feature area, and what is
+knowingly not built. "Not built" items are decisions or gaps, not defects.
 
-The corrective incarnation-replacement regressions pass in Shared and Mobile;
-full validation now passes Shared 1,485, Web 242, and Mobile 259 tests. A partial
-roster observation of a new membership for the same user retires the old target
-without dropping unrelated omitted members. Automatic review still blocks Expo
-development-server startup, but the APKs include the corrected JavaScript and
-do not require Metro. The old installed development client is separate evidence.
-The [Android build guide](android-build.md) explains the JDK and path fixes.
-Fresh build, Gateway, Web and corrected native results are recorded in
-[runtime acceptance](../../../docs/dis184-runtime-acceptance.md);
-Android↔Web explicit UI refresh passes in both directions after supported
-browser SDK recovery; Gateway logs verify current-ID mutation targets.
-English TTS phonetic
-transcripts do not establish Spanish pronunciation or human-listening sign-off.
-Passing this scoped feature's emulator checks does not complete broader stories.
+## Covered
 
-Source: [coursework statement](../../../../../Enunciado.md). The statement defines 90 user stories: 32 mandatory and 58 optional. Every mandatory story requires UI and acceptance evidence in both Mobile and Web, plus the owning backend flow. The table tracks complete product delivery. Mobile registration, login, recovery and the session lifecycle are connected to the Gateway; physical recovery-link acceptance remains pending.
+### Access (`features/auth`)
 
-## Mandatory-story traceability
+- Login with email and password, with a second step for a 2FA code.
+- Registration, password recovery request and reset from the emailed deep link.
+- Google sign-in (hidden when `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is empty).
+- Device PIN: enrol, sign in with the PIN, forget the local link.
+- Session restore from SecureStore with an "unavailable, retry" state, scheduled
+  refresh and logout.
 
-| Capability     | Mandatory stories                                                          | Planned Mobile surface                                                     | Status  |
-| -------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ------- |
-| Users          | Registration; email/password login; password recovery                      | Gateway-backed authentication forms                                        | Pending |
-| Profile        | Edit profile; own profile view                                             | Gateway-backed view/edit; manual acceptance pending                        | Pending |
-| Servers        | Create; generate invitation; join by invitation; leave; transfer ownership | Server list, detail, forms, confirmations                                  | Pending |
-| Channels       | Create; edit; delete; organize in categories                               | Server management                                                          | Pending |
-| Messaging      | Send channel message; history and reconnection                             | Chat and composer                                                          | Pending |
-| Voice          | Join; leave; mute own microphone; see participants                         | Voice room and controls                                                    | Pending |
-| Roles          | Create; edit permissions; assign; default role                             | Catalog, member assignment, and default panels; permission editing pending | Pending |
-| Moderation     | Ban; revoke ban                                                            | Member actions                                                             | Pending |
-| Notifications  | View unread; mark read                                                     | Alerts                                                                     | Pending |
-| Administration | Suspend/reactivate user; list servers; filtered user list                  | Administrative flows to be designed                                        | Pending |
+### Servers and channels (`features/servers`)
 
-The eight mockup screens visually cover authentication, servers, channels, chat, voice, and profile. They do not alone cover validation, DMs, roles, moderation, notifications, or administration.
+- Drawer with the server rail and the channel list by category, with unread,
+  mention and muted markers and voice participants under voice channels.
+- Create a server, join with an invitation (link or token), leave a server.
+- Create text and voice channels and categories; edit (name and topic) and
+  delete channels; move a channel up or down.
+- Notification preference per server and per channel.
+- Mark everything as read.
+- Live reaction to lost access, deletion and suspension.
 
-## Full statement inventory
+### Channel messages (`features/messages`)
 
-Users: registration, login, recovery, federated login, PIN registration, 2FA. Profile: edit, own/public view, activity, custom status. Servers: create, invitation, join, configure, leave, delete, transfer ownership. Channels: create, edit, delete, categories, reorder. Messaging: channel message, DM, block, edit/delete, history, mentions, attachments, reactions, search. Voice: join/leave/mute/participants, private call, speaker indicator, local mute, screen share, video. Roles: create, permissions, assign, default, delete, reorder, channel overrides, members. Moderation: kick, ban, revoke, temporary mute, audit log, report, filter. Notifications: unread, mark read, mute, preferences, push, history. Administration: suspend/reactivate, server list/delete, user filters, suspend server, case file. Metrics: server/global activity, growth, CSV, incidents. Monetization: custom emoji, Premium, cancel, points, boost, benefits.
+- History with older pages, live delivery and reconnect recovery.
+- Send, edit, copy, report and delete from the long-press sheet.
+- Reactions, including custom emojis.
+- Mentions with a picker.
+- Image and PDF attachments from the native picker.
+- Server-wide search in the right pane.
+- "Personas" in the right pane, next to "Buscar": who can see the selected text
+  channel, with avatar and live presence; tapping a person opens the profile
+  sheet. Same source and limits as Web: the mention selector, so no roles, and
+  the tab is absent where the member cannot write (the pane is then search
+  only).
 
-A story is done only when its frontend and owning backend flow jointly satisfy the statement criteria, relevant loading/empty/error states exist, and Android evidence or automated tests cover the flow. Theme and locale are verified when internationalization is included. Gateway integration requires an approved contract.
+### Direct messages and profiles (`features/directs`, `features/profile`)
 
-## Ownership transfer (DIS-211)
+- Conversation list and conversation, with attachments.
+- Public profile sheet: description, presence, block/unblock, start a DM.
+- Private audio call from a conversation.
+- Background ringing: while the app is hidden or closed, an incoming call rings as a
+  system notification with its own sound; tapping it opens the app, which shows the
+  accept/reject screen while the call still rings. When ringing stops the notice is
+  replaced by a silent _Llamada perdida_ or _Llamada finalizada_. See
+  [background ringing](../../../docs/private-calls.md#background-ringing).
 
-Mobile now has the client surface for the transfer-ownership slice: it shows the
-current owner membership, lets the current owner select a current roster member
-and confirm a proposal, and lets only the pending recipient confirm acceptance
-or rejection. It uses the established Gateway-to-Servers contract and preserves
-membership-incarnation identity. This slice adds no external-user selection,
-manual cancellation, transfer history, role administration, or client-side
-authorization.
+### Notifications (`features/notifications`)
 
-The broader Servers story remains **Pending**. Documentation records implemented
-source behavior only: focused test execution, full validation, real-Gateway
-acceptance, browser acceptance, and installed-Android/cross-platform runtime
-evidence remain for Verification. See the [ownership-transfer guide](../../../docs/ownership-transfers.md).
+- History of recent mentions and direct messages, refreshed by its live event; a row
+  opens its channel or conversation.
+- Push registration and tap navigation when the build has Firebase
+  configuration.
 
-## Role creation and catalog UI (DIS-176)
+### Account (`features/settings`)
 
-The existing Mobile server-detail screen exposes role listing and creation
-through the shared Gateway adapter. The component test source is
-[RolesPanel.test.tsx](../src/features/servers/RolesPanel.test.tsx), with screen
-integration assertions in
-[ServerDetails.test.tsx](../src/features/servers/ServerDetails.test.tsx).
-The component suites passed in App validation. An installed Android runtime
-walkthrough remains pending in Verification; no live Mobile-to-Gateway screen
-acceptance is recorded here.
+- Profile (name, description, avatar), activity preference, theme toggle
+  (kept across restarts).
+- Security: 2FA set-up and disable, PIN, blocked users, push switch, logout.
 
-Acceptance must cover authorized creation and returned role metadata, refresh
-and restart persistence, ordinary-member denial, more than 50 roles, equal
-names, invalid input, duplicate presses, and an interrupted create with explicit
-duplicate-risk acknowledgement. Mobile should also display a role created from
-Web after an explicit refresh. The role-story row above remains Pending:
-DIS-176 covers the catalog and create flow, while member assignment, choosing
-defaults, deletion, reordering, and combined Android acceptance remain outside
-those slices. DIS-180 adds the permission editor described below. See the
-[role UI guide](../../../docs/roles-ui.md) and [shared role guide](../../../docs/roles-shared.md).
+### Voice and calls (`features/voice`, `features/calls`)
 
-## Permission editing (DIS-180)
+- Join and leave a voice channel, microphone mute, deafen, speaking rings,
+  listener mode when the microphone is refused.
+- Private calls: ring, accept, reject, cancel, hang up, speaker or earpiece when
+  the native module is present.
+- Camera in private calls: turn the camera on or off and switch between front
+  and back once the call is connected and both sides negotiated video. The other
+  person's camera or screen share replaces the avatar; the own camera is a
+  mirrored thumbnail.
+- Camera and screen sharing in voice channels, with the same buttons next to
+  the room controls. Video appears above the seats: the first shared screen or
+  camera large, the rest in a row that scrolls sideways. One capture is sent to
+  every participant. Members who can only listen, and anyone who joined without
+  a microphone, get no video.
+- Screen sharing in private calls: "Compartir pantalla" opens Android's own
+  consent dialog; the shared screen appears as the "Tu pantalla" thumbnail and
+  stops from the same button or from Android's indicator.
+- Background audio: a joined voice room and an own private call continue when
+  the app is hidden or the screen is locked, with an ongoing notification that
+  returns to the app. The camera is turned off on hiding; a shared screen
+  continues.
 
-The native Roles panel edits a complete explicit permission set through the
-existing versioned Gateway route and Shared's `useRolePermissionEditor`. Its
-owner remains outside the native `Modal`, preserving selection, drafts, and
-recovery when Android unmounts hidden modal content. Server, adapter, and
-logical-login replacement retire the owner. Dirty selection checks use the
-current catalog baseline; conflicts and uncertain writes require a later fresh
-read and explicit rebase. A polite save announcement remains separate from a
-failed catalog refresh.
+### Server administration (`features/admin`)
 
-The Android suite contains 52 permission-editor scenarios and models hidden
-Modal children as unmounted. It covers newer-baseline switching, older
-acknowledgements, scope replacement, accessible success feedback, and refresh
-failure after an acknowledged save through the existing `RolesPanel` and real
-Shared hooks. On 2026-10-10, App validation passed (1,264 Shared, 247 Web, and
-267 Mobile tests; format, lint, typecheck, coverage, Web and Android/iOS bundle
-builds). The vulnerability audit and Web Docker build passed. The complete real-Gateway
-catalog runner passed all 19 cases with test-only 650 ms request pacing. Browser
-walkthrough, installed-emulator permission walkthrough, and fresh capability
-reads for two assignees passed on 2026-10-10; the
-[runtime evidence](../../../docs/roles-ui.md#dis-180-runtime-acceptance-2026-10-10)
-records the tested source, APK, actors and accessibility checks. Host audio was
-not captured. This completes DIS-180 permission acceptance but does not complete
-the broader Roles story or parent DIS-63.
+General, Roles (with role detail), Miembros, Moderación, Invitaciones, Emojis,
+Palabras prohibidas, Métricas and Zona de riesgo, offered according to the
+permissions Servers reports. Channel permissions open from the channel sheet
+("Permisos del canal").
 
-## Default-role setting (DIS-188)
+### Platform status (`features/status`)
 
-Mobile exposes a default-role setting from server detail through the configured
-native Gateway adapter. The panel uses accessible native radio choices,
-confirms the current default only after a read, and offers refresh and paging.
-A successful selection acknowledgement is distinct from the refreshed current
-marker. Uncertain outcomes require read-only reconciliation; the panel has no
-deletion action. The selected role applies to future joins without changing
-existing members.
+A banner while the platform reports an incident.
 
-Automated panel and server-detail coverage is present in the
-[component tests](../src/features/servers/DefaultRolePanel.test.tsx) and
-[server-detail tests](../src/features/servers/ServerDetails.test.tsx). Previous
-Android runtime acceptance passed on the prior issue revision; fresh verification
-of the combined DIS-176/DIS-188 source is pending. Physical-device and spoken
-TalkBack checks remain unverified. DIS-188 covers only default-role selection;
-it does not complete the broader Roles story or parent DIS-63.
+## Knowingly not built
 
-## Named role-member view (DIS-196)
+Client decisions:
 
-Android lets a person select a role by UUID and view its current assignments in
-Servers order. Users display names label the rows; missing profiles keep the
-assignment visible with **Nombre no disponible** and the account ID. Member
-refresh, one-page continuation, and name-only retry remain distinct. The chosen
-role has a visible **Seleccionado** marker and native selected accessibility
-state. Terminal access loss cancels pending member/name work and hides the list;
-recovery reads fresh assignments before resolving names.
+- A system call screen: a background call rings as a notification without the
+  caller's name or answer buttons, and it cannot be answered from the lock screen.
+  It needs a build with Firebase and push enabled for the account. If Android
+  refuses the foreground audio session, or the native module is missing, leaving
+  the screen still leaves the voice room and suspends calls.
+- Reordering categories; moving a channel is by up/down steps only.
+- A server roster with roles for every member (the backend reserves it for
+  moderators; it stays in server settings).
+- Jumping to a search result: it opens the channel at the newest message.
+- A ringtone while the app is open (an incoming call is visual there).
+- A live preview in the banner cropper (it uses steppers).
+- A confirmation before deleting a custom emoji.
+- Metrics ranges other than 7, 30 and 90 days.
+- A shared source for permission labels: they are written in
+  `features/admin/adminModel.ts` and separately on Web.
+- TURN relay. Only public STUN is configured.
+- Component tests. Only pure `*Model.ts` logic is tested.
 
-Automated UI coverage is in
-[RolesPanel.members.test.tsx](../src/features/servers/RolesPanel.members.test.tsx)
-and native reader coverage is in
-[mobileRoleMemberNamesReader.test.ts](../src/core/mobileRoleMemberNamesReader.test.ts).
-The [role UI guide](../../../docs/roles-ui.md#named-member-view) and
-[Shared role guide](../../../docs/roles-shared.md#named-role-member-state) define
-the behavior and Gateway contracts. The DIS-196 record reports component tests,
-Gateway acceptance, browser walkthrough, and installed-emulator evidence as
-separate checks.
+Limits that come from the backend contract:
 
-Mobile now loads recent and older channel history through Gateway and asks
-Communications to replay after its last contiguous sequence on reconnect.
-The first history read still needs a confirmed channel subscription to prove
-there is no gap; physical Android acceptance remains pending.
+- Categories cannot be renamed or deleted.
+- "Mark everything as read" is account-wide.
+- Direct messages have no reactions, mentions or search; a conversation starts
+  only from a profile.
+- A call needs an existing conversation id.
+- A proposed ownership transfer cannot be cancelled by the proposer.
+- "Quitar PIN" only forgets the local link.
+- No friends list, typing indicators, pins, replies or threads, embeds, read
+  receipts, group DMs, server discovery, invitation preview, role or category
+  rename endpoint, or avatar removal.
 
-## Server creation with optional icon (DIS-265)
+## Verification status
 
-Mobile server creation offers an optional JPEG, PNG, or WebP icon up to 5 MiB.
-Expo Image Picker is launched only after an explicit selection action, and the
-app validates file metadata before sending. Cancelling preserves the existing
-selection; a separate action removes it. Stored icon URLs render in server
-cards and detail with initials as the fallback.
-
-Verification 13 passed AC1–AC4 locally with a rebuilt Android 16/API 36 release
-APK, React Compiler and Hermes enabled. It covered PNG/JPEG/WebP previews and
-creation, replacement, cancellation, removal, iconless initials, navigation and
-persistence after restart, GIF/SVG and oversized input, and provider failure
-with safe feedback, unchanged database snapshots and recovery. Original assets
-are selected without cropping and uploaded as Expo File objects compatible with
-Expo 57 fetch. See [server acceptance](../../../docs/servers-ui.md) for the APK
-identity, evidence and limits.
-
-App validation passed with Node 22.22.3/npm 11.19.0: Shared 323 tests (89.57%
-coverage), Web 99 (88.56%), Mobile 90, formatting, lint, typecheck, Web build,
-and Android/iOS exports. The Web Docker build also passed. Physical-phone
-acceptance remains separate. The broader Servers story row above stays pending.
-
-## Password recovery integration
-
-The recovery form calls `POST /api/v1/users/password-recovery-requests` through
-Gateway and keeps the accepted result generic. Stable rate-limit, temporary
-unavailability, and network outcomes retain the entered email and allow a retry.
-
-Mobile handles `discordia://reset-password#reset_id=...&token=...`, copies the
-proof to memory, and replaces the visible route without the fragment. It calls
-`POST /api/v1/users/password-resets`, treats expired, used, revoked, and malformed
-links as one safe outcome, and offers a fresh request. Success returns to login;
-it never creates a session. Automated adapter, parser, hook, and component evidence
-is present. The email opens the Web recovery page, whose explicit Android handoff
-uses the native scheme without changing the Notifications contract. Physical-device
-link acceptance remains pending.
-
-### DIS-247 emulator verification (2026-09-25)
-
-Target: the `Phone` AVD on Android 17 / API 37, Google APIs 16 KB page-size image
-`android-37.1/google_apis_ps16k/x86_64` (emulator model
-`sdk_gphone16k_x86_64`). This is emulator evidence only; physical-device
-acceptance remains pending. The local Expo development build used package
-`com.anonymous.discordiamobile` (installed version `0.1.0`, version code `1`),
-Node 22.22.3, npm 11.19.0, and source revision
-`8890afd5ae7236698743461c78571e2d840b0f80` from the
-`discordia-app-DIS-247` worktree for both Web and Mobile.
-
-The local run used the ignored Infra `.env` and generated development secrets.
-Recovery emails targeted `http://127.0.0.1:5173/password-recovery`, served by
-this worktree; no separate Web checkout was used. The relevant commands were:
-
-```powershell
-# Worktree root
-npx.cmd --yes npm@11.19.0 ci
-
-# discordia-infra
-docker compose --env-file .env up --detach --wait users notifications gateway
-
-# Worktree root, with Node 22.22.3 on PATH
-$env:VITE_API_BASE_URL = "http://127.0.0.1:18006"
-npm run dev:web -- --host 0.0.0.0 --port 5173 --strictPort
-
-# apps/mobile
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
-$env:EXPO_PUBLIC_API_BASE_URL = "http://127.0.0.1:18006"
-$env:REACT_NATIVE_PACKAGER_HOSTNAME = "127.0.0.1"
-npx.cmd expo run:android --no-install
-
-# Worktree root
-npx.cmd --yes npm@11.19.0 run validate
-
-# Emulator host access
-adb reverse tcp:5173 tcp:5173
-adb reverse tcp:18006 tcp:18006
-adb reverse tcp:8025 tcp:8025
-adb reverse tcp:8081 tcp:8081
-```
-
-From Web, a disposable account requested recovery email delivered to local
-Mailpit. Chrome on the emulator opened the fresh message and its Web reset page;
-tapping **Abrir en la app de Android** opened the Android development build. The
-reset completed in Android. Its **Iniciar sesión** action returned to login;
-the reset itself created no session. The pre-reset refresh token and original
-password were rejected by
-Gateway (401); the new password authenticated (201), and that verification
-session was immediately revoked (204). Reopening the consumed email displayed
-the generic form, but submitting it was rejected as invalid or expired. A new
-email link then completed another Android reset successfully. The pre-reset
-refresh token, original password, and previous password were rejected (401); the
-fresh password authenticated (201) and its verification session was revoked
-(204). A cold stop and relaunch returned to login without replaying the reset
-route. No password, reset proof, or refresh token was recorded in commands,
-screenshots, or saved logs.
-
-[ADR 0003](../../../docs/adr/0003-password-recovery-links.md) keeps the custom
-scheme for local development. Public distribution requires a verified Android
-App Link associated with the Web domain and the public app's signing
-configuration. Emulator results do not satisfy physical-device acceptance.
-
-## Own-profile Mobile UI
-
-DIS-108 adds an authenticated `/profile` route reachable from Home. It uses the
-shared `ProfileReader` and `useOwnProfile` lifecycle, presents loading and
-retryable error states, and renders name, avatar, description and registration
-date with explicit fallbacks. Production uses the shared Gateway reader; the
-fixture remains only for isolated presentation work and tests.
-
-DIS-111 enables name, description and avatar editing through the approved
-multipart Gateway contract. It requests photo-library permission only when the
-user chooses an image, validates the published limits, preserves failed edits,
-blocks duplicate saves and renders the authoritative response immediately. The
-updated name is also retained with the native session identity.
-
-DIS-106 is complete and no longer blocks profile reads or writes. Automated
-tests and Expo exports cover source and bundle compatibility. Manual Mobile →
-Gateway → Users acceptance on a physical Android device remains intentionally
-pending for later user review.
-
-## Channel-message UI
-
-DIS-136 provides a Mobile text-channel route and composer behind the shared
-`ChannelMessagesAdapter`. Text channels open from server detail. Voice channels
-now open the native voice screen; see [voice setup and acceptance](voice.md).
-Mobile defaults to the native bearer-authenticated
-Gateway `/ws` adapter; fixture injection remains available for tests. Shared
-code owns validation, sequence ordering, and acknowledgement/broadcast
-deduplication. The screen presents connection, empty, validation, sending,
-permission, and safe failure states, retains failed drafts, and disables
-composition after a forbidden result. Retrying an unchanged uncertain send
-reuses its `client_message_id`.
-
-Every socket attempt is aborted on unmount, channel change, retry, and terminal
-failure. Mobile generates command IDs through Expo Crypto's native
-`randomUUID()` while Web keeps the shared browser default. Validation responses
-reject only a pending send and leave the connection available for an edited
-draft; an uncorrelated validation response with no send pending is reported to
-the screen as terminal. Forbidden access is terminal. `delivery_unavailable`
-has no message ID and may report a subscription or stream failure, so Mobile
-closes the socket and shows neutral live-delivery feedback. Acknowledged
-messages remain visible; a send still awaiting acknowledgement keeps its draft
-and `client_message_id` as uncertain across reconnect. The UI does not infer
-which message, if any, was persisted from that error.
-
-The connected event establishes socket readiness; Communications sends no
-successful subscription acknowledgement and remains authoritative for channel
-access. History, pagination, and reconnect catch-up remain in DIS-139.
-
-**Evidence recorded 2026-09-25:** the focused shared message hook suite passed
-(21 tests), and the Mobile adapter/conversation suites passed (19 tests).
-`npm run validate` exited 0: Shared 186 tests, Web 56, Mobile 34, formatting,
-lint, typechecks, Web build, and Android/iOS Expo exports passed. Expo exports
-prove bundling only. Physical Android delivery through
-Gateway to Communications and receipt by a second connected client has not been
-verified on 2026-09-25: `docker info --format '{{.ServerVersion}}'` exited 0
-and reported Docker 29.7.2, while `adb devices -l` exited 0 and listed no
-attached devices. Empty, oversized, forbidden, and failed-send runtime cases therefore
-remain pending; automated tests do not satisfy this gate.
-
-## Role deletion UI (DIS-192)
-
-The native role panel offers exact-name confirmation for non-default deletion
-and uses the captured UUID/version through Shared's `useRoleDeletionPresentation` hook. Its
-[deletion acceptance suite](../src/features/servers/RolesPanel.deletion.test.tsx)
-passes 44 cases alongside the 28 existing catalog/create cases. The suite covers
-Back, keyboard-safe controls, pending state, denial, conflicts, uncertainty,
-UUID filtering and scope retirement. See the
-[DIS-192 verification handoff](../../../docs/role-deletion-tests.md) for build
-and the final installed-APK recovery evidence, including API/artifact identity
-and the unverified spoken TalkBack behavior. DIS-192 uses the authorized emulator
-exception; other features' physical-device requirements remain applicable.
+- `npm run validate` passed at the end of phase 6 of DIS-395: lint, typecheck,
+  the Node tests for the model files, and the Android and iOS bundle exports.
+- Checked on an Android 16 emulator with a local release APK against the local
+  stack, with a Chrome peer using synthetic devices: sign-in, channel messages,
+  sending and viewing an image attachment, joining a voice channel, camera and
+  screen sharing in a voice channel in both directions, stopping a share from
+  Android's own indicator (the button and the remote tile both update), leaving
+  the room, and the mono font on the two-step verification key.
+- Push, checked on the same emulator with a real Firebase project: the device
+  registers after sign-in, a direct message arrives as a system notification
+  while the app is in the background, and tapping it opens that conversation,
+  also when the app process had been killed. A mention push was not sent.
+- Google sign-in, checked on an Android 16 emulator with a Play Store image and
+  a real Google account: Credential Manager returns the token, Users creates
+  the session and the app opens the workspace. Linking Google to an existing
+  password account was not checked.
+- **Not checked on a physical device.** Deep links were not exercised, nor was
+  video in a voice channel with three or more participants.

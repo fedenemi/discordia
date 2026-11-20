@@ -1,5 +1,12 @@
 # Message search verification — DIS-318
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 Local verification on 2026-10-20, on `feature/DIS-318` based on
 App `c677b907e7705fb62ea9080ebf1249cf491b074c`. Production source fingerprint:
 `3a58017c57d1fb0d0be510bd2739500659a40991b94b69b5c3d2a1d536a420a2`.
