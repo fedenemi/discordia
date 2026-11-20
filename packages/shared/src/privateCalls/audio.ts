@@ -1,4 +1,5 @@
 import type { VoiceSignal } from '../voice/voiceProtocol';
+import type { PrivateCallVideoControls } from './video';
 
 type Description = { type: 'offer' | 'answer'; sdp: string };
 type Ice = {
@@ -21,6 +22,13 @@ export type CallAudioDevice = {
   };
   /** Prepare negotiated video lanes before either side applies SDP; capture stays explicit. */
   prepare?(offerer: boolean): void;
+  /** The answerer adopts the offer's video lanes here: after the remote offer
+   * is applied and before the answer is created, the only moment they exist
+   * and can still be made two-way without a later renegotiation.
+   */
+  answering?(): void;
+  /** Camera and screen share for this peer, when the platform supports it. */
+  video?: PrivateCallVideoControls;
   mute(value: boolean): void;
   close(): void;
 };
@@ -128,6 +136,7 @@ export class PrivateCallAudio {
       await peer.addIceCandidate(ice);
     }
     if (!this.live || signal.type !== 'offer') return;
+    this.device.answering?.();
     const answer = await peer.createAnswer();
     if (this.live) await this.local('answer', answer.sdp);
   }
@@ -136,6 +145,10 @@ export class PrivateCallAudio {
       throw new Error('Negotiation unavailable');
     await this.device.peer.setLocalDescription({ type, sdp });
     if (this.live) this.send({ type, sdp });
+  }
+  /** Present once the device exists; it retires with this call's peer. */
+  get video(): PrivateCallVideoControls | undefined {
+    return this.device?.video;
   }
   mute(value: boolean) {
     this.muted = value;

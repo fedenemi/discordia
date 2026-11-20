@@ -1,150 +1,139 @@
 # Web architecture
 
-This workspace contains the browser interface. It shares TypeScript business
-logic with the Mobile workspace through `@discordia/shared`. Each platform
-retains its own UI and build output; the staff backoffice remains separate.
+The Web client is a React 19 + Vite single-page app. It was rebuilt from scratch
+in DIS-395; nothing of the previous UI remains. Business rules, validation, form
+state, session state and every Gateway adapter live in `packages/shared`
+(`@discordia/shared`). This app owns only presentation, browser integration and
+the wiring between the two.
 
-Platform presentation code should be grouped under `src/features/<feature>`. Route-level code
-composes features; shared presentation components belong under
-`src/components/ui`; concrete cross-cutting infrastructure belongs under
-`src/core` or `src/lib` only when it has a consumer. Do not reserve empty folder
-trees.
+## Folder structure
 
-The web client communicates only with `discordia-gateway`. OpenAPI documents
-will be evaluated as the source of generated API types after backend contracts
-stabilize. The client must handle loading, network failure, timeout, and partial
-response states explicitly.
+```text
+apps/web/src/
+  main.tsx        entry: applies the theme, reads link fragments, mounts <App>
+  app/            root gate, signed-in provider tree, workspace frame, dev preview
+  platform/       browser-only adapters: session wiring, services, WebRTC, push, Google proof
+  design/         token binding, primitives, overlays, icons, motion presets
+  shell/          the four-column frame and its panes (rail, channel list, dock)
+  features/
+    auth/         sign-in, registration, recovery, reset, Google link step
+    status/       platform-status banner
+    servers/      per-server workspace, menus, dialogs, quick switcher
+    messages/     channel conversation, composer, message parts, search panel
+    social/       direct messages, profile card, account settings, notification centre
+    voice/        voice room panel, dock strip, private-call layer
+    admin/        server settings frame and its sections, channel permissions
+  test/           Vitest setup and the gesture helper
+```
 
-Web voice uses authenticated Gateway `/ws` for admission and WebRTC signaling.
-Media flows between client peers; Communications does not relay it. See the
-[Web voice decision](../../../docs/adr/0011-web-voice-client.md).
-The initial offer also reserves independent camera/screen lanes and a reliable
-peer display-state channel. Audio playback ignores reserved video receivers.
-Camera controls explicitly request video-only capture and reuse that lane without
-restarting audio. `VoiceVideo` owns source publication and remote camera display
-state; muted video views leave audio playback with its existing owner. See the
-[Web camera decision](../../../docs/adr/0023-web-camera.md) and
-[shared media contract](../../../docs/voice-video-contract.md). Screen controls
-use the independent screen lane and a separate full-image tile.
-Both sources belong to the call; see the [screen decision](../../../docs/adr/0026-web-screen-sharing.md).
-`VoiceSessionProvider` belongs to the signed-in server workspace and owns one
-voice attempt plus its playback elements across channel/server navigation.
-Channel screens only present that attempt. Both sidebars consume the same
-current-call context and can return to it or hang up. Explicitly joining a
-different voice channel retires the prior attempt and stops its media before
-starting the replacement; viewing another channel alone never switches calls.
-Session/workspace teardown and controller failure retain media cleanup.
-The call also owns local audio-activity measurement and its Web Audio resources;
-see the [speaking indicator decision](../../../docs/adr/0020-web-voice-activity.md)
-and [verification guide](../../../docs/web-voice-activity.md).
-The server workspace also owns the existing paginated voice-presence hook and
-passes its results to navigation and the selected voice screen. Pre-join large
-participant cards reuse that authorized observer and its profile-summary lookup, without
-another watch or media attempt. Opening a selected voice channel selects its
-observer page; manual page navigation remains available afterward.
+Rules that keep this shape:
 
-La navegación observa participantes sin entrar a la llamada. El socket, los
-nombres y su limpieza se explican en el [flujo compartido](../../../docs/voice-presence.md).
+- `platform/` is the only place that reads `import.meta.env`, creates Gateway
+  adapters or touches WebRTC, `navigator.mediaDevices` and the Google script.
+- `design/` and `shell/` know nothing about features. `shell/` owns geometry
+  only; every pane's content is passed in as a prop.
+- A feature may import `design/`, `shell/`, `platform/` types and
+  `@discordia/shared`. Cross-feature navigation goes through
+  `features/social/people.tsx` (`usePeople()`), not through direct imports of
+  another feature's owner.
 
-Text conversations use the shared Gateway message adapter and a browser socket
-constructor with the approved credential subprotocols. Channel readiness precedes
-HTTP history, and the shared hook owns ordering, deduplication and reconnect
-cursors. Tests supply fixtures explicitly. See [Web backend integration](backend-integration.md)
-for authentication, transport and browser lifecycle rules.
+## Root gate
 
-Unread indicators use the shared `NotificationSessionProvider`, mounted around the
-application before route navigation. It owns a separate session-wide notification
-feed and authoritative snapshot reads, so changing routes does not replace the unread
-subscription. Gateway feed controls invalidate scopes or request recovery; only the
-Notifications HTTP snapshot supplies badge values. The browser adapter reuses the
-approved Gateway WebSocket credential subprotocols. See the [backend integration
-guide](backend-integration.md#unread-indicators) and the canonical
-[unread contract](../../../../discordia-infra/docs/contracts/unread-notifications-v1.md).
+`app/App.tsx` switches between three screens on the shared session store:
 
-## Shared implementation
+1. `Splash` while `useSessionRestoration` is running (skipped when the page was
+   opened from a password-recovery link).
+2. `AuthScreen` when there is no session.
+3. `SignedIn` + `Workspace` when there is one.
 
-Business types, validation, form state, mock adapters, Gateway transport and
-session state live in `packages/shared` at the repository root. Platform feature
-folders contain screens and presentation components. Route files compose those
-screens and provide platform navigation. Read the root README for current demo
-limitations and commands.
+Because the switch reads the shared store, a login, a logout or a rejected
+refresh in any feature changes the screen without an explicit navigation call.
+`MotionConfig reducedMotion="user"` wraps everything.
 
-`App` mounts `UserBlocksProvider` around the authenticated Home/Profile workspace.
-Blocking state belongs to this workspace, while authentication, browser navigation
-and registration animation ownership remain above it. Activating
-a session must not remount a pending Google login or discard its completion callback.
-Home/Profile transitions retain the same blocking state; logout and session replacement
-retire the old workspace and its pending operations.
+`main.tsx` reads two URL fragments before rendering and erases them with
+`history.replaceState`, so the secret never stays in the address bar or history:
+the recovery proof (`#reset_id=…&token=…`) and an invitation token
+(`#token=…`). See `platform/recoveryLink.ts`.
 
-## Salida de una comunidad
+## Signed-in provider tree
 
-La confirmación comparte transporte y estado con el otro cliente. La limpieza
-respeta los dueños actuales de navegación, notificaciones y voz; véanse el
-[flujo del cliente](../../../docs/server-departure.md) y el
-[ADR de confirmación](../../../docs/adr/0017-server-departure-confirmation.md).
+`app/SignedIn.tsx` mounts everything that lives for one login, in dependency
+order:
 
-## Server settings metadata
+```text
+ServicesContext                     backend services (real or in-memory)
+└ ActionToastProvider               toasts, used by everything below
+  └ ServerMetadataSessionProvider   live server name/icon/banner
+    └ NotificationSessionProvider   unread snapshots and the live feed
+      ├ NotificationLifecycle       page visibility/focus → suspend/resume/focus
+      ├ SocialProviders             only when social services exist
+      │ └ UserBlocksProvider
+      │   └ PresenceProvider
+      │     └ DirectMessagesProvider
+      │       └ VoiceRoomProvider
+      │         └ PrivateCallsProvider
+      │           └ StatusBanner + children
+      └ ToastHost
+```
 
-The application root mounts Shared's `ServerMetadataSessionProvider` independently
-of the unread provider. Rendered rail entries and selected server views retain
-membership-only settings scopes; Shared merges authoritative metadata while the
-existing navigation owner continues to authorize channels. Platform lifecycle
-bindings suspend the feed when hidden/backgrounded and reconcile on return.
-Settings transport and editor state are Shared; General settings presentation,
-browser image decoding/cropping and preview resources belong to Web. See
-[the server guide](../../../docs/servers-ui.md#general-settings-on-web-and-android)
-for revisions, conflict/recovery, lifecycle and separate runtime acceptance.
+These sit above navigation on purpose: switching server, channel or DM must not
+drop a toast, a live connection, an unread baseline, the voice room or a ringing
+call. `bindLifecycle` callbacks and option objects are module-level constants;
+the shared providers recreate their owner when they receive a new reference,
+which would close the connection it owns.
 
-## Channel permission editing
+Lifecycle bindings:
 
-Administration's Channels section retains `ChannelPermissionsPanel` while hidden.
-It binds channel/role selection and native three-state controls to Shared's
-`useChannelRoleOverrides`, with production Gateway wiring supplied by `main.tsx`.
-Servers authorizes every operation; navigation's capability only offers the UI.
-See the [editor guide](../../../docs/channel-role-overrides.md#web-editor) and
-[Web decision](../../../docs/adr/0024-web-channel-permissions.md) for confirmation,
-recovery and login ownership.
+- Notifications: stay connected while the tab is hidden; returning to the tab
+  only lets an unhealthy unread session retry.
+- Presence: `pointerdown`, `keydown` and `wheel` record activity; visibility sets
+  foreground.
+- Direct messages: stay connected while the tab is hidden; restarted when the
+  network comes back.
+- Private calls: never suspended (a call is what a user leaves in the
+  background). `bindCalls` calls `owner.resume()` because mounting only
+  subscribes; `resume` is what opens the call socket.
 
-## Direct messages
+## Workspace
 
-Private calls use a separate login-owned Shared socket and Web audio adapter,
-mounted above the application routes. Incoming dialogs enter the browser top
-layer; the current-call panel and playback survive navigation. Logout and socket
-loss close media immediately. Explicit call actions replace this client's server
-audio. See [private calls](../../../docs/private-calls.md).
+`app/Workspace.tsx` owns the server rail, the selected destination and the
+overlays that belong to no single server (add server, quick switcher, account
+settings, notification centre, profile card). It renders either:
 
-The application root mounts Shared's `DirectMessagesProvider` around the authenticated
-workspace. It retains personal delivery independently of server/channel navigation.
-The workspace rail opens direct conversations; member actions select account IDs.
-Platform visibility bindings suspend and resume admission, while Shared owns
-validation, serialization, deduplication, recovery and private-session retirement.
-The selected participant header reuses the workspace `UserBlocksProvider` dialog.
-That provider reconciles Users state independently; a neutral Communications send
-denial retains the DM owner's history and draft without exposing block direction.
-See [the maintained client contract](../../../docs/direct-messages.md).
+- `features/servers/ServerWorkspace` keyed by server id, so nothing leaks between
+  servers. It owns the live navigation (`useServerDetail`), voice rosters, the
+  channel selection, the context menus and the server dialogs, and renders a
+  text `Conversation`, a `VoiceRoomPanel` or an intro in the main column.
+- `Home`: the direct-message list and the open conversation.
 
-## Push notifications
+`ServerWorkspace` reports its visible channels upward so the quick switcher can
+list them. The report is ignored when nothing changed: server navigation data is
+rebuilt on every render, and an unconditional state update would loop.
 
-`public/push-sw.js` displays FCM data messages only without a visible app window and
-relays clicks to the page; `core/webPush` owns the browser installation ID, lazy
-Firebase token registration and the click bridge. The Notificaciones destination hosts
-the account switch and the explicit browser opt-in. See
-[push notifications](../../../docs/push-notifications.md).
+## Services and how they are replaced
 
-## Activity presence
+`platform/services.ts` defines `WorkspaceServices` and two factories:
 
-The application root mounts Shared's `PresenceProvider` above navigation, with a
-dedicated Gateway socket independent of DM admission. Shared owns heartbeat,
-observation baselines, reconnect and login cleanup; platform bindings supply
-interaction and visibility. See [activity and presence](../../../docs/activity-presence.md)
-for the Web hidden-tab and Android foreground boundaries, consumer hooks and
-separate presentation/device acceptance.
+- `createGatewayWorkspaceServices(apiBaseUrl, refresh)` — real adapters.
+- `createLocalWorkspaceServices()` — the shared in-memory servers and channel
+  adapters, quiet unread state, and no social or admin services.
 
-## Declared platform status
+`useServices()` reads them from context. `social` (direct messages, presence,
+profiles, blocks, history, push, 2FA, voice, calls) and `admin` (roles,
+overrides, ownership transfers, invitations) are optional; components that need
+them render nothing or hide their entry point when they are absent. This is how
+tests and the development preview run without a Gateway.
 
-`src/features/platformStatus` renders the shared authenticated status reader and
-polling lifecycle. The platform supplies foreground visibility (document visibility
-on Web; AppState on Android) and accessible notice details. Existing session code
-continues to own refresh and logout. Failed reads remain visibly stale/unavailable.
-The [canonical contract](../../../../discordia-infra/docs/contracts/platform-status-v1.md)
-records the flow, polling delay, permissions and deployment requirements.
+## Development preview
+
+`/#preview` (development builds only) mounts `app/Preview.tsx`: a fake session
+plus the in-memory services. Servers, categories, channels and messages created
+there live in memory. It exists to review layout and motion without a backend
+and is not shipped: the branch is behind `import.meta.env.DEV`.
+
+## Build and delivery
+
+`apps/web/Dockerfile` builds the static bundle and serves it with the
+configuration in `deploy/nginx.conf`. `public/push-sw.js` is the Web push
+service worker; it has no fetch handler or cache. Public build values are listed in `.env.example`; none of
+them is a secret.

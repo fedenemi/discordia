@@ -40,18 +40,18 @@ function filesMatching(pattern: RegExp): string[] {
 describe('no polling or refresh substitutes', () => {
   it('uses interval timers only for local audio level sampling', () => {
     expect(filesMatching(/\bsetInterval\(/)).toEqual([
-      // Samples the local microphone level for the speaking indicator; no network.
-      'apps/mobile/src/features/voice/MobileVoiceActivity.ts',
-      'apps/web/src/features/voice/VoiceActivity.ts',
+      // Samples local voice levels for the speaking indicator; no network.
+      'apps/mobile/src/features/voice/useSpeaking.ts',
+      'apps/web/src/features/voice/Voice.tsx',
     ]);
   });
 
   it('listens to window focus only where focus itself is the fact', () => {
     expect(filesMatching(/addEventListener\(\s*'focus'/)).toEqual([
       // Retries an unhealthy unread session on return; reads nothing while it is healthy.
-      'apps/web/src/core/webUnreadLiveAdapter.ts',
+      'apps/web/src/app/SignedIn.tsx',
       // A message counts as read only while the window is focused: focus is the input.
-      'apps/web/src/features/messages/useViewedReadProgress.ts',
+      'apps/web/src/features/messages/Conversation.tsx',
     ]);
   });
 
@@ -61,57 +61,23 @@ describe('no polling or refresh substitutes', () => {
       (path) => path.startsWith('apps/web/'),
     );
     expect(web).toEqual([
-      // Presence is the foreground state itself.
-      'apps/web/src/core/webPresence.ts',
-      // A download may only start from a visible page.
-      'apps/web/src/core/webServerMetricsExport.ts',
-      // Retries an unhealthy unread session on return; reads nothing while it is healthy.
-      'apps/web/src/core/webUnreadLiveAdapter.ts',
+      // Presence is the foreground state itself, in-page alerts need a visible
+      // page, and an unhealthy unread session is retried on return.
+      'apps/web/src/app/SignedIn.tsx',
       // A message counts as read only while the page is visible.
-      'apps/web/src/features/messages/useViewedReadProgress.ts',
-      // Entries count as seen only while the page is visible; the list stays live.
-      'apps/web/src/features/notifications/ConnectedNotificationCenter.tsx',
-      // In-page alerts are shown only on a visible page.
-      'apps/web/src/main.tsx',
+      'apps/web/src/features/messages/Conversation.tsx',
     ]);
   });
 
   it('reacts to mobile foreground or route focus only for lifecycle, never to re-read lists', () => {
     expect(filesMatching(/useFocusEffect|AppState\.addEventListener/)).toEqual([
-      // Redirect decision on entry; reads nothing.
-      'apps/mobile/src/app/index.tsx',
-      // Presence is the foreground state itself.
-      'apps/mobile/src/core/MobilePresence.tsx',
-      // Closes the metadata feed in background and reopens it in foreground.
-      'apps/mobile/src/core/MobileServerMetadataLifecycle.tsx',
-      // Suspends the unread session in background and resumes it in foreground.
-      'apps/mobile/src/core/mobileUnreadLiveAdapter.ts',
-      // Suspends the direct-message socket in background; Back handling.
-      'apps/mobile/src/features/directMessages/DirectSession.tsx',
-      // Closes the search sheet on blur; pauses while backgrounded.
-      'apps/mobile/src/features/messages/MessageSearch.tsx',
-      // A message counts as read only while the app is active.
-      'apps/mobile/src/features/messages/useViewedReadProgress.ts',
-      // Pauses history reads in background; Back handling.
-      'apps/mobile/src/features/notifications/ConnectedNotificationCenter.tsx',
-      // Pauses status reads in background.
-      'apps/mobile/src/features/platformStatus/PlatformStatus.tsx',
-      // Ends or hides a call when the app leaves the foreground.
-      'apps/mobile/src/features/privateCalls/PrivateCalls.tsx',
-      // Retires the open profile's read in background; it follows its live event otherwise.
-      'apps/mobile/src/features/profile/ConnectedPublicProfile.tsx',
-      // Pauses the deletion status read in background.
-      'apps/mobile/src/features/servers/ServerDeletion.tsx',
-      // Route guards and Back handling; reads nothing.
-      'apps/mobile/src/features/servers/ServersScreen.tsx',
-      // Rail open/close state on route focus; reads nothing.
-      'apps/mobile/src/features/servers/useServerRail.ts',
-      // Cancels an image pick when the app is backgrounded.
-      'apps/mobile/src/features/servers/useSettingsImages.ts',
-      // Voice presence is shown only while the screen is visible.
-      'apps/mobile/src/features/servers/useVoicePresenceVisibility.ts',
-      // Leaves or mutes voice when the screen is not visible.
-      'apps/mobile/src/features/voice/VoiceChannel.tsx',
+      // Foreground flag: pauses reads and read receipts in background, dismisses a
+      // call notice once its call is on screen. Returning re-reads no list.
+      'apps/mobile/src/platform/useForeground.ts',
+      // Leaves voice or stops the camera when the screen is not visible.
+      'apps/mobile/src/platform/voiceVisibility.ts',
+      // Suspends the unread, presence, direct-message and call owners in background.
+      'apps/mobile/src/shell/Providers.tsx',
     ]);
   });
 
@@ -119,15 +85,8 @@ describe('no polling or refresh substitutes', () => {
     // "Actualizar contraseña" changes a password; it is not a refresh.
     const refreshLabel =
       /Actualizar(?! contraseña)|Recargar|Refrescar|Volver a cargar/;
-    expect(filesMatching(refreshLabel)).toEqual([
-      // Query results, re-run on demand; not live state.
-      'apps/mobile/src/features/messages/MessageSearch.tsx',
-      // Metrics are a query over a period, re-run on demand; not live state.
-      'apps/mobile/src/features/servers/ServerMetricsPanel.tsx',
-      // Query results, re-run on demand; not live state.
-      'apps/web/src/features/messages/MessageSearch.tsx',
-      // Metrics are a query over a period, re-run on demand; not live state.
-      'apps/web/src/features/servers/ServerMetricsPanel.tsx',
-    ]);
+    // Search and metrics are queries re-run on demand, but neither labels its
+    // control as a refresh, so no file is listed.
+    expect(filesMatching(refreshLabel)).toEqual([]);
   });
 });

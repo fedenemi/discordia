@@ -1,5 +1,12 @@
 # Client invitations: decisions and guided walkthrough
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 This document explains the DIS-125 Web and DIS-126 Mobile implementations and the
 existing authentication they use. The goal is to make the reasons inspectable in
 current code. Servers remains the authority for the

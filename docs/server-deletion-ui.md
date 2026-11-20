@@ -1,5 +1,12 @@
 # Owner server deletion on Web and Android
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 Both clients expose **Administrar servidor → Zona de peligro → Eliminar
 servidor**. A warning opens the existing browser dialog or native sheet. Shared
 reads the current name and membership before enabling final confirmation.

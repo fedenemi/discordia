@@ -1,0 +1,120 @@
+/* Server administration frame. Section-specific rules live in each section's
+   own stylesheet; shared building blocks are below. */
+.admin {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  background: var(--surface2);
+}
+.admin__nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 220px;
+  padding: var(--space-lg) var(--space-sm);
+  overflow-y: auto;
+  background: var(--surface1);
+}
+.admin__nav h2 {
+  margin: 0 0 var(--space-sm);
+  padding: 0 var(--space-sm);
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 0.8em;
+  letter-spacing: 0.06em;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.admin__tab {
+  height: var(--web-row-height);
+  padding: 0 var(--space-sm);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-weight: 600;
+  text-align: left;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.admin__tab:hover,
+.admin__tab[aria-current='page'] {
+  color: var(--text-strong);
+  background: var(--surface3);
+}
+.admin__tab.is-danger {
+  color: var(--danger);
+}
+.admin__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.admin__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--top-bar-height);
+  padding: 0 var(--space-lg);
+  border-bottom: 1px solid var(--border);
+}
+.admin__header h1 {
+  color: var(--text-strong);
+  font-size: 1.1em;
+}
+.admin__content {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-lg);
+  overflow-y: auto;
+}
+
+/* Building blocks for sections ------------------------------------------- */
+.admin-stack {
+  display: grid;
+  gap: var(--space-md);
+  max-width: 720px;
+}
+.admin-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--web-row-height);
+  padding: 0 var(--space-sm);
+  border-radius: var(--radius-md);
+}
+.admin-row:hover {
+  background: var(--surface1);
+}
+.admin-row__grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.admin-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.admin-hint {
+  margin: 0;
+  color: var(--text-muted);
+}
+.admin-error {
+  margin: 0;
+  color: var(--danger);
+}
+.admin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-sm);
+}

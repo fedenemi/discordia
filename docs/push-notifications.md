@@ -27,8 +27,11 @@ sequenceDiagram
 sends the current in-memory bearer token, bounds every request to eight seconds,
 validates `{"push_enabled": boolean}` responses, rejects non-canonical installation IDs
 and invalid tokens before sending, and maps `404` to `unavailable`. A late response from
-a replaced login is rejected. `parsePushNotificationTarget` accepts only the two v1
-`data` shapes with canonical lowercase UUIDs; anything else is ignored.
+a replaced login is rejected. `parsePushNotificationTarget` accepts only the v1
+`data` shapes with canonical lowercase UUIDs; anything else is ignored. Besides a
+mention and a direct message it reads `call` and `call_ended` (call, conversation and
+caller IDs) as one `call` target that opens the caller's conversation; see
+[background ringing](private-calls.md#background-ringing).
 `deletePushDeviceBeforeLogout` waits at most three seconds and never throws, because
 Notifications also removes every device of a revoked session.
 
@@ -79,7 +82,7 @@ changes unread, mention, mute or mode state.
 - The local testing APK from Infra's `local-up.sh` includes push when Infra's
   optional `GOOGLE_SERVICES_JSON` names the file. It reaches the Docker builder only
   as a BuildKit secret and the build fails unless the APK contains `google_app_id`
-  and `extra.pushNotifications`; see the [Android build guide](../apps/mobile/docs/android-build.md).
+  and `extra.pushNotifications`; see [Android backend integration](../apps/mobile/docs/backend-integration.md#push).
   The Firebase Android client values (including its API key) are compiled into any
   push-enabled APK by design; they identify the app and are not server credentials.
 - After login the app creates the `discordia-activity` channel (high importance),

@@ -733,10 +733,12 @@ come from Servers' permission presentation; the client never derives effective
 permissions from role rows. Missing, partial, stale, or incompatible data keeps
 ordering disabled.
 
-`roleOrderAvailability` is the pure movement model shared by Web and Android.
-It orders positive roles from strongest to weakest, excludes the fixed
-position-zero base role, and translates one-step Up/Down controls to Servers'
-relative `beforeRoleId` contract. Non-owners cannot target or reference a role
+`roleOrderMoveAvailability` is the pure movement model shared by Web and
+Android. It orders positive roles from strongest to weakest, excludes the fixed
+position-zero base role, and expresses a move of any distance as Servers'
+relative `beforeRoleId` contract, so a long drag is one command.
+`roleOrderAvailability` is its one-step form for Up/Down controls and
+`roleDropReference` translates a drop on another role's row into the reference. Non-owners cannot target or reference a role
 at or above their ceiling. A `manage_roles`-only hint also disables movement
 across explicit grants absent from the actor's returned grant presentation.
 These checks prevent obvious invalid actions only; Servers repeats membership,
@@ -961,8 +963,8 @@ rechecks authorization for every save. The panels expose no role-deletion
 action, and changing the default affects future joins without changing existing
 member assignments.
 
-See the [Web integration and acceptance status](../apps/web/docs/backend-integration.md#default-role-selection)
-and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integration.md#default-role-selection).
+See the [Web integration and acceptance status](../apps/web/docs/backend-integration.md)
+and [Mobile integration and acceptance status](../apps/mobile/docs/backend-integration.md).
 
 ## Errors, cancellation, and duplicate submissions
 

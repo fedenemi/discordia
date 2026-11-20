@@ -113,6 +113,10 @@ class DeletionIntent {
     this.active = false;
     this.generation++;
     this.controller.abort();
+    // Retired work only clears `busy` for its own generation, so release it
+    // here: React replays effects (StrictMode), and a remounted intent that
+    // stayed busy would ignore every later request.
+    this.busy = false;
   }
   private valid = (generation = this.generation) =>
     this.active &&

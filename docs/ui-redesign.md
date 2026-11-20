@@ -1,5 +1,12 @@
 # Community workspace UI
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 Web and Android share a visual language, while each platform owns its rendering,
 navigation and tokens. Existing Shared hooks continue to own business behavior.
 The dark palette retains near-black backgrounds, blue-gray surfaces and violet
