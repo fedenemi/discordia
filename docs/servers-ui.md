@@ -1,5 +1,12 @@
 # Server UI handoff
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 ## Shared server settings and visible metadata
 
 `ServersAdapter.settings` provides cancellable `readSettings` and

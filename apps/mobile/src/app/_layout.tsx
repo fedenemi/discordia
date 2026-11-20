@@ -1,171 +1,44 @@
-import { MobilePlatformStatus } from '../features/platformStatus/PlatformStatus';
-import { PublicProfileProvider } from '../features/profile/ConnectedPublicProfile';
-import {
-  bindMobilePresenceLifecycle,
-  MobilePresenceActivity,
-} from '../core/MobilePresence';
-import { MobilePrivateCalls } from '../features/privateCalls/PrivateCalls';
-import { randomUUID } from 'expo-crypto';
-import { bindMobileDirectLifecycle } from '../features/directMessages/DirectSession';
-import { openNativeSocket } from '../core/mobileChannelMessagesAdapter';
-import { loadMobileConfig } from '../core/config';
-import { MobileProfileLifecycle } from '../core/MobileProfileLifecycle';
-import { MotionPreference } from '../components/ui/motion';
-import { ToastProvider } from '../components/ui/ActionToast';
-import { MotionStack } from '../components/ui/MotionStack';
-import {
-  RegistrationEnergyProvider,
-  useRegistrationDashboardReveal,
-} from '../features/auth/RegistrationEnergy';
-import { usePathname } from 'expo-router';
+import '../platform/cryptoPolyfill';
+
+import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import {
-  ActivityIndicator,
-  AppState,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import {
-  useSessionRestoration,
-  createGatewayPlatformStatusReader,
-  PresenceProvider,
-  createGatewayPresenceAdapter,
-  createGatewayPublicProfileAdapter,
-  createGatewayDirectAdapter,
-  createGatewayProfileSummariesReader,
-  DirectMessagesProvider,
-  NotificationSessionProvider,
-  ServerMetadataSessionProvider,
-  UserBlocksProvider,
-} from '@discordia/shared';
+import { ThemeProvider, useTheme } from '../design/theme';
+import { sessionRefresh } from '../platform/session';
 
-import { mobileGatewaySession } from '../core/mobileGatewaySession';
-import { mobileUnreadAdapter } from '../core/mobileUnreadAdapter';
-import { mobileUnreadLiveAdapter } from '../core/mobileUnreadLiveAdapter';
-import { MobileUnreadLifecycle } from '../core/MobileUnreadLifecycle';
-import { ServerDeletionWorkspace } from '../features/servers/ServerDeletion';
-import { mobileServersAdapter } from '../core/mobileServersAdapter';
-import { MobileServerMetadataLifecycle } from '../core/MobileServerMetadataLifecycle';
-import { MobilePushNotifications } from '../features/notifications/MobilePushNotifications';
-import { mobileUserBlocksAdapter } from '../core/mobileUserBlocksAdapter';
+function Screens() {
+  const { colors, name } = useTheme();
+  return (
+    <>
+      <StatusBar style={name === 'dark' ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          animation: 'fade',
+          contentStyle: { backgroundColor: colors.surface0 },
+        }}
+      />
+    </>
+  );
+}
 
-const { apiBaseUrl } = loadMobileConfig();
-const platformStatusReader = createGatewayPlatformStatusReader(apiBaseUrl);
-const presenceAdapter = createGatewayPresenceAdapter(apiBaseUrl, openNativeSocket);
-const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openNativeSocket);
-const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
-const directNames = createGatewayProfileSummariesReader(apiBaseUrl);
-
+/**
+ * Root layout: gesture and safe-area roots, the theme, and the token refresh
+ * scheduler, which lives here so it runs for the whole process lifetime rather
+ * than per screen.
+ */
 export default function RootLayout() {
-  const { status, retry } = useSessionRestoration(mobileGatewaySession.restore);
-  const routeKey = usePathname();
-
-  if (status !== 'ready') {
-    return (
-      <View accessibilityLiveRegion="polite" style={styles.loading}>
-        {status === 'restoring' ? (
-          <>
-            <ActivityIndicator color="#ABA8FF" size="large" />
-            <Text style={styles.loadingText}>Restaurando sesión…</Text>
-          </>
-        ) : (
-          <>
-            <Text style={styles.loadingText}>No pudimos comprobar tu sesión</Text>
-            <Text style={styles.loadingText}>
-              Revisá tu conexión e intentá nuevamente.
-            </Text>
-            <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}>
-              <Text style={styles.loadingText}>Reintentar</Text>
-            </Pressable>
-          </>
-        )}
-        <StatusBar style="light" />
-      </View>
-    );
-  }
-
+  useEffect(() => sessionRefresh.start(), []);
   return (
-    <MotionPreference>
-      <ToastProvider>
-        <PresenceProvider
-          adapter={presenceAdapter}
-          createId={randomUUID}
-          bindLifecycle={bindMobilePresenceLifecycle}>
-          <PublicProfileProvider adapter={publicProfileAdapter} routeKey={routeKey}>
-            <MobilePresenceActivity>
-              <ServerMetadataSessionProvider adapter={mobileServersAdapter}>
-                <MobileServerMetadataLifecycle />
-                <MobileProfileLifecycle />
-                <NotificationSessionProvider
-                  adapter={mobileUnreadAdapter}
-                  canAlert={() => AppState.currentState === 'active'}
-                  liveAdapter={mobileUnreadLiveAdapter}>
-                  <UserBlocksProvider adapter={mobileUserBlocksAdapter}>
-                    <MobileUnreadLifecycle />
-                    <ServerDeletionWorkspace>
-                      <DirectMessagesProvider
-                        adapter={directAdapter}
-                        names={directNames}
-                        createId={randomUUID}
-                        bindLifecycle={bindMobileDirectLifecycle}>
-                        <RegistrationEnergyProvider>
-                          <MobilePrivateCalls base={apiBaseUrl} names={directNames}>
-                            <RegistrationNavigation />
-                          </MobilePrivateCalls>
-                        </RegistrationEnergyProvider>
-                        {/* After navigation so a cold-start tap replaces the initial redirect. */}
-                        <MobilePushNotifications />
-                      </DirectMessagesProvider>
-                    </ServerDeletionWorkspace>
-                  </UserBlocksProvider>
-                  <StatusBar style="light" />
-                </NotificationSessionProvider>
-              </ServerMetadataSessionProvider>
-            </MobilePresenceActivity>
-          </PublicProfileProvider>
-        </PresenceProvider>
-      </ToastProvider>
-    </MotionPreference>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <Screens />
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
-
-/** Retire the one-time dashboard choreography when another route takes over. */
-function RegistrationNavigation() {
-  const path = usePathname();
-  const { phase, cancel } = useRegistrationDashboardReveal();
-  useEffect(() => {
-    if (phase !== 'idle' && path !== '/register' && path !== '/home') cancel();
-  }, [path, phase, cancel]);
-  return (
-    <View style={{ flex: 1 }}>
-      <MobilePlatformStatus reader={platformStatusReader} />
-      <MotionStack />
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  loading: {
-    alignItems: 'center',
-    backgroundColor: '#101018',
-    flex: 1,
-    gap: 14,
-    padding: 24,
-    justifyContent: 'center',
-  },
-  retry: {
-    backgroundColor: '#51487A',
-    borderRadius: 12,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-  },
-  loadingText: {
-    color: '#E9E8F2',
-    fontSize: 16,
-    textAlign: 'center',
-  },
-});

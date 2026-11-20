@@ -656,6 +656,21 @@ describe('persistent Gateway session operation ordering', () => {
     expect(getSessionState()).toEqual({});
   });
 
+  it('keeps credentials when a refresh fails without a rejection', async () => {
+    activateStoredSession();
+    const persistence = createPersistence();
+    const session = createPersistentGatewaySession({
+      apiBaseUrl: 'https://gateway.example.test',
+      fetch: vi.fn<typeof fetch>().mockRejectedValue(new TypeError('offline')),
+      persistence,
+    });
+
+    await expect(session.refresh()).rejects.toBeDefined();
+    expect(persistence.clear).not.toHaveBeenCalled();
+    expect(await persistence.read()).toEqual(stored);
+    expect(getSessionState().session).toBeDefined();
+  });
+
   it('preserves the refresh error when cleanup fails', async () => {
     activateStoredSession();
     const persistence = createPersistence();

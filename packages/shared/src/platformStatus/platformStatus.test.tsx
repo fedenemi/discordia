@@ -1,4 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { LiveGatewayProvider } from '../live/LiveGatewayProvider';
+import { fakeLiveGateway } from '../live/liveGateway.test-support';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   clearActiveSession,
@@ -58,27 +61,56 @@ it.each([
   expect(() => parsePlatformSnapshot(value)).toThrow();
 });
 
-it('polls after 30 seconds, reflects resolution, stops in background and refreshes on return', async () => {
+it('reads on the live event and on return, never on a timer', async () => {
   const reader = vi.fn().mockResolvedValue(snapshot);
+  const live = fakeLiveGateway();
   const hook = renderHook(({ visible }) => usePlatformStatus(reader, visible), {
     initialProps: { visible: true },
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(LiveGatewayProvider, { gateway: live.gateway, children }),
   });
   await act(async () => {});
   expect(hook.result.current.snapshot?.active_count).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(600_000));
+  expect(reader).toHaveBeenCalledTimes(1);
+
   reader.mockResolvedValue({
     ...snapshot,
     status: 'operational',
     active_count: 0,
     incidents: [],
   });
-  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  await act(async () => live.emit('platform.status.changed'));
   expect(reader).toHaveBeenCalledTimes(2);
   expect(hook.result.current.snapshot?.active_count).toBe(0);
+  await act(async () => live.resync());
+  expect(reader).toHaveBeenCalledTimes(3);
+
   hook.rerender({ visible: false });
-  await act(() => vi.advanceTimersByTimeAsync(90_000));
-  expect(reader).toHaveBeenCalledTimes(2);
+  await act(async () => live.emit('platform.status.changed'));
+  expect(reader).toHaveBeenCalledTimes(3);
   hook.rerender({ visible: true });
   await act(async () => {});
+  expect(reader).toHaveBeenCalledTimes(4);
+});
+
+it('retries a failed read with backoff and stops once it succeeds', async () => {
+  const reader = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(snapshot);
+  const hook = renderHook(() => usePlatformStatus(reader, true));
+  await act(async () => {});
+  expect(hook.result.current.failed).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(reader).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(reader).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(reader).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.failed).toBe(false);
+  await act(() => vi.advanceTimersByTimeAsync(600_000));
   expect(reader).toHaveBeenCalledTimes(3);
 });
 
@@ -120,7 +152,8 @@ it('retains stale notices on outage and recovers without clearing credentials', 
     .mockRejectedValue(new Error('offline'));
   const hook = renderHook(() => usePlatformStatus(reader, true));
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  act(() => hook.result.current.refresh());
+  await act(async () => {});
   expect(hook.result.current.failed).toBe(true);
   expect(hook.result.current.stale).toBe(true);
   expect(hook.result.current.snapshot).toEqual(snapshot);

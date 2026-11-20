@@ -1,4 +1,5 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import { StrictMode, useEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import { deferred, session } from '../notifications/unreadLive.test-support';
@@ -600,4 +601,48 @@ it('lets a new same-requester login explicitly recover without membership, name 
   expect(h.servers.open).not.toHaveBeenCalled();
   expect(h.servers.membership.current).not.toHaveBeenCalled();
   expect(h.servers.deletion.confirm).not.toHaveBeenCalled();
+});
+
+it('reads ownership again after React replays its effect', async () => {
+  const servers = {
+    ...mockServersAdapter,
+    open: vi.fn(async () => ({
+      id: serverId,
+      name: 'Study group',
+      ownerMembershipId: memberId,
+      orderVersion: '1',
+      categories: [],
+      channels: [],
+    })),
+    membership: {
+      current: vi.fn(async () => ({
+        serverId,
+        membershipId: memberId,
+        isOwner: true,
+      })),
+      leave: vi.fn(),
+    },
+    deletion: { confirm: vi.fn(), status: vi.fn() },
+  } as unknown as ServersAdapter;
+  const store = {
+    read: vi.fn(async () => []),
+    remember: vi.fn(async () => undefined),
+    forget: vi.fn(async () => undefined),
+  };
+  const terminal = vi.fn();
+  // StrictMode mounts, tears down and remounts the effect: the first read is
+  // cancelled and the second must still be admitted.
+  const hook = renderHook(
+    () => {
+      const deletion = useServerDeletion(serverId, servers, store, terminal);
+      const { open } = deletion;
+      useEffect(() => {
+        void open();
+      }, [open]);
+      return deletion;
+    },
+    { wrapper: StrictMode },
+  );
+  await act(async () => {});
+  expect(hook.result.current.phase).toBe('confirming');
 });

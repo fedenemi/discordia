@@ -1,3 +1,4 @@
+import { useLiveRefresh } from '../live/LiveGatewayProvider';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ModerationError,
@@ -103,6 +104,13 @@ export function useModerationReports(
     [scope.scope, scope.ref, catalog.update, accessLost],
   );
   useReportCatalogLifetime(reader, visible, refresh);
+  useLiveRefresh(
+    ['server.reports.changed'],
+    () => {
+      if (visible) void refresh();
+    },
+    serverId,
+  );
   const remove = useCallback(
     (id: string) => {
       resolved.current.add(id);

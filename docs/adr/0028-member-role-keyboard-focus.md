@@ -1,5 +1,11 @@
 # Keyboard focus during member-role changes
 
+> **Status note (DIS-395).** The client implementation this decision describes
+> was replaced when both UIs were rebuilt; files and components named here no
+> longer exist. The decision is kept as history. Current behavior is in the
+> [Web](../../apps/web/docs/architecture.md) and
+> [Android](../../apps/mobile/docs/architecture.md) documents.
+
 Status: accepted.
 
 ## Decision

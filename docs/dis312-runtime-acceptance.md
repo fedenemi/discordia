@@ -1,5 +1,12 @@
 # DIS-312 local acceptance record
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 Recorded on 2026-10-20. App implementation remains uncommitted on
 `feature/DIS-312`. No commit, push, PR, deployment or issue-state change is
 included. The product flow and recovery contract are maintained in

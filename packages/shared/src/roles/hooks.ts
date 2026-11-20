@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { useLiveRoleCatalog } from './liveRoleCatalog';
 import {
   RoleError,
   validateRoleName,
@@ -201,6 +202,9 @@ function useCatalogActions(
  * authorized rows for retry, while a lost session, server, or permission clears
  * them. A stale cursor stops paging until the consumer explicitly refreshes the
  * first page; the hook never turns one action into a fetch-all loop.
+ * Role changes made by other members arrive as live events and are applied
+ * without a read; a resync (reconnect or possible missed change) re-reads the
+ * first page.
  */
 export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
   const scope = useRoleScope(serverId, adapter);
@@ -224,6 +228,7 @@ export function useRoleCatalog(serverId: string, adapter: RolesAdapter) {
     [adapter, scope.scopeRef, update, version, serverId],
   );
   useCatalogLifecycle(version, loadPage, active);
+  useLiveRoleCatalog(serverId, state, update, () => void loadPage(null, true));
   const actions = useCatalogActions(loadPage, state);
   return {
     roles: state.roles,

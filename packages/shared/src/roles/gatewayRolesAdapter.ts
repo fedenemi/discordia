@@ -113,6 +113,20 @@ function parseRole(value: unknown, serverId: string): ServerRole {
   };
 }
 
+/** Read a role pushed by a live event with the same checks as an HTTP row.
+ * A payload that fails them is not trusted: the caller re-reads the catalog.
+ */
+export function parseLiveRole(
+  value: unknown,
+  serverId: string,
+): ServerRole | undefined {
+  try {
+    return parseRole(value, serverId);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Verify a successful selection response against the requested role and the
  * adapter's public projection; malformed success leaves the mutation uncertain.
  */

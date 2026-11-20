@@ -1,5 +1,12 @@
 # Role deletion implementation and verification (DIS-192)
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 DIS-192 implements role deletion on Web and Android, including a Shared
 `useRoleDeletionPresentation` hook for consent, conflict recovery, scoped filtering,
 and terminal DELETE session feedback. Existing `RolesPanel` props, `ServerRole`,

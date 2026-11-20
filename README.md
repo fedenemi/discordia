@@ -1,5 +1,22 @@
 # Discordia
 
+## Client UI (DIS-395)
+
+The Web and Android interfaces were rebuilt from scratch in DIS-395 on top of the
+unchanged Shared logic and Gateway contracts. The current structure, layout,
+controls and coverage of each client are documented per app:
+
+- Web: [architecture](apps/web/docs/architecture.md), [design](apps/web/docs/design.md),
+  [product coverage](apps/web/docs/product-coverage.md), [backend integration](apps/web/docs/backend-integration.md)
+- Android: [architecture](apps/mobile/docs/architecture.md), [design](apps/mobile/docs/design.md),
+  [product coverage](apps/mobile/docs/product-coverage.md), [backend integration](apps/mobile/docs/backend-integration.md)
+
+The feature paragraphs below remain accurate for Shared behavior and backend
+contracts. Where they describe where a control sits, a screen flow, or a past
+validation run, they describe the UI that DIS-395 replaced; the app documents
+above take precedence. The rebuilt Android app has not yet been run on a device
+or emulator.
+
 Web and Android expose authenticated public profiles from channel authors,
 member actions and the selected direct-message header. Shared coordinates
 minimal owner reads and login/view cancellation; effective activity reuses the
@@ -12,19 +29,19 @@ for lifecycle, unavailable states and the isolated Gateway verification command.
 
 Web and Android private calls start from existing DMs and receive incoming calls
 across navigation. Shared owns lifecycle/signaling; each platform owns microphone,
-independent camera/screen capture and WebRTC playback. See the [call flow](docs/private-calls.md) and
+WebRTC audio, and camera and screen capture. See the [call flow](docs/private-calls.md) and
 [short client decision](docs/adr/0025-private-call-clients.md) for device selection,
 Android background screen-sharing policy, cancellation and device acceptance.
 
 Shared exposes versioned forbidden-word management and correlated channel-message
 refusals for Web and Android. See the [Shared filter handoff](docs/forbidden-words-shared.md)
 for the adapter, editor lifecycle, recovery actions and isolated Gateway checks.
-Web and Android expose the editor under Administration → Moderation.
+Web and Android expose the editor in server settings under Palabras prohibidas.
 
 Shared channel permission exceptions provide one Gateway adapter and editor owner
 for Web and Android. See the [client guide](docs/channel-role-overrides.md) for
 inherit/allow/deny, versioned saves, recovery and the provider integration check.
-Web and Android expose the editor under Administration → Channels → Permisos por canal.
+Web and Android open the editor from a channel's menu, Permisos del canal.
 
 One frontend repository with two platform-specific interfaces and shared TypeScript behavior.
 
@@ -55,7 +72,7 @@ session loss.
 | ----------------- | ------------------------------------------------------------------------------------------------ |
 | `apps/web`        | React/Vite browser UI, CSS, browser navigation and public environment configuration              |
 | `apps/mobile`     | React Native/Expo UI, native styles, Expo Router navigation and public environment configuration |
-| `packages/shared` | Authentication types, validation, form hooks, session state, mock services and Gateway client    |
+| `packages/shared` | Business rules, validation, hooks, session state, design tokens, in-memory and Gateway adapters  |
 
 ## Run locally
 
@@ -69,8 +86,8 @@ npm run dev:web
 
 In another terminal, run `npm run dev:mobile` for Expo or `npm run android` to open Android. Install dependencies only at the repository root. Each application imports `@discordia/shared` directly; it does not need a separate shared-package build.
 
-For native APK compilation on Windows, follow the [Android build guide](apps/mobile/docs/android-build.md)
-for JDK selection and the optional short CMake staging directory.
+Native APK compilation uses `scripts/build-local-android.mjs`; see
+[Android architecture](apps/mobile/docs/architecture.md#native-pieces).
 
 For a standalone APK to copy to a physical Android phone, run
 `bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
@@ -106,8 +123,7 @@ release within its existing supported range; no audit exception is needed.
 
 The same root install applies pinned Android image-picker lifecycle repairs.
 Rebuild the native APK after installing them; JavaScript-only updates cannot
-replace native launcher code. See [Mobile lifecycle ownership](apps/mobile/docs/architecture.md#android-image-picker-lifecycle)
-for the activity, cancellation and upgrade boundaries.
+replace native launcher code. The patches are defined in `scripts/native-picker-patches.mjs`.
 
 Web and Mobile login, registration, password-recovery request, and password reset call their approved Users contracts through the configured Gateway. Recovery proof is read from the email-link fragment, removed from platform navigation, kept only in memory, and never creates a session after reset. Mobile requests response-body refresh-token delivery, keeps the refresh token in the native secure store, restores and renews the session through the Gateway, and revokes it before local logout. The email opens Web at `/password-recovery`; that page can explicitly pass the proof to Mobile through `discordia://reset-password`. Physical-device acceptance of the handoff remains pending. Each running application has its own UI session; sharing source code does not synchronize sessions between devices.
 
@@ -304,7 +320,7 @@ plus existing message reactions, desired-state commands and history recovery.
 Web and Android provide reaction controls. See the [shared interface and
 platform handoff](docs/message-reactions.md).
 
-Web and Android manage server custom emojis under Administration → Emojis
+Web and Android manage server custom emojis in server settings under Emojis
 (visible controls follow Servers' `can_manage`), render `<:name:uuid>` message
 tokens from the current catalog with a `:name:` fallback, insert tokens from the
 composer and offer custom reactions. See [custom emojis](docs/custom-emojis.md).
@@ -331,8 +347,8 @@ access token for Gateway `/ws`, waits for Communications room admission, and
 exchanges WebRTC audio directly with other peers. It closes peer connections and
 microphone tracks on explicit hang-up, joining another voice channel, workspace/session
 departure, denial, or disconnection. Channel/server navigation retains the active
-call, shown in both sidebars. The initial peer
-configuration has no STUN/TURN server. A local check with two separate Chrome
+call. The peer
+configuration uses a public STUN server and no TURN relay. A local check with two separate Chrome
 processes and synthetic microphones confirmed bidirectional audio packets and
 track cleanup on navigation; listening with real devices remains to be checked.
 See [the Web voice decision](docs/adr/0011-web-voice-client.md).
@@ -357,29 +373,18 @@ and [ADR 0014](docs/adr/0014-explicit-voice-departure.md).
 
 Android voice uses the same room protocol through the native bearer handshake.
 It requires a development build with native WebRTC and microphone permission;
-Expo Go cannot run voice. Leaving the route closes the call. Backgrounding also closes it unless a screen
-presentation is active; returning after closure requires explicit join. An arm64 local-testing APK build passed;
-audible Android–Android / Web–Android acceptance remains pending. See
-[Android setup](apps/mobile/docs/voice.md) and
+Expo Go cannot run voice. The room survives tab and pane changes inside the app; leaving the screen (background or lock) leaves it, and returning requires an explicit join.
+Audible Android–Android / Web–Android acceptance remains pending. See
+[Android backend integration](apps/mobile/docs/backend-integration.md#voice-and-calls) and
 [the Android decision](docs/adr/0012-android-voice-client.md).
 
 The [shared video contract](docs/voice-video-contract.md) prepares independent
 camera/screen lanes and peer display state in both voice adapters. It preserves
-audio and adds no backend command. Web provides explicit camera controls, silent
-local preview and remote video in participant cards while retaining existing
-audio. Camera and screen capture belong to the call across navigation and stop on disable
-or teardown. Web screen sharing opens the browser picker explicitly, keeps camera
-visible alongside an uncropped screen tile, and stops from the footer, sidebars
-or browser controls without losing audio. See the
-[screen decision](docs/adr/0026-web-screen-sharing.md) and
-[Web camera decision](docs/adr/0023-web-camera.md).
-Android implements camera and whole-screen capture with separate native video
-views. While sharing another app, audio and screen continue and camera stops;
-locking or leaving closes the call. Rebuild the APK for the native services and
-permissions. See [the Android screen decision](docs/adr/0027-android-screen-sharing.md). Reserving lanes alone never requests camera permission;
-cross-platform video acceptance remains pending. See the
-[Android decision](docs/adr/0012-android-voice-client.md) and
-[ADR 0022](docs/adr/0022-independent-video-sources.md).
+audio and adds no backend command. The rebuilt Web and Android clients do not
+capture or render camera or screen video; the ADRs
+[0022](docs/adr/0022-independent-video-sources.md),
+[0023](docs/adr/0023-web-camera.md), [0026](docs/adr/0026-web-screen-sharing.md) and
+[0027](docs/adr/0027-android-screen-sharing.md) record the earlier implementation.
 
 Web y Android muestran participantes por canal de voz en la navegación del
 servidor, sin iniciar una llamada. Véanse el [flujo y comprobación](docs/voice-presence.md)
@@ -418,8 +423,8 @@ recovery, lifecycle, and indicator behavior; they do not prove service-to-device
 delivery. DIS-274 runtime acceptance must identify the tested browser or device
 and App build/source input. This targeted gate remains separate from
 DIS-273's integrated platform, voice, and parent latency acceptance. See the
-[Web](apps/web/docs/backend-integration.md#unread-indicators)
-and [Mobile](apps/mobile/docs/backend-integration.md#unread-indicators) guides, the
+[Web](apps/web/docs/backend-integration.md)
+and [Mobile](apps/mobile/docs/backend-integration.md) guides, the
 [unread decision](docs/adr/0006-web-unread-indicators.md), and the
 [canonical unread contract](../discordia-infra/docs/contracts/unread-notifications-v1.md).
 
@@ -590,19 +595,17 @@ or environment variable is added. See the [Notifications contract](../discordia-
 
 ## Push notifications
 
-Web and Android receive content-free FCM notices for mentions and direct messages while
+Android receives content-free FCM notices for mentions and direct messages while
 the app is not in the foreground, with an account-wide **Notificaciones push** switch in
-the Notificaciones destination. See [push notifications](docs/push-notifications.md)
+the Notificaciones destination. Web has no push: it registers no device and shows no
+switch. See [push notifications](docs/push-notifications.md)
 for Firebase setup, registration, logout and the separate device acceptance.
-Web takes optional public build values `VITE_FIREBASE_API_KEY`,
-`VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`,
-`VITE_FIREBASE_APP_ID` and `VITE_FIREBASE_VAPID_KEY`; Android takes the build-time
-`GOOGLE_SERVICES_JSON` path. Missing values hide push. New dependencies: `@firebase/app`
-and `@firebase/messaging` (Web) and `expo-notifications` (Android). App migrations: None.
+Android takes the build-time `GOOGLE_SERVICES_JSON` path; a missing value hides push.
+Dependency: `expo-notifications` (Android). App migrations: None.
 
 ## Recent notification center
 
-Web and Android expose an independent Notificaciones rail destination. Shared merges bounded
+Web opens recent notifications from the user dock; Android has a Notificaciones tab. Shared merges bounded
 recent mention and received-DM metadata through Gateway, with direct conversation actions and
 distinct loading/error/empty states. History does not change unread or alert preferences.
 See [the client history guide](docs/notification-history.md) for source coverage, finite paging,

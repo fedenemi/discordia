@@ -13,7 +13,7 @@ Read CONTRIBUTING.md for workflow.
 
 - Shared business logic and form state belong in packages/shared, imported as @discordia/shared.
 - Web and Mobile own presentation, routes and platform integration; do not duplicate business rules there.
-- Keep the existing simulated mode until real Gateway integration is explicitly requested.
+- Both clients use the real Gateway. Web's in-memory services are for tests and the development preview only.
 - Only the Gateway may be called by clients. Do not invent backend contracts.
 - Install dependencies from the root using npm workspaces and the root package-lock.json.
 - Validate affected behavior and both builds when shared code changes.

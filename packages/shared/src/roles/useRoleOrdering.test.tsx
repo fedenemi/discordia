@@ -36,22 +36,34 @@ afterEach(() => {
   clearActiveSession();
 });
 
-function setup(api = adapter()) {
+const thirdRole = {
+  ...role,
+  id: '44444444-4444-4444-8444-444444444444',
+  name: 'Tercero',
+  hierarchyPosition: 3,
+};
+
+function setup(api = adapter(), initialRoles = [role, secondRole]) {
   const refreshCatalog = vi.fn(async () => undefined);
   const refreshAuthority = vi.fn(async () => undefined);
   const hook = renderHook(
-    ({ scope }: { scope: string }) =>
+    ({ scope, roles }: { scope: string; roles?: typeof initialRoles }) =>
       useRoleOrdering({
         serverId: scope,
         adapter: api,
-        roles: [role, secondRole],
+        roles: roles ?? initialRoles,
         catalogComplete: true,
         accessVersion: '7',
         authority,
         refreshCatalog,
         refreshAuthority,
       }),
-    { initialProps: { scope: serverId } },
+    {
+      initialProps: { scope: serverId } as {
+        scope: string;
+        roles?: typeof initialRoles;
+      },
+    },
   );
   return { api, refreshCatalog, refreshAuthority, ...hook };
 }
@@ -139,5 +151,42 @@ describe('shared role-order command state', () => {
     expect(view.result.current.pending).toBe(false);
     expect(view.result.current.status).toBeUndefined();
     expect(view.refreshCatalog).not.toHaveBeenCalled();
+  });
+
+  it('sends a move across several roles as one confirmed command', async () => {
+    const view = setup(adapter(), [role, secondRole, thirdRole]);
+    expect(
+      view.result.current.moveAvailability(thirdRole.id, secondRole.id)
+        .proposal,
+    ).toBeDefined();
+    act(() => view.result.current.requestMove(thirdRole.id, role.id));
+    expect(view.result.current.intent).toMatchObject({
+      roleId: thirdRole.id,
+      beforeRoleId: role.id,
+      direction: 'up',
+    });
+    expect(view.result.current.pending).toBe(true);
+    await act(() => view.result.current.confirm());
+    expect(view.api.reorder).toHaveBeenCalledExactlyOnceWith(
+      serverId,
+      { roleId: thirdRole.id, beforeRoleId: role.id, accessVersion: '7' },
+      expect.any(AbortSignal),
+    );
+    expect(view.result.current.pending).toBe(false);
+  });
+
+  it('ignores a move that goes nowhere and refuses a stale proposal', async () => {
+    const view = setup(adapter(), [role, secondRole, thirdRole]);
+    act(() => view.result.current.requestMove(role.id, secondRole.id));
+    expect(view.result.current.intent).toBeUndefined();
+    act(() => view.result.current.requestMove(role.id, null));
+    expect(view.result.current.intent).toBeDefined();
+    view.rerender({
+      scope: serverId,
+      roles: [role, secondRole, { ...thirdRole, name: 'Renombrado' }],
+    });
+    await act(() => view.result.current.confirm());
+    expect(view.api.reorder).not.toHaveBeenCalled();
+    expect(view.result.current.error?.code).toBe('version_conflict');
   });
 });

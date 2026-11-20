@@ -136,15 +136,24 @@ export class PrivateCallSession {
       if (generation === this.generation && this.current()) this.disconnected();
     }
   }
+  /** Losing the socket only concerns the person when it took a call with it:
+   * audio stopped and will not resume by itself, so that is said and stays on
+   * screen. With no call on this socket the reconnect below is silent; the
+   * session banner already reports the outage.
+   */
   private disconnected() {
+    const { selected, pending, media } = this.snapshot;
+    const interrupted = selected || pending || media !== 'idle';
     this.retireSocket();
     this.update({
       connection: 'disconnected',
       pending: false,
       selected: false,
       incoming: false,
-      error:
-        'Se cerró la conexión de llamadas. El audio se detuvo; no se reanuda automáticamente.',
+      ...(interrupted && {
+        error:
+          'Se cerró la conexión de llamadas. El audio se detuvo; no se reanuda automáticamente.',
+      }),
     });
     if (!this.suspended && this.current()) {
       this.retry = setTimeout(() => {
@@ -436,6 +445,11 @@ export class PrivateCallSession {
     this.audio?.mute(muted);
     this.update({ muted });
   };
+  /** Video controls of the current call's peer. They appear with the media
+   * status change that follows capture and vanish when audio stops, so a
+   * subscriber of this session re-reads them at the right moments.
+   */
+  video = () => this.audio?.video;
   dismiss = () => {
     if (!this.snapshot.call || this.snapshot.call.state === 'ended')
       this.update({ call: null, error: null, pending: false });

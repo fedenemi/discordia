@@ -1,5 +1,11 @@
 # Private calls on Web and Android
 
+> **DIS-395 note.** The Shared rules and contracts here are current. The
+> platform UI passages predate the DIS-395 rebuild; the rebuilt Web and Android
+> clients do capture and render camera and screen video in private calls. See the
+> [Web](../apps/web/docs/product-coverage.md) and
+> [Android](../apps/mobile/docs/product-coverage.md) coverage.
+
 Start **Llamar** in an existing direct conversation. A provisional contact must
 exchange its first message to create that conversation. Incoming calls appear
 above existing dialogs, including while another screen is open. Accept, reject,
@@ -59,6 +65,64 @@ sequenceDiagram
 
 See the [short client ADR](adr/0025-private-call-clients.md) for alternatives.
 
+## Background ringing
+
+A call rings on open sockets only, and Android suspends the calls socket when the app
+is hidden. So that a call still rings, Communications publishes when ringing starts and
+stops and Notifications sends two content-free pushes to the callee's registered
+devices; the [push contract](../../discordia-infra/docs/contracts/push-notifications-v1.md#private-call-ringing-events)
+owns the events and FCM shapes. The clients add no call logic: a push never accepts,
+rejects or proves a call.
+
+```mermaid
+sequenceDiagram
+  participant Push as Notifications / FCM
+  participant OS as Android
+  participant App as Android app
+  participant Calls as Login-owned call state
+  Push-->>OS: type=call, tag = call id ("Llamada entrante")
+  Note over OS: Rings while the app is not in the foreground
+  OS->>App: Tap opens the caller's conversation
+  App->>Calls: Socket reconnects, reads current call
+  Calls-->>App: Incoming controls while the call still rings
+  Push-->>OS: type=call_ended, same tag
+  Note over OS: Ring replaced
+```
+
+- **Android.** The system shows the FCM notification itself, so it rings with the app
+  hidden **or closed**. `platform/push.ts` creates the channels after login:
+  `discordia-calls` (maximum importance, vibration, the bundled
+  `assets/sounds/discordia_ring.wav`) and the silent `discordia-call-status`. Android
+  plays a channel sound once, so the file lasts about as long as the 30-second ring.
+  The ended push carries the same tag on the silent channel: Android replaces the
+  ringing notification and its sound stops without any app code running. It then
+  reads **Llamada perdida** (the caller gave up, nobody answered, or the caller lost
+  its connection) or **Llamada finalizada** (answered or rejected on another device).
+- Tapping either notice opens the caller's conversation through the normal push
+  navigation. The incoming-call screen comes from the call session: on return the
+  calls socket reconnects and shows **Atender / Rechazar** while the call still rings.
+  A cold start has whatever is left of the 30 seconds; after that the user lands on
+  the conversation. When the app shows a call it removes that call's notices from the
+  tray (`dismissCallNotices`), so a ring never keeps sounding over the in-app screen.
+- **Web.** There is no background ringing: Web has no push, so a call rings only in
+  an open page, which has it from its own socket.
+- Limits: the notice does not name the caller and has no answer buttons; there is no
+  system call screen or lock-screen answering; a force-stopped Android app receives
+  nothing; the user can change or silence the
+  channel in Android's settings, and the sound cannot be changed by an update once
+  the channel exists. The foreground still has no ringtone: an open app shows the
+  call silently, as before. The device that answers can also receive the quiet
+  **Llamada finalizada** notice if the app is not in the foreground at that moment
+  (for example under the microphone permission dialog).
+- Checked on an Android 16 emulator (Google Play image, local release APK with
+  Firebase) against the local stack, with a scripted caller and a Web caller: the
+  notice rings with the app hidden and with its process killed, the sound is still
+  playing 22 seconds into the ring, cancel and no-answer replace it with
+  _Llamada perdida_ and stop the sound, and tapping it (also from a cold start)
+  opens the incoming-call screen, where rejecting and answering both reached the
+  caller. **Not checked:** a physical device, the lock screen, and two callee
+  devices at once.
+
 ## Camera and screen
 
 Selected private calls reuse the independent camera/screen sources and reliable
@@ -98,7 +162,7 @@ Android may retain a private call while its existing native screen-sharing lease
 is active; backgrounding stops camera, and locking or destroying the activity
 ends the call. Ordinary backgrounding without screen sharing still ends it.
 
-The browser-only synthetic fixture at `apps/web/tests/private-media.html` connects
+The browser-only synthetic fixture `apps/web/tests/private-media.html` (removed in DIS-395) connected
 two real WebRTC peers using the actual private-call media adapters and video UI.
 Its generated sources test transport and independent toggles, not hardware,
 permissions, backend signaling, or audible communication. Keep those acceptance
@@ -144,7 +208,7 @@ Still verify audible Web↔Web, Android↔Web and Android↔Android calls throug
 compatible migrated Gateway stack and rebuilt Android APK, including denial, no-answer, reject,
 cancel, hang-up from either side, multiple answering devices, logout/account change,
 pending capture at teardown and background/return. Bundle exports do not prove
-native calls. No push, terminated-app reception or system call UI is claimed.
+native calls. Background ringing is covered above; no system call UI is claimed.
 
 Environment variable additions/changes: **None**. App migrations: **None**.
 Dependencies/native permissions: **None added**. Existing public Gateway origins,

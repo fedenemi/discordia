@@ -398,7 +398,12 @@ export function createPersistentGatewaySession({
           const session = await client.refreshSession(stored.refreshToken);
           await persist(session, stored.user);
         } catch (error) {
-          await clearLocalDuringTurn().catch(() => undefined);
+          // Only a rejected credential ends the saved login. A network or
+          // service failure leaves validity unknown, so the token is kept and
+          // the caller may retry instead of forcing a new sign-in.
+          if (isInvalidStoredSession(error)) {
+            await clearLocalDuringTurn().catch(() => undefined);
+          }
           throw error;
         }
       });

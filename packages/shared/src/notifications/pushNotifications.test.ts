@@ -60,6 +60,16 @@ describe('Gateway push adapter', () => {
     });
   });
 
+  it('calls fetch without a receiver, as a browser requires', async () => {
+    const receivers: unknown[] = [];
+    const fetcher = function (this: unknown) {
+      receivers.push(this);
+      return Promise.resolve(json({ push_enabled: true }));
+    } as typeof fetch;
+    await adapterWith(fetcher).readSettings(signal());
+    expect(receivers).toEqual([undefined]);
+  });
+
   it('registers and deletes one installation with the contract body', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(empty());
     const adapter = adapterWith(fetcher);
@@ -200,11 +210,50 @@ describe('push targets', () => {
     });
   });
 
+  it('parses a ringing call and the notice that replaces it', () => {
+    const call = {
+      call_id: ids.message,
+      conversation_id: ids.conversation,
+      caller_id: ids.author,
+    };
+    const target = {
+      kind: 'call',
+      callId: ids.message,
+      conversationId: ids.conversation,
+      callerId: ids.author,
+    };
+    expect(parsePushNotificationTarget({ type: 'call', ...call })).toEqual({
+      ...target,
+      ended: false,
+    });
+    expect(
+      parsePushNotificationTarget({
+        type: 'call_ended',
+        outcome: 'no_answer',
+        body: 'Llamada perdida',
+        ...call,
+      }),
+    ).toEqual({ ...target, ended: true });
+  });
+
   it.each([
     undefined,
     null,
     'mention',
     [],
+    { type: 'call', call_id: ids.message, conversation_id: ids.conversation },
+    {
+      type: 'call_ended',
+      call_id: ids.message,
+      conversation_id: ids.conversation,
+      caller_id: ids.server.toUpperCase(),
+    },
+    {
+      type: 'call_started',
+      call_id: ids.message,
+      conversation_id: ids.conversation,
+      caller_id: ids.author,
+    },
     { type: 'mention', server_id: ids.server, channel_id: ids.channel },
     {
       type: 'mention',

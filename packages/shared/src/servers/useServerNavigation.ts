@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getActiveSession, subscribeToSession } from '../auth/activeSession';
+import { useLiveEvent, useLiveResync } from '../live/LiveGatewayProvider';
 import {
   ServerError,
   serverErrorMessage,
@@ -68,6 +69,14 @@ export function useServerNavigation(
     () => owner.setActive(options.active !== false),
     [owner, options.active],
   );
+  // The channel tree is filtered per viewer by Servers, so its live event names
+  // no channel: each client re-reads its own authorized tree once per event.
+  useLiveEvent('server.navigation.changed', (dispatch) => {
+    if (dispatch.serverId === id) owner.refresh();
+  });
+  useLiveResync((resync) => {
+    if (!resync.serverId || resync.serverId === id) owner.refresh();
+  });
   const view = observation.owner === owner ? observation.view : initial;
   useEffect(() => {
     if (view.data) coordinator?.observe(view.data);
@@ -177,6 +186,12 @@ class NavigationOwner {
     } else {
       this.stopConnection();
     }
+  }
+  /** Re-read after a live event; overlapping events coalesce into one read. */
+  refresh() {
+    if (this.disposed || !this.view.data) return;
+    this.update({ stale: true });
+    this.request();
   }
   retry = () => {
     this.request();

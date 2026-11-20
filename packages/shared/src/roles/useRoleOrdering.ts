@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { isAccessVersion } from './memberRoles';
 import {
   roleOrderAvailability,
+  roleOrderMoveAvailability,
   type RoleOrderAuthority,
   type RoleOrderDirection,
   type RoleOrderProposal,
@@ -118,20 +119,49 @@ export function useRoleOrdering({
     [adapter],
   );
 
-  const request = useCallback(
-    (roleId: string, direction: RoleOrderDirection) => {
-      if (active.current?.version === version || state.intent) return;
-      const candidate = availability(roleId, direction);
-      if (!candidate.proposal) return;
+  /** Whether `roleId` may be placed before `beforeRoleId` (`null`: weakest
+   * slot). This is what a drag of any distance resolves to. */
+  const moveAvailability = useCallback(
+    (roleId: string, beforeRoleId: string | null) =>
+      roleOrderMoveAvailability(
+        current.current.roles,
+        roleId,
+        beforeRoleId,
+        current.current.authority,
+        current.current.catalogComplete &&
+          isAccessVersion(current.current.accessVersion) &&
+          Boolean(adapter.reorder),
+      ),
+    [adapter],
+  );
+
+  const propose = useCallback(
+    (proposal: RoleOrderProposal | undefined) => {
+      if (active.current?.version === version || state.intent || !proposal) {
+        return;
+      }
       update(version, (previous) => ({
         ...previous,
-        intent: candidate.proposal,
+        intent: proposal,
         error: undefined,
         status: undefined,
         uncertain: false,
       }));
     },
-    [availability, state.intent, update, version],
+    [state.intent, update, version],
+  );
+
+  const request = useCallback(
+    (roleId: string, direction: RoleOrderDirection) =>
+      propose(availability(roleId, direction).proposal),
+    [availability, propose],
+  );
+
+  /** Propose moving a role any number of positions in one confirmed command. */
+  const requestMove = useCallback(
+    (roleId: string, beforeRoleId: string | null) =>
+      propose(moveAvailability(roleId, beforeRoleId).proposal),
+    [moveAvailability, propose],
   );
 
   const cancel = useCallback(() => {
@@ -159,10 +189,17 @@ export function useRoleOrdering({
     ) {
       return;
     }
-    const candidate = availability(intent.roleId, intent.direction).proposal;
+    // The proposal is re-derived from the current catalog: if the role, its
+    // reference or the role it lands next to changed while the confirmation
+    // was open, what the user agreed to is no longer what would be sent.
+    const candidate = moveAvailability(
+      intent.roleId,
+      intent.beforeRoleId,
+    ).proposal;
     if (
       !candidate ||
-      candidate.beforeRoleId !== intent.beforeRoleId ||
+      candidate.direction !== intent.direction ||
+      candidate.destinationLabel !== intent.destinationLabel ||
       candidate.roleName !== intent.roleName
     ) {
       update(version, (previous) => ({
@@ -243,7 +280,7 @@ export function useRoleOrdering({
     }));
   }, [
     adapter,
-    availability,
+    moveAvailability,
     scope.scopeRef,
     serverId,
     state.intent,
@@ -255,7 +292,9 @@ export function useRoleOrdering({
     ...state,
     pending: state.busy || Boolean(state.intent),
     availability,
+    moveAvailability,
     request,
+    requestMove,
     cancel,
     confirm,
     clearFeedback: () =>

@@ -1,0 +1,173 @@
+/* People sections: roles, members, moderation, audit, channel overrides. */
+.people-wide {
+  max-width: 960px;
+}
+.people-split {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+.people-list {
+  display: grid;
+  gap: var(--space-sm);
+}
+.people-detail {
+  padding: var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface1);
+}
+.people-title {
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 1.1em;
+}
+.people-role.is-selected {
+  background: var(--surface3);
+  box-shadow: inset 2px 0 0 var(--accent-mid);
+}
+/* Where a dragged role would land: above this row when it moves up the
+   hierarchy, below it when it moves down. */
+.people-role.is-drop-up {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.people-role.is-drop-down {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.people-role.is-dragging {
+  opacity: 0.5;
+}
+.people-role__name,
+.people-link {
+  color: var(--text-strong);
+  font-weight: 600;
+  text-align: left;
+}
+.people-role__name small {
+  color: var(--text-faint);
+  font-weight: 400;
+}
+.people-link:hover {
+  text-decoration: underline;
+}
+.people-flip {
+  display: grid;
+  transform: rotate(180deg);
+}
+.people-permission {
+  min-height: 40px;
+}
+.people-permission .admin-row__grow {
+  display: grid;
+  white-space: normal;
+}
+.people-permission strong {
+  color: var(--text-strong);
+}
+.people-permission small,
+.people-report small {
+  color: var(--text-muted);
+}
+
+/* Switch ------------------------------------------------------------------ */
+.people-switch {
+  display: flex;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--surface3);
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.people-switch[aria-checked='true'] {
+  justify-content: flex-end;
+  background: var(--accent);
+}
+.people-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.people-switch__thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.people-select {
+  height: 32px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-strong);
+  background: var(--surface0);
+}
+.people-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--text-muted);
+}
+
+/* Members ----------------------------------------------------------------- */
+.people-member__body {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0 var(--space-sm) var(--space-sm) 40px;
+  overflow: hidden;
+}
+.people-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.people-chip {
+  height: 24px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.people-chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.people-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Moderation -------------------------------------------------------------- */
+.people-report {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--surface1);
+}
+.people-report p {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.people-override {
+  min-height: 36px;
+}
+.people-override .ui-segmented {
+  flex: none;
+  width: 250px;
+}
+
+@media (max-width: 860px) {
+  .people-split {
+    grid-template-columns: 1fr;
+  }
+}

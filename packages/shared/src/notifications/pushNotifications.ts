@@ -55,6 +55,18 @@ export type PushNotificationTarget =
       conversationId: string;
       authorId: string;
       messageId: string;
+    }>
+  /**
+   * A private call that is ringing, or (`ended`) the notice that replaced it when
+   * ringing stopped. Both open the caller's conversation; whether the call can still
+   * be answered is decided by the call session, never by this payload.
+   */
+  | Readonly<{
+      kind: 'call';
+      callId: string;
+      conversationId: string;
+      callerId: string;
+      ended: boolean;
     }>;
 
 const canonicalUuid =
@@ -76,7 +88,7 @@ export function isPushInstallationId(value: unknown): value is string {
 
 /**
  * Parse an FCM `data` map (Android notification extras or the Web service-worker payload).
- * Anything other than the two v1 kinds with canonical lowercase UUIDs is ignored, so a
+ * Anything other than the v1 kinds with canonical lowercase UUIDs is ignored, so a
  * malformed or foreign payload can never steer navigation.
  */
 export function parsePushNotificationTarget(
@@ -87,6 +99,20 @@ export function parsePushNotificationTarget(
     const value = data[key];
     return isPushInstallationId(value) ? value : undefined;
   };
+  if (data.type === 'call' || data.type === 'call_ended') {
+    const callId = id('call_id');
+    const conversationId = id('conversation_id');
+    const callerId = id('caller_id');
+    return callId && conversationId && callerId
+      ? {
+          kind: 'call',
+          callId,
+          conversationId,
+          callerId,
+          ended: data.type === 'call_ended',
+        }
+      : undefined;
+  }
   const messageId = id('message_id');
   if (!messageId) return undefined;
   if (data.type === 'mention') {
@@ -195,7 +221,12 @@ export function createGatewayPushNotificationsAdapter({
   apiBaseUrl: string;
   fetch?: typeof fetch;
 }): PushNotificationsAdapter {
-  const transport = { root: apiBaseUrl.replace(/\/$/, ''), fetcher };
+  // A browser's `fetch` throws "Illegal invocation" when called as a method of
+  // another object, so the transport holds a plain-call wrapper instead of it.
+  const transport = {
+    root: apiBaseUrl.replace(/\/$/, ''),
+    fetcher: ((input, init) => fetcher(input, init)) as typeof fetch,
+  };
   const settingsPath = '/api/v1/notifications/push/settings';
   return {
     async readSettings(signal) {

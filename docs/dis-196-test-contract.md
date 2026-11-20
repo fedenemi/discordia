@@ -1,5 +1,12 @@
 # DIS-196 named role-member test contract
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 This change implements named member viewing on Web and Android, with executable
 coverage for its shared data lifecycle, UI behavior, and real-Gateway contract.
 Existing catalog, creation, member-reader, and profile-name tests remain active.
