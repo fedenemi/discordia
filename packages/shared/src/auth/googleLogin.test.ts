@@ -33,7 +33,10 @@ describe('Google session exchange', () => {
       email: session.user.email,
       displayName: 'Learner',
     });
-    expect(proof).toHaveBeenCalledWith(challenge.nonce, controller.signal);
+    expect(proof).toHaveBeenCalledWith(
+      challenge.nonce,
+      expect.any(AbortSignal),
+    );
     expect(fetcher.mock.calls[1][1].credentials).toBe('include');
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({
       challenge: challenge.challenge,
@@ -106,6 +109,31 @@ describe('Google session exchange', () => {
       login({ signal: new AbortController().signal }),
     ).rejects.toBeInstanceOf(GoogleLoginError);
     expect(getActiveSession()).toBeUndefined();
+  });
+
+  it('closes the provider dialog when the wait for proof times out', async () => {
+    vi.useFakeTimers();
+    try {
+      let dialog: AbortSignal | undefined;
+      const login = createGatewayGoogleLogin({
+        apiBaseUrl: 'https://gateway.example',
+        delivery: 'cookie',
+        proofProvider: (_nonce, signal) => {
+          dialog = signal;
+          return new Promise<string>(() => {});
+        },
+        fetch: vi.fn().mockResolvedValueOnce(json(challenge)),
+      });
+      const attempt = login({ signal: new AbortController().signal });
+      const outcome = expect(attempt).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+      await vi.advanceTimersByTimeAsync(240_000);
+      await outcome;
+      expect(dialog?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores proof returned after its view is retired', async () => {

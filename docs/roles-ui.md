@@ -1,5 +1,12 @@
 # Server role UI
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 The named-member behavior and its executable coverage are recorded in
 [the named-member test contract](dis-196-test-contract.md). The Web and Android
 panels now let an authorized member view a role's assignments with Users-owned

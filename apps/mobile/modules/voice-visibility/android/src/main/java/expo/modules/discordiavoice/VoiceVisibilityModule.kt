@@ -16,17 +16,18 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 /**
- * Voice ends when its host activity is hidden, rather than merely paused.
+ * Reports when the host activity is hidden, rather than merely paused.
  * Android's runtime permission dialog can pause a still-visible activity; using
  * React Native AppState alone would hang up audio while requesting the camera.
- * JavaScript retains ownership of capture,
- * sockets and route/session cleanup. Screen sharing alone may keep audio alive
- * through ScreenAudioService; lock and destruction always retire the call.
+ * JavaScript retains ownership of capture, sockets and route/session cleanup,
+ * and decides what a hidden app keeps: with an audio session held through
+ * AudioSessionService a room or a call continues in the background and under
+ * the lock screen; without one it is left. Destruction always retires it.
  */
 class VoiceVisibilityModule : Module() {
   private val callAudioRoute = CallAudioRoute()
   private var application: Application? = null
-  private var screenLease: String? = null
+  private var audioLease: String? = null
   @Volatile private var host: Activity? = null
   @Volatile private var stopped = false
 
@@ -35,13 +36,14 @@ class VoiceVisibilityModule : Module() {
     Events("background", "locked", "destroyed")
     OnCreate { WebRTCModuleOptions.getInstance().enableMediaProjectionService = true }
 
-    AsyncFunction("startScreenAudio") { token: String, microphone: Boolean, promise: Promise ->
-      beginScreenAudio(token, microphone, promise)
+    AsyncFunction("startAudioSession") {
+        token: String, microphone: Boolean, text: String, promise: Promise ->
+      beginAudioSession(token, microphone, text, promise)
     }
 
-    Function("stopScreenAudio") { token: String ->
-      appContext.reactContext?.let { ScreenAudioService.stop(it, token) }
-      if (screenLease == token) screenLease = null
+    Function("stopAudioSession") { token: String ->
+      appContext.reactContext?.let { AudioSessionService.stop(it, token) }
+      if (audioLease == token) audioLease = null
     }
 
     AsyncFunction("setCallSpeaker") { token: String, enabled: Boolean ->
@@ -68,17 +70,21 @@ class VoiceVisibilityModule : Module() {
     OnDestroy { release() }
   }
 
-  /** Foreground microphone access must be established before leaving the app.
-   * Permission is already granted by the room; this does not open a microphone.
+  /** Foreground microphone access must be established before leaving the app:
+   * Android refuses to start this kind of service from a hidden one. This does
+   * not open a microphone; `microphone` only says the permission is granted.
    */
-  private fun beginScreenAudio(token: String, microphone: Boolean, promise: Promise) {
+  private fun beginAudioSession(
+    token: String, microphone: Boolean, text: String, promise: Promise
+  ) {
     val activity = appContext.currentActivity
     if (activity == null || stopped || activity.isFinishing || activity.isDestroyed ||
         activity.window.decorView.windowVisibility != View.VISIBLE) {
-      promise.reject("screen_not_visible", "Open Discordia before sharing.", null)
+      promise.reject("audio_session_not_visible", "Discordia is not on screen.", null)
     } else {
-      screenLease = token
-      ScreenAudioService.start(activity, token, microphone, promise)
+      audioLease = token
+      val options = Intent().putExtra("microphone", microphone).putExtra("text", text)
+      AudioSessionService.start(activity, token, options, promise)
     }
   }
 
@@ -94,10 +100,10 @@ class VoiceVisibilityModule : Module() {
 
   private fun release() {
     callAudioRoute.restore()
-    screenLease?.let { token ->
-      appContext.reactContext?.let { ScreenAudioService.stop(it, token) }
+    audioLease?.let { token ->
+      appContext.reactContext?.let { AudioSessionService.stop(it, token) }
     }
-    screenLease = null
+    audioLease = null
     detach()
   }
 
@@ -115,8 +121,8 @@ class VoiceVisibilityModule : Module() {
   }
 
   /** onStop means the host is no longer visible, even if a permission request
-   * is pending. JavaScript keeps only an already-active screen presentation on
-   * app switch, stopping the camera. A pending picker never grants this exception.
+   * is pending. JavaScript then keeps what its audio session covers and stops
+   * the camera, which Android does not leave to a hidden app.
    */
   private val callbacks = object : Application.ActivityLifecycleCallbacks {
     override fun onActivityStopped(activity: Activity) {

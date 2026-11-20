@@ -89,19 +89,28 @@ async function post(
   }
 }
 
-/** Native provider UIs may outlive their view; retire the wait even if the SDK cannot cancel. */
+/**
+ * Native provider UIs may outlive their view; retire the wait even if the SDK
+ * cannot cancel. The provider gets its own signal, aborted on cancellation and
+ * on the timeout alike, so a platform dialog closes with the attempt instead of
+ * staying on screen offering a sign-in whose result would be discarded.
+ */
 function obtainProviderProof(
   provider: GoogleProofProvider,
   nonce: string,
   signal: AbortSignal,
 ) {
+  const retired = new AbortController();
   let cleanup = () => {};
   const result = new Promise<string>((resolve, reject) => {
-    const abort = () => reject(new GoogleLoginError('cancelled'));
-    const timeout = setTimeout(
-      () => reject(new GoogleLoginError('unavailable')),
-      240_000,
-    );
+    const abort = () => {
+      retired.abort();
+      reject(new GoogleLoginError('cancelled'));
+    };
+    const timeout = setTimeout(() => {
+      retired.abort();
+      reject(new GoogleLoginError('unavailable'));
+    }, 240_000);
     signal.addEventListener('abort', abort, { once: true });
     cleanup = () => {
       clearTimeout(timeout);
@@ -112,7 +121,7 @@ function obtainProviderProof(
       return;
     }
     Promise.resolve()
-      .then(() => provider(nonce, signal))
+      .then(() => provider(nonce, retired.signal))
       .then(resolve, reject);
   });
   return result.finally(cleanup);

@@ -1,5 +1,11 @@
 # ADR 0027: Android sharing temporarily keeps call audio alive
 
+> **Status note (DIS-395).** The client implementation this decision describes
+> was replaced when both UIs were rebuilt; files and components named here no
+> longer exist. The decision is kept as history. Current behavior is in the
+> [Web](../../apps/web/docs/architecture.md) and
+> [Android](../../apps/mobile/docs/architecture.md) documents.
+
 ## Decision
 
 Reuse the camera/screen lanes from [ADR 0022](0022-independent-video-sources.md).

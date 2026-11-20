@@ -126,6 +126,9 @@ export * from './userBlocks/userBlocksState';
 export * from './voice/voiceMicrophone';
 export * from './voice/voiceActivity';
 export * from './voice/voiceVideo';
+export * from './voice/voiceVideoLink';
+export * from './voice/voiceRoomVideo';
+export * from './voice/iceServers';
 export * from './servers/settings';
 export * from './servers/settingsImages';
 export * from './servers/gatewaySettingsAdapter';
@@ -175,6 +178,7 @@ export * from './directMessages/provider';
 export type { DirectSession } from './directMessages/session';
 export * from './privateCalls/protocol';
 export * from './privateCalls/audio';
+export * from './privateCalls/video';
 export * from './privateCalls/socket';
 export * from './privateCalls/session';
 export * from './privateCalls/provider';
@@ -187,6 +191,7 @@ export * from './messages/useMentionComposer';
 export * from './messages/mentionOptions';
 export * from './messages/gatewayMentionOptions';
 export * from './messages/useMentionOptions';
+export * from './messages/useChannelPeople';
 export * from './notifications/notificationMentions';
 export * from './messages/useMessageMentionNames';
 
@@ -226,3 +231,9 @@ export * from './messages/gatewayMessageAttachments';
 export * from './messages/attachmentUpload';
 
 export * from './messages/useAttachmentDraft';
+
+export * from './auth/sessionRefresh';
+export * from './design/tokens';
+export * from './notifications/useChannelReadProgress';
+export * from './voice/voiceRoomSession';
+export * from './voice/voiceRoomProvider';

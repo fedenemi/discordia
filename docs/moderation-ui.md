@@ -1,5 +1,12 @@
 # Member moderation on Web and Android
 
+> **Superseded UI (DIS-395).** This document describes the Web and Android
+> interface that DIS-395 replaced. The components, files, control placement and
+> validation records it names no longer exist. Shared behavior and backend
+> contracts it cites still apply. For the current clients see the
+> [Web](../apps/web/docs/architecture.md) and
+> [Android](../apps/mobile/docs/architecture.md) documents.
+
 DIS-213 adds the Spanish **Moderación** entry to server detail. Web and Android
 own their presentation; `packages/shared/src/moderation` owns roster enrichment,
 selection, validation, command serialization, and recovery. Servers remains the

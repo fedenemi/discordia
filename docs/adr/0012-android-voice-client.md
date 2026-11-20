@@ -1,5 +1,11 @@
 # ADR 0012: Android voice uses a foreground native WebRTC attempt
 
+> **Status note (DIS-395).** The client implementation this decision describes
+> was replaced when both UIs were rebuilt; files and components named here no
+> longer exist. The decision is kept as history. Current behavior is in the
+> [Web](../../apps/web/docs/architecture.md) and
+> [Android](../../apps/mobile/docs/architecture.md) documents.
+
 The screen-sharing exception in [ADR 0027](0027-android-screen-sharing.md)
 supersedes the foreground-only policy below while a presentation is active.
 
@@ -76,7 +82,7 @@ module; restrictive networks may require a later approved STUN/TURN configuratio
 
 See the [room protocol](../../../discordia-communications/docs/voice-protocol.md),
 [Web decision](0011-web-voice-client.md) and
-[native setup and acceptance](../../apps/mobile/docs/voice.md).
+[Android backend integration](../../apps/mobile/docs/backend-integration.md#voice-and-calls).
 
 Explicit leave and pending-join cancellation use the lifecycle in
 [ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown

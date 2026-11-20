@@ -37,7 +37,7 @@ de voz se recorren por grupos; los canales de texto permanecen visibles.
 ## Comprobación
 
 `npm run validate` comprueba ambas interfaces, estado compartido, tipos y builds.
-`bash scripts/assert-voice-presence-flow.sh` crea un stack de prueba aislado con
+`bash scripts/assert-voice-presence-flow.sh` (eliminado en DIS-395 junto con la interfaz anterior) creaba un stack de prueba aislado con
 Gateway, Users, Servers, dos Communications y RabbitMQ y ejecuta el cliente real.
 El transporte con header nativo de esa prueba es una simulación en Node; no prueba
 un Android físico. El script no modifica despliegues existentes ni borra volúmenes.

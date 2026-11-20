@@ -436,6 +436,11 @@ export class PrivateCallSession {
     this.audio?.mute(muted);
     this.update({ muted });
   };
+  /** Video controls of the current call's peer. They appear with the media
+   * status change that follows capture and vanish when audio stops, so a
+   * subscriber of this session re-reads them at the right moments.
+   */
+  video = () => this.audio?.video;
   dismiss = () => {
     if (!this.snapshot.call || this.snapshot.call.state === 'ended')
       this.update({ call: null, error: null, pending: false });

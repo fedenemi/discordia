@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { roleOrderAvailability, type RoleOrderAuthority } from './roleOrdering';
+import {
+  roleDropReference,
+  roleOrderAvailability,
+  roleOrderMoveAvailability,
+  type RoleOrderAuthority,
+} from './roleOrdering';
 import { role, secondRole, serverId } from './testFixtures';
 import type { ServerRole } from './roles';
 
@@ -96,5 +101,91 @@ describe('role-order presentation rules', () => {
       ),
     ).toEqual({ reason: 'not_authorized' });
     expect(role.serverId).toBe(serverId);
+  });
+
+  it('moves a role any distance with one relative command', () => {
+    const fourth: ServerRole = {
+      ...role,
+      id: '66666666-6666-4666-8666-666666666666',
+      name: 'Cuarto',
+      hierarchyPosition: 4,
+    };
+    const roles = [base, role, secondRole, third, fourth];
+    expect(
+      roleOrderMoveAvailability(roles, fourth.id, role.id, owner, true)
+        .proposal,
+    ).toMatchObject({
+      direction: 'up',
+      beforeRoleId: role.id,
+      destinationLabel: `antes de ${role.name}`,
+    });
+    expect(
+      roleOrderMoveAvailability(roles, role.id, null, owner, true).proposal,
+    ).toMatchObject({
+      direction: 'down',
+      beforeRoleId: null,
+      destinationLabel: 'después de Cuarto',
+    });
+    expect(
+      roleOrderMoveAvailability(roles, role.id, fourth.id, owner, true)
+        .proposal,
+    ).toMatchObject({ direction: 'down', beforeRoleId: fourth.id });
+    for (const reference of [role.id, secondRole.id, base.id, 'missing']) {
+      expect(
+        roleOrderMoveAvailability(roles, role.id, reference, owner, true),
+      ).toEqual({ reason: 'edge' });
+    }
+  });
+
+  it('applies the hierarchy and grant limits to every role a move passes', () => {
+    const roles = [role, secondRole, third];
+    const manager: RoleOrderAuthority = {
+      ...owner,
+      isOwner: false,
+      isAdministrator: true,
+      strongestAssignedPosition: 1,
+    };
+    expect(
+      roleOrderMoveAvailability(roles, third.id, role.id, manager, true),
+    ).toEqual({ reason: 'hierarchy_boundary' });
+    expect(
+      roleOrderMoveAvailability(roles, third.id, secondRole.id, manager, true)
+        .proposal,
+    ).toMatchObject({ beforeRoleId: secondRole.id });
+    const limited: RoleOrderAuthority = {
+      ...manager,
+      isAdministrator: false,
+      strongestAssignedPosition: 0,
+      effectivePermissions: role.permissions,
+    };
+    const guarded = [
+      role,
+      { ...secondRole, permissions: ['ban_members' as const] },
+      third,
+      {
+        ...third,
+        id: '77777777-7777-4777-8777-777777777777',
+        hierarchyPosition: 4,
+      },
+    ];
+    expect(
+      roleOrderMoveAvailability(guarded, role.id, null, limited, true),
+    ).toEqual({ reason: 'grant_boundary' });
+    expect(
+      roleOrderMoveAvailability(guarded, third.id, null, limited, true)
+        .proposal,
+    ).toBeDefined();
+  });
+
+  it('translates a drop on any row into the move reference', () => {
+    const roles = [role, secondRole, third, base];
+    expect(roleDropReference(roles, third.id, role.id)).toBe(role.id);
+    expect(roleDropReference(roles, role.id, secondRole.id)).toBe(third.id);
+    expect(roleDropReference(roles, role.id, third.id)).toBeNull();
+    expect(roleDropReference(roles, role.id, base.id)).toBeNull();
+    expect(roleDropReference(roles, third.id, base.id)).toBeUndefined();
+    expect(roleDropReference(roles, role.id, role.id)).toBeUndefined();
+    expect(roleDropReference(roles, base.id, role.id)).toBeUndefined();
+    expect(roleDropReference(roles, role.id, 'missing')).toBeUndefined();
   });
 });
