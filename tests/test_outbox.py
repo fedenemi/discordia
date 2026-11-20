@@ -12,12 +12,15 @@ from bson.int64 import Int64
 
 from app.core.config import RabbitMQSettings
 from app.integrations.rabbitmq import MemoryEventPublisher, RabbitMQEventPublisher
+from app.modules.calls.repository import ring_ended_event, ringing_event
+from app.modules.calls.schemas import CallRecord
 from app.modules.messages.direct_repository import _created_event
 from app.modules.messages.documents import MessageOutboxDocument
 from app.modules.messages.outbox import OutboxProcessor, serialize_outbox_event
 from tests.mention_fixtures import recipient
 
 DIRECT_MESSAGE_FIXTURE = Path(__file__).parent / "fixtures/dis-78/direct-message-created.json"
+CALL_FIXTURES = Path(__file__).parent / "fixtures/dis-396"
 
 
 def _sample_message_created_outbox_doc(
@@ -559,3 +562,125 @@ async def test_rabbitmq_event_publisher_lifecycle(monkeypatch: pytest.MonkeyPatc
     await publisher.close()
     mock_channel.close.assert_awaited_once()
     mock_connection.close.assert_awaited_once()
+
+
+def _canonical_call(**changes) -> CallRecord:
+    """Build the call the two DIS-396 contract fixtures describe."""
+    fixture = json.loads((CALL_FIXTURES / "private-call-ringing.json").read_text("utf-8"))
+    payload = fixture["payload"]
+    started = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+    caller, callee = UUID(payload["caller_id"]), UUID(payload["callee_id"])
+    return CallRecord(
+        id=UUID(payload["call_id"]),
+        conversation_id=UUID(payload["conversation_id"]),
+        request_id=uuid4(),
+        caller_id=caller,
+        callee_id=callee,
+        participants=(caller, callee),
+        caller_endpoint=uuid4(),
+        created_at=started,
+        ring_deadline=datetime(2026, 11, 19, 12, 0, 30, tzinfo=UTC),
+        caller_expires_at=datetime(2026, 11, 19, 12, 0, 15, tzinfo=UTC),
+        expires_at=datetime(2026, 11, 19, 12, 0, 15, tzinfo=UTC),
+        **changes,
+    )
+
+
+def _call_outbox_doc(name: str) -> tuple[dict, MessageOutboxDocument]:
+    """Pair a contract fixture with the outbox row the call write stages for it."""
+    fixture = json.loads((CALL_FIXTURES / name).read_text("utf-8"))
+    answered_at = datetime(2026, 11, 19, 12, 0, 12, tzinfo=UTC)
+    if fixture["type"].endswith("ringing.v1"):
+        doc = ringing_event(_canonical_call())
+    else:
+        answered = _canonical_call(
+            state="active", revision=1, callee_endpoint=uuid4(), callee_expires_at=answered_at
+        )
+        doc = ring_ended_event(answered, answered_at)
+    return fixture, {**doc, "_id": UUID(fixture["id"])}
+
+
+@pytest.mark.parametrize("name", ["private-call-ringing.json", "private-call-ring-ended.json"])
+def test_private_call_ring_event_bytes_match_canonical_contract_fixture(name) -> None:
+    fixture, doc = _call_outbox_doc(name)
+
+    body = serialize_outbox_event(doc)
+
+    assert "server_id" not in doc and "channel_id" not in doc
+    assert json.loads(body) == fixture
+    assert body == json.dumps(fixture, separators=(",", ":")).encode("utf-8")
+    for private in (b"endpoint", b"request_id", b"expires_at", b"revision"):
+        assert private not in body
+
+
+@pytest.mark.parametrize(
+    ("reason", "outcome"),
+    [
+        ("rejected", "rejected"),
+        ("cancelled", "cancelled"),
+        ("no_answer", "no_answer"),
+        ("disconnected", "disconnected"),
+        ("transport_unavailable", "transport_unavailable"),
+    ],
+)
+def test_terminal_ring_end_reports_the_call_end_reason(reason, outcome) -> None:
+    ended_at = datetime(2026, 11, 19, 12, 0, 30, tzinfo=UTC)
+    ended = _canonical_call(state="ended", revision=1, reason=reason, ended_at=ended_at)
+
+    doc = ring_ended_event(ended, ended_at)
+
+    assert doc["payload"]["outcome"] == outcome
+    assert json.loads(serialize_outbox_event(doc))["payload"]["outcome"] == outcome
+
+
+@pytest.mark.parametrize(
+    ("name", "corruption"),
+    [
+        ("private-call-ringing.json", {"callee_id": UUID("39600000-0000-4000-8000-000000000004")}),
+        ("private-call-ringing.json", {"call_id": "39600000-0000-4000-8000-000000000002"}),
+        (
+            "private-call-ringing.json",
+            {"ring_deadline": datetime(2026, 11, 19, 11, 59, tzinfo=UTC)},
+        ),
+        ("private-call-ring-ended.json", {"outcome": "hung_up"}),
+        ("private-call-ring-ended.json", {"ended_at": datetime(2026, 11, 19, 12, 0, 12)}),
+    ],
+)
+def test_private_call_ring_event_rejects_corrupt_rows_instead_of_publishing(
+    name, corruption
+) -> None:
+    _, doc = _call_outbox_doc(name)
+    doc["payload"] = {**doc["payload"], **corruption}
+
+    with pytest.raises(ValueError):
+        serialize_outbox_event(doc)
+
+
+def test_private_call_ring_event_never_copies_unexpected_row_fields() -> None:
+    _, doc = _call_outbox_doc("private-call-ringing.json")
+    doc["payload"] = {**doc["payload"], "caller_endpoint": uuid4(), "sdp": "v=0"}
+
+    body = serialize_outbox_event(doc)
+
+    assert b"caller_endpoint" not in body and b"sdp" not in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["private-call-ringing.json", "private-call-ring-ended.json"])
+async def test_private_call_ring_event_uses_mandatory_routing_and_retries_durably(name) -> None:
+    fixture, doc = _call_outbox_doc(name)
+    doc["attempt_count"] = 5
+    database = MagicMock()
+    database.message_outbox.find_one_and_update = AsyncMock(return_value=doc)
+    database.message_outbox.update_one = AsyncMock()
+    publisher = AsyncMock()
+    publisher.publish.side_effect = RuntimeError("Broker returned unroutable event")
+    processor = OutboxProcessor(database=database, publisher=publisher, max_attempts=5)
+
+    assert await processor.process_one() is True
+
+    exchange, routing_key, _body = publisher.publish.await_args.args
+    assert (exchange, routing_key) == ("discordia.events", fixture["type"])
+    assert publisher.publish.await_args.kwargs.get("mandatory") is True
+    update = database.message_outbox.update_one.await_args.args[1]["$set"]
+    assert "status" not in update

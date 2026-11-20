@@ -50,6 +50,12 @@ from app.db.migrations.versions.v0016_custom_emoji_reactions import (
 from app.db.migrations.versions.v0016_custom_emoji_reactions import (
     upgrade as upgrade_custom_emoji_reactions,
 )
+from app.db.migrations.versions.v0017_private_call_ring_events import (
+    MESSAGE_OUTBOX_VALIDATOR as V17_OUTBOX_VALIDATOR,
+)
+from app.db.migrations.versions.v0017_private_call_ring_events import (
+    upgrade as upgrade_private_call_ring_events,
+)
 
 
 class FakeCursor:
@@ -156,6 +162,7 @@ def test_message_migrations_are_discovered_in_order() -> None:
         "0013_notification_history",
         "0014_message_attachments",
         "0015_direct_message_events",
+        "0016_custom_emoji_reactions",
         EXPECTED_SCHEMA_VERSION,
     ]
 
@@ -402,3 +409,44 @@ async def test_custom_emoji_reactions_migration_rejects_unknown_validator() -> N
 
     with pytest.raises(RuntimeError, match="unknown validator"):
         await upgrade_custom_emoji_reactions(database)  # type: ignore[arg-type]
+
+
+async def test_private_call_ring_event_migration_is_additive_and_repeatable() -> None:
+    database = FakeMentionsDatabase()
+    database.validators["message_outbox"] = deepcopy(V15_OUTBOX_VALIDATOR)
+
+    await upgrade_private_call_ring_events(database)  # type: ignore[arg-type]
+    await upgrade_private_call_ring_events(database)  # type: ignore[arg-type]
+
+    assert database.validators["message_outbox"] == V17_OUTBOX_VALIDATOR
+    assert database.coll_mod_calls == ["message_outbox"]
+
+
+async def test_private_call_ring_event_migration_rejects_unknown_validator() -> None:
+    database = FakeMentionsDatabase()
+
+    with pytest.raises(RuntimeError, match="unknown validator"):
+        await upgrade_private_call_ring_events(database)  # type: ignore[arg-type]
+
+    assert database.coll_mod_calls == []
+
+
+def test_private_call_ring_events_are_scope_free_and_strict() -> None:
+    """Call events may never carry a community scope or call-control state."""
+    schema = V17_OUTBOX_VALIDATOR["$jsonSchema"]
+    *earlier, ringing, ended = schema["allOf"][0]["oneOf"]
+    identifiers = ["call_id", "conversation_id", "caller_id", "callee_id"]
+
+    assert earlier == V15_OUTBOX_VALIDATOR["$jsonSchema"]["allOf"][0]["oneOf"]
+    for rule, event_type, extra in (
+        (ringing, "communications.private_call_ringing.v1", ["started_at", "ring_deadline"]),
+        (ended, "communications.private_call_ring_ended.v1", ["outcome", "ended_at"]),
+    ):
+        assert rule["properties"]["event_type"] == {"enum": [event_type]}
+        assert rule["not"] == {"anyOf": [{"required": ["server_id"]}, {"required": ["channel_id"]}]}
+        payload = rule["properties"]["payload"]
+        assert payload["additionalProperties"] is False
+        assert payload["required"] == [*identifiers, *extra]
+        assert set(payload["properties"]) == {*identifiers, *extra}
+        assert event_type in schema["properties"]["event_type"]["enum"]
+    assert "hung_up" not in ended["properties"]["payload"]["properties"]["outcome"]["enum"]
