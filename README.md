@@ -66,7 +66,7 @@ creates the strict `server_streams`
 write fence, admits the server-level purge acknowledgement in `message_outbox`, and
 adds the server-scoped purge indexes. Apply each migration once with the migration
 identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0016_custom_emoji_reactions` and every owned collection.
+ordered history through `0017_private_call_ring_events` and every owned collection.
 Version
 `0004_message_search` adds only the two compound message-search indexes; it does
 not add fields or rewrite messages. Readiness also requires their usable query
@@ -116,6 +116,12 @@ a new direct message can commit its content-free
 `communications.direct_message_created.v1` push event without server or channel
 scope; community events still require `server_id`. It rewrites no data and needs no
 new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
+for rollout order (Notifications first).
+
+Version `0017_private_call_ring_events` widens only the `message_outbox` validator so
+a call write can stage the content-free `communications.private_call_ringing.v1` and
+`communications.private_call_ring_ended.v1` push events. It rewrites no data and needs
+no new runtime grant. See [background ringing](docs/private-calls.md#background-ringing-events)
 for rollout order (Notifications first).
 
 Version `0016_custom_emoji_reactions` widens only the `message_reactions` validator.
