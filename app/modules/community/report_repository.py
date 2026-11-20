@@ -14,6 +14,10 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.community import access_repository, repository
+from app.modules.community.live_events import (
+    record_server_live_event,
+    server_permission_audience,
+)
 from app.modules.community.models import Membership, ModerationReport, Server
 from app.modules.community.reports import (
     CreateReport,
@@ -164,6 +168,7 @@ class SqlAlchemyModerationReportRepository:
         )
         self._session.add(report)
         await self._session.flush([report])
+        await self._announce(server_id)
         return report_details(report)
 
     async def find_cursor(self, server_id: UUID, report_id: UUID) -> ModerationReportDetails | None:
@@ -231,7 +236,18 @@ class SqlAlchemyModerationReportRepository:
         stored.resolved_at = resolved_at
         stored.resolved_by_user_id = actor_user_id
         await self._session.flush([stored])
+        await self._announce(stored.server_id)
         return report_details(stored)
+
+    async def _announce(self, server_id: UUID) -> None:
+        """Tell current moderators the pending-report list changed, with no report data."""
+        await record_server_live_event(
+            self._session,
+            server_id,
+            server_permission_audience("ban_members"),
+            "server.reports.changed",
+            {},
+        )
 
     async def commit(self) -> None:
         """Commit the report insert or terminal transition as the success boundary."""

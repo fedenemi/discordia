@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.transactions import read_only_repeatable_read
 from app.modules.community import repository
+from app.modules.community.live_events import record_live_event, server_permission_audience
 from app.modules.community.member_read_schemas import MemberReadVersion
 from app.modules.community.models import ForbiddenWord, Server
 from app.modules.community.ordering_repository import lock_active_server
@@ -130,6 +131,13 @@ async def save_words(
         session.add_all([ForbiddenWord(server_id=server_id, word=word) for word in body.words])
         server.forbidden_words_version += 1
         await session.flush()
+        record_live_event(
+            session,
+            server,
+            server_permission_audience("manage_messages"),
+            "server.forbidden_words.changed",
+            {"forbidden_words_version": str(server.forbidden_words_version)},
+        )
     result = ForbiddenWordsResponse(
         server_id=server_id,
         words=body.words,

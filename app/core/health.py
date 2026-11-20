@@ -10,7 +10,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0020_merge_investigation_indexes"
+EXPECTED_DATABASE_REVISION = "0022_outbox_notify"
 
 SCHEMA_READINESS_QUERY = r"""
     SELECT
@@ -187,9 +187,28 @@ SCHEMA_READINESS_QUERY = r"""
                       'servers.channel_deleted.v1'::character varying,
                       'servers.access_changed.v1'::character varying,
                       'servers.server_deleted.v1'::character varying,
-                      'servers.settings_changed.v1'::character varying
+                      'servers.settings_changed.v1'::character varying,
+                      'servers.live_dispatch.v1'::character varying
                   ])::text[]))$$, '\s', '', 'g')
         ) AS settings_events_ready,
+        EXISTS (
+            SELECT 1 FROM pg_attribute a
+            JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+            WHERE a.attrelid = to_regclass('public.servers') AND NOT a.attisdropped
+              AND a.attname = 'live_seq' AND a.atttypid = 'bigint'::regtype
+              AND a.attnotnull AND pg_get_expr(d.adbin, d.adrelid) = '1'
+        ) AND EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.servers')
+              AND conname = 'ck_servers_live_seq'
+              AND contype = 'c' AND convalidated
+              AND pg_get_expr(conbin, conrelid) = '(live_seq > 0)'
+        ) AS live_seq_ready,
+        EXISTS (
+            SELECT 1 FROM pg_trigger
+            WHERE tgrelid = to_regclass('public.community_outbox')
+              AND tgname = 'community_outbox_notify' AND NOT tgisinternal AND tgenabled = 'O'
+        ) AS outbox_notify_ready,
         EXISTS (
             SELECT 1 FROM pg_constraint
             WHERE conrelid = to_regclass('public.role_permissions')

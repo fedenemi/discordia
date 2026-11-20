@@ -38,10 +38,10 @@ async def test_server_deletion_migration_round_trip(integration_database, runtim
                 )
             ).one()
 
-    assert await state() == ("0020_merge_investigation_indexes", True, True)
+    assert await state() == ("0022_outbox_notify", True, True)
     downgraded = _run_migration(integration_database, "downgrade", "0007_member_mutes")
     assert downgraded.returncode == 0, downgraded.stderr
     assert await state() == ("0007_member_mutes", False, False)
     upgraded = _run_migration(integration_database, "upgrade", "head")
     assert upgraded.returncode == 0, upgraded.stderr
-    assert await state() == ("0020_merge_investigation_indexes", True, True)
+    assert await state() == ("0022_outbox_notify", True, True)

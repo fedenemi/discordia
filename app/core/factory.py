@@ -12,6 +12,7 @@ from app.core.config import GatewayIngressSettings, Settings
 from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
+from app.db.outbox_wake import OutboxWake, OutboxWakeListener
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.communications import HttpMessageReportTargetReader
 from app.integrations.datadog import datadog_exporter
@@ -115,6 +116,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         transport = None
         worker = None
         task = None
+        outbox_listener = None
+        outbox_listener_task = None
         communications_client = None
         application.state.message_report_target_reader = None
 
@@ -137,10 +140,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 handler = InboundCommunityEventHandler(session_factory)
                 transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
+                # One listening connection wakes the publisher when a row commits.
+                outbox_wake = OutboxWake()
+                outbox_listener = OutboxWakeListener(resolved_settings.database, outbox_wake)
+                outbox_listener_task = asyncio.create_task(outbox_listener.run())
                 worker = CommunityOutboxPublisherWorker(
                     session_factory,
                     transport,
                     resolved_settings.rabbitmq.poll_interval_seconds,
+                    wake=outbox_wake.subscribe(),
                 )
                 task = asyncio.create_task(worker.run())
                 application.state.community_event_transport = transport
@@ -154,6 +162,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ):
                 yield
         finally:
+            if outbox_listener is not None and outbox_listener_task is not None:
+                outbox_listener.stop()
+                await outbox_listener_task
             if worker is not None and task is not None:
                 worker.stop()
                 await task

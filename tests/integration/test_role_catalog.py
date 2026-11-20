@@ -77,7 +77,7 @@ async def test_catalog_requires_no_management_or_baseline_grants(
 
 @pytest.mark.parametrize("actor_name", ["owner", "administrator", "manager"])
 async def test_authorized_create_preserves_bootstrap_and_all_access_state(
-    invitation_client, role_community, role_state, actor_name
+    invitation_client, role_community, role_state, live_events, actor_name
 ):
     c = role_community
     before = await role_state(c.server_id)
@@ -103,6 +103,16 @@ async def test_authorized_create_preserves_bootstrap_and_all_access_state(
     assert retained_grants == before["permissions"]
     for key in ["default_role_id", "access_version", "assignments", "outbox"]:
         assert after[key] == before[key]
+    live = await live_events(c.server_id)
+    assert len(live) == 1
+    assert live[0].payload == {
+        "audience": {"kind": "server_members"},
+        "event": "server.role.created",
+        "server_id": str(c.server_id),
+        "seq": "2",
+        "data": {"role": role},
+    }
+    assert live[0].published_at is None and live[0].failed_at is None
 
 
 async def test_owner_membership_authority_does_not_require_assigned_grants(

@@ -16,6 +16,12 @@ from uuid import UUID
 from sqlalchemy import delete, func, or_, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.community.live_events import (
+    record_membership_live_events,
+    record_mute_live_events,
+    record_server_live_event,
+    server_permission_audience,
+)
 from app.modules.community.models import (
     CommunityOutbox,
     MemberMute,
@@ -73,6 +79,10 @@ def _highest_role_position():
         .scalar_subquery()
     )
     return func.coalesce(strongest, 0)
+
+
+# Ban lists are readable only with this permission, so their events are too.
+BAN_READERS = server_permission_audience("ban_members")
 
 
 class SqlAlchemyModerationRepository:
@@ -257,6 +267,9 @@ class SqlAlchemyModerationRepository:
             target_user_id=updated.user_id,
             occurred_at=changed_at,
         )
+        await record_server_live_event(
+            self._session, updated.server_id, BAN_READERS, "server.bans.changed", {}
+        )
         return _ban_details(updated)
 
     async def insert_ban_with_event(
@@ -302,6 +315,9 @@ class SqlAlchemyModerationRepository:
             actor_user_id=actor_user_id,
             changed_at=created_at,
         )
+        await record_server_live_event(
+            self._session, server_id, BAN_READERS, "server.bans.changed", {}
+        )
         return _ban_details(ban)
 
     async def remove_member_with_event(
@@ -335,6 +351,13 @@ class SqlAlchemyModerationRepository:
         )
         version = await self._next_access_version(server_id)
         self._add_membership_removed_event(server_id, target, actor_user_id, changed_at, version)
+        await record_membership_live_events(
+            self._session,
+            server_id=server_id,
+            user_id=target.user_id,
+            membership_id=target.membership_id,
+            present=False,
+        )
         await self._session.flush()
         await stage_membership_count(self._session, server_id)
 
@@ -518,6 +541,15 @@ class SqlAlchemyModerationRepository:
             restricted=True,
         )
         await self._session.flush()
+        await record_mute_live_events(
+            self._session,
+            server_id=server_id,
+            mute_id=mute.id,
+            user_id=target_user_id,
+            membership_id=membership_id,
+            restricted=True,
+            effective_until=expires_at,
+        )
         return _mute_details(mute)
 
     async def revoke_mute_with_event(
@@ -556,6 +588,15 @@ class SqlAlchemyModerationRepository:
             restricted=False,
         )
         await self._session.flush()
+        await record_mute_live_events(
+            self._session,
+            server_id=mute.server_id,
+            mute_id=mute.id,
+            user_id=target_user_id,
+            membership_id=mute.membership_id,
+            restricted=False,
+            effective_until=None,
+        )
 
     async def _next_access_version(self, server_id: UUID) -> int:
         """Advance the server fence inside the same moderation transaction."""

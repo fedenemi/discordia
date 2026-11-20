@@ -51,6 +51,12 @@ from app.modules.community.access_repository import (
     find_visible_text_channels as find_visible_text_channels,
 )
 from app.modules.community.invitations import InvitationActor, InvitationDetails
+from app.modules.community.live_events import (
+    record_membership_live_events,
+    record_server_live_event,
+    record_user_live_event,
+    server_permission_audience,
+)
 from app.modules.community.models import (
     Category,
     Channel,
@@ -536,6 +542,14 @@ async def create_server_atomically(
             },
         )
     )
+    record_user_live_event(
+        session,
+        server_id=server_id,
+        access_version=1,
+        user_id=user_id,
+        event="server.joined",
+        data={"server_id": str(server_id)},
+    )
 
     # Flush so generated server_defaults (created_at, etc.) are populated,
     # but leave the final commit to the caller.
@@ -721,6 +735,10 @@ async def record_purge_acknowledgement(
     return tombstone
 
 
+# Invitation lists are readable only with this permission, so their events are too.
+INVITATION_READERS = server_permission_audience("create_invites")
+
+
 class SqlAlchemyInvitationRepository:
     """Persist invitations within the request's single SQLAlchemy transaction.
 
@@ -849,6 +867,13 @@ class SqlAlchemyInvitationRepository:
                 },
             )
         )
+        await record_membership_live_events(
+            self._session,
+            server_id=server_id,
+            user_id=user_id,
+            membership_id=membership_id,
+            present=True,
+        )
 
     async def find_actor(self, server_id: UUID, user_id: UUID) -> InvitationActor | None:
         """Read current membership and role facts in one server-scoped statement.
@@ -926,6 +951,9 @@ class SqlAlchemyInvitationRepository:
         )
         self._session.add(invitation)
         await self._session.flush()
+        await record_server_live_event(
+            self._session, server_id, INVITATION_READERS, "server.invitations.changed", {}
+        )
         return _invitation_details(invitation)
 
     async def list_active(
@@ -963,11 +991,16 @@ class SqlAlchemyInvitationRepository:
 
     async def revoke(self, invitation_id: UUID, revoked_at: datetime) -> None:
         """Set the first revocation timestamp while the caller holds both row locks."""
-        await self._session.execute(
+        server_id = await self._session.scalar(
             update(Invitation)
             .where(Invitation.id == invitation_id, Invitation.revoked_at.is_(None))
             .values(revoked_at=revoked_at)
+            .returning(Invitation.server_id)
         )
+        if server_id is not None:
+            await record_server_live_event(
+                self._session, server_id, INVITATION_READERS, "server.invitations.changed", {}
+            )
 
     async def commit(self) -> None:
         """Finish the operation and release locks before its response becomes observable."""

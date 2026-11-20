@@ -10,15 +10,16 @@ current authority after permission invalidation.
 import asyncio
 import json
 import logging
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from app.db.outbox_wake import wait_for_outbox_work
 from app.db.session import SessionFactory
+from app.modules.community.live_events import LIVE_DISPATCH_EVENT
 from app.modules.community.models import CommunityOutbox
 from app.modules.community.moderation_audit_repository import (
     record_moderator_message_deletion,
@@ -40,6 +41,7 @@ STATE_ACK = "notifications.channel_state_deleted.v1"
 SERVER_HISTORY_ACK = "communications.server_history_deleted.v1"
 SERVER_STATE_ACK = "notifications.server_state_deleted.v1"
 MODERATOR_MESSAGE_DELETED = "communications.message_deleted_by_moderator.v1"
+_MINIMUM_IDLE_SECONDS = 0.25
 _EVENT_TIMESTAMP_KEYS = {
     DELETION_EVENT: "requested_at",
     SERVER_DELETION_EVENT: "requested_at",
@@ -47,6 +49,7 @@ _EVENT_TIMESTAMP_KEYS = {
     ACCESS_EVENT: "acted_at",
     PERMISSIONS_EVENT: "changed_at",
     SETTINGS_EVENT: None,
+    LIVE_DISPATCH_EVENT: None,
 }
 
 
@@ -71,14 +74,23 @@ class CommunityOutboxPublisherWorker:
         session_factory: SessionFactory,
         publisher: CommunityEventPublisher,
         poll_seconds: float,
+        wake: asyncio.Event | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._publisher = publisher
         self._poll_seconds = poll_seconds
+        self._wake = wake
         self._stopped = asyncio.Event()
 
     async def run(self) -> None:
-        """Poll until shutdown, logging failures without losing the persisted work."""
+        """Publish until shutdown, sleeping while there is nothing due.
+
+        A committed outbox insert wakes the loop through the listening connection.
+        With nothing due it sleeps until that signal, until the earliest pending
+        row becomes available, or for the configured interval, which is now only
+        a safety sweep for a missed notification. Failures are logged without
+        losing the persisted work.
+        """
         while not self._stopped.is_set():
             try:
                 processed = await self.run_once()
@@ -86,8 +98,33 @@ class CommunityOutboxPublisherWorker:
                 logger.exception("Community outbox poll failed")
                 processed = False
             if not processed:
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(self._stopped.wait(), timeout=self._poll_seconds)
+                await wait_for_outbox_work(self._stopped, self._wake, await self._idle_timeout())
+
+    async def _idle_timeout(self) -> float:
+        """Sleep no longer than the safety sweep or the next row becoming available.
+
+        Rows can become due without any insert: a failed publication is
+        rescheduled, and some events are written for a future instant. Neither
+        raises a notification, so the earliest pending ``available_at`` is read
+        once on going idle, through the partial pending index. The short floor
+        keeps a row that is due but locked by another process from turning this
+        loop into a busy spin while that process finishes.
+        """
+        try:
+            async with self._session_factory() as session:
+                due = await session.scalar(
+                    select(func.min(CommunityOutbox.available_at)).where(
+                        CommunityOutbox.event_type.in_(tuple(_EVENT_TIMESTAMP_KEYS)),
+                        CommunityOutbox.published_at.is_(None),
+                        CommunityOutbox.failed_at.is_(None),
+                    )
+                )
+        except Exception:
+            return self._poll_seconds
+        if due is None:
+            return self._poll_seconds
+        remaining = (due - datetime.now(UTC)).total_seconds()
+        return min(self._poll_seconds, max(remaining, _MINIMUM_IDLE_SECONDS))
 
     def stop(self) -> None:
         """Wake the idle poll so application shutdown can await the worker."""

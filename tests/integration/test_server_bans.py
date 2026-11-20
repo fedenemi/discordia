@@ -452,8 +452,20 @@ async def access_state(engine, community):
                 .select_from(model)
                 .where(model.server_id == community.server_id)
             )
-            for model in (Membership, MembershipRole, MemberMute, CommunityOutbox)
+            for model in (Membership, MembershipRole, MemberMute)
         ]
+        # Live events repeat a change for connected clients and bear no access;
+        # only business events belong to this access-bearing snapshot.
+        counts.append(
+            await session.scalar(
+                select(func.count())
+                .select_from(CommunityOutbox)
+                .where(
+                    CommunityOutbox.server_id == community.server_id,
+                    CommunityOutbox.event_type != "servers.live_dispatch.v1",
+                )
+            )
+        )
         uses = await session.scalar(
             select(func.coalesce(func.sum(Invitation.use_count), 0)).where(
                 Invitation.server_id == community.server_id

@@ -29,6 +29,7 @@ from app.modules.community.channel_mention_schemas import (
     ChannelMentionTargetDecision,
     MentionDecision,
 )
+from app.modules.community.live_events import record_navigation_changed
 from app.modules.community.models import Category, Channel, Server
 from app.modules.community.ordering import require_channel_manager
 from app.modules.community.schemas import (
@@ -351,6 +352,7 @@ async def create_category(
 
     try:
         category = await repository.create_category(session, server_id=server_id, name=request.name)
+        record_navigation_changed(session, server)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -467,6 +469,7 @@ async def _create_channel_with_unique_name(
             kind=request.kind,
             topic=request.topic,
         )
+        record_navigation_changed(session, server)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
@@ -499,6 +502,8 @@ async def update_channel(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
 
     category_was_provided = await _validate_channel_update(session, server_id, channel, request)
+    # Recorded before the helper commits; its rollback paths discard this row too.
+    record_navigation_changed(session, server)
     updated = await _commit_channel_update(
         session, server_id, channel_id, request, category_was_provided
     )
@@ -728,6 +733,7 @@ async def delete_channel(
         tombstone = await repository.delete_channel_with_tombstone(
             session, channel=channel, server=server, user_id=user_id
         )
+        record_navigation_changed(session, server)
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()

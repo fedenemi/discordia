@@ -1372,6 +1372,91 @@ requery local text/voice resources and navigation watches on server-wide notices
 text delivery also makes a fresh Servers decision before emitting content. Broker confirmation does not prove
 consumer refresh or socket eviction.
 
+### Publication is woken by the commit
+
+The worker does not poll while idle. A trigger on `community_outbox` notifies on
+insert, PostgreSQL delivers the notification at commit, and
+`app/db/outbox_wake.py` holds one dedicated `LISTEN` connection that wakes the
+worker. The notification is a hint, not the record of work: the worker still
+claims rows from the table, wakes on every (re)connection of the listener, and
+keeps a safety sweep. Rows that become due without an insert (a rescheduled
+publication, or an event written for a future instant) are covered by reading
+the earliest pending `available_at` once when the worker goes idle.
+
+### Live events for connected clients
+
+Servers also records `servers.live_dispatch.v1` rows through the same outbox.
+Each carries the exact object a client receives, the audience allowed to receive
+it, and the server's `live_seq`, written in the transaction that changes the
+data (`live_events.record_live_event`, called while the server row lock is held
+so the sequence increases in commit order). Communications relays the payload
+unchanged to its connected session sockets; Servers stays the only authority for
+the data and for who may see it.
+
+Role administration records these events, all addressed to every member:
+
+| Event | `data` | Recorded when |
+| --- | --- | --- |
+| `server.role.created` | `role` | A role is created |
+| `server.role.updated` | `role`, `access_version` | A permission replacement really changes the grants |
+| `server.role.deleted` | `role_id`, `access_version` | A role is deleted |
+| `server.role.reordered` | `roles` (`id`, `hierarchy_position`, `version` of every positive role), `access_version` | A reorder really changes the order |
+| `server.default_role.selected` | `role_id` | The default pointer really changes |
+| `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | A role is really assigned or removed |
+
+Channel-tree changes (category creation, channel creation, edit, move and
+deletion, and a reorder that really changes the order) record one
+`server.navigation.changed` event with only `order_version`. Navigation is
+filtered per viewer and carries per-viewer capability hints, so the event names
+no channel and each client re-reads its own authorized tree once in response.
+
+Membership changes record two events. `server.member.joined` or
+`server.member.removed` (`user_id`, `membership_id`) goes to every member so
+open member lists can re-read. `server.joined` or `server.left` (`server_id`)
+goes only to the affected user's own sockets so their server list follows on
+every device; it carries no server sequence, because the recipient may not hold
+that server's scope. Creating a server records `server.joined` for its creator.
+Emoji uploads and deletions record `server.emojis.changed` with no data.
+
+Moderation and administration record content-free events for the readers of
+each list, so a recipient re-reads it through its own authorized request:
+
+| Event | Audience | Recorded when |
+| --- | --- | --- |
+| `server.bans.changed` | permission `ban_members` | A ban is created or revoked |
+| `server.reports.changed` | permission `ban_members` | A report is created or resolved |
+| `server.invitations.changed` | permission `create_invites` | An invitation is created or revoked |
+| `server.forbidden_words.changed` | permission `manage_messages` | The list really changes |
+| `server.ownership_transfer.changed` | the outgoing owner and the candidate only | A proposal is created, cancelled, rejected or accepted |
+| `server.member.mute_updated` | every member | A mute starts or ends |
+
+An accepted transfer also records `server.navigation.changed`, because every
+member's tree shows the owner. A mute's natural expiry has no request to attach
+an event to, so creating a mute also stores its expiry announcement with
+`available_at` set to the deadline; the outbox worker publishes it when due and
+a manual revocation deletes it. That scheduled row carries no sequence, since
+its number would be assigned now but delivered behind newer events.
+
+`role` is the same object the HTTP role endpoints return. A command that changes
+nothing (a repeated assignment, an already-selected default, an already-satisfied
+order) records no event. `access_version` is the server revision after the
+change, so a client can keep presenting a current revision without a read.
+
+Two internal endpoints behind the runtime service credential answer delivery-time
+questions and return identifiers only:
+
+- `POST /internal/v1/user-server-scopes` lists a user's active memberships with
+  each server's `live_seq`.
+- `POST /internal/v1/server-audience-decisions` returns which of up to 500
+  candidate users currently hold one permission, or can currently view one
+  channel. Owners and administrators are included, as on the guarded HTTP read.
+
+Live events repeat state the tables already hold. They are published
+non-mandatory because, with no Communications process bound, there is no socket
+to deliver to and reconnecting clients re-read. A payload above 16 KiB is stored
+as `data: null`, which is delivered as a request to re-read. The contract is
+[realtime gateway v1](../../discordia-infra/docs/contracts/realtime-gateway-v1.md).
+
 ## Invitation management
 
 `POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
