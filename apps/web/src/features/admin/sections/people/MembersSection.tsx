@@ -29,6 +29,10 @@ function displayName(name: MemberRoleName | undefined): string {
   return name?.status === 'resolved' ? name.displayName : 'Miembro';
 }
 
+function memberAvatar(name: MemberRoleName | undefined): string | null {
+  return name?.status === 'resolved' ? (name.avatarUrl ?? null) : null;
+}
+
 type RolesProps = {
   serverId: string;
   member: ServerMemberRef;
@@ -120,18 +124,26 @@ function MemberModeration({ member, moderation }: ActionsProps) {
 
 type RowProps = RolesProps & {
   name: string;
+  avatarUrl?: string | null;
   open: boolean;
   onToggle: () => void;
   moderation?: Moderation;
 };
 
-function MemberRow({ name, open, onToggle, moderation, ...roles }: RowProps) {
+function MemberRow({
+  name,
+  avatarUrl,
+  open,
+  onToggle,
+  moderation,
+  ...roles
+}: RowProps) {
   const { openProfile } = usePeople();
   const { member } = roles;
   return (
     <motion.li layout className="people-member">
       <div className="admin-row">
-        <Avatar name={name} size={24} />
+        <Avatar name={name} src={avatarUrl} size={24} />
         <button
           type="button"
           className="admin-row__grow people-link"
@@ -188,6 +200,13 @@ function Roster({ serverId, adapter, moderation }: RosterProps) {
   const { roster, names, catalog } = useRoster(serverId, adapter);
   const [open, setOpen] = useState<string>();
   if (roster.error && !roster.loaded) {
+    if (roster.error.code === 'forbidden') {
+      return (
+        <p className="admin-hint" role="status">
+          No tenés permiso para ver o gestionar los miembros de este servidor.
+        </p>
+      );
+    }
     return (
       <Retry
         text={roster.error.message}
@@ -207,6 +226,7 @@ function Roster({ serverId, adapter, moderation }: RosterProps) {
             member={member}
             roles={catalog.roles}
             name={displayName(names.names.get(member.membershipId))}
+            avatarUrl={memberAvatar(names.names.get(member.membershipId))}
             open={open === member.membershipId}
             onToggle={() =>
               setOpen(

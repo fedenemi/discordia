@@ -113,13 +113,16 @@ type BubbleProps = { message: DirectMessage; onActions: () => void };
 function Bubble({ message, onActions }: BubbleProps) {
   const { colors, radius, spacing, fontSize } = useTheme();
   const reduced = useReducedMotion();
+  const actionable = messageActions(message).length > 0;
   return (
     <Animated.View entering={reduced ? undefined : FadeInDown.duration(160)}>
       <PressableScale
         accessibilityRole="button"
-        accessibilityHint="Mantené presionado para ver acciones"
+        accessibilityHint={
+          actionable ? 'Mantené presionado para ver acciones' : undefined
+        }
         delayLongPress={280}
-        onLongPress={onActions}
+        onLongPress={actionable ? onActions : undefined}
         style={{
           alignSelf: message.own ? 'flex-end' : 'flex-start',
           maxWidth: '86%',

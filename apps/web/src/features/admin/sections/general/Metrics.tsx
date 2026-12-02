@@ -56,6 +56,8 @@ export const downloadCsv: ServerMetricsDelivery = async (file, context) => {
 /** Line chart of a metric's daily values, drawn as the section opens. */
 function Chart({ metric, label }: { metric: ServerIndicator; label: string }) {
   const model = chartModel(metric.daily, CHART_WIDTH, CHART_HEIGHT);
+  const nonNull = model.points.filter((point) => point.count !== null);
+  const showDots = model.points.length <= 31 || nonNull.length === 1;
   return (
     <svg
       className="metric-chart"
@@ -78,20 +80,16 @@ function Chart({ metric, label }: { metric: ServerIndicator; label: string }) {
         animate={{ pathLength: 1 }}
         transition={{ duration: 0.6, ease: 'easeOut' }}
       />
-      {model.points.length <= 31
-        ? model.points.map((point) =>
-            point.count === null ? null : (
-              <circle
-                key={point.date}
-                className="metric-chart__dot"
-                cx={point.x}
-                cy={point.y}
-                r="1.6"
-              >
-                <title>{`${point.date}: ${point.count}`}</title>
-              </circle>
-            ),
-          )
+      {showDots
+        ? nonNull.map((point) => (
+            <path
+              key={point.date}
+              className="metric-chart__dot"
+              d={`M${point.x} ${point.y}h0`}
+            >
+              <title>{`${point.date}: ${point.count}`}</title>
+            </path>
+          ))
         : null}
     </svg>
   );

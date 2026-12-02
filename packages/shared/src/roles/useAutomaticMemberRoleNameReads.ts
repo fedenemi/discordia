@@ -85,6 +85,7 @@ function recordBatch(
             : {
                 status: 'resolved',
                 displayName: profile.displayName,
+                ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
                 ...(profile.customStatus !== undefined
                   ? { customStatus: profile.customStatus }
                   : {}),

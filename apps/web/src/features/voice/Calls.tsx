@@ -45,7 +45,7 @@ function Incoming({ owner, view }: { owner: PrivateCallSession; view: View }) {
         exit="exit"
       >
         <span className="call-incoming__ring">
-          <Avatar name={view.name} size={72} />
+          <Avatar name={view.name} src={view.avatarUrl} size={72} />
         </span>
         <h2 className="ui-modal__title">{view.name}</h2>
         <p className="ui-modal__hint">{view.label}</p>
@@ -79,7 +79,7 @@ function CallBar({ owner, view }: { owner: PrivateCallSession; view: View }) {
       animate="visible"
       exit="exit"
     >
-      <Avatar name={view.name} size={28} />
+      <Avatar name={view.name} src={view.avatarUrl} size={28} />
       <div className="call-bar__label">
         <strong>{view.name}</strong>
         <span>{state.error ?? callVideoError(video.view) ?? view.label}</span>
@@ -88,10 +88,11 @@ function CallBar({ owner, view }: { owner: PrivateCallSession; view: View }) {
       {mine ? (
         <IconButton
           label={state.muted ? 'Activar micrófono' : 'Silenciar micrófono'}
-          active={state.muted}
+          danger={state.muted}
+          aria-pressed={state.muted}
           onClick={owner.mute}
         >
-          <Icon name="mic" />
+          <Icon name={state.muted ? 'micOff' : 'mic'} />
         </IconButton>
       ) : null}
       {ended ? (

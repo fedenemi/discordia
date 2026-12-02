@@ -28,20 +28,30 @@ const TABS: readonly { value: Tab; label: string }[] = [
   { value: 'blocked', label: 'Bloqueos' },
 ];
 
-type DialogProps = { social: SocialServices; onClose: () => void };
+type DialogProps = {
+  social: SocialServices;
+  onClose: () => void;
+  onProfileUpdated?: () => void;
+};
 
 /**
  * User settings. Each tab mounts only while selected, so sensitive material
  * (two-factor provisioning data, recovery codes) is dropped when the user
  * leaves the tab or closes the dialog.
  */
-export function SettingsDialog({ social, onClose }: DialogProps) {
+export function SettingsDialog({
+  social,
+  onClose,
+  onProfileUpdated,
+}: DialogProps) {
   const [tab, setTab] = useState<Tab>('profile');
   return (
     <Modal title="Tu cuenta" onClose={onClose}>
       <Segmented label="Sección" value={tab} options={TABS} onChange={setTab} />
       <div className="settings__body">
-        {tab === 'profile' ? <ProfileSection social={social} /> : null}
+        {tab === 'profile' ? (
+          <ProfileSection social={social} onProfileUpdated={onProfileUpdated} />
+        ) : null}
         {tab === 'activity' ? <ActivitySection social={social} /> : null}
         {tab === 'security' ? <SecuritySection social={social} /> : null}
         {tab === 'blocked' ? <BlockedSection /> : null}

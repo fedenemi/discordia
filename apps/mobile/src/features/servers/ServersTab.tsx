@@ -101,6 +101,7 @@ function useInvitationLink(token: string | undefined, open: (state: SheetState) 
 }
 
 type FrameProps = {
+  active: boolean;
   list: ReturnType<typeof useServerList>;
   selection: ReturnType<typeof useSelectedServer>;
   view?: NavigationView;
@@ -278,11 +279,20 @@ function useAdminTarget() {
  * The sheet host wired to this tab: what happens after a server is created,
  * joined or left, and after a channel write is confirmed.
  */
-function FrameSheets({ list, selection, view, sheet, onSheet }: FrameProps) {
+function FrameSheets({ active, list, selection, view, sheet, onSheet }: FrameProps) {
   const publish = useActionToasts()?.publish;
   const { removeScopes } = useNotificationSession();
   const unread = useServerUnreadSnapshots(list.data.map(server => server.id));
   const admin = useAdminTarget();
+  const closeAdmin = admin.close;
+  useEffect(() => {
+    // Switching tabs hides this view with display:none, which does not close a native Modal.
+    if (!active) closeAdmin();
+  }, [active, closeAdmin]);
+  function openSettings(serverId: string) {
+    if (selection.selected !== serverId) selection.select(serverId);
+    admin.openSettings(serverId);
+  }
   function arrive(serverId: string, notice: string) {
     list.retry();
     selection.select(serverId);
@@ -312,13 +322,13 @@ function FrameSheets({ list, selection, view, sheet, onSheet }: FrameProps) {
         onLeft={leave}
         onNavigationChanged={() => view?.retry()}
         onMarkAllRead={() => void unread.markAll()}
-        onOpenSettings={admin.openSettings}
+        onOpenSettings={openSettings}
         onOpenChannelPermissions={admin.openChannel}
       />
       <ServerAdmin
         // Keyed so the section stack starts at the list on every opening.
         key={admin.target ? `${admin.target.kind}:${admin.target.serverId}` : 'closed'}
-        target={admin.target}
+        target={active ? admin.target : undefined}
         detail={view?.data}
         onClose={admin.close}
         onNavigationChanged={() => view?.retry()}
@@ -463,9 +473,11 @@ function Frame(props: FrameProps) {
  * component only holds what is selected and which sheet is open.
  */
 export function ServersTab({
+  active = true,
   invitationToken,
   target,
 }: {
+  active?: boolean;
   invitationToken?: string;
   target?: ChannelTarget;
 }) {
@@ -476,6 +488,7 @@ export function ServersTab({
   // Each request is applied once, even though the prop keeps its last value.
   const [done, setDone] = useState<number>();
   const frame = {
+    active,
     list,
     selection,
     sheet,

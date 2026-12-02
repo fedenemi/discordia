@@ -81,7 +81,6 @@
   align-items: center;
   gap: var(--space-xs);
   padding: var(--space-xs) var(--space-sm);
-  overflow: hidden;
   border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--success) 10%, var(--surface0));
 }
@@ -150,7 +149,7 @@
   gap: var(--space-sm);
   min-width: 280px;
   max-width: calc(100% - 32px);
-  margin-left: -140px;
+  translate: -50% 0;
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);

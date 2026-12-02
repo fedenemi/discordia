@@ -1,6 +1,13 @@
 import type { ServerDetail } from '@discordia/shared';
 import { useState, type ComponentType } from 'react';
-import { Modal, ScrollView, StyleSheet, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import Animated, { FadeInRight, useReducedMotion } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -218,18 +225,22 @@ export function ServerAdmin({ target, detail, onClose, ...rest }: ServerAdminPro
       {open && target && detail ? (
         <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
           <Header title={titleFor(target, detail, sectionId)} onBack={back} />
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ gap: spacing.md, padding: spacing.md }}>
-            <Body
-              {...rest}
-              onClose={onClose}
-              target={target}
-              detail={detail}
-              sectionId={sectionId}
-              onSection={setSectionId}
-            />
-          </ScrollView>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ flex: 1 }}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: spacing.md, padding: spacing.md }}>
+              <Body
+                {...rest}
+                onClose={onClose}
+                target={target}
+                detail={detail}
+                sectionId={sectionId}
+                onSection={setSectionId}
+              />
+            </ScrollView>
+          </KeyboardAvoidingView>
         </SafeAreaView>
       ) : null}
     </Modal>

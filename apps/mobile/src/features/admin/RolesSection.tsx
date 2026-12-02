@@ -56,7 +56,7 @@ function useRolesModel(serverId: string) {
     refreshCatalog: catalog.refresh,
     refreshAuthority: authority.refresh,
   });
-  return { serverId, adapter, catalog, deletion, roles, editor, ordering };
+  return { serverId, adapter, catalog, deletion, roles, editor, ordering, authority };
 }
 
 export type RolesModel = ReturnType<typeof useRolesModel>;
@@ -253,7 +253,8 @@ type RowProps = Props & {
 /** One role with its move and deletion actions; tapping it opens the detail. */
 function RoleRow({ role, index, model, onMove }: RowProps) {
   const { spacing } = useTheme();
-  const { editor, deletion, ordering } = model;
+  const { editor, deletion, ordering, authority } = model;
+  const readOnly = authority.authority.ready && !authority.authority.canManageRoles;
   const up = ordering.availability(role.id, 'up');
   const down = ordering.availability(role.id, 'down');
   const blocked = ordering.pending || editor.rowActionsDisabled;
@@ -269,7 +270,7 @@ function RoleRow({ role, index, model, onMove }: RowProps) {
         {!blocked && (up.proposal || down.proposal) ? (
           <LinkText label="Mover" onPress={() => onMove(role.id)} />
         ) : null}
-        {role.isDefault || editor.rowActionsDisabled ? null : (
+        {readOnly || role.isDefault || editor.rowActionsDisabled ? null : (
           <LinkText label="Eliminar" onPress={() => deletion.select(role)} />
         )}
       </Row>
@@ -317,19 +318,23 @@ function RoleList({ model }: Props) {
  */
 export function RolesSection({ detail }: AdminSectionProps) {
   const model = useRolesModel(detail.id);
-  const { catalog, deletion, ordering } = model;
+  const { catalog, deletion, ordering, authority } = model;
+  const readOnly = authority.authority.ready && !authority.authority.canManageRoles;
   const access = deletion.accessError ?? model.editor.accessError;
   if (access) return <Notice text={access.message} />;
   const status = deletion.deletionStatus ?? ordering.status;
   return (
     <>
+      {readOnly ? (
+        <Hint text="No tenés permiso para gestionar los roles de este servidor." />
+      ) : null}
       <DeleteRole model={model} />
       <OrderIntent model={model} />
       {status ? <Hint text={status} /> : null}
       <Heading text="Jerarquía" />
       <Notice text={catalog.error?.message} onRetry={() => void catalog.refresh()} />
       <RoleList model={model} />
-      <CreateRole model={model} />
+      {readOnly ? null : <CreateRole model={model} />}
       <DefaultRole model={model} />
     </>
   );

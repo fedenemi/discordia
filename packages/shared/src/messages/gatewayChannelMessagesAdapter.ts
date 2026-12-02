@@ -523,6 +523,12 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       return;
     }
 
+    if (pendingSend && error.code === 'forbidden') {
+      // A command denial does not revoke read access to an admitted channel.
+      this.rejectPending(error);
+      return;
+    }
+
     if (error.code === 'delivery_failed') {
       // This envelope has no message ID, so a concurrent pending send remains uncertain.
       // Terminal feedback closes the stream; closing rejects that send as a connection loss.

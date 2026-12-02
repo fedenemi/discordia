@@ -146,7 +146,15 @@ function AdminHost({ dialog, server, onClose, onRefresh }: AdminHostProps) {
   const { servers, admin } = useServices();
   const detail = useServerDetail(server.id, servers);
   if (!admin || !detail.data) return null;
-  const props = { server: detail.data, admin, onClose, onRefresh };
+  const props = {
+    server: detail.data,
+    admin,
+    onClose,
+    onRefresh: () => {
+      detail.retry();
+      onRefresh();
+    },
+  };
   return dialog.kind === 'settings' ? (
     <ServerSettings {...props} sections={sectionsFor(detail.data)} />
   ) : (
@@ -159,6 +167,7 @@ type DialogHostProps = {
   server: ServerSummary;
   onClose: () => void;
   onChanged: () => void;
+  onRefresh: () => void;
   onLeft: () => void;
 };
 
@@ -167,6 +176,7 @@ function DialogHost({
   server,
   onClose,
   onChanged,
+  onRefresh,
   onLeft,
 }: DialogHostProps) {
   const { servers } = useServices();
@@ -188,7 +198,7 @@ function DialogHost({
           dialog={dialog}
           server={server}
           onClose={onClose}
-          onRefresh={onChanged}
+          onRefresh={onRefresh}
         />
       );
     case 'leave':
@@ -296,6 +306,7 @@ type ServerOverlaysProps = {
   onCloseMenu: () => void;
   onCloseDialog: () => void;
   onChanged: () => void;
+  onRefresh: () => void;
   onLeft: () => void;
 };
 
@@ -311,6 +322,7 @@ function ServerOverlays(props: ServerOverlaysProps) {
           server={props.server}
           onClose={props.onCloseDialog}
           onChanged={props.onChanged}
+          onRefresh={props.onRefresh}
           onLeft={props.onLeft}
         />
       ) : null}
@@ -551,6 +563,7 @@ export function ServerWorkspace(props: ServerWorkspaceProps) {
         onCloseMenu={() => setMenu(undefined)}
         onCloseDialog={() => setDialog(undefined)}
         onChanged={changed}
+        onRefresh={detail.retry}
         onLeft={() => props.onLeft(server.id)}
       />
     </>

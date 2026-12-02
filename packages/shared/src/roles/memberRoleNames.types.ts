@@ -6,6 +6,7 @@ export type MemberRoleName =
   | Readonly<{
       status: 'resolved';
       displayName: string;
+      avatarUrl?: string | null;
       customStatus?: string;
     }>;
 

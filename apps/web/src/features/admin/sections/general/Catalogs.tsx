@@ -20,6 +20,7 @@ type Emojis = ReturnType<typeof useCustomEmojis>;
 function EmojiUpload({ emojis }: { emojis: Emojis }) {
   const [name, setName] = useState('');
   const [file, setFile] = useState<File>();
+  const [uploads, setUploads] = useState(0);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -27,6 +28,7 @@ function EmojiUpload({ emojis }: { emojis: Emojis }) {
     if (await emojis.upload(name, image)) {
       setName('');
       setFile(undefined);
+      setUploads((count) => count + 1);
     }
   }
   return (
@@ -42,7 +44,7 @@ function EmojiUpload({ emojis }: { emojis: Emojis }) {
       />
       <Field
         // Re-keyed after an upload so the browser clears the chosen file.
-        key={file ? 'chosen' : 'empty'}
+        key={uploads}
         label="Imagen (PNG, WebP o GIF)"
         type="file"
         accept="image/png,image/webp,image/gif"
@@ -70,14 +72,23 @@ function EmojiTile({ emoji, emojis }: { emoji: CustomEmoji; emojis: Emojis }) {
     >
       <img src={emoji.imageUrl} alt="" />
       <span>:{emoji.name}:</span>
-      {confirming ? (
-        <Button
-          variant="danger"
-          busy={emojis.pending}
-          onClick={() => void emojis.remove(emoji)}
-        >
-          Borrar
-        </Button>
+      {!emojis.canManage ? null : confirming ? (
+        <>
+          <Button
+            variant="danger"
+            busy={emojis.pending}
+            onClick={() => void emojis.remove(emoji)}
+          >
+            Borrar
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={emojis.pending}
+            onClick={() => setConfirming(false)}
+          >
+            Cancelar
+          </Button>
+        </>
       ) : (
         <button
           type="button"
@@ -120,11 +131,22 @@ export function EmojisSection({ server }: AdminSectionProps) {
       </p>
       <div className="capacity" aria-hidden="true">
         <motion.span
-          animate={{ scaleX: Math.min(1, used / catalog.capacity) }}
+          animate={{
+            scaleX: Math.min(
+              1,
+              catalog.capacity > 0 ? used / catalog.capacity : 0,
+            ),
+          }}
           transition={spring('smooth')}
         />
       </div>
-      {emojis.canManage ? <EmojiUpload emojis={emojis} /> : null}
+      {emojis.canManage ? (
+        <EmojiUpload emojis={emojis} />
+      ) : (
+        <p className="admin-hint">
+          No tenés permiso para gestionar los emojis de este servidor.
+        </p>
+      )}
       {emojis.mutationError ? (
         <p className="admin-error" role="alert">
           {emojis.mutationError}

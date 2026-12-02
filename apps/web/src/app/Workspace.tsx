@@ -1,9 +1,11 @@
 import {
   useAuthSession,
   useNotificationSession,
+  useOwnProfile,
   useServerList,
   useServerUnreadSnapshots,
   useVoiceRoom,
+  type ProfileReader,
   type ServerSummary,
   type ThemeName,
 } from '@discordia/shared';
@@ -102,13 +104,24 @@ function useWorkspaceKeys(keys: Keys) {
   }, [servers, selected, select, openSwitcher, markAllRead]);
 }
 
-type HomeProps = Record<'rail' | 'dock', React.ReactNode> & { name: string };
+const noopProfileReader: ProfileReader = async (user) => ({
+  displayName: user.displayName,
+  avatarUrl: null,
+  description: null,
+  registeredAt: null,
+});
+
+type HomeProps = Record<'rail' | 'dock', React.ReactNode> & {
+  name: string;
+  ownAvatarUrl?: string | null;
+};
 
 /**
  * Home: the direct-message list in the sidebar and the open conversation in
  * the main column. Without direct messages (the preview) it is a welcome page.
  */
-function Home({ rail, dock, name }: HomeProps) {
+function Home({ rail, dock, name, ownAvatarUrl }: HomeProps) {
+  const { attachmentsBase } = useServices();
   const directs = useDirects();
   return (
     <Shell
@@ -133,7 +146,11 @@ function Home({ rail, dock, name }: HomeProps) {
       topBar={directs ? <DirectHeader model={directs} /> : <h1>Inicio</h1>}
     >
       {directs?.selected ? (
-        <DirectConversationView model={directs} />
+        <DirectConversationView
+          model={directs}
+          ownAvatarUrl={ownAvatarUrl}
+          attachmentsBase={attachmentsBase}
+        />
       ) : (
         <div className="empty-state">
           <span className="empty-state__orb" aria-hidden="true" />
@@ -176,7 +193,7 @@ function switcherEntries(
 
 type AccountOverlayProps = Pick<
   OverlaysProps,
-  'serverNames' | 'onOpenTarget'
+  'serverNames' | 'onOpenTarget' | 'onProfileUpdated'
 > & { overlay: Overlay; social: SocialServices; onClose: () => void };
 
 /** The dialogs that belong to the account rather than to a server. */
@@ -187,7 +204,13 @@ function AccountOverlay({
   ...rest
 }: AccountOverlayProps) {
   if (overlay.kind === 'settings') {
-    return <SettingsDialog social={social} onClose={onClose} />;
+    return (
+      <SettingsDialog
+        social={social}
+        onClose={onClose}
+        onProfileUpdated={rest.onProfileUpdated}
+      />
+    );
   }
   if (overlay.kind === 'profile') {
     return (
@@ -227,6 +250,7 @@ type OverlaysProps = {
   entries: SwitcherEntry[];
   serverNames: ReadonlyMap<string, string>;
   onOpenTarget: (target: NotificationTarget) => void;
+  onProfileUpdated: () => void;
 };
 
 function Overlays(props: OverlaysProps) {
@@ -273,6 +297,7 @@ function Overlays(props: OverlaysProps) {
           onClose={close}
           serverNames={props.serverNames}
           onOpenTarget={props.onOpenTarget}
+          onProfileUpdated={props.onProfileUpdated}
         />
       ) : null}
     </AnimatePresence>
@@ -358,13 +383,14 @@ function voiceLabel(
 type DockProps = {
   name: string;
   email: string;
+  avatarUrl?: string | null;
   label: string;
   onOpen: ((kind: 'settings' | 'notifications') => void) | undefined;
   actions: Omit<WorkspaceProps, 'invitationToken'>;
 };
 
 /** Bottom of the sidebar: the voice strip while in a room, then the user. */
-function Dock({ name, email, label, onOpen, actions }: DockProps) {
+function Dock({ name, email, avatarUrl, label, onOpen, actions }: DockProps) {
   const { session } = useAuthSession();
   const tone = usePresenceTone(session?.identity.userId);
   return (
@@ -373,6 +399,7 @@ function Dock({ name, email, label, onOpen, actions }: DockProps) {
       <UserDock
         name={name}
         detail={email}
+        avatarUrl={avatarUrl}
         presence={tone ?? 'online'}
         onOpenSettings={onOpen && (() => onOpen('settings'))}
         onOpenNotifications={onOpen && (() => onOpen('notifications'))}
@@ -424,16 +451,21 @@ function useDestinations(state: ReturnType<typeof useWorkspaceState>) {
 export function Workspace({ invitationToken, ...dockActions }: WorkspaceProps) {
   const { user } = useAuthSession();
   const { social } = useServices();
+  const ownProfile = useOwnProfile(social?.readProfile ?? noopProfileReader);
+  const profile =
+    ownProfile.state.status === 'ready' ? ownProfile.state.profile : undefined;
+  const avatarUrl = profile?.avatarUrl ?? null;
   const state = useWorkspaceState(invitationToken);
   const { list, server, select, setOverlay } = state;
   const { people, openTarget, focus } = useDestinations(state);
   const room = useVoiceRoom();
-  const name = user?.displayName || 'Tu cuenta';
+  const name = profile?.displayName || user?.displayName || 'Tu cuenta';
   const rail = <Rail state={state} />;
   const dock = (
     <Dock
       name={name}
       email={user?.email ?? ''}
+      avatarUrl={avatarUrl}
       label={voiceLabel(list.data, room.serverId)}
       onOpen={social ? (kind) => setOverlay({ kind }) : undefined}
       actions={dockActions}
@@ -446,6 +478,7 @@ export function Workspace({ invitationToken, ...dockActions }: WorkspaceProps) {
         rail={rail}
         dock={dock}
         name={name}
+        ownAvatarUrl={avatarUrl}
         focusChannelId={
           focus?.serverId === server?.id ? focus?.channelId : undefined
         }
@@ -461,6 +494,7 @@ export function Workspace({ invitationToken, ...dockActions }: WorkspaceProps) {
         entries={switcherEntries(list.data, server, state.source, select)}
         serverNames={new Map(list.data.map((item) => [item.id, item.name]))}
         onOpenTarget={openTarget}
+        onProfileUpdated={ownProfile.retry}
       />
       {social ? <CallLayer names={social.profileSummaries} /> : null}
     </PeopleProvider>

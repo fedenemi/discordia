@@ -195,6 +195,13 @@ function ReportQueue({ server, onRefresh, adapter }: Scoped) {
     return <p className="admin-hint">Los reportes no están disponibles.</p>;
   }
   if (queue.error && !queue.loaded) {
+    if (queue.error.code === 'forbidden') {
+      return (
+        <p className="admin-hint" role="status">
+          No tenés permiso para ver los reportes de este servidor.
+        </p>
+      );
+    }
     return (
       <Retry text={queue.error.message} onRetry={() => void queue.refresh()} />
     );
@@ -280,6 +287,13 @@ export function ModerationSection(props: AdminSectionProps) {
 function AuditBody({ server, onRefresh, adapter }: Scoped) {
   const audit = useModerationAudit(server.id, adapter, true, true, onRefresh);
   if (audit.error && !audit.loaded) {
+    if (audit.error.code === 'forbidden') {
+      return (
+        <p className="admin-hint" role="status">
+          No tenés permiso para ver el registro de auditoría de este servidor.
+        </p>
+      );
+    }
     return (
       <Retry text={audit.error.message} onRetry={() => void audit.refresh()} />
     );

@@ -1,5 +1,5 @@
 import type { PrivateCallSession, PrivateCallView } from '@discordia/shared';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -14,7 +14,6 @@ import { Avatar, Button, LinkText } from '../../design/primitives';
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
 import { callSpeakerAvailable } from '../../platform/voiceVisibility';
-import { setPrivateCallSpeaker } from '../../platform/webrtc';
 import {
   CallCameraButtons,
   CallVideoStage,
@@ -53,23 +52,40 @@ function RingingHalo({ active }: { active: boolean }) {
  * Loudspeaker toggle for the call in progress. The route is native; when it
  * cannot be changed the switch stays where the device actually is.
  */
-function SpeakerButton() {
-  // Mounted per call (keyed by its id), so every call starts on the earpiece.
-  const [speaker, setSpeaker] = useState(false);
+function SpeakerButton({
+  speaker,
+  onToggle,
+}: {
+  speaker: boolean;
+  onToggle: () => void;
+}) {
   if (!callSpeakerAvailable) return null;
   return (
     <Button
       variant="ghost"
       label={speaker ? 'Usar auricular' : 'Usar altavoz'}
-      onPress={() => void setPrivateCallSpeaker(!speaker).then(setSpeaker)}
+      onPress={onToggle}
     />
   );
 }
 
-type ActionsProps = { owner: PrivateCallSession; state: PrivateCallView };
+type ActionsProps = {
+  owner: PrivateCallSession;
+  state: PrivateCallView;
+  speaker: boolean;
+  onToggleSpeaker: () => void;
+  onAccept: () => void;
+};
 
 /** The buttons that fit the call's state on this device. */
-function Actions({ owner, state, video }: ActionsProps & { video: CallVideo }) {
+function Actions({
+  owner,
+  state,
+  speaker,
+  onToggleSpeaker,
+  onAccept,
+  video,
+}: ActionsProps & { video: CallVideo }) {
   const { spacing } = useTheme();
   const call = state.call;
   if (!call) return null;
@@ -85,7 +101,7 @@ function Actions({ owner, state, video }: ActionsProps & { video: CallVideo }) {
           busy={state.pending}
           onPress={owner.reject}
         />
-        <Button label="Atender" busy={state.pending} onPress={owner.accept} />
+        <Button label="Atender" busy={state.pending} onPress={onAccept} />
       </View>
     );
   }
@@ -99,21 +115,26 @@ function Actions({ owner, state, video }: ActionsProps & { video: CallVideo }) {
         onPress={owner.mute}
       />
       <CallCameraButtons video={video} />
-      <SpeakerButton key={call.id} />
+      <SpeakerButton speaker={speaker} onToggle={onToggleSpeaker} />
       <Button variant="danger" label="Colgar" onPress={owner.end} />
     </View>
   );
 }
 
 /** Who the call is with and how it is going; the centre of an audio call. */
-function CallIdentity(props: { name: string; label: string; ringing: boolean }) {
-  const { name, label, ringing } = props;
+function CallIdentity(props: {
+  name: string;
+  avatarUrl?: string | null;
+  label: string;
+  ringing: boolean;
+}) {
+  const { name, avatarUrl, label, ringing } = props;
   const { colors, spacing, fontSize } = useTheme();
   return (
     <View style={[styles.centre, { gap: spacing.md }]}>
       <View style={styles.avatar}>
         <RingingHalo active={ringing} />
-        <Avatar name={name} size={AVATAR} />
+        <Avatar name={name} uri={avatarUrl} size={AVATAR} />
       </View>
       <Text
         accessibilityRole="header"
@@ -135,6 +156,7 @@ export type CallOverlayProps = ActionsProps & {
   visible: boolean;
   label: string;
   name: string;
+  avatarUrl?: string | null;
   onMinimize: () => void;
 };
 
@@ -145,7 +167,7 @@ export type CallOverlayProps = ActionsProps & {
  * instead of hanging up, so leaving the screen never ends a call by accident.
  */
 export function CallOverlay(props: CallOverlayProps) {
-  const { visible, owner, state, label, name, onMinimize } = props;
+  const { visible, owner, state, label, name, avatarUrl, onMinimize } = props;
   const { colors, spacing } = useTheme();
   const ringing = state.call?.state === 'ringing';
   // A call answered on another device has no media here, so no video either.
@@ -171,7 +193,12 @@ export function CallOverlay(props: CallOverlayProps) {
           {minimise ? <LinkText label="Minimizar" onPress={minimise} /> : null}
         </View>
         <CallVideoStage video={video} name={name}>
-          <CallIdentity name={name} label={label} ringing={ringing} />
+          <CallIdentity
+            name={name}
+            avatarUrl={avatarUrl}
+            label={label}
+            ringing={ringing}
+          />
         </CallVideoStage>
         {watching ? (
           <Text
@@ -187,7 +214,14 @@ export function CallOverlay(props: CallOverlayProps) {
             {error}
           </Text>
         ) : null}
-        <Actions owner={owner} state={state} video={video} />
+        <Actions
+          owner={owner}
+          state={state}
+          speaker={props.speaker}
+          onToggleSpeaker={props.onToggleSpeaker}
+          onAccept={props.onAccept}
+          video={video}
+        />
       </SafeAreaView>
     </Modal>
   );

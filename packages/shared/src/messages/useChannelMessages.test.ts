@@ -163,7 +163,7 @@ describe('useChannelMessages', () => {
     expect(result.current.draft).toBe('');
   });
 
-  it('retains the draft and opens a fresh permission decision after forbidden retry', async () => {
+  it('retains the draft and keeps reading open when sending is forbidden', async () => {
     const fixture = adapter(
       vi
         .fn()
@@ -180,18 +180,13 @@ describe('useChannelMessages', () => {
     await waitFor(() => expect(result.current.status).toBe('connected'));
     act(() => result.current.setDraft('No borrar'));
     await act(() => result.current.send());
-    expect(result.current.error).toBe('No tenés permiso para usar este canal.');
+    expect(result.current.draftError).toBe(
+      'No tenés permiso para enviar mensajes en este canal.',
+    );
     expect(result.current.draft).toBe('No borrar');
-    expect(result.current.forbidden).toBe(true);
-    expect(result.current.status).toBe('error');
-    expect(fixture.close).toHaveBeenCalledOnce();
-    await act(() => result.current.send());
-    expect(fixture.send).toHaveBeenCalledOnce();
-    act(() => result.current.retry());
-    await waitFor(() => expect(fixture.connect).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(result.current.status).toBe('connected'));
     expect(result.current.forbidden).toBe(false);
-    expect(result.current.draft).toBe('No borrar');
+    expect(result.current.status).toBe('connected');
+    expect(fixture.close).not.toHaveBeenCalled();
   });
 
   it('reuses the message identifier for an unchanged uncertain retry', async () => {

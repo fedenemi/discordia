@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -195,6 +195,14 @@ export function Field({ label, error, ...rest }: FieldProps) {
         placeholderTextColor={colors.textFaint}
         style={[
           styles.input,
+          rest.multiline
+            ? {
+                height: undefined,
+                minHeight: 88,
+                paddingVertical: spacing.sm,
+                textAlignVertical: 'top',
+              }
+            : null,
           {
             borderRadius: radius.md,
             borderColor: error ? colors.danger : colors.border,
@@ -286,11 +294,13 @@ type AvatarProps = {
 
 /** Squircle avatar with initials as the fallback and an optional presence dot. */
 export function Avatar({ name, uri, size = 40, presence }: AvatarProps) {
+  const [failedUri, setFailedUri] = useState<string>();
   const shape = { width: size, height: size, borderRadius: size * 0.34 };
+  const showImage = Boolean(uri && failedUri !== uri);
   return (
     <View style={{ width: size, height: size }}>
-      {uri ? (
-        <Image source={{ uri }} style={shape} />
+      {showImage && uri ? (
+        <Image source={{ uri }} style={shape} onError={() => setFailedUri(uri)} />
       ) : (
         <View
           style={[

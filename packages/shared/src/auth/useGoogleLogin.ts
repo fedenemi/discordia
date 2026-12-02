@@ -59,5 +59,13 @@ export function useGoogleLogin(
       }
     }
   }
-  return { busy, error, linkRequired, submit };
+  function cancel() {
+    attempt.current?.abort();
+    attempt.current = undefined;
+    inFlight.current = false;
+    setBusy(false);
+    setLinkRequired(false);
+    setError('');
+  }
+  return { busy, error, linkRequired, submit, cancel };
 }

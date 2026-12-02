@@ -1,6 +1,7 @@
 import {
   customEmojiSegments,
   messageMentionSegments,
+  useActionToasts,
   type ChannelMessage,
   type CustomEmoji,
   type MessageAttachment,
@@ -24,16 +25,24 @@ export type RenderContext = Readonly<{
 
 const EMOJI_SIZE = 20;
 
+function EmojiImage({ uri, label }: { uri: string; label: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Text>{label}</Text>;
+  return (
+    <Image
+      accessibilityLabel={label}
+      source={{ uri }}
+      style={styles.emoji}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 /** Plain text with this server's custom emoji tokens drawn as images. */
 function EmojiText({ text, emojis }: { text: string; emojis: RenderContext['emojis'] }) {
   return customEmojiSegments(text, emojis).map((segment, index) =>
     segment.kind === 'emoji' ? (
-      <Image
-        key={index}
-        accessibilityLabel={segment.text}
-        source={{ uri: segment.emoji.imageUrl }}
-        style={styles.emoji}
-      />
+      <EmojiImage key={index} uri={segment.emoji.imageUrl} label={segment.text} />
     ) : (
       <Text key={index}>{segment.text}</Text>
     ),
@@ -96,17 +105,28 @@ function useAttachmentUri(reference: MessageAttachment, enabled: boolean) {
 
 function ImageAttachment({ reference }: { reference: MessageAttachment }) {
   const { colors, radius } = useTheme();
+  const publish = useActionToasts()?.publish;
   const { uri, failed } = useAttachmentUri(reference, true);
-  if (failed) return <FileChip reference={reference} note="No se pudo cargar" />;
+  const [brokenUri, setBrokenUri] = useState<string>();
+  if (failed || (uri && brokenUri === uri)) {
+    return <FileChip reference={reference} note="No se pudo cargar" />;
+  }
   if (!uri) return <Skeleton width={180} height={120} />;
   return (
     <PressableScale
       accessibilityRole="imagebutton"
       accessibilityLabel={`Imagen ${reference.filename}`}
-      onPress={() => void openAttachment(reference).catch(() => undefined)}>
+      onPress={() =>
+        void openAttachment(reference)
+          .then(saved => {
+            if (saved) publish?.('Archivo guardado.');
+          })
+          .catch(() => publish?.('No pudimos guardar el archivo.', 'error'))
+      }>
       <Image
         source={{ uri }}
         resizeMode="cover"
+        onError={() => setBrokenUri(uri)}
         style={[
           styles.image,
           { borderRadius: radius.md, backgroundColor: colors.surface3 },
@@ -118,6 +138,7 @@ function ImageAttachment({ reference }: { reference: MessageAttachment }) {
 
 function FileChip({ reference, note }: { reference: MessageAttachment; note?: string }) {
   const { colors, radius, spacing, fontSize } = useTheme();
+  const publish = useActionToasts()?.publish;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -126,7 +147,7 @@ function FileChip({ reference, note }: { reference: MessageAttachment; note?: st
     setBusy(true);
     setFailed(false);
     try {
-      await openAttachment(reference);
+      if (await openAttachment(reference)) publish?.('Archivo guardado.');
     } catch {
       setFailed(true);
     } finally {
