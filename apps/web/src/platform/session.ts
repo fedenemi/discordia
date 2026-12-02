@@ -13,7 +13,11 @@ import {
 } from '@discordia/shared';
 
 import { createGoogleProofProvider } from './googleProof';
-import { createProfileAwareRestore } from './restore';
+import {
+  createProfileAwareGoogleLogin,
+  createProfileAwareLogin,
+  createProfileAwareRestore,
+} from './restore';
 import { createGatewayWorkspaceServices } from './services';
 
 /** The only backend the browser talks to. Missing configuration fails at startup. */
@@ -27,14 +31,18 @@ export const apiBaseUrl = normalizeApiBaseUrl(
  * cannot read, so every call here uses cookie delivery and the access token only
  * ever exists in memory (the shared session store).
  */
-export const login = createGatewayLogin(apiBaseUrl, 'cookie');
+const readProfile = createGatewayProfileReader(apiBaseUrl);
+export const login = createProfileAwareLogin(
+  createGatewayLogin(apiBaseUrl, 'cookie'),
+  readProfile,
+);
 export const register = createGatewayRegistration(apiBaseUrl, 'cookie');
 export const recovery = createGatewayPasswordRecovery(apiBaseUrl);
 const refreshSession = createGatewayRefresh(apiBaseUrl);
 /** Startup restoration: refresh, then read the display name. */
 export const restoreSession = createProfileAwareRestore(
   refreshSession,
-  createGatewayProfileReader(apiBaseUrl),
+  readProfile,
 );
 export const readPlatformStatus = createGatewayPlatformStatusReader(apiBaseUrl);
 
@@ -47,11 +55,14 @@ const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
 
 /** Undefined when no Google client is configured, which hides the button. */
 export const googleLogin = googleClientId
-  ? createGatewayGoogleLogin({
-      apiBaseUrl,
-      delivery: 'cookie',
-      proofProvider: createGoogleProofProvider(googleClientId),
-    })
+  ? createProfileAwareGoogleLogin(
+      createGatewayGoogleLogin({
+        apiBaseUrl,
+        delivery: 'cookie',
+        proofProvider: createGoogleProofProvider(googleClientId),
+      }),
+      readProfile,
+    )
   : undefined;
 
 const revoke = createGatewayLogout(apiBaseUrl);

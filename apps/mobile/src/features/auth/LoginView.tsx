@@ -154,6 +154,15 @@ function LinkStep({ google }: { google: Google }) {
         disabled={!password}
         onPress={() => void google.submit(password)}
       />
+      <Links>
+        <LinkText
+          label="Volver"
+          onPress={() => {
+            setPassword('');
+            google.cancel();
+          }}
+        />
+      </Links>
     </>
   );
 }

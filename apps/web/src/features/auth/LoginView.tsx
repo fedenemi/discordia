@@ -137,8 +137,17 @@ function FactorStep({ factor }: { factor: Factor }) {
  * First Google sign-in for an existing password account: Users requires the
  * Discordia password once before linking the two identities.
  */
-function LinkStep({ google }: { google: Google }) {
-  const [password, setPassword] = useState('');
+function LinkStep({
+  google,
+  password,
+  onPassword,
+  onCancel,
+}: {
+  google: Google;
+  password: string;
+  onPassword: (value: string) => void;
+  onCancel: () => void;
+}) {
   return (
     <Step>
       <Field
@@ -146,17 +155,17 @@ function LinkStep({ google }: { google: Google }) {
         type="password"
         autoComplete="current-password"
         value={password}
-        onChange={(event) => setPassword(event.target.value)}
+        onChange={(event) => onPassword(event.target.value)}
         autoFocus
       />
-      <Button
-        type="button"
-        busy={google.busy}
-        disabled={!password}
-        onClick={() => void google.submit(password)}
-      >
+      <Button type="submit" busy={google.busy} disabled={!password}>
         Vincular y entrar
       </Button>
+      <div className="auth__links">
+        <button type="button" className="auth__link" onClick={onCancel}>
+          Volver
+        </button>
+      </div>
     </Step>
   );
 }
@@ -180,12 +189,21 @@ export function LoginView({
 }: LoginViewProps) {
   const form = useLoginForm(login, () => undefined);
   const google = useGoogleLogin(googleLogin, () => undefined);
+  const [linkPassword, setLinkPassword] = useState('');
   const factor = form.twoFactor;
   const message = form.formError || google.error || notice;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    void (factor ? factor.submit() : form.submit());
+    if (factor) {
+      void factor.submit();
+      return;
+    }
+    if (google.linkRequired) {
+      if (linkPassword) void google.submit(linkPassword);
+      return;
+    }
+    void form.submit();
   }
 
   function step() {
@@ -193,7 +211,20 @@ export function LoginView({
       return <RecoveryAdvice key="advice" factor={factor} />;
     }
     if (factor) return <FactorStep key="factor" factor={factor} />;
-    if (google.linkRequired) return <LinkStep key="link" google={google} />;
+    if (google.linkRequired) {
+      return (
+        <LinkStep
+          key="link"
+          google={google}
+          password={linkPassword}
+          onPassword={setLinkPassword}
+          onCancel={() => {
+            setLinkPassword('');
+            google.cancel();
+          }}
+        />
+      );
+    }
     return (
       <PasswordStep
         key="password"

@@ -8,7 +8,7 @@ import {
 } from '@discordia/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createProfileAwareRestore } from './restore';
+import { createProfileAwareLogin, createProfileAwareRestore } from './restore';
 
 const session: AuthenticatedSession = {
   accessToken: 'a.b.c',
@@ -48,5 +48,29 @@ describe('profile-aware restore', () => {
       throw new Error('no saved login');
     }, reader);
     await expect(failing()).rejects.toThrow('no saved login');
+  });
+});
+
+describe('profile-aware login', () => {
+  it('replaces the provisional login label with the profile name', async () => {
+    const login = createProfileAwareLogin(
+      async () => ({ email: 'test2@example.com', displayName: 'test2' }),
+      async () => profile,
+    );
+    await expect(
+      login({ email: 'test2@example.com', password: 'secret' }),
+    ).resolves.toEqual({ email: 'test2@example.com', displayName: 'Ana' });
+  });
+
+  it('keeps the provisional label when the profile read fails', async () => {
+    const login = createProfileAwareLogin(
+      async () => ({ email: 'test2@example.com', displayName: 'test2' }),
+      async () => {
+        throw new Error('profile unavailable');
+      },
+    );
+    await expect(
+      login({ email: 'test2@example.com', password: 'secret' }),
+    ).resolves.toEqual({ email: 'test2@example.com', displayName: 'test2' });
   });
 });
