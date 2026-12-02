@@ -71,35 +71,43 @@ function Recovery({ model }: Props) {
 }
 
 function PermissionRows({ model }: Props) {
-  const { editor } = model;
+  const { editor, authority } = model;
   const { edit } = editor;
+  const readOnly =
+    authority.authority.ready && !authority.authority.canManageRoles;
+  const isAdmin = edit.permissions.includes('administrator');
   return (
     <ul className="admin-list" aria-label="Permisos del rol">
-      {PERMISSION_ORDER.map((permission) => (
-        <li key={permission} className="admin-row people-permission">
-          <span className="admin-row__grow">
-            <strong>{PERMISSION_TEXT[permission].label}</strong>
-            <small>{PERMISSION_TEXT[permission].description}</small>
-          </span>
-          <Toggle
-            label={PERMISSION_TEXT[permission].label}
-            checked={edit.permissions.includes(permission)}
-            disabled={editor.controlsDisabled}
-            onChange={() =>
-              edit.setPermissions(
-                togglePermission(edit.permissions, permission),
-              )
-            }
-          />
-        </li>
-      ))}
+      {PERMISSION_ORDER.map((permission) => {
+        const impliedByAdmin = isAdmin && permission !== 'administrator';
+        return (
+          <li key={permission} className="admin-row people-permission">
+            <span className="admin-row__grow">
+              <strong>{PERMISSION_TEXT[permission].label}</strong>
+              <small>{PERMISSION_TEXT[permission].description}</small>
+            </span>
+            <Toggle
+              label={PERMISSION_TEXT[permission].label}
+              checked={impliedByAdmin || edit.permissions.includes(permission)}
+              disabled={editor.controlsDisabled || impliedByAdmin || readOnly}
+              onChange={() =>
+                edit.setPermissions(
+                  togglePermission(edit.permissions, permission),
+                )
+              }
+            />
+          </li>
+        );
+      })}
     </ul>
   );
 }
 
 function Permissions({ model }: Props) {
-  const { editor } = model;
+  const { editor, authority } = model;
   const { edit } = editor;
+  const readOnly =
+    authority.authority.ready && !authority.authority.canManageRoles;
   const error =
     edit.error?.message ??
     edit.permissionsError ??
@@ -114,22 +122,24 @@ function Permissions({ model }: Props) {
         </p>
       ) : null}
       <Recovery model={model} />
-      <div className="admin-toolbar">
-        <Button
-          variant="ghost"
-          disabled={!editor.dirty || editor.busy}
-          onClick={editor.discardChanges}
-        >
-          Descartar
-        </Button>
-        <Button
-          busy={editor.busy}
-          disabled={!editor.dirty || editor.submitDisabled}
-          onClick={() => void edit.submit()}
-        >
-          Guardar permisos
-        </Button>
-      </div>
+      {readOnly ? null : (
+        <div className="admin-toolbar">
+          <Button
+            variant="ghost"
+            disabled={!editor.dirty || editor.busy}
+            onClick={editor.discardChanges}
+          >
+            Descartar
+          </Button>
+          <Button
+            busy={editor.busy}
+            disabled={!editor.dirty || editor.submitDisabled}
+            onClick={() => void edit.submit()}
+          >
+            Guardar permisos
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -168,7 +178,7 @@ function MemberRow(props: MemberRowProps) {
       exit="exit"
       layout
     >
-      <Avatar name={name} size={24} />
+      <Avatar name={name} src={member.avatarUrl} size={24} />
       <button
         type="button"
         className="admin-row__grow people-link"

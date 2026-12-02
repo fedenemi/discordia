@@ -285,8 +285,8 @@
   display: grid;
 }
 .channel-group__list {
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 -8px;
+  padding: 0 0 0 8px;
   list-style: none;
   overflow: hidden;
 }

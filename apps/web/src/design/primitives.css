@@ -82,15 +82,22 @@
     background-color var(--duration-fast) var(--ease-standard),
     transform var(--duration-fast) var(--ease-emphasized);
 }
-.ui-icon-button:hover {
+.ui-icon-button:hover:not(:disabled) {
   color: var(--text-strong);
   background: var(--surface3);
 }
-.ui-icon-button:active {
+.ui-icon-button:active:not(:disabled) {
   transform: scale(0.9);
+}
+.ui-icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .ui-icon-button.is-active {
   color: var(--accent);
+}
+.ui-icon-button.is-danger {
+  color: var(--danger);
 }
 
 /* Field ----------------------------------------------------------------- */
@@ -104,8 +111,7 @@
   font-size: 0.85em;
   font-weight: 600;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
 }
 .ui-field input {
   height: 36px;
@@ -137,8 +143,8 @@
   display: inline-flex;
 }
 .ui-tooltip {
-  position: absolute;
-  z-index: 50;
+  position: fixed;
+  z-index: 60;
   pointer-events: none;
   padding: var(--space-xs) var(--space-sm);
   border-radius: var(--radius-sm);
@@ -151,13 +157,9 @@
   box-shadow: 0 8px 24px -10px #000;
 }
 .ui-tooltip--top {
-  bottom: calc(100% + 6px);
-  left: 50%;
-  translate: -50% 0;
+  translate: -50% -100%;
 }
 .ui-tooltip--right {
-  left: calc(100% + 10px);
-  top: 50%;
   translate: 0 -50%;
 }
 
