@@ -163,7 +163,11 @@ function Body({ onLogOut, readPlatformStatus, pin, invitationToken }: WorkspaceP
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
         <StatusBanner reader={readPlatformStatus} />
         <View style={[styles.fill, tab === 'servers' ? null : styles.hidden]}>
-          <ServersTab invitationToken={invitationToken} target={state.target} />
+          <ServersTab
+            active={tab === 'servers'}
+            invitationToken={invitationToken}
+            target={state.target}
+          />
         </View>
         {tab === 'messages' ? <DirectsTab /> : null}
         {tab === 'notifications' ? <NotificationsTab /> : null}

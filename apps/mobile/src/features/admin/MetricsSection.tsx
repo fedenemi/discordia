@@ -7,6 +7,7 @@ import {
   type MetricName,
   type ServerIndicator,
 } from '@discordia/shared';
+import { useState } from 'react';
 import { View } from 'react-native';
 import Animated, { useReducedMotion, ZoomIn } from 'react-native-reanimated';
 
@@ -132,6 +133,7 @@ export function MetricsSection({ detail }: AdminSectionProps) {
     detail.canViewMetrics === true,
   );
   const period = useMetricPeriodForm(metrics.apply);
+  const [selectedPreset, setSelectedPreset] = useState('7');
   if (detail.canViewMetrics !== true || metrics.denied) {
     return <Hint text="No tenés permiso para ver las métricas." />;
   }
@@ -140,9 +142,12 @@ export function MetricsSection({ detail }: AdminSectionProps) {
     <>
       <Choice
         label="Período"
-        value=""
+        value={selectedPreset}
         options={PRESETS}
-        onChange={days => period.preset(Number(days))}
+        onChange={days => {
+          setSelectedPreset(days);
+          period.preset(Number(days));
+        }}
       />
       <Hint text={`Del ${metrics.period.startDate} al ${metrics.period.endDate} (UTC)`} />
       <Notice text={metrics.validation} />

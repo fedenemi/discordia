@@ -8,8 +8,9 @@ import {
 } from '@discordia/shared';
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { Platform } from 'react-native';
 
 import { attachmentPickError, toHex } from '../features/messages/messageModel';
 import { attachmentsAdapter } from './services';
@@ -84,11 +85,26 @@ export function attachmentFileUri(
   return task;
 }
 
-/** Hand a downloaded attachment to another app (viewer, files, share target). */
-export async function openAttachment(reference: MessageAttachment): Promise<void> {
+/** Save a downloaded attachment to a user-chosen folder on Android, or share on iOS. */
+export async function openAttachment(reference: MessageAttachment): Promise<boolean> {
   const uri = await attachmentFileUri(reference, new AbortController().signal);
+  if (Platform.OS === 'android') {
+    let directory: Directory | undefined;
+    try {
+      directory = await Directory.pickDirectoryAsync();
+    } catch {
+      // User dismissed the folder picker without choosing a destination.
+      return false;
+    }
+    if (!directory) return false;
+    const bytes = await new File(uri).bytes();
+    const target = directory.createFile(reference.filename, reference.content_type);
+    target.write(bytes);
+    return true;
+  }
   await Sharing.shareAsync(uri, {
     mimeType: reference.content_type,
     dialogTitle: reference.filename,
   });
+  return true;
 }

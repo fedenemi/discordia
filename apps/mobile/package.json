@@ -18,8 +18,8 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "build": "npm run build:android && npm run build:ios",
     "build:android": "expo export --platform android --output-dir dist/android --max-workers 2",
     "build:ios": "expo export --platform ios --output-dir dist/ios --max-workers 2",

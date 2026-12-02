@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { Avatar, Button, ToggleRow } from '../../design/primitives';
+import { Avatar, Button, LinkText, ToggleRow } from '../../design/primitives';
 import { Sheet, SheetAction } from '../../design/Sheet';
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
@@ -148,7 +148,7 @@ export type AccountTabProps = {
  * key, recovery codes) are discarded when it closes.
  */
 export function AccountTab({ onLogOut, pin }: AccountTabProps) {
-  const { spacing, toggle, name } = useTheme();
+  const { colors, spacing, toggle, name } = useTheme();
   const { user, session } = useAuthSession();
   const own = useOwnProfile(readOwnProfile);
   const [section, setSection] = useState<Section>();
@@ -164,6 +164,12 @@ export function AccountTab({ onLogOut, pin }: AccountTabProps) {
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ gap: spacing.md, padding: spacing.lg }}>
         <Identity own={own} />
+        {own.state.status === 'error' ? (
+          <View style={{ gap: spacing.xs }}>
+            <Text style={{ color: colors.danger }}>No pudimos cargar tu perfil.</Text>
+            <LinkText label="Reintentar" onPress={own.retry} />
+          </View>
+        ) : null}
         <SectionLinks ready={own.state.status === 'ready'} onOpen={setSection} />
         <PushToggle />
         <PinSettings {...pin} userId={session?.identity.userId ?? ''} />

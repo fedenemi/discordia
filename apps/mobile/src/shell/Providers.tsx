@@ -149,6 +149,8 @@ function bindDirect(owner: DirectSession) {
  * pauses the activity) does not hang up the call it was opened for.
  */
 function bindCalls(owner: PrivateCallSession) {
+  // Mounting only subscribes; `resume` is what opens the call socket.
+  if (AppState.currentState === 'active') owner.resume();
   const unbindHidden = onHostHidden(reason => {
     if (!audioSurvivesHidden('call', reason)) return owner.suspend();
     // A call that goes on in the background loses its camera.
