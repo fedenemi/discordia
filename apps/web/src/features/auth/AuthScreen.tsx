@@ -8,6 +8,7 @@ import type {
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 
+import { Logo } from '../../design/Logo';
 import { popIn } from '../../design/motion';
 import { LoginView } from './LoginView';
 import { RecoveryView, ResetView } from './RecoveryViews';
@@ -89,7 +90,7 @@ export function AuthScreen({
         animate="visible"
       >
         <div className="auth__brand">
-          <span className="auth__logo" aria-hidden="true" />
+          <Logo className="auth__logo" size={36} />
           <h1>Discordia</h1>
         </div>
         <p className="auth__lead">{LEADS[view]}</p>
