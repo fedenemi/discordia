@@ -318,16 +318,24 @@ function fakeCall(view: Partial<PrivateCallView>) {
 }
 
 const names = async () =>
-  new Map([['other', { displayName: 'Beto', avatarUrl: null }]]);
+  new Map([
+    [
+      'other',
+      { displayName: 'Beto', avatarUrl: 'https://cdn.example/beto.png' },
+    ],
+  ]);
 
 describe('private calls', () => {
-  it('rings with accept and reject', async () => {
+  it('rings with accept and reject and shows the caller avatar', async () => {
     const owner = fakeCall({});
-    render(<CallView owner={owner} names={names} />);
+    const { container } = render(<CallView owner={owner} names={names} />);
     expect(
       await screen.findByRole('alertdialog', {
         name: 'Llamada entrante de Beto',
       }),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('img[src="https://cdn.example/beto.png"]'),
     ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Atender' }));
     await user.click(screen.getByRole('button', { name: 'Rechazar' }));

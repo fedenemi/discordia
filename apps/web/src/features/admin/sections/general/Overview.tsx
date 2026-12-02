@@ -107,16 +107,44 @@ type ImageProps = {
   onFile: (file: File | undefined) => void;
 };
 
+function useDraftPreview(
+  entry: Settings['draft'][ImageField],
+): string | undefined {
+  const data =
+    entry.action === 'replace' && 'data' in entry.upload
+      ? entry.upload.data
+      : undefined;
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!(data instanceof Blob) || typeof URL.createObjectURL !== 'function') {
+      setUrl(undefined);
+      return;
+    }
+    const created = URL.createObjectURL(data);
+    setUrl(created);
+    return () => URL.revokeObjectURL(created);
+  }, [data]);
+  return url;
+}
+
 function ImageEditor({ settings, field, label, onFile }: ImageProps) {
   const current =
     field === 'icon'
       ? settings.baseline?.iconUrl
       : settings.baseline?.bannerUrl;
-  const action = settings.draft[field].action;
+  const entry = settings.draft[field];
+  const action = entry.action;
+  const draftPreview = useDraftPreview(entry);
+  const preview =
+    action === 'remove'
+      ? undefined
+      : action === 'replace'
+        ? draftPreview
+        : current;
   return (
     <div className="overview__image">
-      {current ? (
-        <img className={`overview__${field}`} src={current} alt="" />
+      {preview ? (
+        <img className={`overview__${field}`} src={preview} alt="" />
       ) : (
         <span className={`overview__${field}`} aria-hidden="true" />
       )}
@@ -187,9 +215,10 @@ function Images({ settings, banner }: FormProps) {
         settings={settings}
         field="icon"
         label="Ícono"
-        onFile={(file) =>
-          settings.setImage('icon', file && toUpload(file, file.name))
-        }
+        onFile={(file) => {
+          if (!file) return;
+          settings.setImage('icon', toUpload(file, file.name));
+        }}
       />
       <ImageEditor
         settings={settings}

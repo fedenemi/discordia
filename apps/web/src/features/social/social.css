@@ -14,28 +14,8 @@
   gap: var(--space-sm);
   min-width: 0;
 }
-.dm-message {
-  position: relative;
-  padding: var(--space-xs) var(--space-lg);
-}
-.dm-message:hover,
-.dm-message:focus-within {
-  background: color-mix(in srgb, var(--surface1) 55%, transparent);
-}
-.dm-message:hover .message__toolbar,
-.dm-message:focus-within .message__toolbar {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-.dm-message strong {
-  color: var(--text-strong);
-}
-.dm-message.is-own strong {
-  color: var(--accent);
-}
-/* A message the server has not confirmed yet. */
-.dm-message.is-pending {
+/* A direct message the server has not confirmed yet. */
+.dm-message--pending {
   opacity: 0.55;
 }
 
@@ -77,7 +57,7 @@
   align-items: center;
   gap: var(--space-sm);
 }
-.settings__blocked span {
+.settings__blocked > li > span:not(.ui-avatar) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -90,6 +70,12 @@
   gap: var(--space-md);
   min-height: 180px;
   align-content: start;
+}
+.settings__saved {
+  margin: 0;
+  color: var(--success);
+  font-size: 0.9em;
+  font-weight: 600;
 }
 .settings__option {
   display: grid;

@@ -13,13 +13,30 @@ import {
   type OwnProfile,
   type TotpEnrollment,
 } from '@discordia/shared';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import { useServices } from '../../app/SignedIn';
 import { Avatar, Button, Field, Skeleton } from '../../design/primitives';
 import type { SocialServices } from '../../platform/services';
 
 type Section = { social: SocialServices };
+type ProfileSectionProps = Section & {
+  onProfileUpdated?: (profile: OwnProfile) => void;
+};
+
+function useBlobPreview(data: unknown): string | undefined {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!(data instanceof Blob) || typeof URL.createObjectURL !== 'function') {
+      setUrl(undefined);
+      return;
+    }
+    const created = URL.createObjectURL(data);
+    setUrl(created);
+    return () => URL.revokeObjectURL(created);
+  }, [data]);
+  return url;
+}
 
 function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
@@ -34,29 +51,49 @@ function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   );
 }
 
-function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
+function ProfileForm({
+  profile,
+  social,
+  onProfileUpdated,
+}: ProfileSectionProps & { profile: OwnProfile }) {
   const { user } = useAuthSession();
-  const form = useProfileEditor(profile, social.updateProfile, (updated) =>
+  const [current, setCurrent] = useState(profile);
+  const [saved, setSaved] = useState(false);
+  const form = useProfileEditor(profile, social.updateProfile, (updated) => {
+    setCurrent(updated);
+    setSaved(true);
     // The dock and message headers read the name from the session store.
     setAuthenticatedUser({
       email: user?.email ?? '',
       displayName: updated.displayName,
-    }),
-  );
+    });
+    onProfileUpdated?.(updated);
+  });
+  const avatarData =
+    form.values.avatar && 'data' in form.values.avatar
+      ? form.values.avatar.data
+      : undefined;
+  const preview = useBlobPreview(avatarData);
   function submit(event: FormEvent) {
     event.preventDefault();
+    setSaved(false);
     void form.submit();
   }
   return (
     <form className="ui-form" onSubmit={submit} noValidate>
       <div className="profile__head">
-        <Avatar name={profile.displayName} src={profile.avatarUrl} size={64} />
+        <Avatar
+          name={form.values.displayName || current.displayName}
+          src={preview ?? current.avatarUrl}
+          size={64}
+        />
         <Field
           label="Avatar (JPEG, PNG o WebP)"
           type="file"
           accept="image/jpeg,image/png,image/webp"
           error={form.errors.avatar}
           onChange={(event) => {
+            setSaved(false);
             const file = event.target.files?.[0];
             form.setField(
               'avatar',
@@ -65,8 +102,13 @@ function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
           }}
         />
       </div>
-      <ProfileFields form={form} />
+      <ProfileFields form={form} onEdit={() => setSaved(false)} />
       {form.formError ? <Notice text={form.formError} /> : null}
+      {saved ? (
+        <p className="settings__saved" role="status">
+          Perfil guardado.
+        </p>
+      ) : null}
       <Button type="submit" busy={form.busy}>
         Guardar perfil
       </Button>
@@ -76,40 +118,60 @@ function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
 
 function ProfileFields({
   form,
+  onEdit,
 }: {
   form: ReturnType<typeof useProfileEditor>;
+  onEdit: () => void;
 }) {
   return (
     <>
       <Field
         label="Nombre"
         value={form.values.displayName}
-        onChange={(event) => form.setField('displayName', event.target.value)}
+        onChange={(event) => {
+          onEdit();
+          form.setField('displayName', event.target.value);
+        }}
         error={form.errors.displayName}
       />
       <Field
         label="Estado personalizado"
         value={form.values.customStatus ?? ''}
-        onChange={(event) => form.setField('customStatus', event.target.value)}
+        onChange={(event) => {
+          onEdit();
+          form.setField('customStatus', event.target.value);
+        }}
         error={form.errors.customStatus}
       />
       <Field
         label="Descripción"
         value={form.values.description}
-        onChange={(event) => form.setField('description', event.target.value)}
+        onChange={(event) => {
+          onEdit();
+          form.setField('description', event.target.value);
+        }}
         error={form.errors.description}
       />
     </>
   );
 }
 
-export function ProfileSection({ social }: Section) {
+export function ProfileSection({
+  social,
+  onProfileUpdated,
+}: ProfileSectionProps) {
   const own = useOwnProfile(social.readProfile);
   if (own.state.status === 'loading') return <Skeleton width="60%" />;
   if (own.state.status === 'error') {
     return <Notice text="No pudimos cargar tu perfil." onRetry={own.retry} />;
   }
-  return <ProfileForm profile={own.state.profile} social={social} />;
+  return (
+    <ProfileForm
+      profile={own.state.profile}
+      social={social}
+      onProfileUpdated={onProfileUpdated}
+    />
+  );
 }
 
 /** How the user appears to others: automatic, do not disturb or invisible. */
@@ -287,11 +349,19 @@ export function SecuritySection({ social }: Section) {
   );
 }
 
-function BlockedRow({ userId, name }: { userId: string; name: string }) {
+function BlockedRow({
+  userId,
+  name,
+  avatarUrl,
+}: {
+  userId: string;
+  name: string;
+  avatarUrl?: string | null;
+}) {
   const block = useUserBlock(userId);
   return (
     <li>
-      <Avatar name={name} size={24} />
+      <Avatar name={name} src={avatarUrl} size={24} />
       <span>{name}</span>
       <Button
         variant="ghost"
@@ -322,6 +392,7 @@ export function BlockedSection() {
             key={block.userId}
             userId={block.userId}
             name={names.names.get(block.userId) ?? block.userId}
+            avatarUrl={names.avatars.get(block.userId)}
           />
         ))}
       </ul>
