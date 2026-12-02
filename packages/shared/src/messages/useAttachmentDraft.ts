@@ -35,7 +35,7 @@ export function useAttachmentDraft(
   const generation = useRef(0);
   const controller = useRef(new AbortController());
   useEffect(() => {
-    const token = ++generation.current;
+    generation.current++;
     controller.current = new AbortController();
     setFiles([]);
     setError('');
@@ -55,7 +55,7 @@ export function useAttachmentDraft(
         if (!previous.getSnapshot().busy)
           void previous.cancel(new AbortController().signal).catch(() => {});
       }
-      if (generation.current === token) attempt.current = undefined;
+      attempt.current = undefined;
     };
   }, [key, login]);
   async function add(
@@ -101,27 +101,36 @@ export function useAttachmentDraft(
         createId,
       );
       const upload = attempt.current;
-      setLocked(true);
-      unsubscribe.current?.();
-      unsubscribe.current = upload.subscribe(() => {
-        if (
-          token === generation.current &&
-          upload.getSnapshot().state === 'confirmed'
-        ) {
+      let submitted = upload.getSnapshot().state === 'submitted';
+      const settle = () => {
+        if (token !== generation.current) return;
+        const snapshot = upload.getSnapshot();
+        const state = snapshot.state;
+        if (state === 'submitted') {
+          submitted = true;
+          return;
+        }
+        if (state === 'confirmed') {
           setFiles([]);
           setLocked(false);
           attempt.current = undefined;
+          return;
         }
-      });
+        // A pre-submit upload failure or definite transport rejection reopens editing.
+        if (state === 'failed' || (submitted && state === 'ready')) {
+          submitted = false;
+          setLocked(false);
+          attempt.current = undefined;
+          if (!snapshot.busy) {
+            void upload.cancel(new AbortController().signal).catch(() => {});
+          }
+        }
+      };
+      setLocked(true);
+      unsubscribe.current?.();
+      unsubscribe.current = upload.subscribe(settle);
       await deliver(upload);
-      if (
-        token === generation.current &&
-        upload.getSnapshot().state === 'confirmed'
-      ) {
-        setFiles([]);
-        setLocked(false);
-        attempt.current = undefined;
-      }
+      settle();
     } catch (failure) {
       if (token === generation.current)
         setError(
@@ -130,7 +139,20 @@ export function useAttachmentDraft(
             : 'No pudimos enviar los adjuntos.',
         );
     } finally {
-      if (token === generation.current) setBusy(false);
+      if (token === generation.current) {
+        setBusy(false);
+        const current = attempt.current;
+        if (current) {
+          const snapshot = current.getSnapshot();
+          if (snapshot.state === 'selected' || snapshot.state === 'failed') {
+            setLocked(false);
+            attempt.current = undefined;
+            if (!snapshot.busy) {
+              void current.cancel(new AbortController().signal).catch(() => {});
+            }
+          }
+        }
+      }
     }
   }
   return {

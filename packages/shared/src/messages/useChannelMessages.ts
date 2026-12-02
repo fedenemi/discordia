@@ -443,6 +443,7 @@ async function executeChannelSend(args: {
   isCurrent: () => boolean;
   onPersisted: (message: ChannelMessage) => void;
   onCommandFailure: (failure: unknown) => void;
+  onSendForbidden: () => void;
   onRejected?: () => void;
   failConnection: (failure: unknown) => void;
 }) {
@@ -478,9 +479,14 @@ async function executeChannelSend(args: {
       args.onRejected?.();
     if (
       failure instanceof ChannelMessagesError &&
-      (failure.code === 'connection' || failure.code === 'forbidden')
+      failure.code === 'connection'
     ) {
       args.failConnection(failure);
+    } else if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'forbidden'
+    ) {
+      args.onSendForbidden();
     } else {
       args.onCommandFailure(failure);
     }
@@ -619,6 +625,10 @@ async function sendChannelMessage(
       },
       onRejected: () => upload?.markRejected(),
       onCommandFailure: args.channel.reportCommandFailure,
+      onSendForbidden: () =>
+        args.draft.setDraftError(
+          'No tenés permiso para enviar mensajes en este canal.',
+        ),
       failConnection: args.channel.failConnection,
     });
   } catch (failure) {

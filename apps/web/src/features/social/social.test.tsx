@@ -190,7 +190,7 @@ describe('direct messages', () => {
 
   it('sends, edits and deletes in the open conversation', async () => {
     const view = model();
-    render(<DirectConversationView model={view} />);
+    mount(<DirectConversationView model={view} />, fakeSocial());
     expect(screen.getByText('Mensaje eliminado.')).toBeInTheDocument();
     expect(screen.getByText(/\(editado\)/)).toBeInTheDocument();
 
@@ -237,6 +237,92 @@ describe('direct messages', () => {
     );
     await user.click(screen.getByRole('button', { name: /Beto/ }));
     expect(openProfile).toHaveBeenCalledWith(OTHER);
+  });
+
+  it('formats messages with avatars and timestamps and attaches files', async () => {
+    const sendAttachments = vi.fn(async () => undefined);
+    const view = model({
+      selected: {
+        userId: OTHER,
+        name: 'Beto',
+        avatarUrl: 'https://cdn.example/beto.png',
+      },
+      messages: [
+        {
+          id: 'm1',
+          authorId: OTHER,
+          author: 'Beto',
+          content: 'hola',
+          createdAt: '2026-06-01T14:00:00Z',
+          own: false,
+        },
+        {
+          id: 'm2',
+          authorId: ME,
+          author: 'Vos',
+          content: 'buenas',
+          createdAt: '2026-06-01T14:02:00Z',
+          own: true,
+        },
+      ],
+      draft: '',
+      sendAttachments,
+    });
+    const { container } = render(
+      <DirectConversationView
+        model={view}
+        ownAvatarUrl="https://cdn.example/ana.png"
+        attachmentsBase="http://gateway.test"
+      />,
+    );
+    expect(
+      container.querySelector('img[src="https://cdn.example/beto.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('img[src="https://cdn.example/ana.png"]'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText('Archivos para adjuntar');
+    const file = new File(['hello'], 'foto.png', { type: 'image/png' });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Quitar foto.png' }));
+    expect(screen.queryByText('foto.png')).not.toBeInTheDocument();
+  });
+
+  it('saves a DM edit on Enter and allows clearing text when an attachment is present', async () => {
+    const view = model({
+      messages: [
+        {
+          id: 'm1',
+          authorId: ME,
+          author: 'Vos',
+          content: 'con foto',
+          attachments: [
+            {
+              id: 'a1',
+              filename: 'foto.png',
+              content_type: 'image/png',
+              size: 120,
+              url: 'https://cdn.example/foto.png',
+            },
+          ],
+          own: true,
+        },
+      ],
+    });
+    mount(<DirectConversationView model={view} />, fakeSocial());
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const editor = screen.getByLabelText('Editar mensaje');
+    await user.type(editor, '');
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' });
+    });
+    expect(view.edit).toHaveBeenCalledWith('m1', '');
   });
 });
 

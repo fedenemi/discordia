@@ -139,7 +139,9 @@ export class DirectSession {
       selected: this.selected ? this.recipient(this.selected.userId) : null,
       messages: (history?.rows ?? []).map((row) => ({
         id: row.id,
+        authorId: row.author_id,
         content: row.content ?? 'Mensaje eliminado',
+        createdAt: row.created_at,
         attachments: row.attachments ?? [],
         deleted: !!row.deleted_at,
         own: row.author_id === this.identity?.userId,

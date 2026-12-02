@@ -301,7 +301,7 @@ type TimelineProps = {
 
 function Timeline({ rows, context, scroll }: TimelineProps) {
   return (
-    <>
+    <div className="conversation__viewport">
       <div
         ref={scroll.list}
         className="conversation__scroll"
@@ -334,7 +334,7 @@ function Timeline({ rows, context, scroll }: TimelineProps) {
           Ir a lo más nuevo
         </button>
       )}
-    </>
+    </div>
   );
 }
 

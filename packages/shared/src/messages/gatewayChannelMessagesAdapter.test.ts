@@ -233,9 +233,7 @@ describe('gatewayChannelMessagesAdapter', () => {
       code: 'forbidden',
       message: 'No tenés permiso para enviar mensajes en este canal.',
     });
-    expect(JSON.stringify(forbidden.listener.onError.mock.calls)).not.toContain(
-      'private authorization details',
-    );
+    expect(forbidden.listener.onError).not.toHaveBeenCalled();
     forbidden.connection.close();
 
     const invalid = await connect();
