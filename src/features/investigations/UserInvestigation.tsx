@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import type { UserSummary } from '../users/directory';
+import { UserReactivation } from '../users/UserReactivation';
 import { UserSuspension } from '../users/UserSuspension';
 import {
   ModerationActionList,
@@ -23,13 +24,14 @@ import './investigations.css';
 
 /**
  * Compose a user's dossier from Users and Servers. Each owner loads and fails
- * independently. Suspension reuses the directory's confirmation flow with a fixed
- * snapshot of the reviewed account, so a later reload cannot change its target.
+ * independently. Suspension and reactivation reuse the directory's confirmation
+ * flows with a fixed snapshot of the reviewed account, so a later reload cannot
+ * change the target or turn a reviewed suspension into a reactivation.
  */
 export function UserInvestigation({ userId }: { userId: string }) {
   const account = useOwnerRead(readUserAccount, userId);
   const community = useOwnerRead(readUserCommunity, userId);
-  const [suspending, setSuspending] = useState<UserSummary | null>(null);
+  const [reviewing, setReviewing] = useState<UserSummary | null>(null);
   return (
     <div className="dossier">
       <OwnerSection
@@ -41,9 +43,9 @@ export function UserInvestigation({ userId }: { userId: string }) {
         {value => (
           <AccountDetails
             dossier={value}
-            disabled={suspending !== null}
-            onSuspend={() =>
-              setSuspending({
+            disabled={reviewing !== null}
+            onReview={() =>
+              setReviewing({
                 id: value.account.id,
                 email: value.account.email,
                 name: value.account.name,
@@ -54,12 +56,20 @@ export function UserInvestigation({ userId }: { userId: string }) {
           />
         )}
       </OwnerSection>
-      {suspending && (
+      {reviewing?.status === 'active' && (
         <UserSuspension
-          key={suspending.id}
-          user={suspending}
-          onClose={() => setSuspending(null)}
+          key={reviewing.id}
+          user={reviewing}
+          onClose={() => setReviewing(null)}
           onSuspended={account.reload}
+        />
+      )}
+      {reviewing?.status === 'suspended' && (
+        <UserReactivation
+          key={reviewing.id}
+          user={reviewing}
+          onClose={() => setReviewing(null)}
+          onReactivated={account.reload}
         />
       )}
       <OwnerSection
@@ -77,11 +87,11 @@ export function UserInvestigation({ userId }: { userId: string }) {
 function AccountDetails({
   dossier,
   disabled,
-  onSuspend,
+  onReview,
 }: {
   dossier: UserAccountDossier;
   disabled: boolean;
-  onSuspend: () => void;
+  onReview: () => void;
 }) {
   const { account } = dossier;
   return (
@@ -102,16 +112,14 @@ function AccountDetails({
           <UtcTime value={account.createdAt} />
         </dd>
       </dl>
-      {account.status === 'active' && (
-        <button
-          className="secondary-button"
-          disabled={disabled}
-          aria-label={`Suspend ${account.email}`}
-          onClick={onSuspend}
-        >
-          Suspend account
-        </button>
-      )}
+      <button
+        className="secondary-button"
+        disabled={disabled}
+        aria-label={`${account.status === 'active' ? 'Suspend' : 'Reactivate'} ${account.email}`}
+        onClick={onReview}
+      >
+        {account.status === 'active' ? 'Suspend account' : 'Reactivate account'}
+      </button>
       <h3>Recent activity</h3>
       <ActivitySummary activity={dossier.activity} />
       <h3>Platform actions</h3>
