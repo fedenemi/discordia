@@ -117,6 +117,32 @@ own verified origin, Secure/Partitioned cookie and browser-compatibility setup.
 The browser must support Web Locks and storage; credentials are never stored in
 localStorage. Reload recovers the in-memory access token through the HttpOnly cookie.
 
+## Getting staff access
+
+Backoffice only admits accounts with the global platform staff role; any other
+account sees "This account does not have staff access." and is signed out again.
+Staff is a Users-owned flag and is granted by an operator command, not from this
+interface:
+
+1. Register an ordinary account, for example in Web at `http://localhost:18008`.
+2. Grant it staff with the Users command. Against the local Compose stack, from
+   `discordia-infra`:
+
+   ```bash
+   docker compose run --rm --no-deps users-migrations \
+     python -m app.modules.identity.administration.grant_staff learner@example.com
+   ```
+
+   The command prints the account UUID on success and exits `1` when no account
+   has that email. Local-process and production usage, the database identity it
+   uses and the exit codes are in the
+   [Users README](../discordia-users/README.md#granting-platform-staff).
+
+3. Sign in to Backoffice with that account. The grant ends the account's open
+   sessions, so sign in again in Web as well.
+
+The command is safe to repeat: an account that is already staff is left unchanged.
+
 ## Real Gateway integration
 
 With Docker, Python 3, Node 22, npm dependencies and sibling Users, Servers, Gateway
