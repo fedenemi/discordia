@@ -3,6 +3,9 @@
 ``LoginService`` decides the order of the operation: load an authentication
 snapshot, verify the password, lock and recheck the user, then create either a
 persistent login session or a digest-only first-factor challenge when 2FA is active.
+A wrong password for an existing account is counted on that account, and repeated
+failures lock password login for a while; Gateway's per-IP limit cannot do this
+because one attacker can spread guesses for a single account over many addresses.
 The protocols in this module describe the database and cryptographic capabilities
 that workflow needs without choosing SQLAlchemy, Argon2, or JWT implementations.
 Concrete implementations are assembled in ``app.core.factory``.
@@ -15,9 +18,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
 
+# The same bound as the device PIN lockout, so the two limits are easy to remember.
+# The database check on ``users.password_failed_attempts`` enforces the same maximum.
+MAX_FAILED_PASSWORD_ATTEMPTS = 5
+PASSWORD_LOCK_DURATION = timedelta(minutes=15)
+
 
 class InvalidCredentialsError(Exception):
-    """Hide whether an email, password, or account state rejected login."""
+    """Hide whether an email, password, account state, or temporary lock rejected login."""
 
 
 @dataclass(frozen=True)
@@ -30,6 +38,8 @@ class AuthenticationCandidate:
     security_version: int
     is_staff: bool
     two_factor_enabled: bool = False
+    password_failed_attempts: int = 0
+    password_locked_until: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +127,19 @@ class LoginTransaction(Protocol):
         """Stage a first-factor proof instead of a login session."""
         ...
 
+    async def record_failed_password_attempt(
+        self,
+        user_id: UUID,
+        failed_attempts: int,
+        locked_until: datetime | None,
+    ) -> None:
+        """Store the new failure count, and the lock deadline when the limit is reached."""
+        ...
+
+    async def reset_failed_password_attempts(self, user_id: UUID) -> None:
+        """Clear the failure count and any expired lock after a correct password."""
+        ...
+
 
 class LoginUnitOfWork(Protocol):
     """Separate a disposable snapshot read from the later locked write transaction."""
@@ -180,6 +203,25 @@ class LoginService:
     therefore cannot create a session from stale state. The transaction commits either
     a session or a challenge, never both, and every rejected credential/account state
     uses one public failure.
+
+    The same locked row carries the per-account lockout. Each wrong password for an
+    existing account commits one more failure; the fifth sets a 15-minute lock during
+    which even the correct password is rejected. Because the row lock serializes
+    attempts, parallel guesses cannot each read the same old count and slip past the
+    limit. A correct password outside a lock clears the count. The failure must be
+    committed before the generic error is raised: raising inside the transaction
+    would roll the count back and the limit would never be reached.
+
+    What this deliberately does not provide:
+
+    - A locked account answers with the same ``InvalidCredentialsError`` after the
+      same Argon2id work, so the response does not reveal that the account exists or
+      is locked. The price is that the owner is not told to wait.
+    - Anyone who knows an email can keep its password login locked. Password reset
+      clears the lock, and Google or device PIN sign-in are not affected.
+    - A wrong password for a known account commits a small write that an unknown
+      email does not. Argon2id dominates the response time, but this is not a
+      constant-time guarantee.
     """
 
     def __init__(
@@ -208,29 +250,71 @@ class LoginService:
         self,
         command: LoginCommand,
     ) -> EstablishedSession | PendingTwoFactorChallenge:
-        """Commit either a session or a short-lived first-factor proof, never both."""
+        """Commit a session, a first-factor proof, or one counted failure, never two."""
 
-        candidate = await self._authenticate(command)
-        session_started_at = self._clock()
-        challenge = self._new_challenge(candidate, command, session_started_at)
-        established_session: EstablishedSession | None = None
+        candidate, password_matches = await self._verify_password(command)
+        attempted_at = self._clock()
+        outcome: EstablishedSession | PendingTwoFactorChallenge | None = None
 
         async with self._unit_of_work.transaction() as transaction:
-            confirmed_account = await self._lock_unchanged_candidate(transaction, candidate)
-            if challenge is not None:
-                transaction.add_two_factor_challenge(challenge[0])
+            current = await transaction.lock_authentication_candidate(candidate.user_id)
+            if current is None:
+                raise InvalidCredentialsError
+            if _password_login_is_locked(current, attempted_at):
+                # Leave the lock as it is: extending it on every attempt would let an
+                # attacker hold the account locked forever with one request per window.
+                pass
+            elif password_matches:
+                outcome = await self._accept(transaction, candidate, current, command, attempted_at)
             else:
-                established_session = self._stage_session(
-                    transaction,
-                    confirmed_account,
-                    session_started_at,
-                )
+                await self._record_failed_attempt(transaction, current, attempted_at)
 
+        if outcome is None:
+            raise InvalidCredentialsError
+        return outcome
+
+    async def _accept(
+        self,
+        transaction: LoginTransaction,
+        candidate: AuthenticationCandidate,
+        current: AuthenticationCandidate,
+        command: LoginCommand,
+        accepted_at: datetime,
+    ) -> EstablishedSession | PendingTwoFactorChallenge:
+        """Stage the result of a correct password against the locked, unchanged account."""
+        _require_unchanged_active_account(candidate, current)
+        if current.password_failed_attempts:
+            await transaction.reset_failed_password_attempts(current.user_id)
+        challenge = self._new_challenge(current, command, accepted_at)
         if challenge is not None:
+            transaction.add_two_factor_challenge(challenge[0])
             return challenge[1]
-        if established_session is None:
-            raise RuntimeError("login completed without a session or two-factor challenge")
-        return established_session
+        return self._stage_session(transaction, current, accepted_at)
+
+    async def _record_failed_attempt(
+        self,
+        transaction: LoginTransaction,
+        current: AuthenticationCandidate,
+        attempted_at: datetime,
+    ) -> None:
+        """Count one wrong password and lock the account at the limit.
+
+        A stored lock that has already expired means the previous window is over, so
+        counting restarts at one instead of locking again on the first new mistake.
+        """
+        failed_attempts = (
+            1 if current.password_locked_until is not None else current.password_failed_attempts + 1
+        )
+        locked_until = (
+            attempted_at + PASSWORD_LOCK_DURATION
+            if failed_attempts >= MAX_FAILED_PASSWORD_ATTEMPTS
+            else None
+        )
+        await transaction.record_failed_password_attempt(
+            current.user_id,
+            failed_attempts,
+            locked_until,
+        )
 
     def _new_challenge(
         self,
@@ -296,8 +380,17 @@ class LoginService:
             is_staff=account.is_staff,
         )
 
-    async def _authenticate(self, command: LoginCommand) -> AuthenticationCandidate:
-        """Release the snapshot resource before one indistinguishable password check."""
+    async def _verify_password(
+        self,
+        command: LoginCommand,
+    ) -> tuple[AuthenticationCandidate, bool]:
+        """Release the snapshot resource before one indistinguishable password check.
+
+        The hash always runs, also for an unknown email and for a locked account, so
+        neither case answers faster than an ordinary wrong password. Only an unknown
+        email is rejected here; a known account continues to the locked transaction
+        so its failure can be counted.
+        """
 
         normalized_email = command.email.strip().lower()
         candidate = await self._unit_of_work.find_authentication_candidate(normalized_email)
@@ -306,24 +399,25 @@ class LoginService:
             command.password,
             password_verification_hash,
         )
-        if candidate is None or not password_matches:
+        if candidate is None:
             raise InvalidCredentialsError
-        return candidate
+        return candidate, password_matches
 
-    async def _lock_unchanged_candidate(
-        self,
-        transaction: LoginTransaction,
-        candidate: AuthenticationCandidate,
-    ) -> AuthenticationCandidate:
-        """Reject a suspension, password change, or version change that raced with hashing."""
 
-        current_candidate = await transaction.lock_authentication_candidate(candidate.user_id)
-        if (
-            current_candidate is None
-            or current_candidate.status != "active"
-            or current_candidate.password_hash != candidate.password_hash
-            or current_candidate.security_version != candidate.security_version
-            or current_candidate.two_factor_enabled != candidate.two_factor_enabled
-        ):
-            raise InvalidCredentialsError
-        return current_candidate
+def _password_login_is_locked(account: AuthenticationCandidate, checked_at: datetime) -> bool:
+    """Tell whether a lock set by earlier failures is still running."""
+    return account.password_locked_until is not None and account.password_locked_until > checked_at
+
+
+def _require_unchanged_active_account(
+    candidate: AuthenticationCandidate,
+    current: AuthenticationCandidate,
+) -> None:
+    """Reject a suspension, password change, or version change that raced with hashing."""
+    if (
+        current.status != "active"
+        or current.password_hash != candidate.password_hash
+        or current.security_version != candidate.security_version
+        or current.two_factor_enabled != candidate.two_factor_enabled
+    ):
+        raise InvalidCredentialsError

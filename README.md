@@ -152,6 +152,23 @@ does not rewrite existing account rows. It grants the runtime role only `SELECT`
 data-destructive. The contract and direction rationale are recorded in
 [ADR 0010](docs/adr/0010-directed-user-blocks.md).
 
+## Password-login lockout
+
+Users counts consecutive wrong passwords per account. The fifth one locks password
+login for that account for 15 minutes; during the lock even the correct password is
+rejected. A correct password outside a lock clears the count, and so does a password
+reset. Every rejection is the same non-cacheable `401 invalid_credentials`, so the
+response never says whether the account exists or is locked. Google and device PIN
+sign-in are not affected by this lock.
+
+This is the per-account half of login rate limiting; Gateway applies the per-IP half.
+Apply the one new migration `0012_password_login_lockout` before starting this
+version: readiness requires that revision. It adds two columns to `users`, rewrites
+no rows and needs no new grant, environment variable or dependency. Downgrading
+drops the columns and any active lock. The rule, its alternatives and the accepted
+cost (anyone who knows an email can keep its password login locked) are in
+[ADR 0015](docs/adr/0015-per-account-password-login-lockout.md).
+
 ## Device-bound PIN access
 
 An authenticated native client enrolls one installation with

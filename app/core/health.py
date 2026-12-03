@@ -17,7 +17,7 @@ from app.core.config import Settings
 
 router = APIRouter(tags=["health"])
 
-EXPECTED_DATABASE_REVISION = "0011_live_dispatch"
+EXPECTED_DATABASE_REVISION = "0012_password_login_lockout"
 
 SCHEMA_READINESS_QUERY = """
     SELECT
@@ -45,6 +45,9 @@ SCHEMA_READINESS_QUERY = """
         AND (SELECT count(*) = 2 FROM information_schema.columns
              WHERE table_schema = 'public' AND table_name = 'profiles'
              AND column_name IN ('activity_preference', 'activity_preference_version'))
+        AND (SELECT count(*) = 2 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'users'
+             AND column_name IN ('password_failed_attempts', 'password_locked_until'))
         AND EXISTS (SELECT 1 FROM pg_trigger
              WHERE tgrelid = to_regclass('public.identity_outbox')
              AND tgname = 'identity_outbox_notify' AND NOT tgisinternal AND tgenabled = 'O')

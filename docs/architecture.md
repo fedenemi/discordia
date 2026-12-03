@@ -107,6 +107,15 @@ SQLAlchemy. Its initial account snapshot releases the database connection before
 bounded worker-thread Argon2id check; a fresh transaction owns the locked recheck and
 session insert.
 
+That same locked transaction keeps the per-account password lockout stored on the
+`users` row. A wrong password for an existing account commits one more failure and
+the fifth sets a 15-minute lock; a correct password outside a lock, or a password
+reset, clears both fields. Every rejection, including a locked account, is the same
+`401 invalid_credentials`. Gateway's per-IP limit bounds one client; this limit
+bounds guesses against one account from any number of clients. The reasons and the
+accepted lockout-by-a-stranger cost are in
+[ADR 0015](adr/0015-per-account-password-login-lockout.md).
+
 `POST /internal/v1/session-validations` resolves Gateway-verified user/session/version
 claims against current account status, security version, expiry, and revocation.
 Refresh conditionally rotates the hash without extending the seven-day session, and

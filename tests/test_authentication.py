@@ -29,6 +29,8 @@ class FakeLoginUnitOfWork:
         self.requested_emails: list[str] = []
         self.pending_sessions = []
         self.pending_challenges = []
+        self.recorded_failures: list[tuple[int, datetime | None]] = []
+        self.failure_resets = 0
         self.commits = 0
         self.rollbacks = 0
         self.transaction_open = False
@@ -58,6 +60,17 @@ class FakeLoginUnitOfWork:
 
     def add_two_factor_challenge(self, challenge) -> None:
         self.pending_challenges.append(challenge)
+
+    async def record_failed_password_attempt(
+        self,
+        _user_id: UUID,
+        failed_attempts: int,
+        locked_until: datetime | None,
+    ) -> None:
+        self.recorded_failures.append((failed_attempts, locked_until))
+
+    async def reset_failed_password_attempts(self, _user_id: UUID) -> None:
+        self.failure_resets += 1
 
 
 class RecordingVerifier:
@@ -160,17 +173,28 @@ async def test_active_two_factor_commits_challenge_without_creating_session() ->
 
 
 @pytest.mark.parametrize(
-    ("account", "password_matches", "expected_hash", "expected_rollbacks"),
+    ("account", "password_matches", "expected_hash", "expected_commits", "expected_rollbacks"),
     [
-        (None, False, None, 0),
-        (authentication_candidate(), False, "encoded-password", 0),
-        (authentication_candidate(status="suspended"), True, "encoded-password", 1),
+        (None, False, None, 0, 0),
+        (authentication_candidate(), False, "encoded-password", 1, 0),
+        (authentication_candidate(status="suspended"), True, "encoded-password", 0, 1),
+        (
+            authentication_candidate(
+                password_failed_attempts=5,
+                password_locked_until=datetime(2026, 9, 10, 0, 1, tzinfo=UTC),
+            ),
+            True,
+            "encoded-password",
+            1,
+            0,
+        ),
     ],
 )
 async def test_all_credential_and_account_failures_share_one_exception(
     account: AuthenticationCandidate | None,
     password_matches: bool,
     expected_hash: str | None,
+    expected_commits: int,
     expected_rollbacks: int,
 ) -> None:
     now = datetime(2026, 9, 10, tzinfo=UTC)
@@ -184,8 +208,112 @@ async def test_all_credential_and_account_failures_share_one_exception(
 
     assert verifier.hashes == [expected_hash]
     assert unit_of_work.pending_sessions == []
-    assert unit_of_work.commits == 0
+    assert unit_of_work.commits == expected_commits
     assert unit_of_work.rollbacks == expected_rollbacks
+
+
+@pytest.mark.parametrize(
+    ("previous_failures", "expected_failures", "locks"),
+    [(0, 1, False), (3, 4, False), (4, 5, True)],
+)
+async def test_wrong_password_commits_one_more_failure_and_locks_at_the_limit(
+    previous_failures: int,
+    expected_failures: int,
+    locks: bool,
+) -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    account = authentication_candidate(password_failed_attempts=previous_failures)
+    unit_of_work = FakeLoginUnitOfWork(account)
+
+    with pytest.raises(InvalidCredentialsError):
+        await build_login_service(unit_of_work, RecordingVerifier(False), now).establish(
+            LoginCommand(email="user@example.test", password="wrong-password"),
+        )
+
+    expected_lock = now + timedelta(minutes=15) if locks else None
+    assert unit_of_work.recorded_failures == [(expected_failures, expected_lock)]
+    assert unit_of_work.commits == 1
+    assert unit_of_work.rollbacks == 0
+
+
+@pytest.mark.parametrize("password_matches", [True, False])
+async def test_active_lock_rejects_even_the_correct_password_without_extending(
+    password_matches: bool,
+) -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    account = authentication_candidate(
+        password_failed_attempts=5,
+        password_locked_until=now + timedelta(seconds=1),
+    )
+    unit_of_work = FakeLoginUnitOfWork(account)
+    verifier = RecordingVerifier(password_matches)
+
+    with pytest.raises(InvalidCredentialsError):
+        await build_login_service(unit_of_work, verifier, now).establish(
+            LoginCommand(email="user@example.test", password="candidate-password"),
+        )
+
+    assert verifier.hashes == [account.password_hash]
+    assert unit_of_work.pending_sessions == []
+    assert unit_of_work.recorded_failures == []
+    assert unit_of_work.failure_resets == 0
+
+
+async def test_expired_lock_restarts_counting_after_a_wrong_password() -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    account = authentication_candidate(password_failed_attempts=5, password_locked_until=now)
+    unit_of_work = FakeLoginUnitOfWork(account)
+
+    with pytest.raises(InvalidCredentialsError):
+        await build_login_service(unit_of_work, RecordingVerifier(False), now).establish(
+            LoginCommand(email="user@example.test", password="wrong-password"),
+        )
+
+    assert unit_of_work.recorded_failures == [(1, None)]
+
+
+@pytest.mark.parametrize(
+    ("account", "expected_resets"),
+    [
+        (authentication_candidate(), 0),
+        (authentication_candidate(password_failed_attempts=4), 1),
+        (
+            authentication_candidate(
+                password_failed_attempts=5,
+                password_locked_until=datetime(2026, 9, 9, tzinfo=UTC),
+            ),
+            1,
+        ),
+    ],
+)
+async def test_correct_password_outside_a_lock_clears_earlier_failures(
+    account: AuthenticationCandidate,
+    expected_resets: int,
+) -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    unit_of_work = FakeLoginUnitOfWork(account)
+
+    await build_login_service(unit_of_work, RecordingVerifier(True), now).establish(
+        LoginCommand(email="user@example.test", password="correct-password"),
+    )
+
+    assert unit_of_work.failure_resets == expected_resets
+    assert len(unit_of_work.pending_sessions) == 1
+    assert unit_of_work.recorded_failures == []
+
+
+async def test_correct_password_with_two_factor_clears_failures_with_the_challenge() -> None:
+    now = datetime(2026, 9, 10, tzinfo=UTC)
+    account = authentication_candidate(two_factor_enabled=True, password_failed_attempts=2)
+    unit_of_work = FakeLoginUnitOfWork(account)
+
+    result = await build_login_service(unit_of_work, RecordingVerifier(True), now).establish(
+        LoginCommand(email="user@example.test", password="correct-password"),
+    )
+
+    assert isinstance(result, PendingTwoFactorChallenge)
+    assert unit_of_work.failure_resets == 1
+    assert unit_of_work.pending_sessions == []
 
 
 async def test_changed_security_snapshot_rejects_session_creation() -> None:
