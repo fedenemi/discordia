@@ -373,6 +373,72 @@ version, audit or sessions, including a new login created after reactivation.
 No migration, dependency or environment variable is added. Suspension itself
 and the Backoffice confirmation UI remain separate capabilities.
 
+## Granting platform staff
+
+Registration always creates non-staff accounts and every administrative route
+requires a staff caller, so the first Backoffice account cannot be created through
+the API. An operator promotes an **already registered** account with one command.
+For a local process it reads the migration settings from the `.env` created in
+[Setup](#setup):
+
+```bash
+uv run python -m app.modules.identity.administration.grant_staff learner@example.com
+```
+
+Local Compose stack (from `discordia-infra`, with the stack built from this version
+and running). The one-off migration job already carries the right settings:
+
+```bash
+docker compose run --rm --no-deps users-migrations \
+  python -m app.modules.identity.administration.grant_staff learner@example.com
+```
+
+Production is run the way production migrations are applied: from a trusted
+workstation with a checkout of the deployed Users revision. Export `DATABASE_HOST`,
+`DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_MIGRATION_USER`,
+`DATABASE_MIGRATION_PASSWORD` and `DATABASE_RUNTIME_ROLE` for the deployed database,
+exactly as for `uv run alembic upgrade head`, and run the first command. Export all
+six: exported variables override a local `.env`, and a missing one would silently
+fall back to its local value. Never write these values into a committed file, a
+ticket or a chat.
+
+The command connects with the migration identity, not the runtime one. The grants
+of the initial migration would also let the runtime role do these writes, so this
+is not a database-enforced boundary. The migration settings are used because they
+are what an operator already holds, and they are complete with those six variables;
+the runtime settings would additionally require the signing key and the other API
+secrets. The API never runs this code: it is not a route and not a startup step.
+
+What one successful grant does, in a single transaction that locks the account
+first (the same order as login, refresh, suspension and reactivation):
+
+- sets `users.is_staff`, advances the security version and updates the timestamp;
+- appends a `staff_granted` account action with origin `bootstrap` and no actor,
+  which the staff investigation dossier lists like any other action;
+- revokes the account's open sessions with reason `staff_change` and writes one
+  `users.session_revoked.v1` outbox row per revoked session.
+
+**The account must sign in again.** Session validation reads `is_staff` from the
+account on every request and no token carries it, but the grant deliberately ends
+the sessions opened before it, so earlier access and refresh credentials stop
+working. The next login returns `is_staff: true`.
+
+The command is idempotent: an account that is already staff is reported and left
+untouched (no new version, action, revocation or event), and two concurrent runs
+record one transition. A suspended account can be granted staff but still cannot
+sign in until it is reactivated; the output says so. Output names the account by
+UUID only and never prints the email, database address or credentials.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Staff granted, or the account was already staff |
+| `1` | No account is registered with that email; nothing changed |
+| `2` | Missing email argument, or missing/invalid `DATABASE_*` settings (names are listed) |
+| `3` | The database was unreachable, rejected the login or timed out on the account lock; run it again |
+
+There is no command to revoke staff. No migration, dependency or environment
+variable is added.
+
 ## Public profiles (DIS-24)
 
 Authenticated `GET /api/v1/users/{target_user_id}/profile` returns exactly

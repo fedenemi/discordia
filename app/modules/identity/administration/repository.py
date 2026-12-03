@@ -5,6 +5,7 @@ queries. Account/profile rows share one owner, so a single join provides names
 without remote calls, N+1 lookups, or loading credentials into application memory.
 Reactivation uses a separate adapter and an account-first transaction so reads
 never acquire mutation locks and writes cannot partially restore account access.
+The staff-grant adapter follows the same locking order for the operator command.
 """
 
 from collections.abc import AsyncIterator
@@ -23,6 +24,7 @@ from app.modules.identity.administration.schemas import (
 )
 from app.modules.identity.administration.service import (
     LockedAdministrativeAccount,
+    LockedStaffCandidate,
     UserListPosition,
 )
 from app.modules.identity.metrics.models import ActivityCoverage, UserActivityDay
@@ -323,3 +325,83 @@ class SqlAlchemyAccountSuspensionRepository:
     async def transaction(self) -> AsyncIterator[SqlAlchemyAccountSuspensionTransaction]:
         async with self._session_factory() as session, session.begin():
             yield SqlAlchemyAccountSuspensionTransaction(session)
+
+
+class SqlAlchemyStaffGrantRepository:
+    """Persist one operator staff grant inside a single caller-owned session.
+
+    The ``grant_staff`` command opens the session with the operator database
+    identity; nothing in the running API constructs this adapter. Like the other
+    account transitions it locks the account row first, so a concurrent login or
+    refresh either commits before the grant and is revoked by it, or waits and then
+    observes the new security version. Only rows the statements actually changed
+    are reported back, which keeps a repeated command from duplicating events.
+    """
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    def transaction(self) -> AsyncSessionTransaction:
+        """Commit the complete grant or roll every staged write back."""
+        return self._session.begin()
+
+    async def lock_account_by_email(self, email: str) -> LockedStaffCandidate | None:
+        """Resolve the unique normalized email and hold its account lock until commit."""
+        row = (
+            await self._session.execute(
+                select(User.id, User.status, User.security_version, User.is_staff)
+                .where(User.email == email)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return LockedStaffCandidate(row.id, row.status, row.security_version, row.is_staff)
+
+    async def mark_staff(self, user_id: UUID, security_version: int, changed_at: datetime) -> None:
+        """Set the flag and the new version together on the locked account."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(is_staff=True, security_version=security_version, updated_at=changed_at)
+        )
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]:
+        """Revoke still-open sessions with the schema's ``staff_change`` reason.
+
+        Earlier revocations keep their own time and reason. RETURNING selects only
+        the sessions changed here, one outbox event each.
+        """
+        return list(
+            (
+                await self._session.execute(
+                    update(LoginSession)
+                    .where(LoginSession.user_id == user_id, LoginSession.revoked_at.is_(None))
+                    .values(revoked_at=revoked_at, revocation_reason="staff_change")
+                    .returning(LoginSession.id)
+                )
+            ).scalars()
+        )
+
+    def record_staff_grant(
+        self, user_id: UUID, security_version: int, changed_at: datetime
+    ) -> None:
+        """Stage the actor-less ``bootstrap`` audit action at the new account version."""
+        self._session.add(
+            AccountAction(
+                user_id=user_id,
+                actor_user_id=None,
+                origin="bootstrap",
+                action="staff_granted",
+                security_version=security_version,
+                created_at=changed_at,
+            )
+        )
+
+    def add_revocation_event(self, user_id: UUID, session_id: UUID, revoked_at: datetime) -> None:
+        """Reuse the existing outbox contract for each newly revoked session."""
+        self._session.add(
+            new_session_revocation_event(
+                user_id=user_id, session_id=session_id, revoked_at=revoked_at
+            )
+        )
