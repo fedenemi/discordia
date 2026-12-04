@@ -15,6 +15,7 @@ import org.discordia.notifications.integration.InternalRequestAuthenticator
 import org.discordia.notifications.integration.ProviderCallGuard
 import org.discordia.notifications.integration.ProviderCircuitBreaker
 import org.discordia.notifications.integration.ProviderRetryPolicy
+import org.discordia.notifications.observability.OutboundHttpTracing
 import org.discordia.notifications.persistence.PostgresChannelReadStore
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -46,8 +47,13 @@ class ChannelReadConfiguration {
     /** Creates the bounded client shared by both internal dependency adapters. */
     @Bean
     @ConditionalOnMissingBean(name = ["channelReadHttpClient"])
-    fun channelReadHttpClient(properties: ChannelReadProperties): HttpClient =
-        HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+    fun channelReadHttpClient(
+        properties: ChannelReadProperties,
+        outboundHttpTracing: OutboundHttpTracing,
+    ): HttpClient =
+        outboundHttpTracing.instrument(
+            HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+        )
 
     /** Adds the mandatory service credential without putting it in URLs or logs. */
     @Bean

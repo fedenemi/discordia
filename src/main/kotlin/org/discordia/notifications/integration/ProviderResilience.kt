@@ -63,7 +63,7 @@ data class ProviderRetryPolicy(
  * interrupted thread or a response this service refuses to read, changes nothing.
  */
 class ProviderCircuitBreaker(
-    private val provider: String,
+    val provider: String,
     private val failureThreshold: Int,
     private val openDuration: Duration,
     private val nanoTime: () -> Long = System::nanoTime,
@@ -212,9 +212,7 @@ class ProviderCallGuard(
         while (true) {
             val remainingNanos = deadlineNanos - System.nanoTime()
             if (remainingNanos <= 0) {
-                throw DependencyUnavailableException(
-                    HttpTimeoutException("Provider call deadline passed")
-                )
+                throw gaveUp("deadline", HttpTimeoutException("Provider call deadline passed"))
             }
             try {
                 return breaker.call { attempt(Duration.ofNanos(remainingNanos)) }
@@ -222,7 +220,7 @@ class ProviderCallGuard(
                 failures += 1
                 waitBeforeRetry(failures, deadlineNanos, failure)
             } catch (failure: ProviderCircuitOpenException) {
-                throw DependencyUnavailableException(failure)
+                throw gaveUp("circuit_open", failure)
             }
         }
     }
@@ -233,16 +231,32 @@ class ProviderCallGuard(
         deadlineNanos: Long,
         failure: TransientProviderFailure,
     ) {
-        if (failures >= retry.maxAttempts) throw DependencyUnavailableException(failure.cause)
+        if (failures >= retry.maxAttempts) throw gaveUp("attempts_exhausted", failure.cause)
         val delay = retry.backoff(failures, ThreadLocalRandom.current().nextDouble())
         if (System.nanoTime() + delay.toNanos() >= deadlineNanos) {
-            throw DependencyUnavailableException(failure.cause)
+            throw gaveUp("deadline", failure.cause)
         }
+        logger.debug(
+            "Provider read will be retried: provider={} failed_attempts={} wait_ms={}",
+            breaker.provider,
+            failures,
+            delay.toMillis(),
+        )
         try {
             pause(delay)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw DependencyUnavailableException(interrupted)
         }
+    }
+
+    /** Records why the read was abandoned; the caller still sees only the sanitized failure. */
+    private fun gaveUp(reason: String, cause: Throwable?): DependencyUnavailableException {
+        logger.warn("Provider read abandoned: provider={} reason={}", breaker.provider, reason)
+        return DependencyUnavailableException(cause)
+    }
+
+    private companion object {
+        private val logger = LoggerFactory.getLogger(ProviderCallGuard::class.java)
     }
 }

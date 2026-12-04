@@ -21,6 +21,7 @@ import org.discordia.notifications.config.ServerUnreadConfiguration
 import org.discordia.notifications.config.SmtpProbeProperties
 import org.discordia.notifications.controller.MarkChannelReadController
 import org.discordia.notifications.integration.ProviderCallGuard
+import org.discordia.notifications.observability.OutboundHttpTracing
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.springframework.boot.context.properties.ConfigurationPropertiesBindException
@@ -48,6 +49,7 @@ class ConfigurationValidationTests {
                 { mock(UnreadPublicationStore::class.java) },
             )
             .withBean(ObjectMapper::class.java, { JsonMapper.builder().build() })
+            .withBean(OutboundHttpTracing::class.java, { OutboundHttpTracing { it } })
 
     @Test
     fun rejectsZeroAndNegativeValuesForEveryTimeoutAndPoolSetting() {
