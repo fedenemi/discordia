@@ -1,5 +1,15 @@
 # ADR 0006: Shared control state for private calls
 
+## Context
+
+Two users in a direct-message conversation need one-to-one calls. A recipient
+may have several tabs or devices, and exactly one of them must end up holding
+an accepted call, while each user takes part in at most one call at a time.
+Those sockets can be held by different Communications processes. Users remains
+the authority for sessions and contact decisions. Media stays peer-to-peer under
+[ADR 0001](0001-peer-to-peer-webrtc.md), so only control state (ringing,
+acceptance, rejection, cancellation and hang-up) needs coordination.
+
 ## Decision
 
 Reuse Gateway `/ws`, Users' contact decisions, MongoDB and RabbitMQ. Keep one

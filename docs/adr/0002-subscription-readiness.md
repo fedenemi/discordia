@@ -1,5 +1,14 @@
 # ADR 0002: Confirm channel readiness after recovery
 
+## Context
+
+A client that opens or reconnects to a channel combines two sources: an HTTP
+history page and live events on the WebSocket connection. A `subscribe` command
+can carry an `after` sequence cursor to recover messages missed while the client
+was away (`SubscribeCommand` in `app/modules/realtime/schemas.py`). The
+`connected` event only confirms the WebSocket handshake, so the client has no
+signal telling it when channel delivery and recovery are actually in place.
+
 ## Decision
 
 `connected` confirms only the WebSocket handshake. After a successful `subscribe`,
@@ -37,3 +46,14 @@ was evaluated when the decision was made.
   signal.** [ADR 0004](0004-authorized-voice-observers.md) rejects polling for
   voice presence because it adds repeated requests without repairing ordering;
   the same gap between two reads would remain here.
+
+## Consequences
+
+- Clients wait for `subscribed` with the channel ID, not for `connected`, before
+  reading their first HTTP history page.
+- A rejected subscription returns an error and never `subscribed`, so a client
+  never treats an unauthorized channel as ready.
+- `subscribed` is sent only after the requested MongoDB gap has been replayed
+  and buffered events released, so readiness waits for that recovery.
+- Replayed and live messages may overlap the history page; delivery is not
+  exactly-once and clients must deduplicate.
