@@ -236,7 +236,7 @@ provider retention, and asset cleanup must be managed separately.
 ## Payment mocks
 
 Discordia bills Argentine users through Mercado Pago in ARS and other users through
-PayPal in USD ([ADR 0007](docs/adr/0007-payment-providers.md)). The opt-in
+PayPal in USD ([ADR 0015](docs/adr/0015-payment-providers.md)). The opt-in
 `mercadopago-mock` and `paypal-mock` services imitate the checkout, subscription and
 webhook endpoints those flows need, with local buyer pages. They are behind the
 `payments` profile, so the normal stack is unchanged:
@@ -498,7 +498,8 @@ and [Database roles](docs/database-roles.md) for the operational boundaries. The
 [repository workflow](docs/repository-workflow.md) defines the shared branch, pull
 request, and CI rules; [engineering standards](docs/engineering-standards.md)
 define the shared architecture guardrails. [System architecture](docs/system-architecture.md)
-records service ownership and communication boundaries. The
+records service ownership and communication boundaries, and the
+[C4 model](docs/c4-model.md) adds the context and component diagrams. The
 [live unread notification contract](docs/contracts/unread-notifications-v1.md)
 and its [decision record](docs/adr/0006-live-unread-notifications.md) record the
 selected design. The implementation and integrated runtime evidence status are
@@ -506,6 +507,10 @@ tracked in the [live unread walkthrough](docs/live-unread-walkthrough.md). Other
 architecture decisions are recorded under `docs/adr`, including the
 [local Users signing-key handoff](docs/adr/0003-local-users-signing-key-handoff.md) and
 [local password-recovery wiring](docs/adr/0004-local-password-recovery-wiring.md).
+The cross-cutting records are the
+[database technology per service](docs/adr/0012-database-technology-per-service.md),
+[consistency across services](docs/adr/0013-cross-service-consistency.md) and
+[synchronous internal calls](docs/adr/0014-synchronous-internal-calls.md).
 [Work templates](docs/templates.md) provide the
 minimum structure for Linear issues and pull-request descriptions.
 
