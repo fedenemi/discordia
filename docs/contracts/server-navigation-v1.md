@@ -27,6 +27,18 @@ The selected default does not imply an assignment or grant. Authorized category
 and channel ordering and shape are unchanged. A read already in progress may
 reflect its earlier state; neither a response nor revision is an access lease.
 
+Two additive presentation hints let a client disable its composer and name the
+reason before a send. Each returned channel carries a boolean
+`can_send_messages`: Servers' current `send_messages` decision for that member
+and channel, the same rule Communications asks on every message. It is `false`
+for voice channels and for every channel while the member is muted. The
+response also carries `mute_expires_at`: the UTC instant the member's active
+mute ends, or `null` when the member is not muted. Neither hint authorizes
+anything, and a mute that starts, is revoked or expires moves no revision:
+clients re-read navigation on their own `server.member.mute_updated` event and
+when a known deadline passes. A client treats an absent `can_send_messages` or
+`mute_expires_at` from an older Servers as "may write" and "not muted".
+
 ## Internal watch admission
 
 `POST /internal/v1/server-navigation-access-decisions` accepts exactly
