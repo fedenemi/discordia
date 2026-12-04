@@ -60,3 +60,35 @@ Users' contact decision is a point-in-time read, not an atomic transaction with
 the subsequent MongoDB admission write.
 
 The [wire contract](../private-calls.md) defines commands, errors and rollout.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — reusing the voice-room rosters.** They are eventually consistent,
+  which cannot settle who accepted a call ("Why").
+- **Recorded — a lock inside each process.** Two local locks could both accept
+  different devices or admit overlapping calls ("Why").
+- **Recorded — separate reservation transactions.** One database document with
+  conditional writes gives the atomic decision without them.
+- **Recorded — a leader, or a broker request/reply protocol.** Either adds
+  failover coordination when the service already owns MongoDB ("Why").
+- **Recorded — a global online registry.** The fixed 30-second ring timeout
+  already covers an offline recipient.
+- **Recorded — treating an open AMQP connection as proof of liveness.** It
+  cannot prove the broker is responding, so the lease is renewed only after a
+  bounded broker confirmation.
+- **Recorded — storing or replaying SDP and ICE.** They travel transiently
+  between the two selected endpoints only.
+- **Recorded — a new outbox for control hints.** Hints are content-free;
+  periodic reads of current state repair a lost hint ("Consequences").
+- **Recorded — moving an active call to a reconnected socket automatically.** A
+  reconnect creates another endpoint and never transfers ownership.
+- **Comparable — a media server or managed call service for private calls.**
+  [ADR 0001](0001-peer-to-peer-webrtc.md) keeps media peer-to-peer, so only
+  control state needs coordination here.

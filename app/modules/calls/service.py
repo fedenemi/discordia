@@ -6,6 +6,7 @@ Shared compare-and-set writes settle device and process races; RabbitMQ is not t
 authority. Existing calls can always be ended during a contact-provider outage.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from app.modules.messages.direct_service import DirectService
 RING_SECONDS = 30
 LEASE_SECONDS = 15
 RETAIN_HOURS = 24
+logger = logging.getLogger(__name__)
 
 
 class CallError(Exception):
@@ -122,7 +124,7 @@ class PrivateCalls:
                 await self.expire(existing)
         actor.check()
         now = self.now()
-        return await self.store.create(
+        record = await self.store.create(
             CallRecord(
                 id=uuid4(),
                 conversation_id=conversation.id,
@@ -137,6 +139,8 @@ class PrivateCalls:
                 expires_at=now + timedelta(seconds=LEASE_SECONDS),
             )
         )
+        logger.info("Private call %s ringing in conversation %s", record.id, conversation.id)
+        return record
 
     async def act(self, actor: CallActor, command: CallAction) -> CallRecord:
         """Apply a permitted transition once; a racing terminal result wins forever."""
@@ -182,6 +186,7 @@ class PrivateCalls:
             self.now(),
         )
         if updated is not None:
+            logger.info("Private call %s accepted", record.id)
             return updated
         current = await self.current(actor.user, record.id)
         if current.state == "active" and current.callee_endpoint != actor.endpoint:
@@ -197,6 +202,7 @@ class PrivateCalls:
         now = self.now()
         updated = await self.store.change(record, self._ending(reason, now), now)
         if updated is not None:
+            logger.info("Private call %s ended (%s)", record.id, reason)
             return updated
         return await self.expire(await self.store.get(record.id, record.caller_id))
 
@@ -224,6 +230,8 @@ class PrivateCalls:
             else "disconnected"
         )
         updated = await self.store.change(record, self._ending(reason, now), now, expired=True)
+        if updated is not None:
+            logger.info("Private call %s expired (%s)", record.id, reason)
         return updated or await self.store.get(record.id, record.caller_id)
 
     async def signal(self, actor: CallActor, call_id: UUID) -> CallRecord:

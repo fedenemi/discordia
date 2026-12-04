@@ -19,6 +19,7 @@ import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 
 from app.core.config import RabbitMQSettings
+from app.core.request_context import correlated
 from app.modules.realtime.gateway_session import GatewaySessions
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ class RabbitMQLiveEventConsumer:
         await self._sessions.queue_reset()
         self._sessions.bound = True
 
+    @correlated
     async def _on_message(self, message: AbstractIncomingMessage) -> None:
         """Relay one event and always acknowledge it.
 

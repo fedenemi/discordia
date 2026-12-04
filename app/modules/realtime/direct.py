@@ -15,6 +15,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from pymongo.errors import PyMongoError
 
+from app.core.request_context import start_shared_task
 from app.modules.messages.direct_schemas import DirectDelete, DirectEdit, DirectEvent, DirectSend
 from app.modules.messages.direct_service import DirectError, DirectService
 from app.modules.realtime.adapter import FanoutAdapter, FanoutSubscriptionError
@@ -55,7 +56,7 @@ class DirectMessaging:
             if user not in self.tasks:
                 await self.adapter.prepare_subscription(user)
                 entered = asyncio.Event()
-                self.tasks[user] = asyncio.create_task(self._listen(user, entered))
+                self.tasks[user] = start_shared_task(self._listen(user, entered))
                 await entered.wait()
             if self.manager.identity_for(socket) != identity:
                 if not self.sockets.get(user):

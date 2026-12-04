@@ -405,6 +405,135 @@ residual query cost, index migration and verification. The fourth migration adds
 only server/time/UUID and server/author/time/UUID indexes. Readiness checks their
 query plans using runtime read privileges without listing indexes.
 
+## Inter-service read resilience
+
+Communications asks another service for a current decision before most commands,
+so a slow or restarting dependency would otherwise stall every socket for a full
+timeout. `app/integrations/resilience.py` owns one policy for those reads;
+the HTTP adapters keep their request shape, response validation and fail-closed
+translation and only hand the policy a callable that sends the request.
+
+| Call | Adapter | Kind | Policy |
+| --- | --- | --- | --- |
+| Servers `POST /internal/v1/channel-access-decisions` (decision and visibility pages) | `HttpServersChannelAccessVerifier` | Read-only decision | Retry and Servers breaker |
+| Servers `POST /internal/v1/server-navigation-access-decisions`, `server-metrics-access-decisions`, `custom-emoji-decisions` | `HttpServersChannelAccessVerifier` | Read-only decision | Retry and Servers breaker |
+| Servers `POST /internal/v1/channel-mention-decisions` | `HttpChannelMentionDecisionsProvider` | Read-only decision | Retry and Servers breaker |
+| Servers `GET /internal/v1/servers/{server_id}/forbidden-words` | `HttpForbiddenWordsProvider` | Idempotent read | Retry and Servers breaker |
+| Servers `POST /internal/v1/user-server-scopes`, `server-audience-decisions` | `HttpLiveAudience` | Read-only decision | Retry and Servers breaker |
+| Users `POST /internal/v1/account-existence`, `contact-decisions` | `HttpRecipientDirectory` | Read-only decision | Retry and Users breaker |
+| Users `POST /internal/v1/activity-preferences` | `HttpActivityPreferences` | Read-only decision | Retry and Users breaker |
+| Attachment storage upload and delete | `app/modules/attachments/storage.py` | Provider write | None; sent once |
+| Datadog series submission | `app/integrations/datadog.py` | Provider write | None; its exporter loop is unchanged |
+
+The decisions use `POST` only to carry a JSON body; the owning services change no
+state when they answer, so repeating one is safe. Communications makes no
+state-changing HTTP call to another Discordia service: what it reports to other
+services travels as RabbitMQ events, and the transactional outbox that publishes
+them has its own retry rules.
+
+A failure is transient when it is a connection error, a timeout or an HTTP
+502, 503 or 504. Everything else is the dependency's answer and is never retried:
+a 4xx is a denial or a contract error, and a 500 will not improve by asking again.
+Waits grow exponentially from `RESILIENCE_RETRY_BASE_DELAY_SECONDS` up to
+`RESILIENCE_RETRY_MAX_DELAY_SECONDS`, each drawn from the upper half of its
+ceiling so simultaneous callers do not retry in step. One read, with all its
+attempts and waits, ends by `RESILIENCE_RETRY_BUDGET_SECONDS` (or by the
+dependency's own timeout when that is longer). An enclosing caller deadline
+cancels the read as before; the policy never catches that cancellation.
+
+The composition root creates one `DependencyReads` per dependency, so all Servers
+adapters share one breaker and the Users adapters share another:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Closed
+  Closed --> Open: consecutive transient failures reach the threshold
+  Open --> HalfOpen: open interval elapsed and a read arrives
+  HalfOpen --> Closed: the single probe gets an answer
+  HalfOpen --> Open: the probe fails
+  Closed --> Closed: any answer resets the count
+```
+
+While a breaker is open, reads are rejected without a request. The rejection is
+an `httpx` transport error, and exhausted retries surface the last transient
+failure unchanged, so both follow the adapters' existing failure branch: boolean
+admissions deny, and the typed paths raise `ChannelAccessUnavailable`,
+`MentionsUnavailableError`, `MessageFilterUnavailable`, `LiveAudienceUnavailable`,
+`PreferencesUnavailable` or `DirectError("unavailable")`. No state grants access.
+An answer counts as breaker success even when it is a 4xx or a 500, because it
+shows the dependency is reachable and responding quickly.
+
+Breaker state lives in process memory. Each Communications instance detects an
+outage and a recovery on its own, and a restart begins closed. Readiness does not
+include it, as it never included Servers or Users: an unavailable Servers must not
+take Communications out of rotation, because direct messages and private calls
+depend on Users and not on Servers.
+Transitions are logged at warning level with the dependency name; retries are
+logged with the failure kind and attempt number, never a URL, header or body.
+
+## Observability
+
+Three modules in `app/core` implement the contract shared by the Discordia
+backends; the README lists the settings and log members.
+
+| Module | Responsibility |
+| --- | --- |
+| `logs.py` | One JSON formatter and handler on stdout for the root and Uvicorn loggers; applies `LOG_LEVEL` |
+| `request_context.py` | The request-id context variable, the ASGI middleware, the outbound header, AMQP correlation binding, and the starter for shared tasks |
+| `tracing.py` | OpenTelemetry setup, active only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
+
+`app/main.py` configures logging before it builds the application, so Uvicorn's
+own startup lines are JSON too. `LOG_LEVEL` is therefore read by a small settings
+class of its own; the rest of the configuration is still resolved in the lifespan.
+
+```mermaid
+sequenceDiagram
+  participant K as Kong
+  participant C as Communications
+  participant S as Servers / Users
+  participant B as RabbitMQ
+  participant P as Another Communications process
+  K->>C: request or WebSocket handshake, X-Request-ID
+  Note over C: id bound to the context; every log line carries request_id
+  C->>S: internal read, X-Request-ID (same on each retry)
+  C->>B: live fan-out event, AMQP correlation_id
+  B->>P: delivery
+  Note over P: listener rebinds request_id from correlation_id
+  C-->>K: response or handshake response, X-Request-ID
+```
+
+`RequestIdMiddleware` is the outermost application middleware, so requests the
+Gateway or internal-credential checks reject are logged with their id and still
+answer with the header. The id is a context variable: code awaited by the request
+and tasks it starts for its own socket see it without any parameter. That
+inheritance is wrong for tasks that outlive their creator. The per-channel,
+per-user and per-room fan-out listeners are created by whichever connection
+subscribes first and then serve every later one, so they are started with
+`start_shared_task` in an empty context. Each event a RabbitMQ listener receives
+then rebinds the listener to the publisher's `correlation_id`, or to none, which
+is how a delivery on a second process is logged under the request that caused it.
+The in-memory adapter used without a broker carries no id.
+
+Durable-event consumers (revocation, deletion, unread, live dispatch) bind a
+usable `correlation_id` for the duration of one handler call. Outbox publication
+carries none: the worker runs outside any request, and persisting the id would
+need a new field in the strictly validated `message_outbox` collection, hence a
+migration. A received id is used only when it matches the accepted token shape;
+anything else is ignored, because the value is logged and forwarded.
+
+Tracing instruments the application in `create_app` and is shut down last in the
+lifespan, from a worker thread because the final flush waits for the collector.
+The provider is passed to each instrumentation instead of being installed as the
+process-global provider. The log formatter reads the active span from the
+OpenTelemetry context, which is why `trace_id` and `span_id` need no coupling
+between the two modules. Shared listeners start without a parent span for the
+same reason they start without a request id. A WebSocket connection is one span
+for its whole life; operations inside it are child spans exported as they end,
+before their parent. Per-frame receive and send spans are excluded.
+
+The optional Datadog exporter (`app/integrations/datadog.py`) publishes business
+gauges and is unrelated to logs and traces.
+
 ## Health and lifecycle
 
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,

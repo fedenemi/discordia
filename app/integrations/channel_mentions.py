@@ -6,7 +6,9 @@ from uuid import UUID
 
 import httpx
 
-from app.core.config import ServersSettings
+from app.core.config import ResilienceSettings, ServersSettings
+from app.core.request_context import request_id_headers
+from app.integrations.resilience import DependencyReads
 from app.modules.messages.mentions import (
     ChannelMentionDecisionResult,
     MentionsDeniedError,
@@ -21,11 +23,24 @@ class HttpChannelMentionDecisionsProvider:
     Reuses the lifespan HTTP client, service credential, and timeout from ServersSettings.
     Network timeouts, connection drops, and HTTP 5xx responses fail closed as
     `MentionsUnavailableError` without being converted to plain text or silently swallowed.
+
+    The decision is read-only in Servers even though it is part of a send: it
+    writes nothing there, so the request itself is safe to repeat and runs through
+    the shared Servers ``DependencyReads`` policy. The message write that follows
+    in MongoDB is outside that policy and is never retried by it.
     """
 
-    def __init__(self, settings: ServersSettings, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        settings: ServersSettings,
+        client: httpx.AsyncClient,
+        reads: DependencyReads | None = None,
+    ) -> None:
         self._settings = settings
         self._client = client
+        self._reads = reads or DependencyReads(
+            "servers", ResilienceSettings(), settings.timeout_seconds
+        )
 
     async def get_mention_decisions(
         self,
@@ -43,7 +58,7 @@ class HttpChannelMentionDecisionsProvider:
             raise MentionsUnavailableError("Servers base URL is not configured")
 
         url = f"{self._settings.base_url.rstrip('/')}/internal/v1/channel-mention-decisions"
-        headers: dict[str, str] = {"Content-Type": "application/json"}
+        headers: dict[str, str] = {"Content-Type": "application/json", **request_id_headers()}
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
 
@@ -55,11 +70,13 @@ class HttpChannelMentionDecisionsProvider:
         }
 
         try:
-            response = await self._client.post(
-                url,
-                json=payload,
-                headers=headers,
-                timeout=self._settings.timeout_seconds,
+            response = await self._reads.run(
+                lambda: self._client.post(
+                    url,
+                    json=payload,
+                    headers=headers,
+                    timeout=self._settings.timeout_seconds,
+                )
             )
 
             return self._read_decision(response, targets)

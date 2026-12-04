@@ -1,5 +1,7 @@
 """Load typed application, MongoDB, migration, and health configuration."""
 
+from typing import Literal
+
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,6 +37,22 @@ class HealthSettings(BaseModel):
     """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class LoggingSettings(BaseSettings):
+    """Read ``LOG_LEVEL`` before the rest of the configuration is resolved.
+
+    Logging is configured when ``app.main`` is imported, so Uvicorn's first lines
+    already use the JSON format, while ``Settings`` is only built inside the
+    lifespan. An unknown level stops the import, and therefore the process, with
+    the same validation error as any other invalid setting. Names are uppercase
+    only; ``CRITICAL`` is not offered because nothing in the service logs above
+    ``ERROR``.
+    """
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
 class GatewayIngressSettings(BaseSettings):
@@ -174,6 +192,43 @@ class UsersSettings(BaseModel):
     timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
 
+class ResilienceSettings(BaseModel):
+    """Bound how hard Communications insists on an idempotent inter-service read.
+
+    One policy covers every decision read sent to Servers and Users. A transient
+    failure (connection error, timeout, or HTTP 502/503/504) is retried with
+    exponential backoff and jitter, at most ``retry_max_attempts`` attempts in
+    total and never past ``retry_budget_seconds`` for the whole call, so a retry
+    cannot hold a WebSocket command or HTTP request much longer than the single
+    timeout it replaced. A dependency whose own timeout is longer than the budget
+    uses that timeout as its budget, so one attempt is never cut short.
+    ``retry_max_attempts=1`` disables retries.
+
+    Each dependency also has a circuit breaker: after
+    ``breaker_failure_threshold`` consecutive transient failures it rejects calls
+    without sending them for ``breaker_open_seconds``, then admits one probe.
+    Rejected calls take the same fail-closed path as an unreachable dependency;
+    no setting here can turn an outage into a grant.
+    """
+
+    retry_max_attempts: int = Field(default=3, ge=1, le=5)
+    retry_base_delay_seconds: float = Field(default=0.1, gt=0, le=5)
+    retry_max_delay_seconds: float = Field(default=1.0, gt=0, le=10)
+    retry_budget_seconds: float = Field(default=4.0, gt=0, le=30)
+    breaker_failure_threshold: int = Field(default=5, ge=1, le=100)
+    breaker_open_seconds: float = Field(default=10.0, gt=0, le=300)
+
+    @model_validator(mode="after")
+    def validate_delay_bounds(self) -> "ResilienceSettings":
+        """Reject a backoff ceiling below the first delay it is meant to cap."""
+        if self.retry_max_delay_seconds < self.retry_base_delay_seconds:
+            raise ValueError(
+                "RESILIENCE_RETRY_MAX_DELAY_SECONDS must be at least "
+                "RESILIENCE_RETRY_BASE_DELAY_SECONDS"
+            )
+        return self
+
+
 class Settings(BaseSettings):
     """Compose runtime application settings from nested environment variables."""
 
@@ -208,6 +263,7 @@ class Settings(BaseSettings):
     outbox: OutboxSettings = Field(default_factory=OutboxSettings)
     servers: ServersSettings = Field(default_factory=ServersSettings)
     users: UsersSettings = Field(default_factory=UsersSettings)
+    resilience: ResilienceSettings = Field(default_factory=ResilienceSettings)
     presence_idle_timeout_seconds: int = Field(default=300, gt=0)
 
     @property

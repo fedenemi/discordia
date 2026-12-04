@@ -21,6 +21,7 @@ from aio_pika.abc import (
 )
 
 from app.core.config import RabbitMQSettings
+from app.core.request_context import accepted_request_id, bind_request_id, current_request_id
 from app.modules.realtime.adapter import FanoutPublishError, FanoutSubscriptionError
 
 logger = logging.getLogger(__name__)
@@ -87,7 +88,9 @@ class RabbitMQFanoutAdapter:
 
         The message is deliberately non-persistent. Any connection, confirmation or
         timeout failure becomes a safe error. Text callers recover from MongoDB;
-        voice callers withdraw admission, expire remote presence and rejoin.
+        voice callers withdraw admission, expire remote presence and rejoin. The
+        request id of the publishing request travels as the AMQP ``correlation_id``
+        property, never inside the body.
         """
         try:
             async with asyncio.timeout(self._settings.fanout_publish_timeout_seconds):
@@ -99,6 +102,7 @@ class RabbitMQFanoutAdapter:
                         body=message_json.encode("utf-8"),
                         content_type="application/json",
                         delivery_mode=aio_pika.DeliveryMode.NOT_PERSISTENT,
+                        correlation_id=current_request_id(),
                     ),
                     routing_key=self._routing_key(channel_id),
                     timeout=self._settings.fanout_publish_timeout_seconds,
@@ -112,7 +116,9 @@ class RabbitMQFanoutAdapter:
         Messages are acknowledged before yielding because this broker path is not a
         durable retry queue. If the local socket write fails, the caller owns recovery
         rather than broker redelivery into a different socket. Voice never replays old
-        negotiation data.
+        negotiation data. Each event rebinds the listener task's request id to the
+        publisher's ``correlation_id`` (or to none), so the delivery is logged under
+        the request that caused it, on whichever process receives it.
         """
         await self.prepare_subscription(channel_id)
         channel, queue = self._subscriptions[channel_id]
@@ -120,6 +126,7 @@ class RabbitMQFanoutAdapter:
             async with queue.iterator() as messages:
                 async for message in messages:
                     await message.ack()
+                    bind_request_id(accepted_request_id(message.correlation_id))
                     yield message.body.decode("utf-8")
         finally:
             current = self._subscriptions.get(channel_id)

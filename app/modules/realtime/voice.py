@@ -21,6 +21,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from pymongo.errors import PyMongoError
 
+from app.core.request_context import start_shared_task
 from app.integrations.channel_access import ChannelAccessVerifier
 from app.modules.messages.exceptions import ServerStreamFencedError
 from app.modules.realtime.adapter import FanoutAdapter, FanoutPublishError
@@ -407,7 +408,7 @@ class VoiceRooms:
             raise VoiceError("voice_unavailable") from None
         room = Room(server_id)
         self.rooms[channel_id] = room
-        room.listener = asyncio.create_task(self._listen(channel_id))
+        room.listener = start_shared_task(self._listen(channel_id))
         # The in-memory adapter binds when its iterator starts; RabbitMQ bound above.
         await asyncio.sleep(0)
 

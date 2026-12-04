@@ -14,7 +14,9 @@ from pydantic import (
     field_validator,
 )
 
-from app.core.config import InternalServiceIngressSettings, UsersSettings
+from app.core.config import InternalServiceIngressSettings, ResilienceSettings, UsersSettings
+from app.core.request_context import request_id_headers
+from app.integrations.resilience import DependencyReads
 from app.integrations.schemas import _parse_canonical_uuid
 
 
@@ -49,15 +51,24 @@ class PreferenceChangedEvent(BaseModel):
 
 
 class HttpActivityPreferences:
-    """Read fresh batches without exposing the credential or trusting malformed responses."""
+    """Read fresh batches without exposing the credential or trusting malformed responses.
+
+    The batch read changes nothing in Users, so it runs through the Users
+    ``DependencyReads`` policy (bounded retries plus a circuit breaker). An
+    exhausted or rejected read is still ``PreferencesUnavailable``.
+    """
 
     def __init__(
         self,
         settings: UsersSettings,
         auth: InternalServiceIngressSettings,
         client: httpx.AsyncClient,
+        reads: DependencyReads | None = None,
     ):
         self.settings, self.auth, self.client = settings, auth, client
+        self.reads = reads or DependencyReads(
+            "users", ResilienceSettings(), settings.timeout_seconds
+        )
 
     async def get(self, user_ids: list[UUID]) -> dict[UUID, str]:
         """Return existing profiles only; all transport and contract failures fail closed."""
@@ -65,12 +76,14 @@ class HttpActivityPreferences:
         if not self.settings.base_url or not credential or not 1 <= len(user_ids) <= 50:
             raise PreferencesUnavailable
         try:
-            response = await self.client.post(
-                self.settings.base_url.rstrip("/") + "/internal/v1/activity-preferences",
-                headers={self.auth.auth_header: credential},
-                json={"user_ids": [str(user_id) for user_id in user_ids]},
-                timeout=self.settings.timeout_seconds,
-                follow_redirects=False,
+            response = await self.reads.run(
+                lambda: self.client.post(
+                    self.settings.base_url.rstrip("/") + "/internal/v1/activity-preferences",
+                    headers={self.auth.auth_header: credential, **request_id_headers()},
+                    json={"user_ids": [str(user_id) for user_id in user_ids]},
+                    timeout=self.settings.timeout_seconds,
+                    follow_redirects=False,
+                )
             )
             if response.status_code != 200:
                 raise PreferencesUnavailable
