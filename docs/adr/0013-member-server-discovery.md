@@ -37,3 +37,23 @@ A suspended community's retained membership can still provide a bookmark, althou
 the community is excluded from results. The list is not automatically synchronized
 with creation on another client. No new migration, dependency or configuration is
 required. The Servers endpoint must be available before its client consumers.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — a list kept only in the browser.** It disappears on reload and
+  misses changes made on another device ("Why").
+- **Recorded — an unbounded query.** It becomes slower as memberships grow.
+- **Recorded — offset pagination.** Positions shift when newer memberships
+  arrive; a membership-ID bookmark does not.
+- **Recorded — a broker event or a copy of memberships in Users, Gateway or the
+  client.** HTTP gives the screen its immediate answer, so no copy is needed for
+  this read.
+- **Recorded — a snapshot held across pages.** Pages are live reads; a new join
+  may need the first page again and an invalid cursor restarts the list
+  ("Consequences").

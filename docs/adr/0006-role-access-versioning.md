@@ -138,7 +138,7 @@ Required field types and validation:
 These four fields are the complete payload persisted by role replacement.
 Member-mute producers use the same event type and retain their additional
 recipient, permission, restriction, and optional expiry fields as described in
-[ADR 0005](0005-temporary-member-mutes.md). Those fields are not copied into a
+[ADR 0014](0014-temporary-member-mutes.md). Those fields are not copied into a
 role-replacement row.
 
 A consumer implementing this role-invalidation contract must reject missing
@@ -154,7 +154,7 @@ who accepted the proposal; the payload does not identify either ownership
 participant or describe role cleanup. Receivers must requery Servers for the
 current owner and access state. The
 member-mute producer adds separate member-scoped fields under
-[ADR0005](0005-temporary-member-mutes.md); its `effective_until` field is
+[ADR 0014](0014-temporary-member-mutes.md); its `effective_until` field is
 optional, normalized to UTC when present, and an explicit null remains null.
 That mute-specific field is not part of a role-deletion or ownership-transfer
 payload.
@@ -365,3 +365,55 @@ transactions, and server-fence behavior. The focused event tests cover
 canonical envelope construction and mocked publisher calls. Neither proves
 RabbitMQ delivery, and no downstream consumer test proves access invalidation;
 those capabilities remain outside this service contract.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — computing before-and-after effective permissions, or publishing
+  affected-member lists.** Effective access combines overlapping roles with
+  owner and administrator bypass, so a per-member result means enumerating
+  members and computing each one's permissions. The server-wide fence keeps one
+  event with a fixed payload per real change, at the price of harmless extra
+  invalidation ("Wire contract and scope").
+- **Recorded — one version increment and one event per removed assignment when
+  a role is deleted.** A deletion advances `access_version` once and stores one
+  event, however many assignments or grants it removes ("Mutation-to-version
+  matrix").
+- **Recorded — using `Role.version` as the access revision.** It protects
+  optimistic edits and deletion of one role row; it is not a member access
+  version and does not replace the server counter ("Context and current
+  behavior").
+- **Recorded — a permission-diff service, injection seam, generic event
+  framework or new persistence module.** The mutations reuse the existing
+  models, operation-scoped session, outbox and transport ("Transactions,
+  concurrency, and publication").
+- **Recorded — a synthetic permission event when the default role changes, or
+  on every join.** Default selection is future-join policy and rewrites no
+  current assignment; a join already carries its bootstrap assignment inside
+  `servers.membership_changed.v1`.
+- **Recorded — a signed cursor, or a cursor used as a credential.** The cursor
+  is a position; every continuation rechecks the actor's current membership and
+  read authority ("Read snapshots and continuation").
+- **Recorded — numeric JSON for read revisions.** Read responses and cursors use
+  canonical decimal strings because a signed 64-bit revision must not pass
+  through JavaScript `Number`.
+- **Recorded — a cross-service permission lease or promised session eviction.**
+  No lease is introduced; every new access decision needs a fresh authoritative
+  check through Servers ("Consumer compatibility and limits").
+
+Source has moved since this record was written, without changing the decision:
+
+- Channel role overrides with deny rules now exist
+  ([ADR 0011](0011-channel-role-overrides.md), `ChannelRoleOverride` in
+  [`models.py`](../../app/modules/community/models.py)). The statement that the
+  model has no deny rows or channel overrides describes the earlier model.
+- Communications now binds `servers.permissions_changed.v1` on each instance's
+  revocation queue (`app/integrations/rabbitmq.py` in `discordia-communications`),
+  so "No permission-change consumer is implemented" no longer holds for
+  Communications. Notifications' main source still has no consumer for this
+  event.

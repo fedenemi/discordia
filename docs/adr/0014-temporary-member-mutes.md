@@ -1,4 +1,6 @@
-# ADR 0005: Model temporary member mutes as current access restrictions
+# ADR 0014: Model temporary member mutes as current access restrictions
+
+_Numbering note: this record was `0005-temporary-member-mutes.md` until 2026-12-04. It was renumbered because `0005-server-icon-creation.md` already used 0005; the content is unchanged._
 
 ## Context
 
@@ -62,3 +64,46 @@ committed change; it is not a permanent authorization lease.
   variable. Deploy the migration and matching Servers image together because
   readiness requires the exact head, table, and index. Downgrade deletes mute
   history; after real use, prefer a forward fix.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — muting by editing or removing the member's roles or grants.** The
+  restriction must suppress sending and speaking without rewriting durable
+  grants ("Context"), so no role or role grant is edited and expiry restores the
+  underlying grants without a write.
+- **Recorded — a scheduler or cleanup job that ends mutes.** The restriction
+  must expire even if no scheduler runs. The access query compares `expires_at`
+  with `clock_timestamp()`, so expiry needs no punctual job.
+- **Recorded — attaching the mute to the user ID.** A mute must never follow a
+  user into a later membership incarnation. It is bound to
+  `(server_id, membership_id)` and is deleted with that membership.
+- **Recorded — a uniqueness rule that embeds the current time.** The partial
+  index covers unrevoked rows without wall-clock time in a uniqueness predicate
+  ("Consequences"); the single effective mute is decided under the server lock.
+- **Recorded — a `servers.permissions_changed.v1` event at natural expiry.**
+  Natural expiry emits no such event. `effective_until` lets a consumer schedule
+  its own fresh decision, and `access_version` is not an authorization lease.
+- **Comparable — keeping the mute state in Communications, which owns the
+  sockets.** Servers must remain the permission authority and Communications
+  receives only an invalidation signal ("Context"). The
+  [engineering standards](../../../discordia-infra/docs/engineering-standards.md#security-and-errors)
+  keep authorization in the service that owns the resource.
+
+Source has moved since this record was written, without changing the decision:
+
+- Servers now also writes a `server.member.mute_updated` live event for natural
+  expiry when the mute is created, scheduled for the deadline and published by
+  the existing outbox worker
+  ([`live_events.py`](../../app/modules/community/live_events.py)). It is a
+  client cue; access is still restored by the query above, and no
+  `servers.permissions_changed.v1` event is emitted at expiry.
+- Communications now binds `servers.permissions_changed.v1` on each instance's
+  revocation queue (`app/integrations/rabbitmq.py` in `discordia-communications`),
+  so the DIS-217 revalidation named in "Consequences" exists.

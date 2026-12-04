@@ -33,3 +33,36 @@ The exact [HTTP and policy contract](../contracts/channel-role-overrides-v1.md)
 defines the six channel capabilities, delegation checks, revisions and rollout.
 No new service, broker, environment variable or dependency is needed. Servers
 adds one migration; rollback must never silently drop active restrictions.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — expressing a channel exception by editing the role's server
+  grants.** A local restriction would then silently change every other channel.
+- **Recorded — sharing the channel's metadata revision.** Unrelated renames
+  would conflict with permission edits.
+- **Recorded — resetting the permission revision when the last rule is
+  deleted.** An old form could then overwrite a later configuration.
+- **Recorded — a shared work queue for the change notice.** Every Communications
+  process owns different sockets, so a competing queue would miss some
+  recipients.
+- **Recorded — refreshing navigation only.** An old subscription could still
+  receive protected content, so text delivery rechecks access too.
+- **Recorded — a new service, broker, environment variable or dependency.**
+  None is needed; the server lock, access version and transactional outbox are
+  reused.
+- **Comparable — rules attached to individual members.** Each stored rule is
+  keyed by channel, role and permission (`ChannelRoleOverride` in
+  [`models.py`](../../app/modules/community/models.py)), and precedence comes
+  from the role hierarchy. A member-level rule has no position in that
+  hierarchy, so it would need a second precedence rule and a second delegation
+  check.
+- **Comparable — a flat "deny always wins" or "allow always wins" union.** The
+  decision resolves both restrictive and permissive conflicts by the configured
+  hierarchy; a flat rule would ignore the order that role managers administer.

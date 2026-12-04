@@ -928,3 +928,42 @@ Existing App validators reject unknown permission names. DIS-322 owns accepting
 `add_reactions` in shared Web/Android role/member contracts before the new grant
 is assigned in communities used by those clients. The Servers implementation can
 ship independently; a new role-permission editor control remains separate work.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — `manage_roles` as unrestricted delegation.** A limited member
+  could then grant `administrator` or another permission they do not hold. The
+  grant ceiling prevents that ("Consequences and compatibility").
+- **Recorded — hierarchy position as a second authorization rule for every
+  operation.** Only the reorder command uses position, because position is the
+  state being administered there and it changes channel-rule precedence
+  ("Role-administration authority").
+- **Recorded — a blanket ban on changing roles on one's own membership.** The
+  same-server, membership, authority and grant-ceiling rules already apply; only
+  permission replacement has the own-administrator guard.
+- **Recorded — authority from a role's name or position, the creator user ID,
+  platform staff status, Gateway admission or a client hint.** None of them
+  establishes role-management authority; ownership is the current
+  `owner_membership_id` and grants are explicit ("Gateway and service
+  ownership", "Verified current model").
+- **Recorded — applying a newly selected default role to existing members.**
+  The default is assigned only to later joins; selection rewrites no current
+  assignment ("Verified current model" and
+  [ADR 0006](0006-role-access-versioning.md)).
+- **Recorded — signed cursors.** The service adds no signature or secret because
+  every request reauthorizes the actor and validates the cursor's scope ("Read
+  authority, cursors, and revision representation").
+- **Recorded — a roster lock or frozen snapshot held between pages.** Pages are
+  current keyset reads; revision checks detect versioned changes and a vanished
+  anchor forces a restart ("Snapshot and completion limits").
+
+Source has moved since this record was written, without changing the decision:
+channel role overrides with deny rules now exist
+([ADR 0011](0011-channel-role-overrides.md)), so "There are no deny rows or
+channel overrides" in "Verified current model" describes the earlier model.

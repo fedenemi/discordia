@@ -50,3 +50,36 @@ There is no schema migration or new dependency. The current membership uniquenes
 default-role FK, active-ban index, access version, and outbox support this flow.
 The client `/invite` route must capture and clear the fragment, handle login, and
 submit the bearer in the body; that client behavior is not implemented here.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — making the join depend on RabbitMQ.** A synchronous broker
+  dependency could reject a valid join during an outage, or acknowledge an event
+  before the database transaction commits. The broker carries eventual
+  downstream state, not the join decision ("Why these choices").
+- **Recorded — waiting for Notifications before answering.** Servers is
+  immediately authoritative for membership and channel access; the committed
+  outbox row reaches Notifications later ("Decision").
+- **Recorded — answering an existing member without requiring a valid link, or
+  spending a use on the repeat.** Returning the current membership without
+  spending a use keeps retries safe. Still requiring an active link stops an
+  exhausted or revoked bearer from becoming a way to discover a server.
+- **Recorded — checking existing membership before the ban.** A retained or
+  concurrently changing membership row could then bypass moderation, so the ban
+  is checked first and ban writers take the same server lock.
+- **Recorded — validating the bearer only before taking the locks.** The first
+  check is needed to find the server; repeating it after both locks prevents
+  decisions on stale expiry, revocation or use counts, and the common lock order
+  gives the last use a single winner.
+- **Comparable — a distinct error for each failure cause (expired, revoked,
+  exhausted, banned).** The decision returns the same `404 Invitation
+  unavailable` for all of them and keeps the bearer, its hash and the server
+  identity out of errors; the record's stated concern is that a bearer must not
+  reveal a server.
