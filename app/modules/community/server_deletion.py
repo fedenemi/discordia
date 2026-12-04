@@ -14,6 +14,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.core.action_log import log_action
 from app.modules.community.administration import AdministrativeActor, StaffRequiredError
 from app.modules.community.models import Membership, Server, ServerDeletion
 from app.modules.community.server_deletion_schemas import (
@@ -78,6 +79,7 @@ async def delete_server(
     requested_at = (clock or (lambda: datetime.now(UTC)))()
     deletion = await repository.start_deletion(server, actor.user_id, requested_at)
     await repository.commit()
+    log_action("Server deleted", server_id=server_id, actor_user_id=actor.user_id, by_staff=True)
     return _response(deletion)
 
 
@@ -121,6 +123,7 @@ async def delete_server_as_owner(
 
     deletion = await repository.start_deletion(server, user_id, datetime.now(UTC))
     await repository.commit()
+    log_action("Server deleted", server_id=server_id, actor_user_id=user_id, by_staff=False)
     return _owner_response(deletion)
 
 

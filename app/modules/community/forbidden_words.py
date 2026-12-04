@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.db.transactions import read_only_repeatable_read
 from app.modules.community import repository
 from app.modules.community.live_events import record_live_event, server_permission_audience
@@ -124,7 +125,8 @@ async def save_words(
     if body.forbidden_words_version != str(server.forbidden_words_version):
         raise HTTPException(status_code=409, detail="Forbidden words version conflict")
     current = await _snapshot(session, server)
-    if current.words != body.words:
+    changed = current.words != body.words
+    if changed:
         if server.forbidden_words_version == 2**63 - 1:
             raise HTTPException(status_code=409, detail="Forbidden words version exhausted")
         await session.execute(delete(ForbiddenWord).where(ForbiddenWord.server_id == server_id))
@@ -144,4 +146,6 @@ async def save_words(
         forbidden_words_version=str(server.forbidden_words_version),
     )
     await session.commit()
+    if changed:
+        log_action("Forbidden words replaced", server_id=server_id, actor_user_id=user_id)
     return result

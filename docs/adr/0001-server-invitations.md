@@ -102,3 +102,37 @@ older test-only redemption probe establishes lock ordering; the real join endpoi
 and its ban, membership, and event tests are documented in the
 [redemption decision](0003-invitation-redemption.md). Client landing screens remain
 separate work.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — a signed JWT as the invitation link.** Expiry, use counts and
+  revocation need current database state on every attempt, so a self-contained
+  token adds nothing ("Link and storage choices").
+- **Recorded — storing the bearer in a recoverable form so a lost creation
+  response can be replayed.** Only the SHA-256 of the decoded bytes is stored. A
+  retry creates another link, and the unused one is listed and revoked. The
+  record accepts that cost instead of keeping recoverable secrets.
+- **Recorded — a slow password hash for the token.** The token is 32 random
+  bytes, which resists guessing; slower hashes exist for secrets that people
+  choose.
+- **Recorded — a new `manage_invites` permission.** Creation reuses
+  `create_invites`. Listing and revoking are scoped by owner or `administrator`
+  authority, or else to the caller's own links, so ordinary members cannot revoke
+  each other's invitations ("Permission policy").
+- **Recorded — building the link from the request `Host` header.** The link uses
+  the configured `INVITATIONS_LANDING_URL`. HTTP is accepted only for loopback or
+  the exact local-testing opt-in, which is forbidden in production.
+- **Recorded — revoking through RabbitMQ.** Revocation is a synchronous decision
+  in one database; a queue could only delay it ("Transaction walkthrough").
+- **Comparable — carrying the bearer in the URL path or query string.** The
+  record puts it in the fragment because a fragment is not sent in the initial
+  frontend HTTP request, and it requires redemption in a request body with no
+  analytics or log capture. A path or query value would reach the web origin on
+  the first load.

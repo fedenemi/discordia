@@ -1,11 +1,13 @@
 """Verify the strict content-free Communications message-target adapter."""
 
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
 import pytest
 
+from app.core.request_context import REQUEST_ID_HEADER, bound_request_id
 from app.integrations.communications import (
     MESSAGE_REPORT_TARGET_PATH,
     HttpMessageReportTargetReader,
@@ -110,3 +112,57 @@ async def test_reader_maps_network_failure_without_exposing_details() -> None:
             )
 
     assert str(error.value) == ""
+
+
+@pytest.mark.asyncio
+async def test_reader_forwards_the_bound_request_identifier_and_only_then() -> None:
+    seen: list[str | None] = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get(REQUEST_ID_HEADER))
+        return httpx.Response(200, json=successful_payload())
+
+    async with httpx.AsyncClient(
+        base_url="http://communications", transport=httpx.MockTransport(transport)
+    ) as client:
+        reader = HttpMessageReportTargetReader(client, "X-Internal", "secret")
+        with bound_request_id("kong-request-0005"):
+            await reader.read(SERVER, CHANNEL, MESSAGE)
+        await reader.read(SERVER, CHANNEL, MESSAGE)
+
+    assert seen == ["kong-request-0005", None]
+
+
+@pytest.mark.asyncio
+async def test_reader_logs_outcomes_without_credential_or_provider_detail(caplog) -> None:
+    calls = 0
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("private provider detail", request=request)
+        return httpx.Response(503, json={"detail": "private provider body"})
+
+    caplog.set_level(logging.DEBUG, logger="app.integrations.communications")
+    async with httpx.AsyncClient(
+        base_url="http://communications", transport=httpx.MockTransport(transport)
+    ) as client:
+        reader = HttpMessageReportTargetReader(client, "X-Internal", "secret-credential")
+        for _ in range(2):
+            with pytest.raises(MessageReportTargetProviderError):
+                await reader.read(SERVER, CHANNEL, MESSAGE)
+
+    assert calls == 2
+    records = [
+        (record.levelname, record.getMessage())
+        for record in caplog.records
+        if record.name == "app.integrations.communications"
+    ]
+    assert records == [
+        ("WARNING", "Message report target read failed error=ConnectError"),
+        ("DEBUG", "Message report target read status=503"),
+        ("WARNING", "Message report target read rejected status=503"),
+    ]
+    assert "secret-credential" not in caplog.text
+    assert "private provider" not in caplog.text

@@ -33,3 +33,37 @@ state without each processing every receipt.
   deployment decision.
 - Without RabbitMQ configuration, Servers keeps accepted work in its outbox;
   running the complete cleanup requires the broker and both consumers.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — deleting the Communications and Notifications data inside the
+  HTTP request.** An authorized deletion would wait on two other databases and
+  fail midway when either service is down ("Why"). The local fence removes access
+  at once and RabbitMQ carries the later work to each owner.
+- **Recorded — one receipt queue per Servers process.** A single durable work
+  queue lets several Servers processes share the same PostgreSQL state without
+  each of them processing every receipt ("Why").
+- **Recorded — treating the broker's publisher confirmation as completion.** A
+  confirmation proves routing, not remote deletion; the tombstone is complete
+  only after both owners' receipts ("Consequences").
+- **Comparable — publishing to RabbitMQ directly from the request, without an
+  outbox row.** The
+  [redemption record](0003-invitation-redemption.md#why-these-choices) rejects a
+  synchronous broker dependency for the same kind of write: an outage could
+  reject valid work, or an event could be acknowledged before the database
+  transaction commits. The
+  [engineering standards](../../../discordia-infra/docs/engineering-standards.md#data-and-configuration)
+  also require a defined order between commit and publication so that retries
+  cannot lose or duplicate work silently.
+- **Comparable — Servers deleting the rows in the other services' databases.**
+  The
+  [engineering standards](../../../discordia-infra/docs/engineering-standards.md#services-and-boundaries)
+  forbid one service querying another's database, and the decision above has
+  each owner delete only its own data.

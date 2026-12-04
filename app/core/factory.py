@@ -12,6 +12,9 @@ from app.core.config import GatewayIngressSettings, Settings
 from app.core.errors import register_exception_handlers
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
+from app.core.log_config import LogSettings, configure_logging
+from app.core.request_context import RequestIdMiddleware
+from app.core.tracing import Tracing, TracingSettings
 from app.db.outbox_wake import OutboxWake, OutboxWakeListener
 from app.db.session import create_database_engine, create_session_factory
 from app.integrations.communications import HttpMessageReportTargetReader
@@ -102,14 +105,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     Database resources are created when the application lifespan starts and are
     disposed when it ends. An explicit settings object may be supplied by tests
     or alternate process entrypoints.
+
+    Logging and tracing are set up here rather than in the lifespan: the server
+    writes its first lines before startup runs, and request tracing has to wrap
+    the middleware stack before it is built. Like the Gateway credential, both
+    read the process environment when no settings object is supplied, because
+    the complete settings cannot be loaded at import time. The lifespan applies
+    the log level again once they are, so a level set only in ``.env`` takes
+    effect from startup onwards.
     """
+    configure_logging((settings.log if settings is not None else LogSettings()).level)
+    tracing = Tracing(settings.tracing if settings is not None else TracingSettings())
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         resolved_settings = settings or Settings()
+        configure_logging(resolved_settings.log.level)
         application.state.settings = resolved_settings
         application.state.server_icon_storage = build_server_icon_storage(resolved_settings)
         engine = create_database_engine(resolved_settings)
+        tracing.instrument_engine(engine)
         application.state.engine = engine
         session_factory = create_session_factory(engine)
         application.state.session_factory = session_factory
@@ -129,6 +144,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 follow_redirects=False,
                 trust_env=False,
             )
+            tracing.instrument_http_client(communications_client)
             application.state.message_report_target_reader = HttpMessageReportTargetReader(
                 communications_client,
                 resolved_settings.internal.service_auth_header,
@@ -137,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             if resolved_settings.rabbitmq is not None:
+                tracing.instrument_broker()
                 handler = InboundCommunityEventHandler(session_factory)
                 transport = RabbitMqCommunityTransport(resolved_settings.rabbitmq, handler)
                 await transport.start()
@@ -173,12 +190,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if communications_client is not None:
                 await communications_client.aclose()
             await engine.dispose()
+            await tracing.shutdown()
 
     application = FastAPI(
         title="Discordia Servers",
         version="0.1.0",
         lifespan=lifespan,
     )
+    application.state.tracing = tracing
+    tracing.instrument_app(application)
 
     @application.middleware("http")
     async def private_metric_responses(request, call_next):
@@ -203,6 +223,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.endswith("/forbidden-words"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    # Added last so it is outermost: rejections made by the middleware above are
+    # logged and answered with the request identifier too.
+    application.add_middleware(RequestIdMiddleware)
 
     application.include_router(forbidden_words_router)
     application.include_router(health_router)

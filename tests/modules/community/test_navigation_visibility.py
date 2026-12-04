@@ -6,7 +6,18 @@ from uuid import uuid4
 
 import pytest
 
+from app.modules.community.access_repository import NavigationSendAccess
 from app.modules.community.service import get_server_navigation
+
+
+@pytest.fixture(autouse=True)
+def send_access():
+    """Stand in for the send-decision statement these visibility cases do not exercise."""
+    with patch(
+        "app.modules.community.service.find_navigation_send_access",
+        new=AsyncMock(return_value=NavigationSendAccess(frozenset(), None)),
+    ) as mock:
+        yield mock
 
 
 @pytest.mark.parametrize(

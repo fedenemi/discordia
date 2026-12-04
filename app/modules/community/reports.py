@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from app.core.action_log import log_action
+
 ReportStatus = Literal["pending", "reviewed", "dismissed"]
 TerminalReportStatus = Literal["reviewed", "dismissed"]
 
@@ -283,6 +285,13 @@ class ModerationReportService:
             max(self._clock(), report.created_at),
         )
         await self._repository.commit()
+        log_action(
+            "Moderation report resolved",
+            server_id=server_id,
+            report_id=report_id,
+            status=status,
+            actor_user_id=actor_user_id,
+        )
         return result
 
     async def _message_preflight(
@@ -349,6 +358,13 @@ class ModerationReportService:
             server_id, reporter_user_id, command, target, self._clock()
         )
         await self._repository.commit()
+        log_action(
+            "Moderation report created",
+            server_id=server_id,
+            report_id=result.id,
+            target_type=target.type,
+            reporter_user_id=reporter_user_id,
+        )
         return result, True
 
     async def _validate_final_target(

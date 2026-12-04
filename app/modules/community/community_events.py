@@ -171,6 +171,12 @@ class CommunityOutboxPublisherWorker:
             else:
                 row.published_at = datetime.now(UTC)
                 row.last_error_code = None
+                logger.debug(
+                    "Community event publication confirmed event_id=%s type=%s attempt=%s",
+                    row.id,
+                    row.event_type,
+                    row.attempt_count,
+                )
             return True
 
 

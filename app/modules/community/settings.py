@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.db.transactions import read_only_repeatable_read
 from app.integrations.object_storage import (
     ServerIconStorage,
@@ -96,7 +97,8 @@ async def save_settings(
             if image is not None:
                 uploads[kind] = await storage.upload(image)
     server = await _lock_settings(session, user_id, server_id, request)
-    if _settings_change(server, request):
+    changed = _settings_change(server, request)
+    if changed:
         await settings_repository.stage_settings_change(
             session,
             server,
@@ -108,6 +110,8 @@ async def save_settings(
         )
     response = settings_response(server)
     await session.commit()
+    if changed:
+        log_action("Server settings saved", server_id=server_id, actor_user_id=user_id)
     return response
 
 
