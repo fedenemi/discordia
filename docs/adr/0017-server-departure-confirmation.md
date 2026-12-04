@@ -32,3 +32,23 @@ Login and resources belonging to other servers retain their existing lifetimes.
 This local cleanup does not acknowledge broker delivery or remote socket closure.
 Reuse the existing server membership contract and resource owners; no endpoint,
 dependency, configuration, schema or background retry queue is added.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — optimistically hiding the server.** It would mistake an uncertain
+  response for success.
+- **Recorded — treating `204` as proof of current absence.** It would hide a concurrent
+  rejoin, because Servers acknowledges requests that target obsolete membership IDs; the
+  extra read costs one round trip.
+- **Recorded — automatically replaying DELETE or retargeting a replacement membership.**
+  Neither happens; a replacement membership requires fresh confirmation.
+- **Recorded — a background retry queue.** None is added; a failed write or follow-up
+  read preserves context and offers a read-only membership check.
+- **Comparable — deleting "my membership of this server" without reading it first.**
+  DELETE targets the exact membership ID read before confirmation, which is what allows
+  a replacement membership to be told apart from the confirmed one.

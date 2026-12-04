@@ -10,6 +10,7 @@ controls and coverage of each client are documented per app:
   [product coverage](apps/web/docs/product-coverage.md), [backend integration](apps/web/docs/backend-integration.md)
 - Android: [architecture](apps/mobile/docs/architecture.md), [design](apps/mobile/docs/design.md),
   [product coverage](apps/mobile/docs/product-coverage.md), [backend integration](apps/mobile/docs/backend-integration.md)
+- Both clients: [design system and accessibility](docs/ux/design-system.md)
 
 The feature paragraphs below remain accurate for Shared behavior and backend
 contracts. Where they describe where a control sits, a screen flow, or a past

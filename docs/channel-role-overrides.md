@@ -83,7 +83,7 @@ Navigation loss retires unavailable targets; a changed login retires the workspa
 while renewing the same login preserves it. Stale navigation disables editing.
 
 The entry uses `canManageChannelPermissions`, independently of deletion authority.
-Servers authorizes all reads and writes. The [native decision](adr/0023-android-channel-permissions.md)
+Servers authorizes all reads and writes. The [native decision](adr/0031-android-channel-permissions.md)
 records ownership and consent choices. No dependency, migration, or application
 environment variable is added; rebuild the APK to deliver the native UI.
 
@@ -105,7 +105,7 @@ real Shared HTTP adapters, checking scoped saves, unchanged global grants, denia
 and lost-reply recovery. This uses a native test renderer, not an installed Android
 renderer. APK layout, touch, TalkBack and cross-instance socket eviction remain
 separate checks; the latter belongs to DIS-347's Communications checks.
-See the [client decision](adr/0020-channel-role-overrides-client.md).
+See the [client decision](adr/0030-channel-role-overrides-client.md).
 
 ### Shared provider verification
 

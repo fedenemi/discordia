@@ -30,10 +30,12 @@ hides controls. Servers rechecks authority, capacity and name uniqueness.
   and is never replayed. Web encodes the file as a Blob; Android passes
   `customEmojiMultipart` (Expo `File`), like server settings images.
 - `servers/useCustomEmojis.ts`: `useCustomEmojis(serverId, adapter, active)` loads the
-  catalog, exposes `canManage`, `upload`, `remove`, `refresh`, `mutationError` and
-  `acknowledged`. Local validation runs before dispatch (CA2). Every acknowledged
-  or uncertain mutation re-reads the catalog. Server or login changes retire late
-  results; there is no polling.
+  catalog and exposes `catalog`, `loading`, `error`, `pending`, `canManage`,
+  `validateUpload`, `upload`, `remove`, `refresh`, `mutationError`,
+  `clearMutationError` and `acknowledged`. Local validation runs before dispatch
+  (CA2). Every acknowledged or uncertain mutation re-reads the catalog. The hook
+  reads when it becomes active and again on the `server.emojis.changed` live
+  event; server or login changes retire late results and there is no polling.
 - `messages/customEmojiTokens.ts`: a message token is `<:name:uuid>`.
   `customEmojiSegments(text, lookup)` returns an image segment only when the id is
   in the current catalog and `:name:` otherwise (deleted or foreign emojis), so
@@ -55,19 +57,30 @@ hides controls. Servers rechecks authority, capacity and name uniqueness.
 
 ## Platform handoff
 
-| Behavior       | Web                                           | Android                                                      |
-| -------------- | --------------------------------------------- | ------------------------------------------------------------ |
-| Management     | Administration → Emojis (`CustomEmojisPanel`) | Administration → Emojis (`CustomEmojisPanel`)                |
-| File choice    | `<input type="file">` limited to PNG/WebP/GIF | existing Expo image picker with the emoji validator          |
-| Delete         | inline confirmation                           | inline confirmation                                          |
-| Message tokens | `EmojiText` inline `<img>`                    | `EmojiText` inline `Image` inside `Text`                     |
-| Composer       | `ComposerEmojiPicker` beside Send             | `ComposerEmojiTrigger` + `ComposerEmojiList` above the input |
-| Reactions      | chips and picker use `ReactionGlyph`          | chips and message-sheet choices use `ReactionGlyph`          |
+Checked against source on 2026-12-04. Paths are relative to `apps/web/src` and
+`apps/mobile/src`.
 
-Every member sees the catalog and its `x/50` capacity; upload and delete controls
-appear only when `can_manage` is true (CA4). The conversation reads the catalog
-when it mounts and refreshes it when a picker opens. Direct messages have no
-server catalog and keep showing the raw token text.
+| Behavior       | Web                                                                                                            | Android                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Management     | server administration → Emojis: `EmojisSection` in `features/admin/sections/general/Catalogs.tsx`              | server administration → Emojis: `EmojisSection` in `features/admin/ContentSections.tsx`                              |
+| File choice    | `EmojiUpload`: a file `Field` that accepts PNG, WebP and GIF                                                   | `UploadEmoji`: `pickImage` (`platform/adminFiles.ts`, Expo image picker); the Shared validator reports the error     |
+| Delete         | `EmojiTile`: trash button, then inline **Borrar** / **Cancelar**                                               | `EmojiRow`: **Eliminar** sends the deletion at once, with no confirmation step                                       |
+| Message tokens | `EmojiText` in `features/messages/MessageParts.tsx`: inline `<img>` whose `alt` and `title` are the token text | `EmojiText` / `EmojiImage` in `features/messages/MessageContent.tsx`: `Image`, or the token text if loading fails    |
+| Composer       | `EmojiPicker` popup in `features/messages/Composer.tsx`, toggled by the **Emojis del servidor** button         | `EmojiTray` strip in `features/messages/Composer.tsx`, toggled by the **Emojis del servidor** tool                   |
+| Reactions      | chips: `Reactions` / `ReactionGlyph` in `MessageParts.tsx`; message menu: first eight `channelReactionOptions` | chips: `ReactionChip` in `features/messages/MessageList.tsx`; message sheet: `QuickReactions` in `MessageSheets.tsx` |
+
+Every member sees the catalog and how many of its `capacity` slots are used.
+Upload and delete controls appear only when `can_manage` is true (CA4); Web
+shows a no-permission hint in place of the upload form. The conversation reads
+the catalog when it mounts (on Android, while the app is in the foreground) and
+again on `server.emojis.changed`; opening a picker does not start a read. Direct
+messages have no server catalog and keep showing the raw token text.
+
+The Web message menu takes the first eight entries of `channelReactionOptions`,
+and that list starts with the twelve common Unicode reactions. The Web client
+therefore has no control that adds a new custom-emoji reaction; a custom reaction
+already on a message can be toggled from its chip. Android lists every option,
+including the server catalog.
 
 ## Verification
 

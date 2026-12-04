@@ -31,3 +31,23 @@ Ordinary in-session renewal and explicit logout retain their existing behavior.
 The rejected alternative was treating every failed check as logout: simpler, but
 it confused “not reachable” with “not authenticated.” HTTP remains the session-check
 transport; RabbitMQ still handles asynchronous revocation of existing sockets.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — treating every failed check as logout.** Simpler, but it confused "not
+  reachable" with "not authenticated" and discarded data that was still valid.
+- **Recorded — retrying the startup refresh automatically.** A lost response may have
+  consumed the one-use refresh token; the person chooses **Reintentar**.
+- **Recorded — opening protected screens from saved data during an outage.** The
+  decision grants no offline access; login and protected routes stay behind the startup
+  check.
+- **Recorded — a startup check per platform.** One Shared hook serves both, and React
+  effect replay observes the same promise instead of issuing a second refresh.
+- **Comparable — a refresh-token grace period or coordination between browser tabs.**
+  The consequences state that neither exists. A grace period would change the refresh
+  contract that Users owns; tab coordination is client work this decision does not add.
