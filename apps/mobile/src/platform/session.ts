@@ -15,16 +15,13 @@ import {
 } from '@discordia/shared';
 import * as SecureStore from 'expo-secure-store';
 
+import { gatewayStorageKey, startupGatewayOrigin } from './gatewayEnvironment';
 import { createGoogleProofProvider } from './googleProof';
 
-const SESSION_KEY = 'discordia.session';
-const PIN_KEY = 'discordia.pin';
-
 /** The only backend the app talks to. Missing configuration fails at startup. */
-export const apiBaseUrl = normalizeApiBaseUrl(
-  process.env.EXPO_PUBLIC_API_BASE_URL,
-  'EXPO_PUBLIC_API_BASE_URL',
-);
+export const apiBaseUrl = normalizeApiBaseUrl(startupGatewayOrigin(), 'Gateway origin');
+const SESSION_KEY = gatewayStorageKey('discordia.session', apiBaseUrl);
+const PIN_KEY = gatewayStorageKey('discordia.pin', apiBaseUrl);
 
 function hasUser(value: { user?: { email?: unknown; displayName?: unknown } }) {
   return (
