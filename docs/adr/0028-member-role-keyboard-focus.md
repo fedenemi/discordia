@@ -8,6 +8,15 @@
 
 Status: accepted.
 
+## Context
+
+In the inline Members directory, assigning or removing a role disables controls
+while the change is pending; these disabled controls are the existing mutation
+guards. A disabled button can lose browser focus, and removing a role deletes its
+button entirely, so keyboard users can lose their place. Escape has competing
+meanings: closing an open role picker, collapsing a member, or closing the retained
+standalone modal.
+
 ## Decision
 
 Keep the current inline Members directory. Before assigning or removing a role,

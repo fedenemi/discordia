@@ -25,10 +25,21 @@ consent/checks when its workspace changes. These hooks add no command transport 
 terminal registry. `useRetiredServerIds` exposes the existing login fence read-only
 for route/history and matching-resource guards.
 
-The [owner API v1](../../../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+The [owner API v1](../../../discordia-servers/docs/adr/0008-server-deletion-events.md#owner-api-v1)
 is authoritative for HTTP, authorization, normalization, audit and purge semantics.
 Its agreed documentation is in DIS-302; new routes require DIS-310's backend implementation. Existing staff
 DELETE, events and receipts retain that contract. Client code calls only Gateway.
+
+## Context
+
+Server owners need to delete a whole server through the owner API that Servers
+defines. Deletion is terminal but completes in stages: Servers commits it at once,
+while Communications and Notifications purge their data later and report receipts.
+The requester can lose the HTTP response, log out or restart before learning the
+outcome, and other members only observe the deletion through existing signals.
+Every client resource tied to the server (list pages, navigation, notification
+scope, chat, presence and voice) must be retired without affecting other servers or
+the login.
 
 ## Decision and alternatives
 
@@ -377,3 +388,21 @@ protocol, purge worker or automatic retry queue. Backend routes must be deployed
 before clients enable this capability; existing purge consumers remain prerequisites.
 Client rollback can remove presentation, never restore a terminal server or cancel
 committed cleanup. Reference storage is a convenience, not a restoration mechanism.
+
+## Consequences
+
+- A validated acknowledgement retires the server's workspace at once, even while
+  remote purge is pending; only a validated `completed` status permits
+  completed-purge feedback.
+- Each account keeps device-local server UUID references for an explicit **Check
+  deletion** read. They are locators, never proof or authority, and clearing
+  browser or app data removes them.
+- The client never retries the destructive POST or polls status automatically;
+  uncertainty is resolved only by an explicit read-only check.
+- Deletion does not log out or touch other servers: a call or view on another
+  server survives.
+- No new environment variables, migrations, dependencies, Gateway routes, realtime
+  protocol or retry queue are added, but backend routes must be deployed before
+  clients enable the capability.
+- Rolling back the client removes presentation only; it cannot restore a terminal
+  server or cancel committed cleanup.

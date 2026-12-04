@@ -8,6 +8,14 @@
 > offers a local participant mute. The 2026-12-03 requirements audit tracks the
 > missing feature as WP-20. The decision is kept as history and is unchanged.
 
+## Context
+
+A participant may want to stop hearing one other participant without changing what
+anyone else hears. Calls are peer-to-peer, so each remote participant arrives as
+its own received WebRTC tracks, and native Android playback has no HTML audio
+element to silence. Participants are identified by temporary participant IDs, so
+the same account can appear in several tabs.
+
 ## Decision
 
 Web and Android disable the selected participant's received audio tracks using

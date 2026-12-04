@@ -1,5 +1,16 @@
 # ADR 0006: Session-wide unread indicators
 
+## Context
+
+Web and Mobile show unread badges for servers and text channels, but unread state
+and scope access belong to Notifications. Live changes reach the clients over a
+Gateway `/ws` feed whose deliveries can have gaps, arrive as duplicates, or stop
+during reconnects, token renewal, backgrounding and source outages, so badge values
+must always be recoverable from an authoritative snapshot. The feed has to outlive
+route changes within a session and be fully retired on logout or session
+replacement. The number of servers, reads and frames a session handles must also
+stay bounded.
+
 ## Decision
 
 Notifications remains authoritative for unread state and scope access. Web and

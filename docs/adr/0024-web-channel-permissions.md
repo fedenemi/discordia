@@ -2,6 +2,16 @@
 
 Status: accepted.
 
+## Context
+
+Administrators need to set per-channel exceptions for a role: inherit the normal
+rule, allow, or deny. Servers owns effective permissions, and the
+[Shared decision](0032-channel-role-overrides-client.md) owns the editor's save and
+recovery semantics, so Web has to decide where the editor lives and how a draft,
+its confirmation and an uncertain save survive the administration UI. Navigation
+reports a capability to manage permissions, but that capability or the logical
+login can change while a draft is open.
+
 ## Decision and reason
 
 Put the editor in Administration → Channels, alongside channel organization.
@@ -31,7 +41,7 @@ another save. A successful save and failed navigation refresh remain distinct.
 Only currently visible channels can be selected. Android presentation is separate.
 No new dependency, contract, environment variable or migration is introduced.
 
-The [Shared decision](0030-channel-role-overrides-client.md) owns save/recovery
+The [Shared decision](0032-channel-role-overrides-client.md) owns save/recovery
 semantics; the [guide](../channel-role-overrides.md) explains the controls.
 
 ## Alternatives discarded
@@ -54,4 +64,4 @@ does not record that they were evaluated when the decision was made.
   The state blocks it until discard or read/adoption.
 - **Comparable — a Web-specific adapter or editor state.** Web uses Shared's existing
   adapter and editor, whose save and recovery semantics
-  [ADR 0030](0030-channel-role-overrides-client.md) records.
+  [ADR 0032](0032-channel-role-overrides-client.md) records.

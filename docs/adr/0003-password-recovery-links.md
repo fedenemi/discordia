@@ -1,5 +1,15 @@
 # ADR 0003: Recovery links in Web and Mobile
 
+## Context
+
+Password recovery emails a one-use proof (`reset_id` and `token`) that must open a
+reset form on Web and, when the app is installed, on Android. The proof works like
+a credential: placing it in HTTP requests, copied URLs, browser history or
+persistent storage widens its exposure. One email link has to serve both clients
+without changing the Notifications contract, and Users decides whether the link is
+valid. Opening the Android app from a link relies on a custom scheme that another
+installed app could also register.
+
 ## Decision
 
 The email carries `reset_id` and `token` in the fragment (`#`) of a Web link.

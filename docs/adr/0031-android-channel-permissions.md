@@ -6,6 +6,17 @@ Numbering: this record was `0023-android-channel-permissions.md` until 2026-12-0
 became 0031 because the number 0023 was already taken by the older
 [Web camera record](0023-web-camera.md); the decision is unchanged.
 
+## Context
+
+Android administrators need the same per-channel role overrides as Web, edited
+through Shared's editor and Gateway adapter, whose revisions and recovery are
+defined by the [Shared decision](0032-channel-role-overrides-client.md). On Android
+the controls live in a native Sheet that Back, Close and management navigation can
+hide, which must not erase an uncertain save. Channel permission management and
+channel deletion are separate powers with different owners and eligible actors.
+Consent given for one draft must not carry over to a changed choice, target or
+login.
+
 ## Decision and reason
 
 - Reuse Shared's editor and Gateway adapter. Android presents choices; Servers
@@ -33,7 +44,7 @@ rules; it does not restore unsaved edits.
 No new backend contract, dependency, migration or application variable is needed.
 Native test-renderer integration does not establish installed-device acceptance.
 
-The [Shared decision](0030-channel-role-overrides-client.md) owns revisions and
+The [Shared decision](0032-channel-role-overrides-client.md) owns revisions and
 recovery; the [client guide](../channel-role-overrides.md) owns the walkthrough
 and verification commands.
 

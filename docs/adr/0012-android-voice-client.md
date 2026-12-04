@@ -9,6 +9,17 @@
 The screen-sharing exception in [ADR 0027](0027-android-screen-sharing.md)
 supersedes the foreground-only policy below while a presentation is active.
 
+## Context
+
+Android needs the voice calls that Web already offers
+([ADR 0011](0011-web-voice-client.md)), but browser media APIs are unavailable in
+React Native and Expo Go does not include a native WebRTC module. The native
+client shares Shared's voice event parser and session boundary, which serialize
+session operations to protect the single-use refresh token. Android can pause a
+still-visible activity for a permission dialog, so React Native AppState alone
+cannot tell that dialog from leaving the app. Calls that continue in the
+background would require an explicit service, lifecycle and notification design.
+
 ## Decision
 
 Use `react-native-webrtc` with its Expo config plugin and a development build.
