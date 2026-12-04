@@ -31,6 +31,7 @@ docker build --tag discordia-gateway:local .
 docker run --rm --entrypoint kong discordia-gateway:local \
   config parse /etc/kong/kong.yaml
 bash tests/run-unit.sh discordia-gateway:local
+bash tests/assert-client-ip-contract.sh discordia-gateway:local
 
 # Run from the DIS-264 Gateway worktree after the sibling Users worktree exists.
 bash tests/assert-registration-recovery-contract.sh \
@@ -84,6 +85,16 @@ Nginx worker environment so the custom plugin can read it at request time. A
 remote `DISCORDIA_COMMUNICATIONS_BASE_URL` also replaces the local two-instance
 Compose upstream entirely, preventing Compose-only DNS names from reaching a
 Render deployment.
+
+Render reaches the container through its own proxies, so the TCP peer is never the
+client. When `RENDER=true` (set by Render) the entrypoint defaults
+`KONG_TRUSTED_IPS=127.0.0.1,10.0.0.0/8`, `KONG_REAL_IP_HEADER=X-Forwarded-For` and
+`KONG_REAL_IP_RECURSIVE=on`, so per-IP rate limits key on the real client instead of
+putting every user in one bucket. Set any of the three explicitly to override it.
+After deploying, confirm that the first field of a public request in the access log
+is the caller's public address. If it is a CDN edge address, add that provider's
+ranges to `KONG_TRUSTED_IPS`. See
+[ADR 0008](docs/adr/0008-client-address-behind-render.md).
 
 `DISCORDIA_USERS_BASE_URL` replaces every Users upstream, including the dedicated
 registration service. The registration timeout policy therefore adds no environment

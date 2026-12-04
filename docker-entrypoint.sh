@@ -102,6 +102,20 @@ awk -v cors_file="$cors_file" '
 ' "$config_rendered" > "${config_rendered}.tmp"
 mv "${config_rendered}.tmp" "$config_rendered"
 
+# Render never connects a client to this container directly: the public request
+# passes Render's edge and private proxies, and the last hop is a loopback proxy in
+# the instance. Without this block Kong takes that hop as the client, so every user
+# shares one "per IP" rate-limit bucket. Trusting only Render's own hops and reading
+# X-Forwarded-For from the right makes Kong stop at the first address Render did
+# not add itself; values a client writes into the header sit further left and are
+# never reached. Local Compose has no proxy in front, so the header stays untrusted
+# there. The three settings can be overridden per deployment.
+if [ "${RENDER:-}" = "true" ]; then
+    export KONG_TRUSTED_IPS="${KONG_TRUSTED_IPS:-127.0.0.1,10.0.0.0/8}"
+    export KONG_REAL_IP_HEADER="${KONG_REAL_IP_HEADER:-X-Forwarded-For}"
+    export KONG_REAL_IP_RECURSIVE="${KONG_REAL_IP_RECURSIVE:-on}"
+fi
+
 export KONG_DECLARATIVE_CONFIG="$config_rendered"
 export KONG_PROXY_LISTEN="0.0.0.0:${PORT:-8000}"
 
