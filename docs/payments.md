@@ -1,6 +1,6 @@
 # Payments
 
-Discordia uses two payment providers ([ADR 0007](adr/0007-payment-providers.md)):
+Discordia uses two payment providers ([ADR 0015](adr/0015-payment-providers.md)):
 
 | Users | Provider | Currency | Points (one-time) | Premium (recurring) |
 | --- | --- | --- | --- | --- |

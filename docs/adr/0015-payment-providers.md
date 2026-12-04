@@ -1,9 +1,12 @@
-# ADR 0007: Mercado Pago and PayPal as payment providers
+# ADR 0015: Mercado Pago and PayPal as payment providers
 
 - Status: Accepted
 - Date: 2026-11-11
 - Issue: DIS-379
 - Related: DIS-16, DIS-93, DIS-94, DIS-95
+- Renumbered: 2026-12-04, from 0007 to 0015. Two records carried the number 0007;
+  [platform status](0007-platform-status-ownership-and-polling.md) was committed first
+  and keeps it. The decision below is unchanged.
 
 ## Context
 
@@ -59,6 +62,25 @@ webhooks. Setup and the exact mock contracts are in the [payments guide](../paym
 The owning business service is not decided here. DIS-93, DIS-94 and DIS-95 currently
 carry the Users label; the owner records its own payment, entitlement, currency and
 idempotency decisions when that work starts.
+
+## Alternatives discarded
+
+This section was added on 2026-12-04. It restates, as a list, the options the Context
+table and the Decision above already compare; it adds no new evaluation.
+
+- **Stripe.** Its sign-up country list does not include Argentina, and registering
+  under another country would break its terms. It is excluded for that reason, even
+  though its official `stripe-mock` is the best local tooling of the options compared.
+- **A merchant of record (Polar.sh, Lemon Squeezy, Paddle).** Each charges about
+  5% + 50¢ per sale, bills in USD only, and could not be confirmed to pay out to
+  Argentina (Polar pays out through Stripe).
+- **Mercado Pago as the only provider.** An Argentine account bills in ARS; USD is
+  available only through a cross-border program that is not documented for Argentina,
+  so users outside Argentina could not be billed in USD.
+- **PayPal as the only provider.** PayPal does not bill in ARS, so users in Argentina
+  could not be billed in their own currency.
+- **Mercado Pago's Checkout Pro Preferences API.** Mercado Pago marks it as soon to be
+  discontinued, so point purchases use the Orders API instead.
 
 ## Consequences
 
