@@ -83,7 +83,8 @@ export type SocialServices = {
 /**
  * Adapters used only by server administration. The server's own settings,
  * forbidden words, custom emojis, metrics and deletion hang off
- * `servers.settings`, `servers.forbiddenWords`, and so on.
+ * `servers.settings`, `servers.forbiddenWords`, and so on. `transfers` is also
+ * read for the whole login, to tell a member about an ownership offer.
  */
 export type AdminServices = {
   roles: ReturnType<typeof createGatewayRolesAdapter>;

@@ -11,3 +11,29 @@ Expo Router receives the native fragment, copies the bearer to process memory, c
 Mobile reuses the shared DIS-128 redemption adapter. It asks for confirmation, sends the bearer in the protected request body, and opens the returned server on either `200` or `201`. The existing detail and list screens reload Servers data. An unavailable invitation and a ban share Servers' safe `404`; a lost response is reported as uncertain because membership may already have committed.
 
 Physical Android link acceptance and a live Gateway run remain required before claiming integrated device delivery. No new dependency, schema, or configuration is introduced.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — verified Android App Links with domain configuration.** The decision
+  avoids adding them for this issue because Android already owns the `discordia`
+  scheme. [ADR 0003](0003-password-recovery-links.md) records the limit of that
+  choice: another app can register a custom scheme, and public distribution requires
+  an App Link.
+- **Recorded — storing the bearer in SecureStore.** It stays in process memory and is
+  discarded on logout, a different login, cancellation, success or restart.
+  [ADR 0004](0004-web-invitation-entry.md) records that persisting it would retain a
+  shareable secret beyond the visit.
+- **Recorded — launching the app automatically from the browser.** The handoff is
+  explicit: the landing page passes the bearer only after the person chooses to open
+  the app (ADR 0004).
+- **Comparable — a second, native link emitted by Servers.** Servers still emits one
+  HTTPS landing link for Web, and this decision introduces no new dependency, schema
+  or configuration.
+- **Comparable — a Mobile-specific redemption client.** Mobile reuses the shared
+  DIS-128 redemption adapter, so both clients send the bearer the same way and treat
+  `200`, `201`, the shared `404` and a lost response alike.

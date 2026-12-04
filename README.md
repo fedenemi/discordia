@@ -10,6 +10,7 @@ controls and coverage of each client are documented per app:
   [product coverage](apps/web/docs/product-coverage.md), [backend integration](apps/web/docs/backend-integration.md)
 - Android: [architecture](apps/mobile/docs/architecture.md), [design](apps/mobile/docs/design.md),
   [product coverage](apps/mobile/docs/product-coverage.md), [backend integration](apps/mobile/docs/backend-integration.md)
+- Both clients: [design system and accessibility](docs/ux/design-system.md)
 
 The feature paragraphs below remain accurate for Shared behavior and backend
 contracts. Where they describe where a control sits, a screen flow, or a past
@@ -91,15 +92,15 @@ Native APK compilation uses `scripts/build-local-android.mjs`; see
 
 For a standalone APK to copy to a physical Android phone, run
 `bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
-uses this App source context, bundles the resolved public Gateway URL, enables
-HTTP only in the disposable local testing native project, and exports a signed
-testing APK. Metro and host Node/Java/SDK installations are not required.
-The wrapper prints its absolute output path; rerun and reinstall after source or
-LAN address changes. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase
-Android config as a BuildKit secret to enable push. This local signing key and HTTP policy are unsuitable for
-public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
-for configuration and physical-phone smoke checks. For an APK that talks to the
-deployed Gateway over HTTPS, use the workflow described in [Android APK](#android-apk).
+uses this App source context and exports a signed testing APK. It bundles the
+Android Render and localhost Gateway origins. To try Local with a connected USB
+device, run `adb reverse tcp:18006 tcp:18006` and choose **Local** on sign-in.
+Switching servers does not require a new APK. Rebuild only when App source or a
+bundled address changes. Metro and host Node/Java/SDK installations are not
+required. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase Android
+config as a BuildKit secret to enable push. The disposable signing key is for
+testing only. See [Android backend integration](apps/mobile/docs/backend-integration.md).
+GitHub Actions builds the same APK for releases; see [Android APK](#android-apk).
 
 The root install applies two version-pinned security backports for braces and
 decode-uri-component, which have no compatible published fixes for this workspace.
@@ -141,6 +142,8 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Web (Tu cuenta → Perfil) and Android (Vos) show the own profile as a read-only summary before editing: photo, name, activity status, custom status, description and the registration date as "Miembro desde". Shared's `useOwnProfile` keeps the last confirmed profile on screen while it is read again and shows a saved profile at once; `getOwnActivityLabel` names a manual preference (No molestar, Invisible) and otherwise the effective presence. "Editar perfil" opens the editor, and a confirmed save returns to the summary with a success toast. No Gateway contract, dependency, environment variable or migration is added.
+
 Reload/startup waits for session validation. If the check is unavailable, Web and
 Android retain their saved restoration data and offer **Reintentar** without opening
 protected screens. Rejected credentials still require login. See the
@@ -175,11 +178,15 @@ icon URLs appear in server navigation and detail.
 
 Web and Android ownership-transfer panels consume the existing authenticated
 Servers contract through Gateway. They display the owner membership, select only
-current roster memberships, require confirmation before proposing or responding,
+current roster memberships, require a second confirming step before proposing,
 and keep uncertain mutations explicit rather than automatically resending them.
+A member who is offered a server sees it in a banner above the workspace, with
+Aceptar and Rechazar, without opening that server's settings: a session-wide
+shared owner reads the pending request of every listed server at sign-in and
+follows `server.ownership_transfer.changed` afterwards.
 Servers remains the authorization authority. See the [ownership-transfer guide](docs/ownership-transfers.md)
-for the paths, membership-incarnation rule, non-revealing pending read, and
-Verification handoff.
+for the paths, membership-incarnation rule, non-revealing pending read, offer
+discovery limits, and Verification handoff.
 
 Web and Android owner deletion uses the management danger section, current-owner
 and typed-name confirmation, UUID-only account recovery and scoped workspace
@@ -332,6 +339,20 @@ Gateway socket, preserves composer drafts, and reconciles missing historical
 messages after reconnect without inventing backend tombstones. Communications
 reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
+
+Web and Android keep a channel readable and disable its composer when Servers
+navigation says the member cannot write there: `can_send_messages: false` on the
+channel, with `mute_expires_at` when an active mute is the cause. The composer
+then shows "No podés escribir en este canal." or "Estás silenciado hasta" the
+deadline as an `es-AR` short time (with the date when the mute ends another
+day). Shared maps the fields to `canSendMessages` and `muteExpiresAt`; an absent
+field means the member may write, and a present malformed one rejects the
+response. The hint is not a permission lease: Communications authorizes every
+send, and a refused send still reports "No tenés permiso para enviar mensajes en
+este canal.". Navigation is re-read on the member's own
+`server.member.mute_updated` event, when the known deadline passes, and on the
+existing navigation invalidation for role and channel-rule changes, so the
+composer follows without a reload.
 
 Web and Android let a user confirm a Users-owned block or unblock from an existing
 server-message author or direct-conversation participant and reverse it from the
@@ -502,16 +523,18 @@ values are compiled into the APK, so they are variables and never secrets:
 | `ANDROID_API_BASE_URL`     | Yes      | Credential-free HTTPS origin of the deployed Gateway, without a path. The run fails before building when it is not HTTPS.   |
 | `ANDROID_GOOGLE_CLIENT_ID` | No       | Public Web OAuth client ID passed as `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Empty hides Google login, as in the local testing APK. |
 
-`scripts/android-build-target.mjs` derives the build target from the Gateway origin. An
-HTTPS origin produces an APK with Android cleartext traffic disabled, and the build fails
-unless the packaged manifest agrees; `http://<IPv4>` remains the LAN testing build with
-cleartext enabled. Any other origin is rejected. `build-info.json` records the origin,
-source revision, `cleartext_http`, `signing` and `push_notifications` of each APK.
+The workflow passes `ANDROID_API_BASE_URL` to the builder as `EXPO_PUBLIC_API_RENDER_URL`.
+`scripts/build-local-android.mjs` rejects anything but a bare HTTPS origin, and fails
+unless the APK carries the network policy that permits cleartext traffic to `localhost`
+only. The published APK is the same build as the local one: it also bundles
+`http://localhost:18006` and shows the server selector on sign-in, which reaches a local
+stack only over `adb reverse`. `build-info.json` records both origins, the source
+revision, `signing` and `push_notifications` of each APK.
 
 Limits of the published APK:
 
 - **Debug signature.** The release variant is signed with the debug key of the generated
-  Android project (`"signing": "debug-key"`), not with a release key. It installs as a
+  Android project (`"signing": "local-testing-only"`), not with a release key. It installs as a
   sideloaded APK only: enable installation from unknown sources, and it cannot be
   uploaded to Google Play. A release-signed build would need a private keystore kept out
   of Git, repository secrets for the keystore, its password, the key alias and the key

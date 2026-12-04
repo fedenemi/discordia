@@ -109,6 +109,13 @@ const paths = {
     </>
   ),
   // Android-only chrome from here on.
+  cloud: <Path d="M5.5 15.5h9a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.5 1 3 3 0 0 0 .1 6Z" />,
+  computer: (
+    <>
+      <Rect x="2.5" y="3.5" width="15" height="10" rx="1.5" />
+      <Path d="M10 13.5v3m-3 0h6" />
+    </>
+  ),
   back: <Path d="m12 4-6 6 6 6" />,
   chevronUp: <Path d="m6 12 4-4 4 4" />,
   menu: <Path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />,

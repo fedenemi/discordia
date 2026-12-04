@@ -4,7 +4,11 @@ import {
   clearActiveSession,
   setAuthenticatedUser,
 } from '../auth/activeSession';
-import { readMockProfile, type OwnProfile } from './profile';
+import {
+  formatRegistrationDate,
+  readMockProfile,
+  type OwnProfile,
+} from './profile';
 import { useOwnProfile } from './useOwnProfile';
 
 const user = { email: 'test@example.test', displayName: 'Test user' };
@@ -42,6 +46,7 @@ describe('own profile lifecycle', () => {
     const { result } = renderHook(() => useOwnProfile(reader));
     expect(result.current.state.status).toBe('loading');
     await waitFor(() => expect(result.current.state.status).toBe('error'));
+    expect(result.current.profile).toBeUndefined();
     act(() => result.current.retry());
     expect(result.current.state.status).toBe('loading');
     await waitFor(() =>
@@ -103,7 +108,63 @@ describe('own profile lifecycle', () => {
       await late.promise.catch(() => {});
     });
     expect(result.current.state).toEqual({ status: 'loading' });
+    expect(result.current.profile).toBeUndefined();
     expect(reader).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the last confirmed profile while it is read again, even if that fails', async () => {
+    const again = deferred<OwnProfile>();
+    const reader = vi
+      .fn()
+      .mockResolvedValueOnce(profile)
+      .mockReturnValueOnce(again.promise);
+    const { result } = renderHook(() => useOwnProfile(reader));
+    await waitFor(() => expect(result.current.profile).toEqual(profile));
+
+    act(() => result.current.retry());
+    expect(result.current.state.status).toBe('loading');
+    expect(result.current.profile).toEqual(profile);
+
+    await act(async () => {
+      again.reject(new Error('down'));
+      await again.promise.catch(() => {});
+    });
+    expect(result.current.state.status).toBe('error');
+    expect(result.current.profile).toEqual(profile);
+  });
+
+  it('shows a saved profile at once and replaces it with the next read', async () => {
+    const saved = { ...profile, displayName: 'Saved' };
+    const authoritative = { ...saved, description: 'Bio' };
+    const next = deferred<OwnProfile>();
+    const reader = vi
+      .fn()
+      .mockResolvedValueOnce(profile)
+      .mockReturnValueOnce(next.promise);
+    const { result } = renderHook(() => useOwnProfile(reader));
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+
+    act(() => result.current.accept(saved));
+    expect(result.current.profile).toEqual(saved);
+
+    await act(async () => {
+      next.resolve(authoritative);
+      await next.promise;
+    });
+    expect(result.current.profile).toEqual(authoritative);
+    expect(reader).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not show a kept profile to another account', async () => {
+    const reader = vi
+      .fn()
+      .mockResolvedValueOnce(profile)
+      .mockReturnValueOnce(new Promise<OwnProfile>(() => {}));
+    const { result } = renderHook(() => useOwnProfile(reader));
+    await waitFor(() => expect(result.current.profile).toEqual(profile));
+
+    act(() => setAuthenticatedUser({ ...user, email: 'next@example.test' }));
+    expect(result.current.profile).toBeUndefined();
   });
 
   it('does not publish an unfinished read after leaving the screen', async () => {
@@ -133,5 +194,24 @@ describe('own profile lifecycle', () => {
       displayName: 'Test user',
       registeredAt: '2026-09-01',
     });
+  });
+});
+
+describe('registration date', () => {
+  it('formats the instant Users sends as a long Spanish date', () => {
+    expect(formatRegistrationDate('2026-09-01T12:00:00Z')).toBe(
+      '1 de septiembre de 2026',
+    );
+  });
+
+  it('keeps the calendar day of a value without a time', () => {
+    expect(formatRegistrationDate('2026-09-01')).toBe(
+      '1 de septiembre de 2026',
+    );
+  });
+
+  it('shows nothing for a missing or unreadable date', () => {
+    expect(formatRegistrationDate(null)).toBeNull();
+    expect(formatRegistrationDate('private')).toBeNull();
   });
 });

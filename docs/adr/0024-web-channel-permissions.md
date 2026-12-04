@@ -31,5 +31,27 @@ another save. A successful save and failed navigation refresh remain distinct.
 Only currently visible channels can be selected. Android presentation is separate.
 No new dependency, contract, environment variable or migration is introduced.
 
-The [Shared decision](0020-channel-role-overrides-client.md) owns save/recovery
+The [Shared decision](0030-channel-role-overrides-client.md) owns save/recovery
 semantics; the [guide](../channel-role-overrides.md) explains the controls.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — a global role checkbox editor.** It cannot represent the local
+  three-state exception (inherit, allow, deny).
+- **Recorded — unmounting the editor when administration closes.** It could forget an
+  uncertain save and make an unsafe retry look like a new edit.
+- **Recorded — a second modal for confirmation.** The inline confirmation keeps the
+  selected rules visible and reachable by ordinary keyboard navigation.
+- **Recorded — treating the navigation capability as authority to save.** It only
+  offers the editor; Servers owns effective permissions and a backend denial still
+  removes the form.
+- **Recorded — switching the selected pair while a draft or recovery is unresolved.**
+  The state blocks it until discard or read/adoption.
+- **Comparable — a Web-specific adapter or editor state.** Web uses Shared's existing
+  adapter and editor, whose save and recovery semantics
+  [ADR 0030](0030-channel-role-overrides-client.md) records.

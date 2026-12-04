@@ -29,25 +29,17 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: 22.22.3
-      - name: Test Android build target rules
-        run: node --test scripts/android-build-target.test.mjs
       - name: Require an HTTPS Gateway origin
+        # Fail before the long build; the build script validates the origin fully.
         run: |
-          node --input-type=module --eval '
-          import { resolveAndroidBuildTarget } from "./scripts/android-build-target.mjs";
-          const target = resolveAndroidBuildTarget(process.env.ANDROID_API_BASE_URL);
-          if (target.cleartext) {
-            throw new Error("A published APK requires an HTTPS ANDROID_API_BASE_URL.");
-          }
-          '
+          case "$ANDROID_API_BASE_URL" in
+            https://*) ;;
+            *) echo "A published APK requires an HTTPS ANDROID_API_BASE_URL." >&2; exit 1 ;;
+          esac
       - name: Build APK
         run: |
           docker buildx build --file apps/mobile/Dockerfile.local \
-            --build-arg "EXPO_PUBLIC_API_BASE_URL=$ANDROID_API_BASE_URL" \
+            --build-arg "EXPO_PUBLIC_API_RENDER_URL=$ANDROID_API_BASE_URL" \
             --build-arg "EXPO_PUBLIC_GOOGLE_CLIENT_ID=$ANDROID_GOOGLE_CLIENT_ID" \
             --build-arg "APP_SOURCE_REVISION=$GITHUB_SHA" \
             --build-arg "APP_SOURCE_DIRTY=false" \

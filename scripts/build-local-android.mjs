@@ -1,12 +1,8 @@
 /**
- * Build and inspect a standalone APK inside the disposable Android image.
+ * Build and inspect a standalone local APK inside the disposable Android image.
  * Only public build inputs enter the bundle. Generated native edits are confined
- * to this image, so the maintained Expo configuration stays unchanged.
- *
- * The Gateway origin selects the target (see android-build-target.mjs): a LAN
- * HTTP IPv4 origin yields the local testing APK with cleartext enabled, and an
- * HTTPS origin yields the APK published by CI with cleartext disabled. Both are
- * signed with the generated project's debug key, never with a release key.
+ * to this image. The testing APK uses the maintained Android loopback policy
+ * and the generated debug signing key.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -19,7 +15,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { resolve } from 'node:path';
-import { resolveAndroidBuildTarget } from './android-build-target.mjs';
 
 const FIREBASE_SECRET = '/run/secrets/google_services';
 
@@ -93,9 +88,18 @@ function verifyFirebasePackaging(apk, aapt, cwd) {
   }
 }
 
-const endpoint = resolveAndroidBuildTarget(
-  process.env.EXPO_PUBLIC_API_BASE_URL,
-);
+const local = new URL(process.env.EXPO_PUBLIC_API_LOCAL_URL ?? '');
+const render = new URL(process.env.EXPO_PUBLIC_API_RENDER_URL ?? '');
+if (
+  local.protocol !== 'http:' ||
+  local.hostname !== 'localhost' ||
+  render.protocol !== 'https:' ||
+  ![local, render].every((url) => url.href === `${url.origin}/`)
+) {
+  throw new Error(
+    'Android requires an HTTP localhost and an HTTPS Render Gateway origin.',
+  );
+}
 const firebase = selectFirebaseConfiguration();
 const mobile = resolve('apps/mobile');
 run(
@@ -104,21 +108,6 @@ run(
   mobile,
 );
 const android = resolve(mobile, 'android');
-const manifestPath = resolve(android, 'app/src/main/AndroidManifest.xml');
-// State the cleartext policy explicitly for both targets instead of inheriting
-// whatever the generated project or a config plugin happens to declare.
-const manifest = readFileSync(manifestPath, 'utf8');
-const cleartextManifest = manifest.replace(
-  /android:usesCleartextTraffic="[^"]*"/g,
-  '',
-);
-writeFileSync(
-  manifestPath,
-  cleartextManifest.replace(
-    '<application ',
-    `<application android:usesCleartextTraffic="${endpoint.cleartext}" `,
-  ),
-);
 run(
   'sh',
   ['gradlew', '--no-daemon', '--max-workers=2', 'assembleRelease'],
@@ -142,25 +131,23 @@ const packagedManifest = run(
   android,
   true,
 );
-const cleartextPackaged = /usesCleartextTraffic[^\n]*0xffffffff/.test(
-  packagedManifest,
-);
-if (cleartextPackaged !== endpoint.cleartext) {
-  throw new Error(
-    endpoint.cleartext
-      ? 'The testing APK must permit its local HTTP Gateway.'
-      : 'An APK for an HTTPS Gateway must not permit cleartext traffic.',
-  );
+if (
+  !/networkSecurityConfig/.test(packagedManifest) ||
+  !entries.includes('res/xml/discordia_network_security.xml')
+) {
+  throw new Error('The Android APK lacks its localhost-only HTTP policy.');
 }
 const bundle = spawnSync('unzip', ['-p', apk, 'assets/index.android.bundle'], {
   maxBuffer: 64 * 1024 * 1024,
 });
 if (
   bundle.status !== 0 ||
-  !bundle.stdout.includes(Buffer.from(endpoint.origin))
+  ![local, render].every((url) =>
+    bundle.stdout.includes(Buffer.from(url.origin)),
+  )
 ) {
   throw new Error(
-    'The bundled Gateway URL does not match the resolved endpoint.',
+    'The Android bundle does not contain both configured Gateway origins.',
   );
 }
 if (firebase) {
@@ -175,14 +162,12 @@ writeFileSync(
   '/output/build-info.json',
   JSON.stringify(
     {
-      gateway_url: endpoint.origin,
+      gateway_url: local.origin,
+      render_gateway_url: render.origin,
       source_revision: process.env.APP_SOURCE_REVISION,
       source_dirty: process.env.APP_SOURCE_DIRTY === 'true',
       standalone: true,
-      // Both targets carry the debug signature; the name tells a reader of the
-      // artifact whether it is the LAN build or the one CI publishes.
-      signing: endpoint.cleartext ? 'local-testing-only' : 'debug-key',
-      cleartext_http: endpoint.cleartext,
+      signing: 'local-testing-only',
       push_notifications: Boolean(firebase),
     },
     null,

@@ -30,3 +30,22 @@ No new acknowledgement protocol, retry queue, endpoint, dependency, configuratio
 or migration is introduced. Retry negotiates fresh participation and never replays
 old SDP/ICE. See the [room protocol](../../../discordia-communications/docs/voice-protocol.md)
 and [verification](../voice-departure.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — waiting for `voice_left` before stopping media.** It would keep the
+  microphone live during a network failure.
+- **Recorded — closing only the socket.** Established WebRTC media would keep running.
+- **Recorded — keeping the voice socket open after an explicit leave.** It is
+  unnecessary for these clients: messaging, voice observation and unread feeds own
+  separate sockets.
+- **Recorded — a new acknowledgement protocol or retry queue for leaving.** None is
+  introduced; disconnect cleanup is the fallback, and the visible confirmation describes
+  local audio shutdown only.
+- **Recorded — reusing a departed attempt to rejoin.** A departed attempt is terminal;
+  retry negotiates fresh participation and never replays old SDP or ICE, so late
+  callbacks cannot restore media.

@@ -1,6 +1,7 @@
 import {
   useActionToasts,
   useNotificationSession,
+  useOwnershipTransferOfferServers,
   useServerDetail,
   useServerList,
   useServerUnreadSnapshots,
@@ -482,6 +483,7 @@ export function ServersTab({
   target?: ChannelTarget;
 }) {
   const list = useServerList(serversAdapter);
+  useOwnershipTransferOfferServers(list.data);
   const selection = useSelectedServer(list.data);
   const [sheet, setSheet] = useState<SheetState>();
   useInvitationLink(invitationToken, setSheet);

@@ -30,3 +30,22 @@ token. The custom scheme is therefore limited to local development. Public
 distribution requires a verified Android App Link for the Web domain and the
 published app's signing configuration. Users verifies that the token is valid
 and single-use, but cannot protect it if another app steals it first.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — the proof in the path or query of the link.** It would be included in
+  the initial HTTP request; a fragment is not sent when the page loads.
+- **Recorded — persistent storage of the proof.** It would extend the lifetime of a
+  one-use proof, so both clients keep it in memory only.
+- **Recorded — leaving Expo's initial URL in place on Mobile.** Replacing the route
+  could read it again and repeat navigation.
+- **Recorded — a second email link for Mobile.** One Web link serves both clients, so
+  the Notifications contract does not change.
+- **Deferred, not discarded — a verified Android App Link.** The text above limits the
+  custom scheme to local development, because another app can register it, and states
+  that public distribution requires an App Link for the Web domain and the published
+  app's signing configuration. This record does not adopt it.

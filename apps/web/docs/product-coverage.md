@@ -36,6 +36,8 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Mentions with a picker (members, roles, everyone where permitted).
 - Image and PDF attachments by picker, paste or drop.
 - Forbidden-word rejection shown at the composer.
+- Read-only channels and active mutes keep the history readable and disable the
+  composer, which shows the reason (and the time a mute ends) as its prompt.
 - Read progress and the "new messages" divider.
 - Server-wide message search in the right panel.
 - "Personas del canal" in the same right panel: who can see the selected text
@@ -53,9 +55,12 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Public profile card from a message author or a DM header: description,
   presence, servers in common, block/unblock, start a DM.
 - Presence dots and the own activity preference.
-- Account settings: profile (name, description, avatar), activity, security
-  (2FA set-up with a locally rendered QR, recovery codes, disable), blocked
-  users.
+- Account settings: profile, activity, security (2FA set-up with a locally
+  rendered QR, recovery codes, disable), blocked users. The profile tab opens
+  as a read-only summary (photo, name, activity status, custom status,
+  description, "Miembro desde") with "Editar perfil"; the form edits name,
+  custom status, description and avatar, and a confirmed save returns to the
+  summary with a "Perfil guardado." toast.
 - Notification centre: recent mentions and direct messages; a row opens its
   channel or conversation.
 
@@ -88,7 +93,9 @@ Sections are offered according to the permissions Servers reports
 - Invitaciones: create, list, revoke.
 - Emojis and Palabras prohibidas.
 - Métricas with 7, 30 and 90-day presets.
-- Transferir propiedad.
+- Transferir propiedad: the proposal is confirmed in a second step, and the
+  proposer sees the pending request there. The member who is offered a server
+  sees a banner above the workspace, on any screen, with Aceptar and Rechazar.
 - Eliminar servidor: name confirmation and outcome recovery.
 - Roles: create, permissions, order, delete, members of a role.
 - Miembros: assign roles, kick, ban, mute.
@@ -133,6 +140,10 @@ Limits that come from the backend contract:
 - A call can start only from a conversation that already has an id (at least one
   exchanged message).
 - A proposed ownership transfer cannot be cancelled by the proposer.
+- Servers has no read of the ownership offers addressed to a user. The banner
+  asks each listed server for its pending request at sign-in and after a
+  reconnection; an offer for a server on a page of the list that was never
+  loaded appears only when its live event arrives.
 - No friends list, typing indicators, pins, replies or threads, embeds, read
   receipts, group DMs, server discovery, invitation preview, role or category
   rename endpoint, or avatar removal.
