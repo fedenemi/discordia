@@ -24,7 +24,8 @@ Pages are current reads: changing an anchor's name or state can invalidate a cur
   restarts the applied search from page one; do not optimistically patch account state.
 - Offer manual refresh for external changes, including reactivation. Keep reads
   independent of mutation events and preserve shared 401/403 and uncertain-command
-  behavior. Backend reactivation exists; its Backoffice controls remain separate work.
+  behavior. Suspended rows offer the matching confirmed reactivation under the same
+  rules; see [Architecture](../architecture.md#user-reactivation).
 
 ## Alternatives and consequences
 

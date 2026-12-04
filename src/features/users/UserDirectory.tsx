@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { liveEvents, useLiveRefresh } from '../../lib/live/useLiveRefresh';
 import type { UserFilters, UserSummary } from './directory';
+import { UserReactivation } from './UserReactivation';
 import { UserSuspension } from './UserSuspension';
 import { useUserDirectory } from './useUserDirectory';
 import './users.css';
@@ -29,12 +30,20 @@ export function UserDirectory() {
         disabled={!!selected}
         onSelect={setSelected}
       />
-      {selected && (
+      {selected?.status === 'active' && (
         <UserSuspension
           key={selected.id}
           user={selected}
           onClose={() => setSelected(null)}
           onSuspended={directory.restart}
+        />
+      )}
+      {selected?.status === 'suspended' && (
+        <UserReactivation
+          key={selected.id}
+          user={selected}
+          onClose={() => setSelected(null)}
+          onReactivated={directory.restart}
         />
       )}
     </section>
@@ -180,16 +189,14 @@ function UserRow({
         >
           Investigate
         </Link>
-        {user.status === 'active' && (
-          <button
-            className="secondary-button"
-            disabled={disabled}
-            aria-label={`Suspend ${user.email}`}
-            onClick={() => onSelect(user)}
-          >
-            Suspend
-          </button>
-        )}
+        <button
+          className="secondary-button"
+          disabled={disabled}
+          aria-label={`${user.status === 'active' ? 'Suspend' : 'Reactivate'} ${user.email}`}
+          onClick={() => onSelect(user)}
+        >
+          {user.status === 'active' ? 'Suspend' : 'Reactivate'}
+        </button>
       </td>
     </tr>
   );

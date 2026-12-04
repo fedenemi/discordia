@@ -298,6 +298,38 @@ describe('user investigation', () => {
       `/api/v1/users/admin/${userId}/suspensions`,
     );
   });
+
+  it('reactivates a suspended account from the dossier after confirmation and rereads Users', async () => {
+    let reactivated = false;
+    const suspended = accountBody({
+      account: { ...accountBody().account, status: 'suspended' },
+    });
+    fetchMock.mockImplementation((input: string, options: RequestInit) => {
+      if (options.method === 'POST') {
+        reactivated = true;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(
+        input.includes('/users/admin/')
+          ? json(reactivated ? accountBody() : suspended)
+          : route(input),
+      );
+    });
+    renderAt(`/users/${userId}`);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Reactivate ada@example.test' }),
+    );
+    expect(requests().some(request => request.method === 'POST')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm reactivation' }));
+    await screen.findByText(/is active\. The user must sign in again\./);
+    await screen.findByRole('button', { name: 'Suspend ada@example.test' });
+    expect(
+      within(screen.getByRole('region', { name: 'Account' })).getByText('Active'),
+    ).toBeTruthy();
+    expect(requests().find(request => request.method === 'POST')?.path).toBe(
+      `/api/v1/users/admin/${userId}/reactivations`,
+    );
+  });
 });
 
 describe('server investigation', () => {
