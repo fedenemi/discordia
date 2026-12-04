@@ -10,6 +10,9 @@ const {
  * Release builds deliberately allow HTTP only on the phone's loopback host.
  * The USB ADB reverse rule forwards that endpoint without enabling cleartext
  * requests to arbitrary devices or weakening HTTPS for the Render Gateway.
+ * `includeSubdomains="false"` is stated explicitly because release lint
+ * (`lintVitalRelease`, NetworkSecurityConfig) fails the APK build without it;
+ * it keeps the exception to the exact `localhost` host.
  */
 function withUsbGateway(config) {
   config = withAndroidManifest(config, mod => {
@@ -28,7 +31,7 @@ function withUsbGateway(config) {
           '<network-security-config>\n' +
           '  <base-config cleartextTrafficPermitted="false" />\n' +
           '  <domain-config cleartextTrafficPermitted="true">\n' +
-          '    <domain>localhost</domain>\n' +
+          '    <domain includeSubdomains="false">localhost</domain>\n' +
           '  </domain-config>\n' +
           '</network-security-config>\n',
       );
