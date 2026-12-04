@@ -15,6 +15,7 @@ The diagrams describe the source of each repository at `origin/main` on 2026-12-
 Component names are the package or module names in that source. Each service's own
 documentation stays the authority for its internals; this page is the system-wide
 index of them. Decisions behind the structure are in [the ADRs](adr/), in particular
+[backend languages and frameworks](adr/0016-backend-languages-and-frameworks.md),
 [database technology per service](adr/0012-database-technology-per-service.md),
 [cross-service consistency](adr/0013-cross-service-consistency.md) and
 [synchronous internal calls](adr/0014-synchronous-internal-calls.md).
