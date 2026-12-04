@@ -405,6 +405,72 @@ residual query cost, index migration and verification. The fourth migration adds
 only server/time/UUID and server/author/time/UUID indexes. Readiness checks their
 query plans using runtime read privileges without listing indexes.
 
+## Inter-service read resilience
+
+Communications asks another service for a current decision before most commands,
+so a slow or restarting dependency would otherwise stall every socket for a full
+timeout. `app/integrations/resilience.py` owns one policy for those reads;
+the HTTP adapters keep their request shape, response validation and fail-closed
+translation and only hand the policy a callable that sends the request.
+
+| Call | Adapter | Kind | Policy |
+| --- | --- | --- | --- |
+| Servers `POST /internal/v1/channel-access-decisions` (decision and visibility pages) | `HttpServersChannelAccessVerifier` | Read-only decision | Retry and Servers breaker |
+| Servers `POST /internal/v1/server-navigation-access-decisions`, `server-metrics-access-decisions`, `custom-emoji-decisions` | `HttpServersChannelAccessVerifier` | Read-only decision | Retry and Servers breaker |
+| Servers `POST /internal/v1/channel-mention-decisions` | `HttpChannelMentionDecisionsProvider` | Read-only decision | Retry and Servers breaker |
+| Servers `GET /internal/v1/servers/{server_id}/forbidden-words` | `HttpForbiddenWordsProvider` | Idempotent read | Retry and Servers breaker |
+| Servers `POST /internal/v1/user-server-scopes`, `server-audience-decisions` | `HttpLiveAudience` | Read-only decision | Retry and Servers breaker |
+| Users `POST /internal/v1/account-existence`, `contact-decisions` | `HttpRecipientDirectory` | Read-only decision | Retry and Users breaker |
+| Users `POST /internal/v1/activity-preferences` | `HttpActivityPreferences` | Read-only decision | Retry and Users breaker |
+| Attachment storage upload and delete | `app/modules/attachments/storage.py` | Provider write | None; sent once |
+| Datadog series submission | `app/integrations/datadog.py` | Provider write | None; its exporter loop is unchanged |
+
+The decisions use `POST` only to carry a JSON body; the owning services change no
+state when they answer, so repeating one is safe. Communications makes no
+state-changing HTTP call to another Discordia service: what it reports to other
+services travels as RabbitMQ events, and the transactional outbox that publishes
+them has its own retry rules.
+
+A failure is transient when it is a connection error, a timeout or an HTTP
+502, 503 or 504. Everything else is the dependency's answer and is never retried:
+a 4xx is a denial or a contract error, and a 500 will not improve by asking again.
+Waits grow exponentially from `RESILIENCE_RETRY_BASE_DELAY_SECONDS` up to
+`RESILIENCE_RETRY_MAX_DELAY_SECONDS`, each drawn from the upper half of its
+ceiling so simultaneous callers do not retry in step. One read, with all its
+attempts and waits, ends by `RESILIENCE_RETRY_BUDGET_SECONDS` (or by the
+dependency's own timeout when that is longer). An enclosing caller deadline
+cancels the read as before; the policy never catches that cancellation.
+
+The composition root creates one `DependencyReads` per dependency, so all Servers
+adapters share one breaker and the Users adapters share another:
+
+```mermaid
+stateDiagram-v2
+  [*] --> Closed
+  Closed --> Open: consecutive transient failures reach the threshold
+  Open --> HalfOpen: open interval elapsed and a read arrives
+  HalfOpen --> Closed: the single probe gets an answer
+  HalfOpen --> Open: the probe fails
+  Closed --> Closed: any answer resets the count
+```
+
+While a breaker is open, reads are rejected without a request. The rejection is
+an `httpx` transport error, and exhausted retries surface the last transient
+failure unchanged, so both follow the adapters' existing failure branch: boolean
+admissions deny, and the typed paths raise `ChannelAccessUnavailable`,
+`MentionsUnavailableError`, `MessageFilterUnavailable`, `LiveAudienceUnavailable`,
+`PreferencesUnavailable` or `DirectError("unavailable")`. No state grants access.
+An answer counts as breaker success even when it is a 4xx or a 500, because it
+shows the dependency is reachable and responding quickly.
+
+Breaker state lives in process memory. Each Communications instance detects an
+outage and a recovery on its own, and a restart begins closed. Readiness does not
+include it, as it never included Servers or Users: an unavailable Servers must not
+take Communications out of rotation, because direct messages and private calls
+depend on Users and not on Servers.
+Transitions are logged at warning level with the dependency name; retries are
+logged with the failure kind and attempt number, never a URL, header or body.
+
 ## Health and lifecycle
 
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,

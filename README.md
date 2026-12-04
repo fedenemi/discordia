@@ -151,6 +151,49 @@ MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integrati
 `bash tests/integration/assert-presence-flow.sh` starts a disposable Users, Gateway,
 two-Communications, MongoDB and RabbitMQ stack for the authenticated presence flow.
 
+## Resilience of inter-service reads
+
+Every HTTP call Communications makes to Servers and Users is a read-only decision
+(channel access, visibility, mentions, forbidden words, live audience, account
+existence, contact, activity preferences). Those reads share one policy,
+implemented in `app/integrations/resilience.py`:
+
+- **Retry.** A connection error, a timeout or an HTTP 502/503/504 is retried with
+  exponential backoff and jitter. Any other answer, including every 4xx denial and
+  HTTP 500, is returned after one request. One read never lasts longer than its
+  budget, attempts and waits included.
+- **Circuit breaker.** Each process keeps one breaker for Servers and one for
+  Users. After the configured number of consecutive transient failures the breaker
+  opens and reads are rejected without being sent. After the open interval one
+  read is admitted as a probe: success closes the breaker, failure opens it again.
+
+A read whose retries ran out, and a read the open breaker rejected, end exactly
+like a single failed call did before: boolean access checks deny, and the typed
+paths report `delivery_unavailable`, `message_filter_unavailable`,
+`mentions_unavailable` or their existing equivalent. Nothing fails open. While a
+breaker is open those answers arrive immediately instead of after a timeout, and
+after the dependency recovers they can persist for up to
+`RESILIENCE_BREAKER_OPEN_SECONDS` until the probe succeeds. Breaker state is not
+part of `/readyz`.
+
+| Variable | Default | Accepted | Meaning |
+| --- | --- | --- | --- |
+| `RESILIENCE_RETRY_MAX_ATTEMPTS` | `3` | 1 to 5 | Attempts per read, first one included; `1` disables retries |
+| `RESILIENCE_RETRY_BASE_DELAY_SECONDS` | `0.1` | above 0, up to 5 | First wait ceiling; it doubles per attempt |
+| `RESILIENCE_RETRY_MAX_DELAY_SECONDS` | `1` | at least the base, up to 10 | Upper limit of the wait ceiling |
+| `RESILIENCE_RETRY_BUDGET_SECONDS` | `4` | above 0, up to 30 | Hard deadline for one read; a longer `SERVERS_TIMEOUT_SECONDS` or `USERS_TIMEOUT_SECONDS` replaces it for that dependency |
+| `RESILIENCE_BREAKER_FAILURE_THRESHOLD` | `5` | 1 to 100 | Consecutive transient failures that open a breaker |
+| `RESILIENCE_BREAKER_OPEN_SECONDS` | `10` | above 0, up to 300 | Time a breaker rejects reads before one probe |
+
+Each wait is drawn from the upper half of its ceiling, so with the defaults the
+two waits are 0.05 to 0.1 and 0.1 to 0.2 seconds. Invalid values stop startup.
+Breaker transitions and retries are logged at warning level with the dependency
+name and failure kind only. Attachment storage and the Datadog exporter are
+provider writes and do not use this policy. See
+[the architecture section](docs/architecture.md#inter-service-read-resilience)
+for the call classification and state diagram, and run
+`uv run pytest -q tests/integrations/test_resilience.py` for the focused checks.
+
 ## Run
 
 ```bash
