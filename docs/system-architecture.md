@@ -263,7 +263,7 @@ adds no migration, production environment variable or dependency in any owner.
   `voice_participation` decision withdraws only voice participation; a role-only
   `speak` denial keeps compatible clients listening with the microphone disabled.
   These voice decisions do not close the authenticated socket or decide text access. See the Servers
-  [temporary mute decision](../../discordia-servers/docs/adr/0005-temporary-member-mutes.md).
+  [temporary mute decision](../../discordia-servers/docs/adr/0014-temporary-member-mutes.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
