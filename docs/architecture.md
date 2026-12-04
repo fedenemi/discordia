@@ -170,6 +170,16 @@ identity before credential verification, and parsing an email into a rate-limit 
 would add sensitive body handling at the edge. Both recovery request bodies are capped
 at 8 KiB before Users applies its field-level schemas.
 
+"Per IP" means the client address Kong resolves, not always the TCP peer. Behind
+Render the peer is a Render proxy, so the entrypoint trusts Render's hops there and
+takes the first address they did not add from the right of `X-Forwarded-For`; a
+gateway with no proxy in front ignores that header. Without this every client shares
+one bucket. See [ADR 0008](adr/0008-client-address-behind-render.md).
+
+Users adds the per-account half of login limiting: five consecutive wrong passwords
+lock password login for that account for 15 minutes, whatever addresses the attempts
+came from. Gateway only sees Users' unchanged `401`.
+
 The local deployment uses one gateway instance. Counters reset when that
 instance restarts and are not shared between replicas. Revisit counter
 coordination before scaling the gateway horizontally. See the

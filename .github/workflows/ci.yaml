@@ -40,6 +40,9 @@ jobs:
       - name: Verify session authentication policy
         run: bash tests/run-unit.sh discordia-gateway:ci
 
+      - name: Verify client address resolution for rate limits
+        run: bash tests/assert-client-ip-contract.sh discordia-gateway:ci
+
       - name: Verify runtime identity
         run: test "$(docker image inspect --format '{{.Config.User}}' discordia-gateway:ci)" = "kong"
 
