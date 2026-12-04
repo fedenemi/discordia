@@ -131,9 +131,18 @@ const packagedManifest = run(
   android,
   true,
 );
+// Release resource optimization shortens file paths inside the APK (for
+// example `res/xml/x.xml` becomes `res/Ab.xml`), so the policy is looked up by
+// its resource name in the resource table instead of by its original path.
+const resourceTable = run(
+  resolve(tools, 'aapt'),
+  ['dump', 'resources', apk],
+  android,
+  true,
+);
 if (
   !/networkSecurityConfig/.test(packagedManifest) ||
-  !entries.includes('res/xml/discordia_network_security.xml')
+  !/:xml\/discordia_network_security\b/.test(resourceTable)
 ) {
   throw new Error('The Android APK lacks its localhost-only HTTP policy.');
 }
