@@ -3,6 +3,16 @@
 - Status: Accepted
 - Date: 2026-10-19
 
+## Context
+
+An account holder needs a way to stop a specific account from contacting them
+privately, through direct messages and private calls. That preference is
+between two accounts, so it is identity data, but it is enforced in
+Communications, which owns message history, call state and the other admission
+rules. The rule has to apply consistently to messages and calls, survive
+repeated or concurrent requests, and must not tell the other account who
+blocked it.
+
 ## Decision
 
 Users persists each block as the directed pair `(blocker_user_id,

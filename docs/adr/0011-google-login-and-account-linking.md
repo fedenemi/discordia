@@ -4,7 +4,7 @@
 - Date: 2026-10-20
 - Scope: Google login, first account link, passwordless accounts
 
-## Why
+## Context
 
 Google can prove a Google identity. Users still owns the Discordia account and
 session. Existing registration does not verify mailbox ownership: someone could

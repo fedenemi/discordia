@@ -3,6 +3,16 @@
 - Status: Accepted
 - Date: 2026-10-03
 
+## Context
+
+Voice presence identifies people by user and participant IDs; it does not carry
+names. Display names, avatar references and custom statuses are owned by Users
+and can change at any time. A client showing a roster therefore needs to turn
+several user IDs into current profile summaries at once. Users cannot check
+shared channel membership without a new authorization contract with Servers.
+One request or query per participant would grow with every roster, and the read
+must not expose email, descriptions or registration data.
+
 ## Decision
 
 Any user with a currently valid session may resolve explicit user IDs to current
