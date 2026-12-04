@@ -3,6 +3,17 @@
 - Status: Proposed with the reviewed profile implementation
 - Issue: DIS-109; local configuration: DIS-105
 
+## Context
+
+People edit their own profile text and avatar image through one request
+(`PATCH /api/v1/users/me/profile` in `app/modules/profile/router.py`). Avatar
+files live with an external image provider, Cloudinary, which is reached over
+the network and cannot take part in a database transaction. Uploaded bytes are
+untrusted, so their declared type and size cannot be relied on, and two edits of
+the same profile can arrive at the same time. The caller's identity must come
+from the Gateway-validated session, and CI and local development must work
+without a paid provider account.
+
 ## Decision
 
 Users owns profile data and avatar uploads. Clients send multipart PATCH requests
@@ -93,3 +104,18 @@ was evaluated when the decision was made.
   inside Users before any provider work, uses provider credentials per request
   on the server, and accepts only a delivery URL for the configured account. A
   direct upload would move the bytes past those checks.
+
+## Consequences
+
+- Each edit changes only the supplied fields under one profile-row lock and
+  increments the version; a request without fields writes nothing.
+- Every new avatar is a new immutable asset. Replaced assets and orphans from
+  failed commits accumulate until a retention and deletion policy exists.
+- A provider failure leaves the profile untouched and is reported without
+  credential details (`502` from `avatar_upload_error_handler` in
+  `app/modules/profile/router.py`); there are no automatic retries.
+- Upload time is bounded by a two-second socket deadline, not end to end, and a
+  cancelled request keeps its worker slot until the SDK call finishes.
+- The local Compose image origin has no transformation, edge cache or cleanup,
+  and production configuration rejects it; live Cloudinary behavior is verified
+  separately from CI.
