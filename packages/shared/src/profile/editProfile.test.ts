@@ -48,6 +48,29 @@ describe('profile edit validation', () => {
     ).toBe('La imagen puede pesar hasta 5 MB.');
   });
 
+  it('applies the size limit to a native image when the picker reports it', () => {
+    const picked = {
+      uri: 'file:///cache/avatar.jpg',
+      fileName: 'avatar.jpg',
+      mimeType: 'image/jpeg',
+    };
+    const check = (avatar: typeof picked & { fileSize?: number }) =>
+      validateProfileEdit({ displayName: 'Alex', description: '', avatar })
+        .avatar;
+
+    expect(check({ ...picked, fileSize: PROFILE_AVATAR_MAX_BYTES + 1 })).toBe(
+      'La imagen puede pesar hasta 5 MB.',
+    );
+    expect(
+      check({ ...picked, fileSize: PROFILE_AVATAR_MAX_BYTES }),
+    ).toBeUndefined();
+    // Without a reported size the upload goes ahead; Users enforces the limit.
+    expect(check(picked)).toBeUndefined();
+    expect(check({ ...picked, mimeType: 'image/gif', fileSize: 10 })).toBe(
+      'Elegí una imagen JPG, PNG o WebP.',
+    );
+  });
+
   it('builds a trimmed partial update and preserves an explicit empty bio', () => {
     expect(
       createProfileUpdate(profile, {

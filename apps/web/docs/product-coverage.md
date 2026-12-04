@@ -55,9 +55,12 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Public profile card from a message author or a DM header: description,
   presence, servers in common, block/unblock, start a DM.
 - Presence dots and the own activity preference.
-- Account settings: profile (name, description, avatar), activity, security
-  (2FA set-up with a locally rendered QR, recovery codes, disable), blocked
-  users.
+- Account settings: profile, activity, security (2FA set-up with a locally
+  rendered QR, recovery codes, disable), blocked users. The profile tab opens
+  as a read-only summary (photo, name, activity status, custom status,
+  description, "Miembro desde") with "Editar perfil"; the form edits name,
+  custom status, description and avatar, and a confirmed save returns to the
+  summary with a "Perfil guardado." toast.
 - Notification centre: recent mentions and direct messages; a row opens its
   channel or conversation.
 

@@ -140,6 +140,8 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Web (Tu cuenta → Perfil) and Android (Vos) show the own profile as a read-only summary before editing: photo, name, activity status, custom status, description and the registration date as "Miembro desde". Shared's `useOwnProfile` keeps the last confirmed profile on screen while it is read again and shows a saved profile at once; `getOwnActivityLabel` names a manual preference (No molestar, Invisible) and otherwise the effective presence. "Editar perfil" opens the editor, and a confirmed save returns to the summary with a success toast. No Gateway contract, dependency, environment variable or migration is added.
+
 Reload/startup waits for session validation. If the check is unavailable, Web and
 Android retain their saved restoration data and offer **Reintentar** without opening
 protected screens. Rejected credentials still require login. See the

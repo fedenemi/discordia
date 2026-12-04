@@ -456,8 +456,9 @@ export function Workspace({ invitationToken, ...dockActions }: WorkspaceProps) {
   const { user } = useAuthSession();
   const { social } = useServices();
   const ownProfile = useOwnProfile(social?.readProfile ?? noopProfileReader);
-  const profile =
-    ownProfile.state.status === 'ready' ? ownProfile.state.profile : undefined;
+  // The last confirmed profile, so re-reading it after a save does not flash
+  // the dock back to initials.
+  const { profile } = ownProfile;
   const avatarUrl = profile?.avatarUrl ?? null;
   const state = useWorkspaceState(invitationToken);
   const { list, server, select, setOverlay } = state;

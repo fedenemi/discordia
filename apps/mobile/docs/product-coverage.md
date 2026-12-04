@@ -65,8 +65,12 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 
 ### Account (`features/settings`)
 
-- Profile (name, description, avatar), activity preference, theme toggle
-  (kept across restarts).
+- Own profile summary at the top of "Vos": photo, name, activity status, custom
+  status, email, description and "Miembro desde". "Editar perfil" opens the
+  editor (name, custom status, description, avatar; an image over 5 MB is
+  refused before upload when the picker reports its size) and a confirmed save
+  shows a "Perfil guardado." toast.
+- Activity preference, theme toggle (kept across restarts).
 - Security: 2FA set-up and disable, PIN, blocked users, push switch, logout.
 
 ### Voice and calls (`features/voice`, `features/calls`)
