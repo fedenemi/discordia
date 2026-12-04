@@ -134,6 +134,53 @@ export async function readEmbed(signal?: AbortSignal): Promise<Embed> {
   return { enabled: true, url: url.href, expiresAt: body.expires_at };
 }
 
+// Each Datadog site serves its full product UI from one app host.
+const datadogAppHosts = [
+  'app.datadoghq.com',
+  'app.datadoghq.eu',
+  'us3.datadoghq.com',
+  'us5.datadoghq.com',
+  'ap1.datadoghq.com',
+  'ap2.datadoghq.com',
+  'uk1.datadoghq.com',
+];
+
+/**
+ * Return the configured "Open in Datadog" dashboard link, or null to hide it.
+ *
+ * This is the second way staff reach the daily graphs, beside the signed embed.
+ * It needs no grant from Users and keeps working when Datadog refuses to serve the
+ * embed, but each viewer must sign in to the Discordia Datadog organization and
+ * Datadog alone decides what they may see. The value is public build
+ * configuration, so it may only name a dashboard page on a Datadog app host over
+ * HTTPS. Another host, credentials, a port or a fragment hides the link instead
+ * of sending staff to an arbitrary site. A query is kept so the link can preset
+ * template variables such as `tpl_var_env`.
+ */
+export function datadogDashboardLink(
+  value: string | undefined = import.meta.env.VITE_DATADOG_DASHBOARD_URL,
+): string | null {
+  const configured = value?.trim();
+  if (!configured) return null;
+  let url: URL;
+  try {
+    url = new URL(configured);
+  } catch {
+    return null;
+  }
+  if (
+    url.protocol !== 'https:' ||
+    !datadogAppHosts.includes(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    !url.pathname.startsWith('/dashboard/')
+  )
+    return null;
+  return url.href;
+}
+
 export function metricError(error: unknown): string {
   if (error instanceof ApiError && error.status === 403)
     return 'Staff access is required.';

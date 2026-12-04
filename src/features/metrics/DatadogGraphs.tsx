@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react';
-import { readEmbed, type Embed } from './metrics';
+import { datadogDashboardLink, readEmbed, type Embed } from './metrics';
 
 type Result =
   { state: 'loading' } | { state: 'ready'; embed: Embed } | { state: 'error' };
 
-/** Hold one-use URLs only in mounted memory and discard them before every reload. */
+/**
+ * Offer staff two independent ways to see the daily graphs.
+ *
+ * The embed holds one-use URLs only in mounted memory and discards them before
+ * every reload. The optional "Open in Datadog" link does not depend on that grant,
+ * so it stays visible when the embed is loading, unavailable or rejected by Datadog.
+ */
 export function DatadogGraphs() {
+  const dashboardLink = datadogDashboardLink();
   const [result, setResult] = useState<Result>({ state: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -31,6 +38,19 @@ export function DatadogGraphs() {
         Graph dates are controlled inside Datadog. Daily active users count each person
         once per day.
       </p>
+      {dashboardLink && (
+        <p className="datadog-link">
+          <a
+            className="secondary-button"
+            href={dashboardLink}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open in Datadog
+          </a>
+          <span>Requires a Datadog account in the Discordia organization.</span>
+        </p>
+      )}
       {result.state === 'loading' && <p role="status">Loading graphs…</p>}
       {result.state === 'error' && (
         <p role="alert">Datadog graphs are temporarily unavailable.</p>
