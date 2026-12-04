@@ -3,8 +3,13 @@
 This router is mounted separately from the public ``/servers`` routes. It has
 no mutation routes: approved services receive current read-only decisions from
 the Servers-owned membership, role, channel, and temporary moderation state.
+
+Communications asks for a decision on every message, so these routes log at
+Debug only: one Info line per decision would multiply the log volume without
+recording a state change.
 """
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
@@ -41,6 +46,7 @@ from app.modules.community.service import (
     get_server_navigation_access_decision,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_internal_service_credential)])
 DbSession = Annotated[AsyncSession, Depends(get_session)]
 
@@ -62,6 +68,12 @@ async def server_navigation_access_decision_endpoint(
     current member with no roles can still watch for restoration of visibility.
     """
     response = await get_server_navigation_access_decision(session, body)
+    logger.debug(
+        "Navigation access decision server_id=%s user_id=%s allowed=%s",
+        body.server_id,
+        body.user_id,
+        response is not None,
+    )
     return JSONResponse(
         status_code=200 if response is not None else 404,
         content=response.model_dump(mode="json") if response else {"allowed": False},
@@ -90,6 +102,14 @@ async def channel_access_decision_endpoint(
         response = await get_channel_access_decision(session, body)
     else:
         response = await get_channel_visibility(session, body)
+    logger.debug(
+        "Channel access decision channel_id=%s server_id=%s user_id=%s permission=%s allowed=%s",
+        body.channel_id,
+        body.server_id,
+        body.user_id,
+        body.permission,
+        response is not None,
+    )
 
     if response is None:
         return JSONResponse(
@@ -127,6 +147,13 @@ async def channel_mention_decisions_endpoint(
     the channel receives the standard 404 {"allowed": false}.
     """
     response = await get_channel_mention_decisions(session, body)
+    logger.debug(
+        "Channel mention decision channel_id=%s user_id=%s targets=%s allowed=%s",
+        body.channel_id,
+        body.user_id,
+        len(body.targets),
+        response is not None,
+    )
     if response is None:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -152,6 +179,7 @@ async def user_server_scopes_endpoint(
     The body holds identifiers and sequences only and is never cacheable.
     """
     response = await get_user_server_scopes(session, body)
+    logger.debug("User server scopes user_id=%s servers=%s", body.user_id, len(response.servers))
     return JSONResponse(content=response.model_dump(mode="json"), headers=_NO_STORE_HEADERS)
 
 
@@ -168,4 +196,10 @@ async def server_audience_decision_endpoint(
     An unknown, suspended or deleted server simply allows nobody.
     """
     response = await get_server_audience_decision(session, body)
+    logger.debug(
+        "Server audience decision server_id=%s candidates=%s allowed=%s",
+        body.server_id,
+        len(body.user_ids),
+        len(response.allowed_user_ids),
+    )
     return JSONResponse(content=response.model_dump(mode="json"), headers=_NO_STORE_HEADERS)

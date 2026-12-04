@@ -16,6 +16,7 @@ from aio_pika.abc import AbstractIncomingMessage, AbstractRobustChannel, Abstrac
 from pydantic import ValidationError
 
 from app.core.config import RabbitMqSettings
+from app.core.request_context import accepted_request_id, bound_request_id
 from app.modules.community.community_events import (
     HISTORY_ACK,
     LIVE_DISPATCH_EVENT,
@@ -42,6 +43,12 @@ class RabbitMqCommunityTransport:
     stable IDs. A deletion receipt is acknowledged only after Servers commits its
     matching tombstone update; invalid receipts dead-letter and transient database
     failures requeue so neither remote owner is falsely marked complete.
+
+    A delivery's AMQP ``correlation_id`` is bound as the request identifier while
+    it is handled, so its log lines join the request that caused the event.
+    Servers sets no ``correlation_id`` itself: every publication is made later by
+    the outbox worker, outside the request, and the outbox row stores no
+    identifier to carry over.
     """
 
     def __init__(self, settings: RabbitMqSettings, handler: InboundCommunityEventHandler) -> None:
@@ -82,6 +89,7 @@ class RabbitMqCommunityTransport:
             dead_queue_name=AUDIT_DEAD_LETTER_QUEUE,
             routing_keys=(MODERATOR_MESSAGE_DELETED,),
         )
+        logger.info("Community event transport started exchange=%s", self._settings.events_exchange)
 
     async def _declare_work_queue(
         self,
@@ -138,17 +146,27 @@ class RabbitMqCommunityTransport:
 
     async def _on_message(self, message: AbstractIncomingMessage) -> None:
         """Commit a valid inbound event before ACK; retain transient failures for retry."""
-        try:
-            await self._handler.handle(message.routing_key, message.body)
-        except (ValueError, ValidationError):
-            logger.warning("Invalid inbound community event dead-lettered")
-            await message.reject(requeue=False)
-        except Exception:
-            logger.exception("Inbound community event remains pending")
-            await asyncio.sleep(1)
-            await message.nack(requeue=True)
-        else:
-            await message.ack()
+        with bound_request_id(accepted_request_id(message.correlation_id)):
+            try:
+                await self._handler.handle(message.routing_key, message.body)
+            except (ValueError, ValidationError):
+                logger.warning(
+                    "Invalid inbound community event dead-lettered type=%s", message.routing_key
+                )
+                await message.reject(requeue=False)
+            except Exception:
+                logger.exception(
+                    "Inbound community event remains pending type=%s", message.routing_key
+                )
+                await asyncio.sleep(1)
+                await message.nack(requeue=True)
+            else:
+                logger.debug(
+                    "Inbound community event applied type=%s message_id=%s",
+                    message.routing_key,
+                    message.message_id,
+                )
+                await message.ack()
 
     async def close(self) -> None:
         """Close the broker connection after the outbox worker has stopped."""

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, status
 
+from app.core.action_log import log_action
 from app.modules.community.administration import AdministrativeActor, StaffRequiredError
 from app.modules.community.models import Server
 from app.modules.community.schemas import ServerSuspensionResponse
@@ -84,6 +85,12 @@ async def _set_suspension(
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Server not found")
     await repository.commit()
+    if result.changed:
+        log_action(
+            "Server suspended" if suspended else "Server reactivated",
+            server_id=server_id,
+            actor_user_id=actor.user_id,
+        )
     return ServerSuspensionResponse(
         server_id=result.server.id,
         suspended=result.server.suspended_at is not None,

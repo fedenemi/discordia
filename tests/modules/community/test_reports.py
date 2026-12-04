@@ -341,3 +341,32 @@ async def test_resolution_preserves_first_decision_and_allows_new_report() -> No
     assert created is True
     with pytest.raises(ModerationReportAlreadyResolvedError):
         await service.resolve(SERVER, MODERATOR, pending.id, "dismissed")
+
+
+@pytest.mark.asyncio
+async def test_report_lines_record_each_decision_once_and_never_the_reason(action_lines) -> None:
+    repository = FakeRepository()
+    service = ModerationReportService(repository, None, clock=lambda: NOW)
+    command = user_command(reason="private accusation text")
+
+    report, _ = await service.create(SERVER, REPORTER, command)
+    await service.create(SERVER, REPORTER, command)
+    await service.resolve(SERVER, MODERATOR, report.id, "reviewed")
+    await service.resolve(SERVER, MODERATOR, report.id, "reviewed")
+
+    assert action_lines() == [
+        {
+            "message": "Moderation report created",
+            "server_id": str(SERVER),
+            "report_id": str(report.id),
+            "target_type": "user",
+            "reporter_user_id": str(REPORTER),
+        },
+        {
+            "message": "Moderation report resolved",
+            "server_id": str(SERVER),
+            "report_id": str(report.id),
+            "status": "reviewed",
+            "actor_user_id": str(MODERATOR),
+        },
+    ]

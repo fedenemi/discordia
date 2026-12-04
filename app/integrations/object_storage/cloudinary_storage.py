@@ -1,6 +1,7 @@
 """Store immutable server icons through Cloudinary with bounded network work."""
 
 import asyncio
+import logging
 from functools import partial
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -14,6 +15,8 @@ from app.integrations.object_storage.ports import (
     ServerIconStorageError,
     ValidatedServerIcon,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class NamedBytesIO(BytesIO):
@@ -74,6 +77,7 @@ class CloudinaryServerIconStorage:
         secure_url = result.get("secure_url") if isinstance(result, dict) else None
         if not isinstance(secure_url, str) or not self._is_safe_url(secure_url):
             raise ServerIconStorageError("Cloudinary returned an unsafe image URL")
+        logger.debug("Image stored provider=cloudinary bytes=%s", len(icon.content))
         return secure_url
 
     def _is_safe_url(self, value: str) -> bool:

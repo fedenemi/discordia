@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from app.core.action_log import log_action
+
 
 class MembershipNotFoundError(Exception):
     """Conceal missing, terminal, and non-member servers behind the same read error."""
@@ -92,3 +94,4 @@ class MembershipService:
             server_id, user_id, membership_id, datetime.now(UTC)
         )
         await self._repository.commit()
+        log_action("Member left", server_id=server_id, membership_id=membership_id, user_id=user_id)

@@ -19,6 +19,8 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
+from app.core.log_config import LogSettings
+from app.core.tracing import TracingSettings
 from app.integrations.datadog import DatadogSettings
 
 PostgresRoleName = Annotated[
@@ -282,6 +284,11 @@ class Settings(BaseSettings):
     database and health settings without running the internal provider. The
     provider authentication dependency rejects an omitted configuration, and
     the Compose contract requires the credential for the deployed API.
+
+    ``log`` carries ``LOG_LEVEL``. ``tracing`` is deliberately not named after
+    its ``OTEL_`` prefix: the nested-delimiter loader therefore never fills it
+    from ``.env``, and it reads the process environment exactly as the
+    OpenTelemetry SDK does for the remaining standard variables.
     """
 
     model_config = SettingsConfigDict(
@@ -294,6 +301,8 @@ class Settings(BaseSettings):
     )
 
     datadog: DatadogSettings = Field(default_factory=DatadogSettings)
+    log: LogSettings = Field(default_factory=LogSettings)
+    tracing: TracingSettings = Field(default_factory=TracingSettings)
 
     environment: str = Field(
         default="development",

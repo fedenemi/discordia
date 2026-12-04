@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.modules.community import channel_permission_repository, repository, role_repository
 from app.modules.community.live_events import SERVER_MEMBERS, record_live_event
 from app.modules.community.models import Membership, MembershipRole, Role, Server
@@ -346,6 +347,7 @@ async def create_role(
         {"role": response.model_dump(mode="json")},
     )
     await session.commit()
+    log_action("Role created", server_id=server_id, role_id=role.id, actor_user_id=user_id)
     return response
 
 
@@ -391,7 +393,8 @@ async def select_default_role(
             detail="Missing required permission",
         )
     await _require_role_channel_ceiling(session, user_id, server_id, role.id, is_owner, permissions)
-    if server.default_role_id != role.id:
+    changed = server.default_role_id != role.id
+    if changed:
         await role_repository.set_default_role(session, server, role.id)
         record_live_event(
             session,
@@ -402,6 +405,10 @@ async def select_default_role(
         )
     response = _role_response(role, role_permissions, server.default_role_id)
     await session.commit()
+    if changed:
+        log_action(
+            "Default role selected", server_id=server_id, role_id=role.id, actor_user_id=user_id
+        )
     return response
 
 
@@ -462,6 +469,7 @@ async def delete_role(
         {"role_id": str(role_id), "access_version": str(server.access_version)},
     )
     await session.commit()
+    log_action("Role deleted", server_id=server_id, role_id=role_id, actor_user_id=user_id)
 
 
 async def replace_role_permissions(
@@ -521,7 +529,13 @@ async def replace_role_permissions(
         "server.role.updated",
         {"role": updated.model_dump(mode="json"), "access_version": str(server.access_version)},
     )
-    return await _commit_role_response(session, role, desired_permissions, server.default_role_id)
+    response = await _commit_role_response(
+        session, role, desired_permissions, server.default_role_id
+    )
+    log_action(
+        "Role permissions replaced", server_id=server_id, role_id=role_id, actor_user_id=user_id
+    )
+    return response
 
 
 async def reorder_role(
@@ -613,7 +627,8 @@ async def reorder_role(
         actor_permissions=actor_permissions,
     )
 
-    if [item.id for item in positive_roles] != [item.id for item in reordered]:
+    moved = [item.id for item in positive_roles] != [item.id for item in reordered]
+    if moved:
         try:
             await role_repository.reorder_roles_and_record_event(
                 session,
@@ -655,6 +670,8 @@ async def reorder_role(
         access_version=str(server.access_version),
     )
     await session.commit()
+    if moved:
+        log_action("Role reordered", server_id=server_id, role_id=role.id, actor_user_id=user_id)
     return response
 
 
@@ -859,7 +876,15 @@ async def _change_member_role(
             "access_version": str(server.access_version),
         },
     )
-    return await _commit_member_role_result(session, server, target, role, assigned)
+    response = await _commit_member_role_result(session, server, target, role, assigned)
+    log_action(
+        "Member role assigned" if assigned else "Member role removed",
+        server_id=server_id,
+        membership_id=target.id,
+        role_id=role.id,
+        actor_user_id=user_id,
+    )
+    return response
 
 
 async def assign_role(

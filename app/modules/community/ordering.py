@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.modules.community import ordering_repository, repository
 from app.modules.community.live_events import record_navigation_changed
 from app.modules.community.models import Server
@@ -78,6 +79,14 @@ async def reorder_navigation(
         order_version=str(server.order_version),
     )
     await session.commit()
+    if server.order_version != observed_order:
+        log_action(
+            "Navigation reordered",
+            server_id=server_id,
+            resource_type=request.resource_type,
+            resource_id=request.resource_id,
+            actor_user_id=user_id,
+        )
     return response
 
 

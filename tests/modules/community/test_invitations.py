@@ -78,6 +78,30 @@ async def test_creation_hashes_decoded_entropy_and_returns_only_after_commit() -
         )
 
 
+async def test_creation_is_logged_after_commit_with_identifiers_and_no_token(action_lines) -> None:
+    repo = AsyncMock()
+    repo.lock_server.return_value = True
+    repo.find_actor.return_value = InvitationActor(False, False, True)
+    invitation = details()
+    repo.insert.return_value = invitation
+    service = InvitationService(repo, "https://app.example/invite", clock=lambda: NOW)
+    arguments = (invitation.server_id, invitation.created_by_user_id)
+
+    await service.create(*arguments, expires_at=None, max_uses=None)
+    repo.commit.side_effect = RuntimeError("commit failed")
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await service.create(*arguments, expires_at=None, max_uses=None)
+
+    assert action_lines() == [
+        {
+            "message": "Invitation created",
+            "server_id": str(invitation.server_id),
+            "invitation_id": str(invitation.id),
+            "actor_user_id": str(invitation.created_by_user_id),
+        }
+    ]
+
+
 async def test_expiry_is_checked_after_waiting_for_the_server_lock() -> None:
     repo = AsyncMock()
     repo.lock_server.return_value = True

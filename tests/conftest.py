@@ -1,14 +1,19 @@
+import logging
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.core import log_config
 from app.core.config import (
     DatabaseMigrationSettings,
     DatabaseSettings,
@@ -43,6 +48,101 @@ class IntegrationDatabase:
             }
         )
         return environment
+
+
+class OtlpSink:
+    """Receive OTLP/HTTP trace exports on a loopback port and decode their spans."""
+
+    def __init__(self) -> None:
+        sink = self
+        self.paths: list[str] = []
+        self.requests: list[ExportTraceServiceRequest] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                sink.paths.append(self.path)
+                sink.requests.append(ExportTraceServiceRequest.FromString(body))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *arguments: object) -> None:
+                """Keep the stub silent; assertions read the decoded requests."""
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.endpoint = f"http://127.0.0.1:{self._server.server_port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def spans(self) -> list:
+        """Return every exported span, flattened across resources and scopes."""
+        return [
+            span
+            for request in self.requests
+            for resource in request.resource_spans
+            for scope in resource.scope_spans
+            for span in scope.spans
+        ]
+
+    def service_names(self) -> set[str]:
+        return {
+            attribute.value.string_value
+            for request in self.requests
+            for resource in request.resource_spans
+            for attribute in resource.resource.attributes
+            if attribute.key == "service.name"
+        }
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+
+@pytest.fixture
+def otlp_sink(monkeypatch: pytest.MonkeyPatch) -> Iterator[OtlpSink]:
+    """Enable tracing against a local collector stub for the duration of one test."""
+    sink = OtlpSink()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", sink.endpoint)
+    try:
+        yield sink
+    finally:
+        sink.close()
+
+
+@pytest.fixture
+def restore_logging() -> Iterator[None]:
+    """Undo process-wide logging configuration changed by a test."""
+    loggers = [logging.getLogger(name) for name in ("", "app", *log_config._UVICORN_LOGGERS)]
+    saved = [(item, item.level, item.propagate, list(item.handlers)) for item in loggers]
+    try:
+        yield
+    finally:
+        for item, level, propagate, handlers in saved:
+            item.setLevel(level)
+            item.propagate = propagate
+            item.handlers[:] = handlers
+
+
+@pytest.fixture
+def action_lines(caplog: pytest.LogCaptureFixture) -> Callable[[], list[dict[str, object]]]:
+    """Read the committed-action lines of a test as their message plus members."""
+    caplog.set_level(logging.INFO, logger="app.actions")
+
+    def read() -> list[dict[str, object]]:
+        return [
+            {"message": record.getMessage()}
+            | {
+                name: value
+                for name, value in record.__dict__.items()
+                if name not in log_config._RECORD_ATTRIBUTES
+            }
+            for record in caplog.records
+            if record.name == "app.actions"
+        ]
+
+    return read
 
 
 @pytest.fixture
