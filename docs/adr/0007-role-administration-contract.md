@@ -73,6 +73,32 @@ and DIS-182 changes explicit membership-role pairs with their separately
 contracted access-version and outbox intent. These operations do not alter the
 common role object.
 
+## Decision
+
+Adopt one Servers-owned v1 contract for every role operation in the table above.
+The sections below hold the exact rules; in summary:
+
+- Every role is returned as the same seven-field object. Its permissions are
+  explicit grants from the fixed allowlist, and `administrator` is not expanded
+  into other names.
+- Servers alone decides role authority, using the identity Gateway supplies.
+  The current owner membership and a current `administrator` grant may
+  administer roles; `manage_roles` may do so only within the grant ceiling of
+  the actor's current grant union. Role names, platform staff status and client
+  hints confer nothing, and hierarchy position is an authorization rule only
+  for reordering.
+- Every operation first requires a current membership in the requested active
+  server, then resolves role and member targets only inside that server, with
+  shared non-disclosing denial and conflict outcomes.
+- Mutations take the server fence first, recheck authority and conditions under
+  it, and commit atomically. `Role.version` protects optimistic edits to one
+  role; a real access-bearing change advances `Server.access_version` once with
+  one outbox intent, as [ADR 0006](0006-role-access-versioning.md) specifies.
+  The selected default role cannot be deleted.
+- Member and role-member reads are bounded pages that reauthorize on every
+  request; they are not authorization leases. Responses and expected errors use
+  `Cache-Control: no-store`.
+
 ## Gateway and service ownership
 
 Future Web and Mobile requests use the protected public Servers API through

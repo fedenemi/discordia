@@ -1,5 +1,17 @@
 # 0008: Fence and deliver terminal server deletion
 
+## Context
+
+Deleting a server touches data owned by three services: Servers, Communications
+and Notifications. The deletion must take effect at once and must never leave a
+partially deleted server looking active, yet it cannot depend on all three
+services being available in one request. Community writers keep running while
+the deletion commits, so a channel or category insertion must not slip in after
+the cleanup. The server root row also carries creation idempotency and is
+referenced by the outbox foreign key, so simply dropping it is not free.
+Both platform staff and community owners need the operation, with an explicit
+name confirmation and a safe way to recover a lost response.
+
 ## Decision
 
 The staff command, [owner API](#owner-api-v1), private recovery and durable purge
@@ -403,3 +415,19 @@ added here.
 - **Recorded — downgrade or restoration as rollback.** Once a deletion is
   retained, downgrade is refused and recovery is forward-only ("Failure and
   recovery").
+
+## Consequences
+
+- Deletion is terminal. The retained root blocks every member, staff discovery
+  and internal access path, and no code path restores the server; retrying the
+  original creation request returns `410`.
+- Acceptance proves only the local fence. The operation stays `pending` until
+  both matching owner receipts commit; publisher confirmation and the WebSocket
+  `server_deleted` signal are not evidence of purge.
+- Remote cleanup is at least once. A broker outage leaves the stable outbox row
+  pending, and the same event UUID may be delivered again.
+- The icon reference is cleared, but provider bytes are not deleted by this
+  operation.
+- Deployment order is fixed: consumers and their queues before the producer,
+  and the migration before the new Servers image. Once a deletion is retained,
+  downgrade is refused and recovery is forward-only.

@@ -13,6 +13,17 @@ Web and Android own presentation and platform file/lifecycle integration.
 Communications delivers membership-authorized invalidations, not settings data.
 Gateway retains routing and session enforcement. Notifications has no consumer.
 
+## Context
+
+A server's owner or administrator edits its name, icon and banner, and every
+member sees that metadata in lists, sidebars and open views, including servers
+they have not opened. Two editors can save at the same time, so a stale save
+must not overwrite a newer one or discard an unsaved draft. Replacement images
+are uploaded to an external provider outside the database, and authority,
+ownership or the server itself can change during that upload. The existing navigation watch covers one
+server per socket and tracks access revisions, so it cannot carry independent
+settings revisions for many visible servers.
+
 ## Decision and existing boundaries
 
 Live refresh covers every visible server entry, including an unopened server in
@@ -564,3 +575,21 @@ Communications now implements the multi-scope settings controls and binds
 `servers.settings_changed.v1` (`app/modules/realtime/settings.py` and
 `app/integrations/rabbitmq.py` in `discordia-communications`), so the status
 lines that call socket delivery pending describe an earlier stage.
+
+## Consequences
+
+- Each real save commits all requested changes, one `settings_version`
+  increment and one content-free `servers.settings_changed.v1` intent together;
+  checked no-ops change nothing. At the maximum revision a real change returns
+  `409` instead of writing.
+- A stale save conflicts instead of overwriting, and a remote save leaves dirty
+  drafts in place until an explicit reload.
+- Replacement uploads happen outside the database transaction, so uploaded
+  objects can remain unreferenced after a failed or stale save; no automatic
+  cleanup is introduced.
+- Live refresh is asynchronous and at least once, with no bounded-latency
+  promise during broker, provider or network failure; focus, reconnect and
+  manual reads remain the recovery paths.
+- All Communications consumers must be deployed before settings events are
+  produced. A backend rollback keeps committed settings and outbox data and must
+  not roll the schema back as compensation.

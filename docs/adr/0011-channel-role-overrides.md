@@ -2,6 +2,15 @@
 
 Status: accepted and implemented.
 
+## Context
+
+Role grants apply to the whole server, but a community also needs exceptions
+that restrict or allow a role in one channel only. A member often holds several
+roles, so conflicting channel rules need a predictable winner. Changing such
+rules is itself delegation: a limited role manager must not use them to gain or
+hand out power. When a rule removes access, members with open channel
+resources on any Communications process must lose them too.
+
 ## Decision and reason
 
 - Keep server role grants and channel exceptions separate. A local restriction
@@ -66,3 +75,16 @@ was evaluated when the decision was made.
 - **Comparable — a flat "deny always wins" or "allow always wins" union.** The
   decision resolves both restrictive and permissive conflicts by the configured
   hierarchy; a flat rule would ignore the order that role managers administer.
+
+## Consequences
+
+- Effective channel access now depends on role order as well as grants, so
+  reordering roles is checked like a rule change for every crossed role.
+- Clearing a restrictive rule can act as a grant, so removing a deny is also
+  subject to the role-manager delegation ceiling.
+- Channel exceptions never create server-wide administrator authority, and
+  owner/admin bypass, membership, mute and channel-kind rules still apply.
+- Change notices can lag; fresh Servers decisions remain the authority, and text
+  delivery must recheck access rather than rely on refreshed navigation.
+- Servers adds one migration and no new service, broker, environment variable or
+  dependency; rollback must never silently drop active restrictions.

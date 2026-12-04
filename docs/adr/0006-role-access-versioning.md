@@ -417,3 +417,22 @@ Source has moved since this record was written, without changing the decision:
   so "No permission-change consumer is implemented" no longer holds for
   Communications. Notifications' main source still has no consumer for this
   event.
+
+## Consequences
+
+- Each committed real access-bearing mutation advances `Server.access_version`
+  once and stores exactly one `servers.permissions_changed.v1` intent; checked
+  no-ops and rolled-back commands change neither.
+- The server-wide fence is conservative. Edits to unassigned or grant-redundant
+  roles still invalidate, in exchange for no effective-permission comparison or
+  member-by-member fan-out.
+- A successful HTTP mutation proves only the Servers commit. Publication is at
+  least once, may repeat the same event ID, and guarantees neither per-server
+  order, contiguous versions, nor completed downstream handling.
+- Revisions are snapshot markers, not leases. Natural mute expiry can change
+  `send_messages` and `speak` eligibility at an unchanged `access_version`, and
+  every new access decision still needs a fresh check through Servers.
+- Proactive refresh of Notifications' live unread state and immediate eviction
+  of already-open sessions need separately scoped consumer work.
+- Clients must keep read revisions as strings or lossless integers, never
+  JavaScript `Number`.

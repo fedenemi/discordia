@@ -2,6 +2,14 @@
 
 Status: Accepted — records the existing implementation.
 
+## Context
+
+Web and Android show a “My servers” list of the communities the signed-in user
+currently belongs to. Servers owns membership and community availability. The
+list must survive a reload, reflect changes made on another device, and stay
+fast as a user's memberships grow, while excluding suspended and deleted
+communities.
+
 ## Decision
 
 `GET /api/v1/servers` reads the authenticated user's current memberships from

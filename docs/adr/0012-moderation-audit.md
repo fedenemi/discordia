@@ -2,6 +2,16 @@
 
 Status: accepted and implemented.
 
+## Context
+
+Moderators mute and ban members and delete messages, and a server needs a
+reliable record of who did what to whom. That evidence must match what actually
+committed and must survive the membership removal that a ban causes. Mutes and
+bans live in Servers, while message deletions happen in Communications, which
+owns messages and whose database Servers must not query. The log itself
+exposes moderation history, so reading it needs current authorization and must
+not leak message content or another server's entries.
+
 ## Decision and reason
 
 - Store immutable, server-scoped audit entries in Servers because Servers owns
@@ -68,3 +78,18 @@ was evaluated when the decision was made.
   and the
   [engineering standards](../../../discordia-infra/docs/engineering-standards.md#services-and-boundaries)
   allow a new service only when ownership and operating cost justify it.
+
+## Consequences
+
+- A mute or ban and its audit entry commit or roll back together; history is
+  append-only, and revocation adds an entry instead of editing one.
+- Message deletions arrive through a content-free event with at-least-once
+  delivery; the source identity makes exact duplicates harmless and rejects
+  conflicting reuse.
+- Responses expose only stable IDs. Names stay owned by Users, and message
+  content and reasons are not available from the log.
+- The backfill covers only retained mutes and bans. Historical message
+  deletions are absent because their moderator identity was not retained.
+- The feature adds one migration and one RabbitMQ work queue. Rollback is
+  forward-only once history exists, and entries disappear with the server's
+  terminal cleanup.

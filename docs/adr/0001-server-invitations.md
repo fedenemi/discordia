@@ -2,6 +2,25 @@
 
 Status: accepted. Servers owns these rules; Users and Gateway supply current identity.
 
+## Context
+
+Members need a shareable link that lets someone else attempt to join a server.
+Such a link is a bearer capability: whoever holds it can try to join, so it must
+resist guessing, must not be recoverable from storage, and must stop working
+when it expires, runs out of uses, or is revoked. A valid login session only
+identifies the caller; it says nothing about who may create, list, or revoke a
+server's invitations. Revocation and redemption can race, so both need a
+defined order against the same current database state.
+
+## Decision
+
+Servers owns invitations and decides every request from its own membership and
+role data, never from login state alone. The owner and members with
+`administrator` manage every invitation of a server; members with
+`create_invites` create invitations and manage their own. An invitation is a
+random 32-byte bearer, returned once in the URL fragment and stored only as a
+SHA-256 hash. The sections below give the details.
+
 ## Authentication is not permission
 
 Gateway verifies the access JWT and asks Users whether its login session is still
@@ -136,3 +155,17 @@ was evaluated when the decision was made.
   frontend HTTP request, and it requires redemption in a request body with no
   analytics or log capture. A path or query value would reach the web origin on
   the first load.
+
+## Consequences
+
+- The bearer is revealed once, after commit. A lost creation response cannot be
+  replayed; the caller creates another link and revokes the unused one.
+- Invitations outlive logout and their creator's departure; only expiry,
+  exhaustion, or revocation ends them. A creator who leaves loses management
+  access because every request rechecks current authority.
+- Revocation never removes members who already joined; a join ordered before the
+  revocation may succeed.
+- Future role, ownership, membership, and ban writers must take the same server
+  lock for mutation authorization to stay ordered.
+- Without link configuration only POST is unavailable (`503`); listing and
+  revocation keep working. Client landing screens remain separate work.

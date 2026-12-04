@@ -2,6 +2,16 @@
 
 Status: accepted.
 
+## Context
+
+A member must be able to leave a server on their own. A user can leave and
+later rejoin, and each join creates a new membership incarnation, so a delayed
+or retried leave request must not remove the later one. The current owner must first
+transfer ownership or delete the server. Joins, bans, transfers,
+suspension and deletion may run concurrently in other processes. After the
+departure, Communications and Notifications must also stop serving the removed
+membership, without reading the Servers database.
+
 ## Decision
 
 `GET /api/v1/servers/{server_id}/membership` returns only the authenticated user's
