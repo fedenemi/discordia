@@ -53,6 +53,10 @@ Before opening a pull request:
 npm run validate
 ```
 
+The Quality workflow runs the same command on pull requests into `dev` and `main` and
+on every push to those branches, so a commit on `main` carries a check result that a
+deployment can wait for.
+
 ## Structure
 
 ```text
@@ -118,6 +122,16 @@ can replace or revoke their shared cookie session. HTTPS deployments need their
 own verified origin, Secure/Partitioned cookie and browser-compatibility setup.
 The browser must support Web Locks and storage; credentials are never stored in
 localStorage. Reload recovers the in-memory access token through the HttpOnly cookie.
+
+### Two-factor sign-in
+
+A staff account with two-factor authentication enabled gets a second step after the
+password: the 6-digit code from the authenticator app, or **Use a recovery code** for
+one of the single-use codes saved at enrollment. A wrong code can be corrected in
+place. After five wrong codes, or five minutes, Users retires the step and the
+password must be entered again; **Back to sign in** does the same on request.
+Gateway also limits each address to 10 verification attempts per minute. Two-factor
+enrollment and recovery codes are managed from the Discordia clients, not here.
 
 ## Getting staff access
 

@@ -3,6 +3,16 @@ export function sessionMessage(code: string | null): string {
   switch (code) {
     case 'invalid_credentials':
       return 'Invalid email or password.';
+    case 'invalid_two_factor_code':
+      return 'That code is incorrect or has expired. Check it and try again.';
+    case 'invalid_two_factor_challenge':
+      return 'The verification step expired or is no longer valid. Sign in again with your email and password.';
+    case 'two_factor_attempts_exceeded':
+      return 'Too many incorrect codes. Sign in again with your email and password.';
+    case 'rate_limited':
+      return 'Too many attempts in a short time. Wait a minute and try again.';
+    case 'two_factor_unavailable':
+      return 'Two-factor verification is temporarily unavailable. Try signing in again later.';
     case 'staff_required':
       return 'This account does not have staff access.';
     case 'logout_failed':

@@ -43,6 +43,11 @@ sequenceDiagram
     participant Owner as Resource owner
     Browser->>Gateway: POST /api/v1/users/sessions (cookie delivery)
     Gateway->>Users: credentials
+    opt Account with two-factor authentication
+        Users-->>Browser: 202 challenge, no session or cookie
+        Browser->>Gateway: POST /api/v1/users/sessions/two-factor (challenge + one code)
+        Gateway->>Users: challenge and TOTP or recovery code
+    end
     Users-->>Browser: access token + identity; HttpOnly refresh cookie
     Note over Browser: Admit staff UI; retain access token only in memory
     Browser->>Gateway: protected operation with Bearer token
@@ -64,11 +69,13 @@ UI in other tabs. It does not grant permissions. See
 
 ## Consumed contract
 
-| Operation     | Gateway path                            | Result                                                |
-| ------------- | --------------------------------------- | ----------------------------------------------------- |
-| Login         | `POST /api/v1/users/sessions`           | 201; cookie plus access/expiry/identity JSON          |
-| Restore/renew | `POST /api/v1/users/sessions/refresh`   | 200; rotated cookie plus current identity             |
-| Logout        | `DELETE /api/v1/users/sessions/current` | 204; revokes current cookie session and clears cookie |
+| Operation     | Gateway path                             | Result                                                |
+| ------------- | ---------------------------------------- | ----------------------------------------------------- |
+| Login         | `POST /api/v1/users/sessions`            | 201; cookie plus access/expiry/identity JSON          |
+| Login, 2FA    | `POST /api/v1/users/sessions`            | 202; `two_factor_required`, `challenge`, `expires_at` |
+| Second factor | `POST /api/v1/users/sessions/two-factor` | 201; the same session JSON and cookie as a login      |
+| Restore/renew | `POST /api/v1/users/sessions/refresh`    | 200; rotated cookie plus current identity             |
+| Logout        | `DELETE /api/v1/users/sessions/current`  | 204; revokes current cookie session and clears cookie |
 
 Cookie lifecycle calls include credentials, with no JSON refresh token or access-token
 requirement. Login sends `email`, `password`, `refresh_token_delivery: "cookie"`.
@@ -76,9 +83,24 @@ Users defines the response schema in its session transport; `contract.ts` valida
 that consumed shape, including boolean `is_staff`, IDs, token and expiry metadata.
 The browser never calls Users' internal validation route.
 
+When the account has two-factor authentication, Users answers the password with a
+challenge instead of a session. `contract.ts` recognizes it by `two_factor_required`
+and rejects one that also carries credentials. The login screen then asks for the
+6-digit authenticator code or, on request, a single-use recovery code, and sends
+`challenge` with exactly one of `totp_code` or `recovery_code`. The challenge keeps
+the cookie delivery chosen at the password step and is held only in the session
+store's memory. The resulting session passes the same staff check as any login.
+Users' [two-factor contract](../../discordia-users/docs/two-factor-authentication.md)
+owns expiry, the five-attempt limit, replay protection and recovery-code consumption.
+
 | Failure                                             | Shared behavior                                                   |
 | --------------------------------------------------- | ----------------------------------------------------------------- |
 | Login 401 `invalid_credentials`                     | Show generic credential rejection                                 |
+| Second factor 401 `invalid_two_factor_code`, 422    | Keep the challenge; ask for another code                          |
+| Second factor 429 from Gateway (no Users code)      | Keep the challenge; ask staff to wait before another attempt      |
+| Second factor 401 `invalid_two_factor_challenge`    | Drop the challenge; return to the password step                   |
+| Second factor 429 `two_factor_attempts_exceeded`    | Drop the challenge; return to the password step                   |
+| Second factor 503, network/timeout, malformed 201   | Drop the challenge, never replay; return to the password step     |
 | Protected 401 `invalid_session`                     | One shared renewal, one replay; clear auth on another rejection   |
 | Refresh 401                                         | Clear local auth; do not replay a single-use refresh              |
 | 403                                                 | Propagate rejection; no automatic renewal or logout               |
