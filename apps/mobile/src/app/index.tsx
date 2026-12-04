@@ -13,6 +13,7 @@ import { Button } from '../design/primitives';
 import { Text } from '../design/text';
 import { useTheme } from '../design/theme';
 import { AuthScreen, type AuthServices } from '../features/auth/AuthScreen';
+import { canSelectGateway } from '../platform/gatewayEnvironment';
 import {
   gatewaySession,
   googleLogin,
@@ -91,6 +92,7 @@ export default function Home() {
   const { session, user } = useAuthSession();
   const signedIn = Boolean(session && user);
   const restoration = useSessionRestoration(gatewaySession.restore);
+  const [showPasswordFirst, setShowPasswordFirst] = useState(false);
   const pinAccount = usePinAccount(signedIn);
   const url = useURL();
   const resetCredentials = url ? parseRecoveryCredentials(url) : undefined;
@@ -105,13 +107,20 @@ export default function Home() {
       />
     );
   }
-  if (restoration.status === 'unavailable' && !resetCredentials) {
+  if (restoration.status === 'unavailable' && !resetCredentials && !showPasswordFirst) {
     return (
       <Centered>
         <Text style={{ color: colors.text, textAlign: 'center' }}>
           No pudimos comprobar tu sesión. Revisá tu conexión.
         </Text>
         <Button label="Reintentar" onPress={restoration.retry} />
+        {canSelectGateway ? (
+          <Button
+            variant="ghost"
+            label="Ir a iniciar sesión"
+            onPress={() => setShowPasswordFirst(true)}
+          />
+        ) : null}
       </Centered>
     );
   }
@@ -130,6 +139,7 @@ export default function Home() {
       services={authServices}
       pinAccount={pinAccount ?? undefined}
       resetCredentials={resetCredentials}
+      showPasswordFirst={showPasswordFirst}
     />
   );
 }

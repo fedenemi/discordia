@@ -1,8 +1,8 @@
 /**
  * Build and inspect a standalone local APK inside the disposable Android image.
  * Only public build inputs enter the bundle. Generated native edits are confined
- * to this image: the testing APK uses HTTP and the generated debug signing key,
- * while the maintained Expo configuration and production policy stay unchanged.
+ * to this image. The testing APK uses the maintained Android loopback policy
+ * and the generated debug signing key.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -88,18 +88,16 @@ function verifyFirebasePackaging(apk, aapt, cwd) {
   }
 }
 
-const endpoint = new URL(process.env.EXPO_PUBLIC_API_BASE_URL ?? '');
+const local = new URL(process.env.EXPO_PUBLIC_API_LOCAL_URL ?? '');
+const render = new URL(process.env.EXPO_PUBLIC_API_RENDER_URL ?? '');
 if (
-  endpoint.protocol !== 'http:' ||
-  endpoint.username ||
-  endpoint.password ||
-  endpoint.search ||
-  endpoint.hash ||
-  endpoint.pathname !== '/' ||
-  !/^\d+\.\d+\.\d+\.\d+$/.test(endpoint.hostname)
+  local.protocol !== 'http:' ||
+  local.hostname !== 'localhost' ||
+  render.protocol !== 'https:' ||
+  ![local, render].every((url) => url.href === `${url.origin}/`)
 ) {
   throw new Error(
-    'A credential-free local HTTP IPv4 Gateway origin is required.',
+    'Android requires an HTTP localhost and an HTTPS Render Gateway origin.',
   );
 }
 const firebase = selectFirebaseConfiguration();
@@ -110,19 +108,6 @@ run(
   mobile,
 );
 const android = resolve(mobile, 'android');
-const manifestPath = resolve(android, 'app/src/main/AndroidManifest.xml');
-const manifest = readFileSync(manifestPath, 'utf8');
-const cleartextManifest = manifest.replace(
-  /android:usesCleartextTraffic="[^"]*"/g,
-  '',
-);
-writeFileSync(
-  manifestPath,
-  cleartextManifest.replace(
-    '<application ',
-    '<application android:usesCleartextTraffic="true" ',
-  ),
-);
 run(
   'sh',
   ['gradlew', '--no-daemon', '--max-workers=2', 'assembleRelease'],
@@ -146,18 +131,23 @@ const packagedManifest = run(
   android,
   true,
 );
-if (!/usesCleartextTraffic[^\n]*0xffffffff/.test(packagedManifest)) {
-  throw new Error('The testing APK must permit its local HTTP Gateway.');
+if (
+  !/networkSecurityConfig/.test(packagedManifest) ||
+  !entries.includes('res/xml/discordia_network_security.xml')
+) {
+  throw new Error('The Android APK lacks its localhost-only HTTP policy.');
 }
 const bundle = spawnSync('unzip', ['-p', apk, 'assets/index.android.bundle'], {
   maxBuffer: 64 * 1024 * 1024,
 });
 if (
   bundle.status !== 0 ||
-  !bundle.stdout.includes(Buffer.from(endpoint.origin))
+  ![local, render].every((url) =>
+    bundle.stdout.includes(Buffer.from(url.origin)),
+  )
 ) {
   throw new Error(
-    'The bundled Gateway URL does not match the resolved local endpoint.',
+    'The Android bundle does not contain both configured Gateway origins.',
   );
 }
 if (firebase) {
@@ -172,7 +162,8 @@ writeFileSync(
   '/output/build-info.json',
   JSON.stringify(
     {
-      gateway_url: endpoint.origin,
+      gateway_url: local.origin,
+      render_gateway_url: render.origin,
       source_revision: process.env.APP_SOURCE_REVISION,
       source_dirty: process.env.APP_SOURCE_DIRTY === 'true',
       standalone: true,

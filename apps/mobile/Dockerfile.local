@@ -33,10 +33,14 @@ COPY packages/shared packages/shared
 COPY scripts/build-local-android.mjs scripts/build-local-android.mjs
 ARG EXPO_PUBLIC_GOOGLE_CLIENT_ID
 ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID}
+# Retain the legacy argument for older Infra launchers. Android uses the two origins below.
 ARG EXPO_PUBLIC_API_BASE_URL
+ARG EXPO_PUBLIC_API_RENDER_URL=https://discordia-gateway.onrender.com
+ARG EXPO_PUBLIC_API_LOCAL_URL=http://localhost:18006
 ARG APP_SOURCE_REVISION=unknown
 ARG APP_SOURCE_DIRTY=true
-ENV EXPO_PUBLIC_API_BASE_URL=${EXPO_PUBLIC_API_BASE_URL}
+ENV EXPO_PUBLIC_API_RENDER_URL=${EXPO_PUBLIC_API_RENDER_URL} \
+    EXPO_PUBLIC_API_LOCAL_URL=${EXPO_PUBLIC_API_LOCAL_URL}
 # Optional Firebase Android configuration for push. The file arrives only as the
 # BuildKit secret `google_services`, mounted for this single step, so it is never
 # a build argument, image layer or exported file. Secrets do not take part in the

@@ -91,14 +91,14 @@ Native APK compilation uses `scripts/build-local-android.mjs`; see
 
 For a standalone APK to copy to a physical Android phone, run
 `bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
-uses this App source context, bundles the resolved public Gateway URL, enables
-HTTP only in the disposable local testing native project, and exports a signed
-testing APK. Metro and host Node/Java/SDK installations are not required.
-The wrapper prints its absolute output path; rerun and reinstall after source or
-LAN address changes. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase
-Android config as a BuildKit secret to enable push. This local signing key and HTTP policy are unsuitable for
-public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
-for configuration and physical-phone smoke checks.
+uses this App source context and exports a signed testing APK. It bundles the
+Android Render and localhost Gateway origins. To try Local with a connected USB
+device, run `adb reverse tcp:18006 tcp:18006` and choose **Local** on sign-in.
+Switching servers does not require a new APK. Rebuild only when App source or a
+bundled address changes. Metro and host Node/Java/SDK installations are not
+required. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase Android
+config as a BuildKit secret to enable push. The disposable signing key is for
+testing only. See [Android backend integration](apps/mobile/docs/backend-integration.md).
 
 The root install applies two version-pinned security backports for braces and
 decode-uri-component, which have no compatible published fixes for this workspace.
