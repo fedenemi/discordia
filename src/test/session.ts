@@ -15,6 +15,15 @@ export function sessionBody(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+/** Users' `202` answer to a correct password when the account has two-factor enabled. */
+export function challengeBody(overrides: Record<string, unknown> = {}) {
+  return {
+    two_factor_required: true,
+    challenge: 'first-factor-proof',
+    expires_at: new Date(Date.now() + 300_000).toISOString(),
+    ...overrides,
+  };
+}
 export function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
