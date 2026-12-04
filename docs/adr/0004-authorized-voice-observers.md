@@ -3,6 +3,15 @@
 - Status: Accepted
 - Date: 2026-10-03
 
+## Context
+
+People outside a voice room need to see who is in it without joining the room or
+gaining media access. [ADR 0003](0003-transient-voice-rooms.md) already keeps
+transient room rosters across Communications processes, and their discovery is
+eventual. Seeing a channel is governed by Servers' `view_channels` permission,
+which is separate from `connect_voice`. Names belong to Users, so a presence view
+must not become another owner of profile data.
+
 ## Decision
 
 Reuse `/ws` and the existing transient voice rooms. A socket can watch up to 50

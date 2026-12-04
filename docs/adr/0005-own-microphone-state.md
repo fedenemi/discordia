@@ -3,6 +3,17 @@
 - Status: Accepted
 - Date: 2026-10-06
 
+## Context
+
+Voice participants need to show others whether their microphone is off and
+whether they have silenced everyone (deafened). Each tab or device is an
+independent participant under [ADR 0003](0003-transient-voice-rooms.md), so the
+state belongs to one participant rather than to the account. Audio stays in the
+Web and Android clients; Communications can only relay what a client declares,
+through the sequenced rosters that already repair lost announcements. Commands
+may be retried or race with logout, and the existing `voice_set_microphone`
+command, clients and broker schemas only knew a mute flag.
+
 ## Decision
 
 Keep strict booleans `muted` and `deafened` on each temporary voice participant.

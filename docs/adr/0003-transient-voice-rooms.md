@@ -1,5 +1,16 @@
 # ADR 0003: Transient voice rooms
 
+## Context
+
+Voice channels need rooms whose participants can find each other and exchange
+WebRTC signals; media itself travels peer-to-peer under
+[ADR 0001](0001-peer-to-peer-webrtc.md), where seven is the intended group size.
+Communications runs as more than one process, and each socket is held by only
+one of them. Admission depends on Servers' `connect_voice` decision, which can
+change or become unavailable while someone is in a room. Room membership is
+short-lived, and peers must be told apart without exposing the private login
+session ID.
+
 ## Decision
 
 Reuse the authenticated `/ws` connection, Servers' `connect_voice` decision, and
