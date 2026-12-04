@@ -1,4 +1,5 @@
 import {
+  channelSendNotice,
   customEmojiLookup,
   useActionToastMessage,
   useChannelAuthorSummaries,
@@ -230,6 +231,7 @@ export function Conversation({
           chat={chat}
           emojis={render.emojis}
           placeholder={`Mensaje en #${channel.name}`}
+          sendNotice={channelSendNotice(detail, channel)}
         />
       )}
       <MessageActionsSheet

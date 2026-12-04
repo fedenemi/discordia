@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   attachmentPickError,
   buildConversationRows,
+  composerField,
   dayLabel,
   isImageAttachment,
   sizeLabel,
@@ -105,5 +106,26 @@ describe('attachment checks', () => {
     expect(sizeLabel(5 * 1024 * 1024)).toBe('5 MB');
     expect(isImageAttachment('image/webp')).toBe(true);
     expect(isImageAttachment('application/pdf')).toBe(false);
+  });
+});
+
+describe('composer field', () => {
+  it('offers the draft and the channel prompt while the member may write', () => {
+    expect(composerField(undefined, 'Mensaje en #general', 'hola')).toEqual({
+      editable: true,
+      placeholder: 'Mensaje en #general',
+      value: 'hola',
+    });
+    expect(composerField('', 'Mensaje en #general', '').editable).toBe(true);
+  });
+
+  it('shows the reason instead of the prompt and the draft when writing is blocked', () => {
+    expect(
+      composerField('Estás silenciado hasta 18:30.', 'Mensaje en #general', 'hola'),
+    ).toEqual({
+      editable: false,
+      placeholder: 'Estás silenciado hasta 18:30.',
+      value: '',
+    });
   });
 });

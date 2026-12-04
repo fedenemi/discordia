@@ -22,6 +22,7 @@ import {
   readMentionOptions,
   readProfileNames,
 } from '../../platform/services';
+import { composerField } from './messageModel';
 
 export type Chat = ReturnType<typeof useChannelMessages>;
 type Attachments = ReturnType<typeof useAttachmentDraft>;
@@ -231,16 +232,19 @@ type DraftInputProps = {
   chat: Chat;
   input: ReturnType<typeof useDraftInput>;
   placeholder: string;
+  sendNotice?: string;
 };
 
-function DraftInput({ chat, input, placeholder }: DraftInputProps) {
+function DraftInput({ chat, input, placeholder, sendNotice }: DraftInputProps) {
   const { colors, radius, spacing, fontSize } = useTheme();
+  const field = composerField(sendNotice, placeholder, chat.draft);
   return (
     <TextInput
       accessibilityLabel="Mensaje"
       multiline
-      value={chat.draft}
-      placeholder={placeholder}
+      editable={field.editable}
+      value={field.value}
+      placeholder={field.placeholder}
       placeholderTextColor={colors.textFaint}
       onChangeText={input.onChangeText}
       onSelectionChange={event => input.onSelection(event.nativeEvent.selection.end)}
@@ -264,6 +268,7 @@ type BarProps = {
   attachments: Attachments;
   input: ReturnType<typeof useDraftInput>;
   placeholder: string;
+  sendNotice?: string;
   tray: boolean;
   onToggleTray: () => void;
 };
@@ -271,7 +276,8 @@ type BarProps = {
 /** The input row: attach, emoji tray toggle, text and send. */
 function ComposerBar({ chat, attachments, input, ...props }: BarProps) {
   const { spacing } = useTheme();
-  const ready = chat.status === 'connected' && chat.historyReady;
+  const blocked = Boolean(props.sendNotice);
+  const ready = !blocked && chat.status === 'connected' && chat.historyReady;
   const busy = chat.sending || attachments.busy;
   const hasContent = chat.draft.trim().length > 0 || attachments.files.length > 0;
 
@@ -297,9 +303,15 @@ function ComposerBar({ chat, attachments, input, ...props }: BarProps) {
         icon="smile"
         label="Emojis del servidor"
         active={props.tray}
+        disabled={blocked}
         onPress={props.onToggleTray}
       />
-      <DraftInput chat={chat} input={input} placeholder={props.placeholder} />
+      <DraftInput
+        chat={chat}
+        input={input}
+        placeholder={props.placeholder}
+        sendNotice={props.sendNotice}
+      />
       <Tool
         icon="send"
         label="Enviar mensaje"
@@ -315,6 +327,11 @@ type ComposerProps = Scope & {
   chat: Chat;
   emojis: readonly CustomEmoji[];
   placeholder: string;
+  /**
+   * Why this member cannot write here (read-only channel or active mute). The
+   * composer stays in place, disabled, with this text as its prompt.
+   */
+  sendNotice?: string;
 };
 
 /**
@@ -322,7 +339,9 @@ type ComposerProps = Scope & {
  * insertion and up to five attachments. Sending is refused by the shared hook
  * while the channel is not connected, so the button only reflects that state.
  */
-export function Composer({ chat, emojis, placeholder, ...scope }: ComposerProps) {
+export function Composer(props: ComposerProps) {
+  const { chat, emojis, placeholder, sendNotice, ...scope } = props;
+  const blocked = Boolean(sendNotice);
   const { colors, spacing } = useTheme();
   const [tray, setTray] = useState(false);
   const input = useDraftInput(chat);
@@ -333,17 +352,19 @@ export function Composer({ chat, emojis, placeholder, ...scope }: ComposerProps)
   );
   const trigger = detectMentionTrigger(chat.draft, chat.mentionComposer.cursor);
   const suggestions = useMentionSuggestions(scope, trigger);
-  const problem = chat.draftError || attachments.error;
+  // The draft is hidden while writing is blocked, and so is its error: the
+  // notice already says why nothing can be sent.
+  const problem = (blocked ? '' : chat.draftError) || attachments.error;
   return (
     <View style={{ backgroundColor: colors.surface1, paddingVertical: spacing.xs }}>
       <Suggestions
-        items={suggestions}
+        items={blocked ? [] : suggestions}
         onPick={item =>
           trigger &&
           chat.mentionComposer.select(item.target, item.label, trigger.start, trigger.end)
         }
       />
-      {tray ? <EmojiTray emojis={emojis} onPick={input.insertEmoji} /> : null}
+      {tray && !blocked ? <EmojiTray emojis={emojis} onPick={input.insertEmoji} /> : null}
       <AttachmentChips attachments={attachments} />
       {problem ? (
         <Text
@@ -357,6 +378,7 @@ export function Composer({ chat, emojis, placeholder, ...scope }: ComposerProps)
         attachments={attachments}
         input={input}
         placeholder={placeholder}
+        sendNotice={sendNotice}
         tray={tray}
         onToggleTray={() => setTray(open => !open)}
       />

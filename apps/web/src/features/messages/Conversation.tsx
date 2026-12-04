@@ -1,5 +1,6 @@
 import {
   channelReactionOptions,
+  channelSendNotice,
   customEmojiLookup,
   reactionLabel,
   useActionToastMessage,
@@ -279,6 +280,7 @@ export function Conversation(props: ConversationProps) {
         channelId={props.channel.id}
         channelName={props.channel.name}
         emojis={view.emojis}
+        sendNotice={channelSendNotice(props.server, props.channel)}
       />
       <ConversationOverlays
         chat={chat}

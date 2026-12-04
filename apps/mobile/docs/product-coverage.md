@@ -32,6 +32,8 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Reactions, including custom emojis.
 - Mentions with a picker.
 - Image and PDF attachments from the native picker.
+- Read-only channels and active mutes keep the history readable and disable the
+  composer, which shows the reason (and the time a mute ends) as its prompt.
 - Server-wide search in the right pane.
 - "Personas" in the right pane, next to "Buscar": who can see the selected text
   channel, with avatar and live presence; tapping a person opens the profile

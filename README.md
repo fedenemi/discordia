@@ -332,6 +332,20 @@ messages after reconnect without inventing backend tombstones. Communications
 reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
 
+Web and Android keep a channel readable and disable its composer when Servers
+navigation says the member cannot write there: `can_send_messages: false` on the
+channel, with `mute_expires_at` when an active mute is the cause. The composer
+then shows "No podés escribir en este canal." or "Estás silenciado hasta" the
+deadline as an `es-AR` short time (with the date when the mute ends another
+day). Shared maps the fields to `canSendMessages` and `muteExpiresAt`; an absent
+field means the member may write, and a present malformed one rejects the
+response. The hint is not a permission lease: Communications authorizes every
+send, and a refused send still reports "No tenés permiso para enviar mensajes en
+este canal.". Navigation is re-read on the member's own
+`server.member.mute_updated` event, when the known deadline passes, and on the
+existing navigation invalidation for role and channel-rule changes, so the
+composer follows without a reload.
+
 Web and Android let a user confirm a Users-owned block or unblock from an existing
 server-message author or direct-conversation participant and reverse it from the
 own-block list in the profile. Shared uses Gateway, rereads every mutation, retires

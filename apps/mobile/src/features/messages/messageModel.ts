@@ -112,3 +112,18 @@ export function sizeLabel(bytes: number): string {
   }
   return `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ${units[unit]}`;
 }
+
+/**
+ * What the message field shows. While the member may not write here, the
+ * reason replaces the prompt and the kept draft is hidden so it cannot cover
+ * it; the draft comes back with the permission.
+ */
+export function composerField(
+  sendNotice: string | undefined,
+  placeholder: string,
+  draft: string,
+): Readonly<{ editable: boolean; placeholder: string; value: string }> {
+  return sendNotice
+    ? { editable: false, placeholder: sendNotice, value: '' }
+    : { editable: true, placeholder, value: draft };
+}

@@ -35,6 +35,11 @@ export type ServerChannel = Readonly<{
   categoryId?: string;
   position: number;
   version: number;
+  /**
+   * Presentation only: `false` disables the composer. Absent means the member
+   * may write; Communications still checks every send.
+   */
+  canSendMessages?: boolean;
 }>;
 export type ServerDetail = ServerSummary &
   Readonly<{
@@ -45,6 +50,8 @@ export type ServerDetail = ServerSummary &
     canDeleteChannels?: boolean;
     /** Presentation only; Communications checks current authority on every deletion. */
     canManageMessages?: boolean;
+    /** When this member's active mute in the server ends; absent when not muted. */
+    muteExpiresAt?: string;
     /** Presentation hint; Servers checks current moderation authority. */
     canManageForbiddenWords?: boolean;
     /** Presentation only; Servers rechecks current authority and target hierarchy. */
