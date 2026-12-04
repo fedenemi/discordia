@@ -123,6 +123,21 @@ the durable tombstones; it never means deleting fences or reconstructing project
 - Generate a new acknowledgement ID on every retry: prevents deterministic
   deduplication by Servers.
 
+## Consequences
+
+- A deleted server can never regain Notifications state: late or replayed events
+  meet the permanent fence and change nothing.
+- `server_deletions` grows by one row per deleted server and is never pruned.
+  Rollback keeps the V3 migration and its tombstones.
+- Every state-creating path takes the per-server advisory lock first, so deletion
+  briefly serializes with writers for the same server.
+- Cleanup is eventual: rows disappear in batches of at most 100 per stage. Servers
+  receives the acknowledgement only after all five tables are empty.
+- The acknowledgement is at least once with a stable event ID, so Servers must
+  deduplicate by that ID.
+- The server-deletion listener is readiness-critical: an instance without V3, the
+  indexes or an active consumer is not ready.
+
 ## Verification
 
 - Contract tests parse and reserialize the shared DIS-225 fixtures and reject wrong
