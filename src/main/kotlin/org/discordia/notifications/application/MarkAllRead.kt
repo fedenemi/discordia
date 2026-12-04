@@ -1,6 +1,7 @@
 package org.discordia.notifications.application
 
 import java.util.UUID
+import org.slf4j.LoggerFactory
 
 /** Trusted Gateway identity for the global mark-all operation. */
 data class MarkAllReadCommand(val userId: UUID)
@@ -50,6 +51,7 @@ class MarkAllRead(
 ) : MarkAllReadHandler {
     override fun markAll(command: MarkAllReadCommand) {
         var afterServerId: UUID? = null
+        var servers = 0
 
         while (true) {
             val scopes = callProjection {
@@ -59,12 +61,12 @@ class MarkAllRead(
                     limit = MAX_SCOPE_PAGE_SIZE,
                 )
             }
-            if (scopes.isEmpty()) return
-
             scopes.forEach { scope -> processScope(command.userId, scope) }
-            if (scopes.size < MAX_SCOPE_PAGE_SIZE) return
+            servers += scopes.size
+            if (scopes.size < MAX_SCOPE_PAGE_SIZE) break
             afterServerId = scopes.last().serverId
         }
+        logger.info("Mark-all-read completed: user_id={} servers={}", command.userId, servers)
     }
 
     private fun processScope(userId: UUID, scope: MarkAllReadScope) {
@@ -122,6 +124,7 @@ class MarkAllRead(
         }
 
     private companion object {
+        private val logger = LoggerFactory.getLogger(MarkAllRead::class.java)
         private const val MAX_SCOPE_PAGE_SIZE = 100
         private const val MAX_CHANNEL_BATCH_SIZE = 100
     }

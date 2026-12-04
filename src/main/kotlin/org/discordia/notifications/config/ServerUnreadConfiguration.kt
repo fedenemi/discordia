@@ -14,6 +14,7 @@ import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.integration.HttpServerUnreadVisibilityAdapter
 import org.discordia.notifications.integration.InternalRequestAuthenticator
 import org.discordia.notifications.integration.ProviderCallGuard
+import org.discordia.notifications.observability.OutboundHttpTracing
 import org.discordia.notifications.persistence.PostgresMarkAllReadStore
 import org.discordia.notifications.persistence.PostgresServerUnreadStore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -44,8 +45,13 @@ class ServerUnreadConfiguration {
     /** Reuses the bounded HTTP client name used by the existing channel-read configuration. */
     @Bean("channelReadHttpClient")
     @ConditionalOnMissingBean(name = ["channelReadHttpClient"])
-    fun channelReadHttpClient(properties: ChannelReadProperties): HttpClient =
-        HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+    fun channelReadHttpClient(
+        properties: ChannelReadProperties,
+        outboundHttpTracing: OutboundHttpTracing,
+    ): HttpClient =
+        outboundHttpTracing.instrument(
+            HttpClient.newBuilder().connectTimeout(properties.connectTimeout).build()
+        )
 
     /** Adds the configured internal credential without putting it in URLs or logs. */
     @Bean("channelReadRequestAuthenticator")

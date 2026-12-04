@@ -28,6 +28,7 @@ import org.discordia.notifications.application.DependencyUnavailableException
 import org.discordia.notifications.application.ServerUnreadVisibilityDecision
 import org.discordia.notifications.application.ServerUnreadVisibilityPort
 import org.discordia.notifications.application.ServerUnreadVisibilityRequest
+import org.discordia.notifications.observability.RequestCorrelation
 import org.springframework.http.MediaType
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.PropertyNamingStrategies
@@ -480,6 +481,8 @@ private fun <T> sendJson(
                     )
                 )
         authenticator.authenticate(requestBuilder)
+        // The provider logs the same request id, so one user action can be followed across both.
+        RequestCorrelation.current()?.let { requestBuilder.header(RequestCorrelation.HEADER, it) }
         val response = exchange(client, requestBuilder.build(), responseTimeout, maxResponseBytes)
         if (response.statusCode() in TRANSIENT_STATUSES) {
             throw TransientProviderFailure(

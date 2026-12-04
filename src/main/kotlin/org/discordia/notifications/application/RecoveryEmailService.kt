@@ -7,6 +7,7 @@ import java.util.UUID
 import org.discordia.notifications.contract.Base64Url
 import org.discordia.notifications.contract.PasswordRecoveryRequestedEvent
 import org.discordia.notifications.contract.ProtectedRecoveryEnvelope
+import org.slf4j.LoggerFactory
 
 /** Result of accepting and, when possible, delivering one recovery event. */
 enum class RecoveryEmailOutcome {
@@ -322,6 +323,11 @@ class RecoveryEmailService(
                 "smtp_accepted",
             ),
         )
+        logger.info(
+            "Recovery email accepted by SMTP: event_id={} attempt={}",
+            claim.sourceEventId,
+            claim.attemptNumber,
+        )
         return RecoveryEmailOutcome.SENT
     }
 
@@ -365,6 +371,12 @@ class RecoveryEmailService(
                             decision.delay,
                         ),
                     )
+                logger.warn(
+                    "Recovery email attempt failed: event_id={} attempt={} next={}",
+                    claim.sourceEventId,
+                    claim.attemptNumber,
+                    disposition,
+                )
                 when (disposition) {
                     RecoveryJobDisposition.RETRY -> RecoveryEmailOutcome.RETRY_SCHEDULED
                     RecoveryJobDisposition.EXPIRED -> RecoveryEmailOutcome.EXPIRED
@@ -410,10 +422,20 @@ class RecoveryEmailService(
             recordingFailure.addSuppressed(failure)
             throw recordingFailure
         }
+        logger.error(
+            "Recovery email will not be delivered: event_id={} attempt={} outcome={}",
+            claim.sourceEventId,
+            claim.attemptNumber,
+            outcomeCode,
+        )
         throw PermanentRecoveryEmailException("Recovery email delivery failed", failure)
     }
 
     /** Builds a client-side fragment so the bearer token is absent from ordinary HTTP logs. */
     private fun recoveryLink(claim: ClaimedRecoveryEmail, resetToken: String): URI =
         URI.create("$recoveryLinkBase#reset_id=${claim.resetId}&token=$resetToken")
+
+    private companion object {
+        private val logger = LoggerFactory.getLogger(RecoveryEmailService::class.java)
+    }
 }

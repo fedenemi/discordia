@@ -1,6 +1,7 @@
 package org.discordia.notifications.application
 
 import java.util.UUID
+import org.slf4j.LoggerFactory
 
 /** Trusted Gateway identity and the requested server/channel cutoff. */
 data class MarkChannelReadCommand(
@@ -173,6 +174,13 @@ class MarkChannelReadService(
         if (persisted.effectiveReadSequence < command.sequence) {
             throw ProjectionSynchronizationException()
         }
+        logger.info(
+            "Channel read position stored: user_id={} server_id={} channel_id={} outcome={}",
+            command.userId,
+            allowed.serverId,
+            command.channelId,
+            persisted.outcome,
+        )
         return persisted
     }
 
@@ -201,4 +209,8 @@ class MarkChannelReadService(
         } catch (failure: RuntimeException) {
             throw DependencyUnavailableException(failure)
         }
+
+    private companion object {
+        private val logger = LoggerFactory.getLogger(MarkChannelReadService::class.java)
+    }
 }
