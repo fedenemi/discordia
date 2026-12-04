@@ -1,5 +1,14 @@
 # ADR 0008: Web read progress
 
+## Context
+
+Notifications stores how far each person has read in each channel, and that
+progress decides which unread badges remain. Web must choose when messages count
+as read: opening a channel or receiving a background message does not prove the
+person saw it, and received sequences can contain gaps. "Mark all as read" spans
+many channels at once and can partially fail. Browser visibility is the practical
+signal Web has, and it is not human confirmation of reading.
+
 ## Decision
 
 Web proposes the last **contiguous** sequence visible within the channel view
@@ -47,3 +56,15 @@ does not record that they were evaluated when the decision was made.
   does not alter the visible contiguous-sequence rule;
   [ADR 0006](0006-web-unread-indicators.md) limits it to invalidation and recovery
   controls.
+
+## Consequences
+
+- Progress only advances to the last contiguous sequence visible while the tab and
+  window are active, and only after the first history page, so it can lag behind
+  what has arrived.
+- Web proposes progress; Notifications validates it, never moves it backward and
+  returns the effective value.
+- Badges never clear optimistically. A failed "mark all as read" stays visible and
+  retryable, and the shared unread owner reconciles every represented server.
+- Automated client tests do not prove integrated delivery; DIS-273 owns the
+  real-stack Web and Android acceptance and the badge-latency measurement.

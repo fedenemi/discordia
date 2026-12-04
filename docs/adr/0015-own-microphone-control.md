@@ -1,5 +1,15 @@
 # ADR 0015: Keep local audio choices separate from their announcement
 
+## Context
+
+A participant controls two local audio choices: muting their outgoing microphone
+and deafening, which silences everyone they hear. Both must take effect locally at
+once, and other participants should see them on cards, previews and sidebar rows.
+The announcement travels through the existing `voice_set_microphone` command and
+ACK, which can fail, time out or be overtaken by a newer choice. The server rejects
+a deafened-but-unmuted declaration, `can_speak=false` must keep forbidding unmute,
+and older services and clients only understand mute.
+
 ## Decision
 
 Shared owns one absolute pair: `muted` (outgoing microphone) and `deafened`

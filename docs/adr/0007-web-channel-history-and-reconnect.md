@@ -1,5 +1,14 @@
 # ADR 0007: Web channel history and reconnect
 
+## Context
+
+A Web channel view combines persisted history, read over HTTP, with new messages
+delivered over a live connection. The two sources can overlap or leave a gap
+between them, events can arrive out of order, and the connection can drop and
+reconnect. Paging older history and catching up after a reconnect read in opposite
+directions from the messages already shown. Messages can also be edited or deleted
+while the view is disconnected.
+
 ## Decision
 
 Web loads persisted history through the read adapter and receives new messages

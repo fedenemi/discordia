@@ -1,5 +1,14 @@
 # ADR 0002: Channel deletion confirmation on Mobile
 
+## Context
+
+Mobile offers the same channel deletion as Web: the action depends on the Servers
+navigation flag and is confirmed by typing the exact channel name. Android's
+system alert cannot collect that text field. Mobile has no channel route, and a
+deletion result can be uncertain when the network fails. As on Web, Servers
+fences the channel while Communications and Notifications purge their own data
+asynchronously.
+
 ## Decision
 
 Mobile shows deletion only when the current Servers navigation response includes

@@ -1,5 +1,15 @@
 # ADR 0001: Channel deletion in Web navigation
 
+## Context
+
+Deleting a channel is destructive, and Servers decides who may do it (the owner, or
+a member with `manage_channels` or `administrator`). The existing contract also
+requires the person to confirm by typing the channel name (`confirm_channel_name`).
+Web must decide whether to offer the action without copying that policy, while
+membership or roles can change between reading navigation and sending DELETE.
+Deletion completes in stages: Servers fences the channel and queues cleanup, and
+Communications and Notifications purge their own data afterwards.
+
 ## Decision
 
 Servers includes `can_delete_channels` in the authenticated server navigation response.

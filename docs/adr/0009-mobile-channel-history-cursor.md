@@ -1,5 +1,15 @@
 # ADR 0009: Mobile resumes from contiguous channel history
 
+## Context
+
+Mobile shows authorized channel history read through Gateway HTTP together with
+live messages from a native WebSocket subscription. After a disconnect it resumes
+with `subscribe.after`, so it needs a sequence that cannot skip a message even when
+the received sequences have a gap. History, replay and live events overlap, and
+older pages load separately from the recent page. Communications reports socket
+readiness (`connected`) before it finishes admitting a channel subscription
+(`subscribed`).
+
 ## Decision
 
 Mobile reads authorized channel history through Gateway HTTP and uses the shared

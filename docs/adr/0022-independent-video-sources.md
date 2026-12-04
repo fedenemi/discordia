@@ -1,5 +1,15 @@
 # ADR 0022: Reserve independent camera and screen lanes
 
+## Context
+
+Calls began as audio-only WebRTC connections, and participants now need camera and
+screen video that can be switched on and off independently and used at the same
+time. Changing sources mid-call would ordinarily mean renegotiating, which risks
+colliding offers between peers. Receivers also need to know whether a camera or
+screen is intentionally on, which a reserved receiver, RTP mute or a frozen frame
+cannot express. Web and native Android must follow the same peer contract, and an
+offer or answer must stay within the existing 16,384-character limit.
+
 ## Decision
 
 Keep microphone audio, camera and screen as separate WebRTC sources. The smaller

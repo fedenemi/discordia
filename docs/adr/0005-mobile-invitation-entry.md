@@ -2,6 +2,10 @@
 
 Status: accepted for DIS-129.
 
+## Context
+
+Servers emits one HTTPS invitation link that opens the Web landing page, but Android users should be able to redeem an invitation in the app. Opening the app from a link needs either the `discordia` scheme that Android already owns or verified Android App Links, which require domain configuration. On Mobile the bearer has to survive a login or registration in the same process without being written to storage or sent to Gateway as a URL. As on Web, Servers gives the same `404` for an unusable invitation and a ban, and a lost response may hide a committed join.
+
 ## Decision
 
 Servers still emits one HTTPS landing link for Web. That page offers an explicit `discordia://invite#token=…` Android handoff. Android already owns the `discordia` scheme; this avoids adding verified Android App Links and domain configuration for this issue. The browser does not launch the app automatically.
@@ -37,3 +41,11 @@ does not record that they were evaluated when the decision was made.
 - **Comparable — a Mobile-specific redemption client.** Mobile reuses the shared
   DIS-128 redemption adapter, so both clients send the bearer the same way and treat
   `200`, `201`, the shared `404` and a lost response alike.
+
+## Consequences
+
+- Android redemption depends on the explicit handoff from the Web landing page; the browser never launches the app by itself.
+- The pending bearer lives only in process memory: logout, a different login, cancellation, success or a process restart discard it.
+- Using the existing custom scheme avoids App Link domain configuration, with the limit ADR 0003 records: another app can register the same scheme.
+- Web and Mobile share one redemption adapter, so both treat `200`, `201`, the shared `404` and a lost response the same way.
+- Physical Android link acceptance and a live Gateway run are still required before claiming integrated device delivery. No dependency, schema or configuration is added.

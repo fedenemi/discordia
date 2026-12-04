@@ -6,6 +6,16 @@
 > [Web](../../apps/web/docs/architecture.md) and
 > [Android](../../apps/mobile/docs/architecture.md) documents.
 
+## Context
+
+Web call participants need to share their camera through the reserved camera lane
+of [ADR 0022](0022-independent-video-sources.md). The workspace call survives
+browsing, so camera capture cannot depend on which screen is mounted, and video must
+not interfere with the existing call-wide audio playback, volume and mute controls.
+`ontrack` may fire before the answerer adopts its lane, and stream order cannot
+tell the camera from the independently reserved screen lane. A camera failure
+should not end an otherwise working call.
+
 ## Decision
 
 Reuse [ADR 0022](0022-independent-video-sources.md) and its reserved camera lane.
