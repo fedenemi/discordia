@@ -14,7 +14,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.core.config import ServersSettings
+from app.core.config import ResilienceSettings, ServersSettings
+from app.integrations.resilience import DependencyReads
 
 _BATCH = 500
 
@@ -55,23 +56,37 @@ class HttpLiveAudience:
     The lifespan owns the client. Requests carry only the runtime service
     credential and identifiers; no end-user token, session or payload data is
     forwarded, and the credential never appears in an error or log message.
+
+    Both decisions are read-only, so they run through the shared Servers
+    ``DependencyReads`` policy. A read whose retries ran out or that the open
+    circuit rejected is ``LiveAudienceUnavailable`` like any other failure.
     """
 
-    def __init__(self, settings: ServersSettings, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        settings: ServersSettings,
+        client: httpx.AsyncClient,
+        reads: DependencyReads | None = None,
+    ) -> None:
         self._settings = settings
         self._client = client
+        self._reads = reads or DependencyReads(
+            "servers", ResilienceSettings(), settings.timeout_seconds
+        )
 
     async def _post(self, path: str, body: dict[str, object]) -> bytes:
         """Return a successful response body or raise the single unavailable error."""
         if not self._settings.base_url or not self._settings.service_credential:
             raise LiveAudienceUnavailable("Servers live decisions are not configured")
         try:
-            response = await self._client.post(
-                self._settings.base_url.rstrip("/") + path,
-                headers={self._settings.service_auth_header: self._settings.service_credential},
-                json=body,
-                timeout=self._settings.timeout_seconds,
-                follow_redirects=False,
+            response = await self._reads.run(
+                lambda: self._client.post(
+                    self._settings.base_url.rstrip("/") + path,
+                    headers={self._settings.service_auth_header: self._settings.service_credential},
+                    json=body,
+                    timeout=self._settings.timeout_seconds,
+                    follow_redirects=False,
+                )
             )
         except httpx.HTTPError as error:
             raise LiveAudienceUnavailable("Servers live decision failed") from error

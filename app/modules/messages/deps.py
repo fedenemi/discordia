@@ -44,16 +44,24 @@ async def get_current_user_id(
 
 
 async def get_message_service(conn: HTTPConnection) -> MessageService:
-    """Provide a MessageService instance wired with application state MongoDB resources."""
+    """Provide a MessageService instance wired with application state MongoDB resources.
+
+    The Servers providers are built per request but borrow the process-wide read
+    policy, so their failures and the access verifier's count on one breaker.
+    """
     repository = MessageRepository(
         database=conn.app.state.mongo_database,
         client=conn.app.state.mongo_client,
     )
     forbidden_provider = HttpForbiddenWordsProvider(
-        conn.app.state.settings.servers, conn.app.state.http_client
+        conn.app.state.settings.servers,
+        conn.app.state.http_client,
+        conn.app.state.servers_reads,
     )
     mentions_provider = HttpChannelMentionDecisionsProvider(
-        conn.app.state.settings.servers, conn.app.state.http_client
+        conn.app.state.settings.servers,
+        conn.app.state.http_client,
+        conn.app.state.servers_reads,
     )
     return MessageService(
         repository=repository,
