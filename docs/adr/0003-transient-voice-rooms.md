@@ -43,3 +43,37 @@ Microphone declarations now use the existing snapshots under
 dependencies, migrations, or secrets are required.
 
 The [voice protocol](../voice-protocol.md) defines commands, errors, and limits.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — a local dictionary of participants per process.** It cannot find
+  sockets held by another process ("Reason").
+- **Recorded — shared storage for rosters, or a room leader.** Either adds
+  coordination to small calls; transient rosters reuse RabbitMQ ("Reason").
+- **Recorded — reusing the text connection manager.** It requires persisted
+  sequences and history replay, which voice does not have ("Reason").
+- **Recorded — storing room history in MongoDB or replaying lost signals.** Room
+  state is transient; the next roster repairs a lost presence update and clients
+  rejoin and negotiate again after a lost signal.
+- **Recorded — the login session ID as the peer identifier.** A join receives a
+  temporary participant ID and never the private session ID.
+- **Recorded — reserving seven places across processes.** Places are not
+  reserved; seven remains the intended group size of
+  [ADR 0001](0001-peer-to-peer-webrtc.md), which records that no code enforces
+  it.
+- **Comparable — a media server that holds the room state.**
+  [ADR 0001](0001-peer-to-peer-webrtc.md) rejects LiveKit and a self-hosted SFU,
+  so room membership has to be coordinated by Communications itself.
+
+Source has moved since this record was written, without changing the decision:
+the five-second maintenance pass no longer asks Servers about permissions.
+Permission changes now arrive as `servers.permissions_changed.v1` and every
+join and signal still checks current access
+([voice protocol](../voice-protocol.md#cross-instance-lifecycle)).
