@@ -10,6 +10,12 @@ Repository documentation may add local constraints but cannot weaken it.
   not introduce production-scale architecture unless the issue requires it.
 - Write source code, identifiers, comments, docstrings, configuration comments,
   commit messages, and repository documentation in English.
+- Some English documents have a Spanish (Argentina) copy next to them, named
+  `<name>-es.md`. The English document stays the source of truth. A change that
+  edits, renames, or deletes such a document must update its `-es.md` copy in the
+  same pull request; a new deliverable document (README, ADR, architecture,
+  deployment, or load-testing document) gets its copy in the same pull request.
+  Keep the copy's first-line note pointing to the original.
 - Treat docstrings as a teaching surface. For decision-bearing production code,
   explain the reason, protected invariants, consequences, and relevant lifecycle,
   security, concurrency, or failure behavior; a one-line paraphrase is insufficient.

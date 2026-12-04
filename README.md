@@ -424,7 +424,7 @@ Servers' retained tombstone, and outbox recovery after a broker interruption.
 It also runs Notifications' real HTTP adapter against Communications to confirm a
 committed sequence (`200`), a missing sequence (`409`), and rejection after the
 deletion fence. It uses a temporary Compose project and storage.
-See the [Servers deletion event decision](../../discordia-servers/docs/adr/0002-channel-deletion-events.md).
+See the [Servers deletion event decision](../discordia-servers/docs/adr/0002-channel-deletion-events.md).
 
 Verify the isolated live unread path with the real Users, Servers, Notifications,
 Communications, Gateway, PostgreSQL, MongoDB, and the existing RabbitMQ service:
