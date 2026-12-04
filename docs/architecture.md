@@ -22,7 +22,7 @@ administrative operation must authorize it against current trusted staff identit
   of the public clients. `AdministrationLayout` shares navigation, logout and session
   feedback between the overview and administrative directories.
 - `src/features/users`: staff account directory, cursor/filter state, runtime response
-  validation and confirmed suspension. It reuses the authenticated client without
+  validation and confirmed suspension and reactivation. It reuses the authenticated client without
   owning auth. UUID selection remains available from the overview.
 - `src/features/servers`: staff directory adapter, runtime response validation,
   cursor/search state, display, and confirmed suspension and deletion. It never owns
@@ -104,7 +104,23 @@ eviction follows the backend's asynchronous revocation events; the UI does not w
 for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
 The user directory supplies account discovery and reuses this confirmation with
 a fixed UUID and the returned name/email snapshot. The overview still accepts a
-known UUID. Backoffice reactivation controls remain separate work.
+known UUID.
+
+## User reactivation
+
+A suspended row in the user directory, or a suspended account in its dossier, offers
+Reactivate. `UserReactivation` shows the fixed name, email and UUID snapshot and sends
+the bodyless `POST /api/v1/users/admin/{id}/reactivations` through `apiRequest` only
+after explicit confirmation. Users authorizes staff and owns the status transition
+and its audit entry. The empty `204` confirms that the account may sign in, including
+an account that was already active. Sessions revoked by the suspension stay invalid,
+so the confirmation tells staff that the user must sign in again.
+
+The command follows the suspension rules: Cancel sends nothing, a synchronous guard
+and disabled controls prevent duplicate submission, unmount aborts client work without
+claiming to undo a server commit, safe 401/403/404/422/503 messages never display
+upstream bodies, and an uncertain outcome requires deliberate reconfirmation. There is
+no UUID entry step, because only an account already read as suspended can be selected.
 
 ## Staff user directory
 
@@ -120,13 +136,13 @@ previous rows, abort superseded reads and ignore late results. Failed continuati
 offers a first-page restart; other failures offer deliberate retry with safe messages.
 A 403 never independently clears auth or renews credentials.
 
-Selecting an active row reuses suspension confirmation and disables directory
-selection until cancel/completion. Confirmed suspension refetches page one with the
-applied filters: a changed account may disappear from the active filter or invalidate
-an anchor. A refresh failure cannot change a confirmed command into a failed one.
-Manual refresh observes external changes, including reactivation. No polling, live
-subscription, optimistic account copy or reactivation control is added. See
-[ADR 0004](adr/0004-staff-user-directory.md).
+Selecting an active row reuses suspension confirmation, and selecting a suspended
+row opens reactivation confirmation; either disables directory selection until
+cancel/completion. A confirmed command refetches page one with the applied filters:
+a changed account may disappear from the filtered state or invalidate an anchor. A
+refresh failure cannot change a confirmed command into a failed one. Changes made by
+other staff sessions arrive through [live updates](#live-updates). No polling or
+optimistic account copy is added. See [ADR 0004](adr/0004-staff-user-directory.md).
 
 ## Staff server directory
 
@@ -255,9 +271,10 @@ superseded read and ignores late results, so a slow answer about one target neve
 renders on another. Each section has its own loading, safe error and retry; a Servers
 failure never hides the Users part. Unknown history stays "unavailable", not zero.
 
-Suspension and deletion reuse `UserSuspension`, `ServerSuspension` and
-`ServerDeletion` with a fixed snapshot of the reviewed target; owners recheck staff
-authority for each command. Confirmed suspension rereads the owning section; accepted
+Suspension, reactivation and deletion reuse `UserSuspension`, `UserReactivation`,
+`ServerSuspension` and `ServerDeletion` with a fixed snapshot of the reviewed target;
+owners recheck staff authority for each command. A confirmed suspension or
+reactivation rereads the owning section; accepted
 deletion does not reread, because the server is no longer readable. No polling,
 persistent browser storage, new configuration or dependency is introduced.
 

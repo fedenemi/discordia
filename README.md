@@ -3,11 +3,12 @@
 Internal web dashboard for administering the Discordia platform.
 
 The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend accounts by UUID or from the staff user directory, browse and
-search the platform server directory, and suspend or reactivate servers with
-explicit confirmation. Staff can also permanently delete a selected server after
-explicit confirmation. Staff can open an investigation dossier for any user or server.
-User reactivation controls and deployment remain separate work.
+Staff can suspend accounts by UUID or from the staff user directory, reactivate
+suspended accounts from that directory or a dossier, browse and search the platform
+server directory, and suspend or reactivate servers with explicit confirmation.
+Staff can also permanently delete a selected server after explicit confirmation.
+Staff can open an investigation dossier for any user or server.
+Deployment remains separate work.
 Staff can also view global usage totals and optional private Datadog daily graphs.
 
 ## Requirements
@@ -211,6 +212,13 @@ sends nothing. Confirmed suspension refetches the first page with the same filte
 an active-only list will no longer include that account. An uncertain command
 still requires deliberate reconfirmation. The overview's UUID action remains available.
 
+**Reactivate** appears on suspended rows. Review the fixed name, email and UUID,
+then choose **Confirm reactivation**; Cancel sends nothing. Confirmation means the
+account may sign in again. Sessions revoked by the suspension stay invalid, so the
+user must sign in again. The directory then refetches the first page with the same
+filters, and a suspended-only list will no longer include that account. An uncertain
+result may have succeeded and needs another explicit confirmation.
+
 The real integration uses 52 account/profile fixtures to verify combined filters,
 pagination, stale cursors after suspension, reactivation visibility, forged identity
 and current staff permission through the actual feature adapter and Gateway.
@@ -292,7 +300,8 @@ A **user dossier** shows the account (status, registration date, email, UUID), t
 with validated activity in the last 30 UTC days, the newest platform actions, current
 server memberships (owner and suspended tags), reports received (as reported user or
 message author) and community moderation actions naming the user. **Suspend account**
-reuses the existing confirmation and rereads the account afterwards.
+or, for a suspended account, **Reactivate account** reuses the directory's confirmation
+and rereads the account afterwards.
 
 A **server dossier** shows creation date, member count, status and owner, the newest
 reports of every status with their reasons, moderation audit entries and daily message
