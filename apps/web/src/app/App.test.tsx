@@ -1,12 +1,17 @@
 import {
   AuthError,
+  clearActiveSession,
+  expireActiveSession,
+  forgetExpiredSession,
   setActiveSession,
   type AuthenticatedSession,
   type LoginHandler,
+  type ServerDetail,
+  type ServersAdapter,
 } from '@discordia/shared';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { user } from '../test/user';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLocalWorkspaceServices } from '../platform/services';
 import { App, type AppServices } from './App';
@@ -177,5 +182,104 @@ describe('App', () => {
     expect(
       await screen.findByRole('button', { name: 'Iniciar sesión' }),
     ).toBeInTheDocument();
+  });
+});
+
+const chess: ServerDetail = {
+  id: 's1',
+  name: 'Ajedrez',
+  ownerMembershipId: 'm1',
+  orderVersion: '1',
+  categories: [],
+  channels: [
+    { id: 'c1', name: 'general', kind: 'text', position: 0, version: 1 },
+    { id: 'c2', name: 'torneos', kind: 'text', position: 1, version: 1 },
+  ],
+};
+
+/** Servers that outlive a sign-out, as the real backend's do. */
+const persistentServers = {
+  list: async () => ({ servers: [chess], nextCursor: null }),
+  open: async () => chess,
+} as unknown as ServersAdapter;
+
+describe('App after a session expires', () => {
+  afterEach(() =>
+    act(() => {
+      forgetExpiredSession();
+      clearActiveSession();
+    }),
+  );
+
+  const wait = { timeout: 3000 };
+  const draftBox = () =>
+    screen.findByLabelText('Mensaje para #torneos', {}, wait);
+
+  /** Sign in, open #torneos and leave a draft, then let the session expire. */
+  async function expireWhileWriting(login: LoginHandler) {
+    render(
+      <App
+        services={services({
+          login,
+          restoreSession: async () => setActiveSession(session),
+          workspace: {
+            ...createLocalWorkspaceServices(),
+            servers: persistentServers,
+          },
+        })}
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: 'Ajedrez' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'torneos' }, wait),
+    );
+    await user.type(await draftBox(), 'Mañana juego a las 9');
+    act(() => expireActiveSession());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Tu sesión expiró. Volvé a iniciar sesión para continuar.',
+    );
+  }
+
+  async function signIn() {
+    await user.type(
+      screen.getByLabelText('Correo electrónico'),
+      'ana@example.com',
+    );
+    await user.type(screen.getByLabelText('Contraseña'), 'Secret123');
+    await user.click(screen.getByRole('button', { name: 'Iniciar sesión' }));
+  }
+
+  it('says why and returns the same user to the channel and the draft', async () => {
+    await expireWhileWriting(async ({ email }) => {
+      setActiveSession({ ...session, accessToken: 'd.e.f' });
+      return { email, displayName: 'Ana' };
+    });
+
+    await signIn();
+
+    expect(await draftBox()).toHaveValue('Mañana juego a las 9');
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'torneos' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Tu sesión expiró/)).not.toBeInTheDocument();
+  });
+
+  it('opens Home for a different user and keeps the draft from them', async () => {
+    await expireWhileWriting(async ({ email }) => {
+      setActiveSession({
+        ...session,
+        identity: { ...session.identity, userId: 'user-2', sessionId: 's-2' },
+      });
+      return { email, displayName: 'Bruno' };
+    });
+
+    await signIn();
+
+    expect(await screen.findByText('¡Hola, Bruno!')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ajedrez' }));
+    await user.click(
+      await screen.findByRole('button', { name: 'torneos' }, wait),
+    );
+    expect(await draftBox()).toHaveValue('');
   });
 });

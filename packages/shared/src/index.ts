@@ -237,6 +237,8 @@ export * from './live/liveGateway';
 export * from './live/LiveGatewayProvider';
 
 export * from './auth/sessionRefresh';
+export * from './auth/sessionExpiry';
+export * from './auth/sessionFetch';
 export * from './design/tokens';
 export * from './notifications/useChannelReadProgress';
 export * from './voice/voiceRoomSession';

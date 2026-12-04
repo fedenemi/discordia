@@ -140,6 +140,28 @@ afterEach(() => {
 });
 
 describe('gatewayChannelMessagesAdapter', () => {
+  it('reads history through the transport the platform injects', async () => {
+    const transport = vi.fn<typeof fetch>(
+      async () =>
+        new Response(
+          JSON.stringify({ items: [], has_more: false, next_cursor: null }),
+        ),
+    );
+    const adapter = createGatewayChannelMessagesAdapter(
+      'https://gateway.example.test',
+      openSocket,
+      transport,
+    );
+
+    await expect(
+      adapter.loadHistory({ serverId: SERVER_ID, channelId: CHANNEL_ID }),
+    ).resolves.toEqual({ messages: [] });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(
+      new Headers(transport.mock.calls[0]![1]?.headers).get('Authorization'),
+    ).toBe('Bearer current-memory-token');
+  });
+
   it('opens the current session socket and subscribes after socket readiness', async () => {
     const nextListener = listener();
     const opening = gatewayChannelMessagesAdapter.connect(

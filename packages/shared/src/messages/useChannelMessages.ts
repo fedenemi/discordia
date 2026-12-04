@@ -10,6 +10,10 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
+import {
+  useResumableChannel,
+  type SessionResumePoint,
+} from '../auth/sessionExpiry';
 import { useChannelMessageList } from './useChannelMessageList';
 import {
   ChannelMessagesError,
@@ -363,7 +367,7 @@ function useChannelConnection(
   };
 }
 
-function useMessageDraft(destination: string) {
+function useMessageDraft(channel: SessionResumePoint, destination: string) {
   const composer = useMentionComposer(destination);
   const [draftError, setDraftError] = useState('');
   const pending = useRef<PendingMessage | undefined>(undefined);
@@ -375,6 +379,9 @@ function useMessageDraft(destination: string) {
     composer.setText(value, cursor);
     setDraftError('');
   }
+  // The draft's owner is the one place both clients share, so an expired
+  // session keeps this channel and what was typed without platform code.
+  useResumableChannel(channel, composer.text, setDraft);
   function completeSend(target: string, clientMessageId: string) {
     if (
       target !== destination ||
@@ -701,7 +708,7 @@ export function useChannelMessages(
   const messages = useChannelMessageList(serverId, channelId, scope);
   const admission = useAdmissionSnapshot(messages.representedMessages);
   const destination = messages.destination;
-  const draft = useMessageDraft(destination);
+  const draft = useMessageDraft({ serverId, channelId }, destination);
   const attempt = useSendAttempt();
   const channel = useChannelConnection(
     serverId,

@@ -1,7 +1,9 @@
 import {
   parseInvitationToken,
   parseRecoveryCredentials,
+  SESSION_EXPIRED_NOTICE,
   useAuthSession,
+  useSessionExpired,
   useSessionRestoration,
   type PinAccountReference,
 } from '@discordia/shared';
@@ -85,11 +87,16 @@ function usePinAccount(signedIn: boolean) {
  * session exists: a sign-in publishes its session before it has finished, and
  * unmounting the sign-in view at that point cancels the attempt, which the
  * shared session owner answers by discarding the new session.
+ *
+ * A session that ends while the workspace is open is different from a cold
+ * start: the access screens then say that it expired, and the workspace returns
+ * to the channel that was open once the same user is back (`shell/Workspace`).
  */
 export default function Home() {
   const { colors } = useTheme();
   const { session, user } = useAuthSession();
   const signedIn = Boolean(session && user);
+  const expired = useSessionExpired();
   const restoration = useSessionRestoration(gatewaySession.restore);
   const pinAccount = usePinAccount(signedIn);
   const url = useURL();
@@ -129,6 +136,7 @@ export default function Home() {
       key={resetCredentials ? 'reset' : 'auth'}
       services={authServices}
       pinAccount={pinAccount ?? undefined}
+      notice={expired ? SESSION_EXPIRED_NOTICE : undefined}
       resetCredentials={resetCredentials}
     />
   );

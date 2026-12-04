@@ -145,6 +145,12 @@ Android retain their saved restoration data and offer **Reintentar** without ope
 protected screens. Rejected credentials still require login. See the
 [short session-restoration decision](docs/adr/0029-session-restoration-after-outages.md).
 
+A session that expires or is revoked during use is noticed on the next feature call:
+Gateway `401 invalid_session` renews once and repeats the request, and a rejected
+credential opens login with "Tu sesión expiró…" and afterwards returns the same user
+to the open text channel and its draft. See the
+[session-expiry decision](docs/adr/0030-session-expiry-during-use.md).
+
 Android can enroll a device-bound PIN from the authenticated profile and later create
 the ordinary Mobile session without sending email or password. The opaque device
 credential is stored under a SecureStore key separate from the refresh session; the

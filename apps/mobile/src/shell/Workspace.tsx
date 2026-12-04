@@ -1,4 +1,5 @@
 import {
+  takeSessionResume,
   useAuthSession,
   useDirectMessages,
   type PlatformStatusReader,
@@ -111,6 +112,14 @@ function useNavigationState() {
     }),
     [select],
   );
+  // After an expired session, return to the channel that was open. It goes
+  // through `openChannel` like a tapped notification, so a server the user has
+  // since lost is refused with the same notice.
+  const userId = useAuthSession().session?.identity.userId;
+  useEffect(() => {
+    const resume = userId ? takeSessionResume(userId) : undefined;
+    if (resume) navigation.openChannel(resume.serverId, resume.channelId);
+  }, [userId, navigation]);
   return { tab, setTab, profile, setProfile, target, navigation, dm };
 }
 

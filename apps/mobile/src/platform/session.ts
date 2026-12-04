@@ -5,7 +5,10 @@ import {
   createGatewayPlatformStatusReader,
   createGatewayProfileReader,
   createPersistentGatewaySession,
+  createSessionFetch,
   createSessionRefresh,
+  expireActiveSession,
+  forgetExpiredSession,
   isValidDeviceCredential,
   normalizeApiBaseUrl,
   type PersistentSessionRecord,
@@ -90,7 +93,33 @@ export const gatewaySession = createPersistentGatewaySession({
 });
 
 export const recovery = createGatewayPasswordRecovery(apiBaseUrl);
-export const readPlatformStatus = createGatewayPlatformStatusReader(apiBaseUrl);
+
+/**
+ * A rejected credential ends the login as expired, not as a plain sign-out, so
+ * the sign-in screen can say why and the open channel is kept for the return.
+ */
+export const sessionRefresh = createSessionRefresh({
+  refresh: gatewaySession.refresh,
+  onInvalid: () => {
+    expireActiveSession();
+    void gatewaySession.clearLocal();
+  },
+});
+
+/**
+ * Every signed-in Gateway call goes through this `fetch`, so the first request
+ * the Gateway rejects renews the session or ends it instead of waiting for the
+ * scheduled renewal. Login, refresh and logout keep the plain `fetch`: they
+ * are the calls that establish or end the session.
+ */
+export const sessionFetch = createSessionFetch({
+  refreshNow: sessionRefresh.refreshNow,
+});
+
+export const readPlatformStatus = createGatewayPlatformStatusReader(
+  apiBaseUrl,
+  sessionFetch,
+);
 
 const googleClientId = process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID?.trim();
 
@@ -104,14 +133,6 @@ export const googleLogin = googleClientId
     })
   : undefined;
 
-export const sessionRefresh = createSessionRefresh({
-  refresh: gatewaySession.refresh,
-  onInvalid: () => {
-    clearActiveSession();
-    void gatewaySession.clearLocal();
-  },
-});
-
 /**
  * Leave the app. Local state is cleared even if revocation fails, because the
  * user asked to leave this device; the server session then expires on its own.
@@ -123,6 +144,9 @@ export async function logOut(): Promise<void> {
   } catch {
     await gatewaySession.clearLocal().catch(() => undefined);
   } finally {
+    // Requests still in flight see the revoked session and may report it as
+    // expired; leaving on purpose must not show that notice or resume a place.
+    forgetExpiredSession();
     clearActiveSession();
   }
 }

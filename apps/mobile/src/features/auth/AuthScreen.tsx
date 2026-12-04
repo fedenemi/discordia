@@ -20,7 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
-import { LoginView } from './LoginView';
+import { FormError, LoginView } from './LoginView';
 import { PinLoginView } from './PinViews';
 import { RecoveryView, ResetView } from './RecoveryViews';
 import { RegisterView } from './RegisterView';
@@ -48,6 +48,8 @@ type AuthScreenProps = {
   services: AuthServices;
   /** The account linked to this device's PIN, when one is saved. */
   pinAccount?: PinAccountReference;
+  /** Why sign-in is showing when the session ended on its own (it expired). */
+  notice?: string;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
 };
@@ -128,6 +130,10 @@ export function AuthScreen(props: AuthScreenProps) {
               Discordia
             </Text>
             <Text style={{ color: colors.textMuted }}>{LEADS[view]}</Text>
+            {/* Both ways back in show it: the PIN view is the first one when a PIN is saved. */}
+            <FormError
+              message={view === 'login' || view === 'pin' ? props.notice : undefined}
+            />
             <Animated.View
               key={view}
               entering={FadeInRight.duration(180)}

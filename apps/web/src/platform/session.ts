@@ -8,7 +8,10 @@ import {
   createGatewayProfileReader,
   createGatewayRefresh,
   createGatewayRegistration,
+  createSessionFetch,
   createSessionRefresh,
+  expireActiveSession,
+  forgetExpiredSession,
   normalizeApiBaseUrl,
 } from '@discordia/shared';
 
@@ -44,11 +47,35 @@ export const restoreSession = createProfileAwareRestore(
   refreshSession,
   readProfile,
 );
-export const readPlatformStatus = createGatewayPlatformStatusReader(apiBaseUrl);
+
+/**
+ * A rejected credential ends the login as expired, not as a plain sign-out, so
+ * the sign-in screen can say why and the open channel is kept for the return.
+ */
+export const sessionRefresh = createSessionRefresh({
+  refresh: refreshSession,
+  onInvalid: expireActiveSession,
+});
+
+/**
+ * Every signed-in Gateway call goes through this `fetch`, so the first request
+ * the Gateway rejects renews the session or ends it instead of waiting for the
+ * scheduled renewal. Login, refresh and logout keep the plain `fetch`: they
+ * are the calls that establish or end the session.
+ */
+const sessionFetch = createSessionFetch({
+  refreshNow: sessionRefresh.refreshNow,
+});
+
+export const readPlatformStatus = createGatewayPlatformStatusReader(
+  apiBaseUrl,
+  sessionFetch,
+);
 
 export const workspace = createGatewayWorkspaceServices(
   apiBaseUrl,
   refreshSession,
+  sessionFetch,
 );
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
@@ -67,11 +94,6 @@ export const googleLogin = googleClientId
 
 const revoke = createGatewayLogout(apiBaseUrl);
 
-export const sessionRefresh = createSessionRefresh({
-  refresh: refreshSession,
-  onInvalid: clearActiveSession,
-});
-
 /**
  * Leave the app. The local session is cleared even when revocation fails: the
  * user asked to leave this browser, and an unreachable server must not keep
@@ -83,6 +105,9 @@ export async function logOut(): Promise<void> {
   } catch {
     // Revocation is best-effort; clearing below is what the user observes.
   } finally {
+    // Requests still in flight see the revoked session and may report it as
+    // expired; leaving on purpose must not show that notice or resume a place.
+    forgetExpiredSession();
     clearActiveSession();
   }
 }

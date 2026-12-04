@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { createElement, type ReactNode } from 'react';
 import { LiveGatewayProvider } from '../live/LiveGatewayProvider';
+import type { LiveGateway, LiveStatus } from '../live/liveGateway';
 import { fakeLiveGateway } from '../live/liveGateway.test-support';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -92,6 +93,44 @@ it('reads on the live event and on return, never on a timer', async () => {
   hook.rerender({ visible: true });
   await act(async () => {});
   expect(reader).toHaveBeenCalledTimes(4);
+});
+
+it('reads once when the session socket drops, to tell a revoked session from a network cut', async () => {
+  const reader = vi.fn().mockResolvedValue(snapshot);
+  const listeners = new Set<() => void>();
+  let status: LiveStatus = 'ready';
+  const gateway: LiveGateway = {
+    start: () => () => undefined,
+    status: () => status,
+    onStatus: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    onEvent: () => () => undefined,
+    onResync: () => () => undefined,
+  };
+  const become = (next: LiveStatus) =>
+    act(async () => {
+      status = next;
+      listeners.forEach((listener) => listener());
+    });
+  renderHook(() => usePlatformStatus(reader, true), {
+    wrapper: ({ children }: { children: ReactNode }) =>
+      createElement(LiveGatewayProvider, { gateway, children }),
+  });
+  await act(async () => {});
+  expect(reader).toHaveBeenCalledTimes(1);
+
+  await become('reconnecting');
+  expect(reader).toHaveBeenCalledTimes(2);
+  // Later attempts of the same outage are not new drops.
+  await act(() => vi.advanceTimersByTimeAsync(600_000));
+  expect(reader).toHaveBeenCalledTimes(2);
+
+  await become('ready');
+  expect(reader).toHaveBeenCalledTimes(2);
+  await become('reconnecting');
+  expect(reader).toHaveBeenCalledTimes(3);
 });
 
 it('retries a failed read with backoff and stops once it succeeds', async () => {

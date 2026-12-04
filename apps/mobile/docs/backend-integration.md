@@ -25,6 +25,13 @@ cannot lock the user out of the sign-in screen.
   credential clears them.
 - **Refresh**: `createSessionRefresh` from shared, started in `app/_layout.tsx`;
   same rule, only a rejected credential clears the session.
+- **Expiry during use**: every HTTP adapter in `platform/services.ts` is given
+  `sessionFetch` (`createSessionFetch`). A Gateway `401 invalid_session` renews
+  once and repeats the request; a rejected credential ends the login with
+  `expireActiveSession`, the sign-in screen shows the expiry notice, and
+  `shell/Workspace.tsx` reopens the text channel the same user had open. The
+  place is kept in memory only, never in SecureStore. See
+  [the decision](../../../docs/adr/0030-session-expiry-during-use.md).
 - **Logout**: remove this device's push registration, revoke best-effort, then
   clear local state.
 - **PIN**: "Quitar PIN" forgets the local link only.

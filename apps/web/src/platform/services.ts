@@ -123,18 +123,35 @@ const openSocket = (url: string, token: string) =>
 function createSocialServices(
   apiBaseUrl: string,
   refresh: () => Promise<void>,
+  sessionFetch: typeof fetch,
 ): SocialServices {
   const createId = () => crypto.randomUUID();
   return {
-    directs: createGatewayDirectAdapter(apiBaseUrl, openSocket),
+    directs: createGatewayDirectAdapter(apiBaseUrl, openSocket, sessionFetch),
     presence: createGatewayPresenceAdapter(apiBaseUrl, openSocket),
-    blocks: createGatewayUserBlocksAdapter({ apiBaseUrl }),
-    publicProfiles: createGatewayPublicProfileAdapter({ apiBaseUrl }),
-    profileSummaries: createGatewayProfileSummariesReader(apiBaseUrl),
-    readProfile: createGatewayProfileReader(apiBaseUrl),
-    updateProfile: createGatewayProfileUpdater(apiBaseUrl),
-    history: createGatewayNotificationHistoryAdapter({ apiBaseUrl }),
-    twoFactor: createGatewayTwoFactorAdapter({ apiBaseUrl }),
+    blocks: createGatewayUserBlocksAdapter({ apiBaseUrl, fetch: sessionFetch }),
+    publicProfiles: createGatewayPublicProfileAdapter({
+      apiBaseUrl,
+      fetch: sessionFetch,
+    }),
+    profileSummaries: createGatewayProfileSummariesReader(
+      apiBaseUrl,
+      sessionFetch,
+    ),
+    readProfile: createGatewayProfileReader(apiBaseUrl, {
+      fetch: sessionFetch,
+    }),
+    updateProfile: createGatewayProfileUpdater(apiBaseUrl, {
+      fetch: sessionFetch,
+    }),
+    history: createGatewayNotificationHistoryAdapter({
+      apiBaseUrl,
+      fetch: sessionFetch,
+    }),
+    twoFactor: createGatewayTwoFactorAdapter({
+      apiBaseUrl,
+      fetch: sessionFetch,
+    }),
     voiceRoom: {
       base: apiBaseUrl,
       open: openSocket,
@@ -156,15 +173,21 @@ function createSocialServices(
  * Gateway-backed services. Every adapter reads the access token from the shared
  * session store at request time, so a token refresh needs no rewiring, and each
  * live adapter owns its own `/ws` connection (the shared design).
+ *
+ * Every adapter that makes HTTP calls receives the same `fetch`. In the app it
+ * is the session-aware one from `platform/session.ts`, which is how a rejected
+ * session is noticed on any feature call; a new adapter must be given it too.
  */
 export function createGatewayWorkspaceServices(
   apiBaseUrl: string,
   /** Renews the access token; calls use it to recover their socket. */
   refresh: () => Promise<void>,
+  sessionFetch: typeof fetch = globalThis.fetch,
 ): WorkspaceServices {
   return {
     servers: createGatewayServersAdapter({
       apiBaseUrl,
+      fetch: sessionFetch,
       navigationLive: createGatewayNavigationLiveAdapter(apiBaseUrl),
       settingsLive: createGatewaySettingsLiveAdapter(apiBaseUrl),
       getAuthorization: () => {
@@ -177,23 +200,42 @@ export function createGatewayWorkspaceServices(
           : undefined;
       },
     }),
-    unread: createGatewayUnreadAdapter({ apiBaseUrl }),
+    unread: createGatewayUnreadAdapter({ apiBaseUrl, fetch: sessionFetch }),
     unreadLive: createGatewayUnreadLiveAdapter(apiBaseUrl),
-    redeemInvitation: createGatewayInvitationRedemption(apiBaseUrl),
-    messages: createGatewayChannelMessagesAdapter(apiBaseUrl, openSocket),
-    attachments: createGatewayMessageAttachments(apiBaseUrl),
+    redeemInvitation: createGatewayInvitationRedemption(
+      apiBaseUrl,
+      sessionFetch,
+    ),
+    messages: createGatewayChannelMessagesAdapter(
+      apiBaseUrl,
+      openSocket,
+      sessionFetch,
+    ),
+    attachments: createGatewayMessageAttachments(apiBaseUrl, sessionFetch),
     attachmentsBase: apiBaseUrl,
-    searchMessages: createGatewayMessageSearchReader(apiBaseUrl),
-    mentionOptions: createGatewayMentionOptionsReader(apiBaseUrl),
-    profileNames: createGatewayProfileNamesReader(apiBaseUrl),
-    moderation: createGatewayModerationAdapter({ apiBaseUrl }),
-    social: createSocialServices(apiBaseUrl, refresh),
+    searchMessages: createGatewayMessageSearchReader(apiBaseUrl, sessionFetch),
+    mentionOptions: createGatewayMentionOptionsReader(apiBaseUrl, sessionFetch),
+    profileNames: createGatewayProfileNamesReader(apiBaseUrl, sessionFetch),
+    moderation: createGatewayModerationAdapter({
+      apiBaseUrl,
+      fetch: sessionFetch,
+    }),
+    social: createSocialServices(apiBaseUrl, refresh, sessionFetch),
     live: createLiveGateway(apiBaseUrl, openSocket),
     admin: {
-      roles: createGatewayRolesAdapter({ apiBaseUrl }),
-      overrides: createGatewayChannelRoleOverridesAdapter({ apiBaseUrl }),
-      transfers: createGatewayOwnershipTransfersAdapter({ apiBaseUrl }),
-      invitations: createGatewayInvitationsAdapter({ apiBaseUrl }),
+      roles: createGatewayRolesAdapter({ apiBaseUrl, fetch: sessionFetch }),
+      overrides: createGatewayChannelRoleOverridesAdapter({
+        apiBaseUrl,
+        fetch: sessionFetch,
+      }),
+      transfers: createGatewayOwnershipTransfersAdapter({
+        apiBaseUrl,
+        fetch: sessionFetch,
+      }),
+      invitations: createGatewayInvitationsAdapter({
+        apiBaseUrl,
+        fetch: sessionFetch,
+      }),
     },
   };
 }
