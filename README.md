@@ -60,6 +60,12 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for each recovery delivery attempt |
 | `PUSH_NOTIFICATIONS_ENABLED` | `false` | Enables push routes, push intake and the FCM delivery worker |
 | `FCM_SERVICE_ACCOUNT_BASE64` | empty | Runtime-only Base64 Firebase service-account JSON; required while push is enabled |
+| `LOG_LEVEL` | `INFO` | Root log level: `DEBUG`, `INFO`, `WARNING` or `ERROR`; any other value stops the startup |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base URL of an OTLP/HTTP collector; tracing is off while it is unset |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Runtime-only `key=value` pairs, comma-separated, sent with every export |
+| `OTEL_SERVICE_NAME` | `discordia-notifications` | `service.name` of the exported spans |
+| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Standard sampler name |
+| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | Share of new traces the ratio sampler keeps |
 
 All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
 when the migration profile is active; the API receives only the runtime database
@@ -230,7 +236,9 @@ sequence. The Servers access decision remains a provisional fixture contract for
 DIS-150; Communications implements the exact committed-sequence contract here.
 Outbound requests use only the configured service-authentication credential; no
 client bearer, session, security-version, or Gateway headers are forwarded. The
-external checks complete before the Notifications transaction.
+one exception is `X-Request-ID`, described under
+[Logs, request correlation and tracing](#logs-request-correlation-and-tracing).
+The external checks complete before the Notifications transaction.
 
 Read progress is scoped to exactly one active user/server membership ID; a newer
 membership incarnation cannot write through an older ID. Repeated, equal, or
@@ -457,6 +465,59 @@ same sanitized `503` an unavailable provider produced before; clients see no new
 status, body or header, only a faster failure while a breaker is open. Breaker
 state is not part of `/readyz`. The FCM and SMTP senders are unchanged: their
 retries are the stored schedules described in their sections.
+
+## Logs, request correlation and tracing
+
+**Logs.** Every line on standard output is one JSON object, written by
+`JsonLogFormatter` for application and framework events alike. Its members are
+`timestamp` (UTC, ISO-8601, milliseconds), `level` (`DEBUG`, `INFO`, `WARNING`,
+`ERROR`), `logger`, `message` and `service` (`notifications`); then
+`request_id`, `trace_id` and `span_id` when they are bound, any structured
+fields of the event, and `exception` with the stack trace. `LOG_LEVEL` sets the
+root level. Logs carry identifiers and outcomes, never addresses, tokens,
+message text or request bodies.
+
+Each HTTP request ends with one `HTTP request completed` line with the fields
+`method`, `route` (the matched route template, not the raw path), `status` and
+`duration_ms`. It is `INFO`, `ERROR` for a 5xx answer and `DEBUG` for `/livez`
+and `/readyz`. Storing read progress, completing mark-all, changing the push
+switch or a device registration and accepting a recovery email are logged at
+`INFO`; a provider read that is abandoned is logged at `WARN` with its reason,
+and each retry and each handled event delivery at `DEBUG`.
+
+**Request correlation.** `RequestCorrelationFilter` takes `X-Request-ID` from
+the request when it matches `^[A-Za-z0-9._-]{8,128}$` and otherwise generates a
+UUID. The id is in every log line of that request as `request_id`, is returned
+in the `X-Request-ID` response header, and is sent as `X-Request-ID` on the
+Servers and Communications provider calls. A message published while an id is
+bound carries it as the AMQP `correlation_id` property; the JSON event envelope
+is unchanged. A consumed delivery whose `correlation_id` matches the same
+pattern binds it as `request_id` for the listener, including its retries.
+Events published from the unread outbox and by the background workers are sent
+outside the request and carry no id.
+
+**Tracing.** Tracing uses Micrometer Tracing with the OpenTelemetry SDK and
+exports spans with OTLP over HTTP. It is off unless
+`OTEL_EXPORTER_OTLP_ENDPOINT` (or the trace-specific
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set and `OTEL_SDK_DISABLED` is not
+`true`: without an endpoint there is no SDK, no exporter, no span, no
+`traceparent` header and no `trace_id` in the logs. Spring Boot maps the
+standard `OTEL_*` variables itself; spans are sent to `/v1/traces` under the
+base URL. Only traces are exported: logs stay on standard output and no metrics
+are sent.
+
+With tracing on, these are traced and joined into one trace per request:
+
+| Boundary | Instrumentation |
+| --- | --- |
+| Inbound HTTP | Spring MVC server observation |
+| Servers and Communications calls | `micrometer-java11` client for `java.net.http.HttpClient`; sends `traceparent` |
+| PostgreSQL | `datasource-micrometer` proxy: connection, query and result-set spans; SQL text without parameter values |
+| RabbitMQ | Spring AMQP observation of publishes and listener deliveries |
+
+The FCM client is not instrumented, so no trace header leaves Discordia. The
+default sampler keeps every trace and follows the caller's decision when the
+request already belongs to a trace.
 
 ## Background workers
 
