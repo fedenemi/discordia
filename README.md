@@ -75,6 +75,7 @@ src/
 
 The responsibilities and rules for extending these folders are detailed in
 [`docs/architecture.md`](docs/architecture.md).
+Visual style, contrast and text sizes: [`docs/ux/design-system.md`](docs/ux/design-system.md).
 
 ## Environment variables
 
