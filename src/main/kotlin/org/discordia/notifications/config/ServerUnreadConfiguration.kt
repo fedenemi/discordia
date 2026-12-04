@@ -13,6 +13,7 @@ import org.discordia.notifications.application.ServerUnreadVisibilityPort
 import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.integration.HttpServerUnreadVisibilityAdapter
 import org.discordia.notifications.integration.InternalRequestAuthenticator
+import org.discordia.notifications.integration.ProviderCallGuard
 import org.discordia.notifications.persistence.PostgresMarkAllReadStore
 import org.discordia.notifications.persistence.PostgresServerUnreadStore
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
@@ -55,6 +56,12 @@ class ServerUnreadConfiguration {
         request.header(properties.serviceAuthHeader, properties.serviceCredential)
     }
 
+    /** Shares one Servers circuit breaker with the channel-read configuration when both exist. */
+    @Bean(SERVERS_PROVIDER_GUARD)
+    @ConditionalOnMissingBean(name = [SERVERS_PROVIDER_GUARD])
+    fun serversProviderGuard(properties: ChannelReadProperties): ProviderCallGuard =
+        providerCallGuard("Servers", properties)
+
     /** Creates the paged Servers adapter unless a fixture supplies the provider boundary. */
     @Bean
     @ConditionalOnMissingBean(ServerUnreadVisibilityPort::class)
@@ -64,6 +71,8 @@ class ServerUnreadConfiguration {
         channelReadHttpClient: HttpClient,
         channelReadRequestAuthenticator: InternalRequestAuthenticator,
         objectMapper: ObjectMapper,
+        @org.springframework.beans.factory.annotation.Qualifier(SERVERS_PROVIDER_GUARD)
+        serversProviderGuard: ProviderCallGuard,
     ): ServerUnreadVisibilityPort =
         HttpServerUnreadVisibilityAdapter(
             endpoint = endpoint(properties.serversBaseUrl, properties.serversAccessPath),
@@ -72,6 +81,7 @@ class ServerUnreadConfiguration {
             unreadDeadline = properties.unreadDeadline,
             authenticator = channelReadRequestAuthenticator,
             objectMapper = objectMapper,
+            guard = serversProviderGuard,
             maxResponseBytes = properties.maxResponseBytes,
         )
 

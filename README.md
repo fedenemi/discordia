@@ -47,6 +47,11 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `CHANNEL_READ_MAX_RESPONSE_BYTES` | `16384` | Maximum provider response body |
 | `CHANNEL_READ_SERVICE_AUTH_HEADER` | `X-Service-Authorization` | Configured internal auth header |
 | `CHANNEL_READ_SERVICE_CREDENTIAL` | empty | Runtime-only internal auth credential |
+| `CHANNEL_READ_RETRY_MAX_ATTEMPTS` | `3` | Attempts per provider read, counting the first (1–10); `1` turns retries off |
+| `CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS` | `100` | Upper bound of the wait before the first retry; doubles for each later retry |
+| `CHANNEL_READ_RETRY_MAX_BACKOFF_MS` | `1000` | Largest upper bound a retry wait can reach; not below the initial backoff |
+| `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive transient failures that open one provider's circuit breaker (1–1000) |
+| `CHANNEL_READ_BREAKER_OPEN_SECONDS` | `10` | Time an open breaker rejects calls before it lets one trial call through |
 | `RECOVERY_EMAIL_ENABLED` | `false` | Enables protected recovery consumption and SMTP delivery |
 | `RECOVERY_EMAIL_FROM` | empty | Sender mailbox required while recovery delivery is enabled |
 | `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | Client entry URL placed before the protected link fragment |
@@ -411,6 +416,47 @@ remains committed for a safe retry. The route exists only when both
 provisional Servers visibility fixture and configured service credential. The
 real Servers provider and final Gateway identity contract remain pending under
 DIS-150 and DIS-99.
+
+## Provider calls: retry and circuit breaker
+
+The three request-time provider reads go through one guard per provider: the
+Servers channel-access decision, the paged Servers visibility decision, and the
+Communications committed-sequence validation. They are `POST` requests that only
+read, so sending one twice changes nothing in the provider.
+
+- **Retry.** An attempt is repeated only after a transient failure: a connection
+  or other I/O error, no complete response within the attempt's timeout, or
+  status 502, 503 or 504. Every other answer, including every 4xx and 500, is
+  final and handled as before. A read gets at most
+  `CHANNEL_READ_RETRY_MAX_ATTEMPTS` attempts. The wait before retry *n* is drawn
+  from the upper half of `min(CHANNEL_READ_RETRY_MAX_BACKOFF_MS,
+  CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS × 2^(n-1))`: 50–100 ms, then 100–200 ms
+  with the defaults.
+- **Time bound.** Retries do not extend any existing bound. For the access
+  decision and the sequence validation, all attempts and waits of one read share
+  `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`; a retry there can only follow a
+  failure that arrived early, such as a refused connection or a 503, because a
+  full timeout leaves no time. For the visibility read, all pages, attempts and
+  waits share `CHANNEL_UNREAD_DEADLINE_SECONDS` (or the history request's
+  four-second deadline) and each attempt is still limited to the response
+  timeout; with the defaults one timed-out page can be tried again. No attempt
+  and no wait starts when it would pass the deadline.
+- **Circuit breaker.** Servers and Communications each have one breaker, shared
+  by every adapter that calls that provider.
+  `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` transient failures in a row open it;
+  every attempt counts, and a readable answer with any other status resets the
+  count. While
+  open, calls are rejected without network I/O for
+  `CHANNEL_READ_BREAKER_OPEN_SECONDS`. Then one trial call is let through: an
+  answer closes the breaker, a transient failure opens it again for the same
+  time. The state is in memory and per process. Every state change is logged at
+  `WARN` with the provider name.
+
+A read stopped by the attempt limit, the deadline or an open breaker ends in the
+same sanitized `503` an unavailable provider produced before; clients see no new
+status, body or header, only a faster failure while a breaker is open. Breaker
+state is not part of `/readyz`. The FCM and SMTP senders are unchanged: their
+retries are the stored schedules described in their sections.
 
 ## Background workers
 

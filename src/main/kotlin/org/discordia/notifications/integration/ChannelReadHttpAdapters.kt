@@ -1,5 +1,6 @@
 package org.discordia.notifications.integration
 
+import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpHeaders
@@ -13,6 +14,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -36,13 +38,19 @@ fun interface InternalRequestAuthenticator {
     fun authenticate(request: HttpRequest.Builder)
 }
 
-/** HTTP adapter for the provisional Servers channel-access-decision fixture contract. */
+/**
+ * HTTP adapter for the provisional Servers channel-access-decision fixture contract.
+ *
+ * The decision is a read, so [guard] may repeat it. All attempts share the one [responseTimeout]
+ * the single request had before retries existed.
+ */
 class HttpChannelAccessDecisionAdapter(
     private val endpoint: URI,
     private val client: HttpClient,
     private val responseTimeout: Duration,
     private val authenticator: InternalRequestAuthenticator,
     private val objectMapper: ObjectMapper,
+    private val guard: ProviderCallGuard,
     private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
 ) : ChannelAccessDecisionPort {
     init {
@@ -65,18 +73,25 @@ class HttpChannelAccessDecisionAdapter(
     }
 
     private fun sendJson(body: Any): HttpPayload =
-        sendJson(
-            endpoint = endpoint,
-            client = client,
-            responseTimeout = responseTimeout,
-            authenticator = authenticator,
-            objectMapper = objectMapper,
-            maxResponseBytes = maxResponseBytes,
-            body = body,
-        )
+        guard.call(System.nanoTime() + responseTimeout.toNanos()) { remaining ->
+            sendJson(
+                endpoint = endpoint,
+                client = client,
+                responseTimeout = remaining,
+                authenticator = authenticator,
+                objectMapper = objectMapper,
+                maxResponseBytes = maxResponseBytes,
+                body = body,
+            )
+        }
 }
 
-/** HTTP adapter for the provisional paged Servers visibility fixture contract. */
+/**
+ * HTTP adapter for the provisional paged Servers visibility fixture contract.
+ *
+ * Each page is a read that [guard] may repeat. An attempt waits at most [responseTimeout], and all
+ * pages, attempts and waits together stay inside [unreadDeadline] or the caller's earlier deadline.
+ */
 class HttpServerUnreadVisibilityAdapter(
     private val endpoint: URI,
     private val client: HttpClient,
@@ -84,6 +99,7 @@ class HttpServerUnreadVisibilityAdapter(
     private val unreadDeadline: Duration,
     private val authenticator: InternalRequestAuthenticator,
     private val objectMapper: ObjectMapper,
+    private val guard: ProviderCallGuard,
     private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
 ) : ServerUnreadVisibilityPort {
     init {
@@ -122,15 +138,17 @@ class HttpServerUnreadVisibilityAdapter(
         cursor: String?,
         deadlineNanos: Long,
     ): HttpPayload =
-        sendJson(
-            endpoint = endpoint,
-            client = client,
-            responseTimeout = remainingTimeout(deadlineNanos),
-            authenticator = authenticator,
-            objectMapper = objectMapper,
-            maxResponseBytes = maxResponseBytes,
-            body = serverUnreadRequest(request, cursor),
-        )
+        guard.call(deadlineNanos) { remaining ->
+            sendJson(
+                endpoint = endpoint,
+                client = client,
+                responseTimeout = minOf(responseTimeout, remaining),
+                authenticator = authenticator,
+                objectMapper = objectMapper,
+                maxResponseBytes = maxResponseBytes,
+                body = serverUnreadRequest(request, cursor),
+            )
+        }
 
     private fun decodePage(response: HttpPayload, serverId: UUID): ServerUnreadPage {
         return when (response.statusCode) {
@@ -143,23 +161,21 @@ class HttpServerUnreadVisibilityAdapter(
             else -> throw unexpectedStatus("Servers")
         }
     }
-
-    private fun remainingTimeout(deadlineNanos: Long): Duration {
-        val remainingNanos = deadlineNanos - System.nanoTime()
-        if (remainingNanos <= 0) {
-            throw DependencyUnavailableException(HttpTimeoutException("Unread request timed out"))
-        }
-        return minOf(responseTimeout, Duration.ofNanos(remainingNanos))
-    }
 }
 
-/** HTTP adapter for Communications' authenticated exact committed-sequence contract. */
+/**
+ * HTTP adapter for Communications' authenticated exact committed-sequence contract.
+ *
+ * The validation is a read, so [guard] may repeat it. All attempts share the one [responseTimeout]
+ * the single request had before retries existed.
+ */
 class HttpCommittedChannelSequenceAdapter(
     private val endpoint: URI,
     private val client: HttpClient,
     private val responseTimeout: Duration,
     private val authenticator: InternalRequestAuthenticator,
     private val objectMapper: ObjectMapper,
+    private val guard: ProviderCallGuard,
     private val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
 ) : CommittedChannelSequencePort {
     init {
@@ -170,21 +186,24 @@ class HttpCommittedChannelSequenceAdapter(
         request: CommittedChannelSequenceRequest
     ): CommittedChannelSequenceDecision {
         require(request.sequence > 0) { "sequence must be positive" }
-        val response =
-            sendJson(
-                endpoint = endpoint,
-                client = client,
-                responseTimeout = responseTimeout,
-                authenticator = authenticator,
-                objectMapper = objectMapper,
-                maxResponseBytes = maxResponseBytes,
-                body =
-                    CommittedSequenceRequest(
-                        request.serverId,
-                        request.channelId,
-                        request.sequence.toString(),
-                    ),
+        val body =
+            CommittedSequenceRequest(
+                request.serverId,
+                request.channelId,
+                request.sequence.toString(),
             )
+        val response =
+            guard.call(System.nanoTime() + responseTimeout.toNanos()) { remaining ->
+                sendJson(
+                    endpoint = endpoint,
+                    client = client,
+                    responseTimeout = remaining,
+                    authenticator = authenticator,
+                    objectMapper = objectMapper,
+                    maxResponseBytes = maxResponseBytes,
+                    body = body,
+                )
+            }
 
         return when (response.statusCode) {
             409 -> CommittedChannelSequenceDecision.Rejected
@@ -430,6 +449,13 @@ private fun requireJsonResponse(response: HttpPayload) {
     }
 }
 
+/**
+ * Sends one attempt of a provider read and returns whatever the provider answered.
+ *
+ * A failed exchange or a 502/503/504 is reported as [TransientProviderFailure] for
+ * [ProviderCallGuard]. Every other failure, including an interrupted caller and a response this
+ * service refuses to read, is a [DependencyUnavailableException] that must not be retried.
+ */
 private fun <T> sendJson(
     endpoint: URI,
     client: HttpClient,
@@ -454,33 +480,24 @@ private fun <T> sendJson(
                     )
                 )
         authenticator.authenticate(requestBuilder)
-        val responseFuture =
-            client.sendAsync(requestBuilder.build(), boundedByteArrayHandler(maxResponseBytes))
-        val response =
-            try {
-                responseFuture.get(
-                    responseTimeout.toMillis().coerceAtLeast(1),
-                    TimeUnit.MILLISECONDS,
-                )
-            } catch (failure: InterruptedException) {
-                responseFuture.cancel(true)
-                Thread.currentThread().interrupt()
-                throw DependencyUnavailableException(failure)
-            } catch (failure: TimeoutException) {
-                responseFuture.cancel(true)
-                throw DependencyUnavailableException(HttpTimeoutException("Request timed out"))
-            }
-        val bodyBytes = response.body()
+        val response = exchange(client, requestBuilder.build(), responseTimeout, maxResponseBytes)
+        if (response.statusCode() in TRANSIENT_STATUSES) {
+            throw TransientProviderFailure(
+                IllegalStateException("Owning service returned status ${response.statusCode()}")
+            )
+        }
         val decodedBody =
             StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bodyBytes))
+                .decode(ByteBuffer.wrap(response.body()))
                 .toString()
         return HttpPayload(response.statusCode(), response.headers(), decodedBody)
     } catch (failure: InterruptedException) {
         Thread.currentThread().interrupt()
         throw DependencyUnavailableException(failure)
+    } catch (failure: TransientProviderFailure) {
+        throw failure
     } catch (failure: DependencyUnavailableException) {
         throw failure
     } catch (failure: Exception) {
@@ -488,16 +505,49 @@ private fun <T> sendJson(
     }
 }
 
+/** Waits for the bounded response and separates network failures from every other failure. */
+private fun exchange(
+    client: HttpClient,
+    request: HttpRequest,
+    responseTimeout: Duration,
+    maxResponseBytes: Int,
+): HttpResponse<ByteArray> {
+    val responseFuture = client.sendAsync(request, boundedByteArrayHandler(maxResponseBytes))
+    try {
+        return responseFuture.get(
+            responseTimeout.toMillis().coerceAtLeast(1),
+            TimeUnit.MILLISECONDS,
+        )
+    } catch (failure: InterruptedException) {
+        responseFuture.cancel(true)
+        Thread.currentThread().interrupt()
+        throw DependencyUnavailableException(failure)
+    } catch (failure: TimeoutException) {
+        responseFuture.cancel(true)
+        throw TransientProviderFailure(HttpTimeoutException("Request timed out"))
+    } catch (failure: ExecutionException) {
+        val cause = failure.cause
+        // The body subscriber rejects an oversized answer with IllegalArgumentException; only an
+        // I/O failure means the exchange itself did not complete.
+        if (cause is IOException) throw TransientProviderFailure(cause)
+        throw DependencyUnavailableException(failure)
+    }
+}
+
 private fun boundedByteArrayHandler(maximum: Int): HttpResponse.BodyHandler<ByteArray> =
     HttpResponse.BodyHandler { responseInfo ->
         val contentLength = responseInfo.headers().firstValueAsLong("Content-Length")
-        val initialFailure =
-            if (contentLength.isPresent && contentLength.asLong > maximum.toLong()) {
-                IllegalArgumentException("Owning service response is too large")
-            } else {
-                null
-            }
-        BoundedByteArraySubscriber(maximum, initialFailure)
+        when {
+            // A gateway error page is never decoded, so its size must not hide the status.
+            responseInfo.statusCode() in TRANSIENT_STATUSES ->
+                HttpResponse.BodySubscribers.replacing(ByteArray(0))
+            contentLength.isPresent && contentLength.asLong > maximum.toLong() ->
+                BoundedByteArraySubscriber(
+                    maximum,
+                    IllegalArgumentException("Owning service response is too large"),
+                )
+            else -> BoundedByteArraySubscriber(maximum)
+        }
     }
 
 private class BoundedByteArraySubscriber(
@@ -664,3 +714,6 @@ private const val DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024
 private const val MAX_CHANNEL_PAGE_SIZE = 100
 private const val MAX_CURSOR_LENGTH = 2_048
 private val DECIMAL_PATTERN = Regex("[0-9]+")
+
+/** Statuses a gateway or a starting provider returns; the same read may succeed moments later. */
+private val TRANSIENT_STATUSES = setOf(502, 503, 504)
