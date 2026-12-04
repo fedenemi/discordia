@@ -1,5 +1,15 @@
 # 0002: Deliver channel deletion from Servers' outbox
 
+## Context
+
+Servers owns channels, but deleting one also leaves data owned by
+Communications and Notifications in their own databases. Access to the deleted
+channel must end as soon as the deletion is authorized, even when either of
+those services is down. The remote cleanup must still happen eventually, and
+Servers needs proof that each owner finished it. Several Servers processes can
+share the same PostgreSQL state, so the follow-up work cannot assume a single
+process.
+
 ## Decision
 
 Servers commits the channel fence, tombstone, and `servers.channel_deleted.v1`

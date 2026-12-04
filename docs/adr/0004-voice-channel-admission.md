@@ -40,3 +40,16 @@ and the consumer must treat that failure as denial.
 
 Communications owns joining, presence, and signaling. This contract provides
 only the prior authorization decision.
+
+## Consequences
+
+- Voice admission uses the same Servers-owned decision as other channel access,
+  so permissions are never copied into Communications.
+- Every admission waits for an HTTP call; when that call fails, Communications
+  denies admission.
+- A successful decision is a snapshot, not a lease. A later permission change
+  does not eject a participant who already joined; the room lifecycle stays
+  with Communications.
+- Admission does not decide `speak`; transmitting audio is a separate check.
+- Servers must be deployed before consumers rely on `connect_voice`, because an
+  older Servers rejects it and that failure is treated as denial.

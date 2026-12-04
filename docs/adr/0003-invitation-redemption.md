@@ -2,6 +2,16 @@
 
 Status: accepted. Servers owns joining; the client landing screen remains separate.
 
+## Context
+
+An invitation link from the [invitation decisions](0001-server-invitations.md)
+must eventually become a membership. Redemption competes with revocation,
+expiry, use limits, and bans, so validity has to be decided on current state in
+a fixed lock order. The bearer is a secret and must not help anyone discover a
+server, even when it is invalid. Clients may retry a join, and Notifications
+must learn about the new membership without the join depending on RabbitMQ
+being available.
+
 ## Decision
 
 `POST /api/v1/servers/invitations/redeem` accepts the invitation bearer in the
@@ -83,3 +93,16 @@ was evaluated when the decision was made.
   unavailable` for all of them and keeps the bearer, its hash and the server
   identity out of errors; the record's stated concern is that a bearer must not
   reveal a server.
+
+## Consequences
+
+- Every failed attempt returns the same `404 Invitation unavailable`, so a
+  client cannot tell an expired link from a revoked, exhausted, or banned one.
+- A retry by an existing member returns `200` with the current membership and
+  spends no use, but only while the link is still active.
+- Notifications' read scope follows the join eventually. Broker downtime leaves
+  the outbox row pending, and a crash around publication may resend it, so
+  consumers must deduplicate or reject stale versions.
+- A configured broker must be reachable when the Servers process starts.
+- No schema migration or dependency is added. The client `/invite` route that
+  captures the fragment and submits the bearer is not implemented here.
