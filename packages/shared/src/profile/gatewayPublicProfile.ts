@@ -1,4 +1,5 @@
 import { getActiveSession } from '../auth/activeSession';
+import { createGatewayProfileSummariesReader } from './gatewayProfileNames';
 import {
   PublicProfileError,
   isPublicProfileId,
@@ -99,7 +100,11 @@ export function createGatewayPublicProfileAdapter({
   fetch?: typeof fetch;
 }): PublicProfileAdapter {
   const transport = { root: apiBaseUrl.replace(/\/$/, ''), fetcher };
+  const summaries = createGatewayProfileSummariesReader(apiBaseUrl, fetcher);
   return {
+    async readCustomStatus(target, signal) {
+      return (await summaries([target], signal)).get(target)?.customStatus;
+    },
     async readProfile(target, signal) {
       return parsePublicProfile(
         await read(

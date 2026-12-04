@@ -154,3 +154,28 @@ it('bounds a complete transport read to eight seconds without exposing network d
     vi.useRealTimers();
   }
 });
+
+it('reads public status through the current profile-summary contract', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      reply([
+        { user_id: target, name: 'Ada', avatar: null, custom_status: 'Chess' },
+      ]),
+    );
+  const adapter = createGatewayPublicProfileAdapter({
+    apiBaseUrl: 'https://gateway.test',
+    fetch: fetcher,
+  });
+  await expect(
+    adapter.readCustomStatus?.(target, new AbortController().signal),
+  ).resolves.toBe('Chess');
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher).toHaveBeenCalledWith(
+    'https://gateway.test/api/v1/users/profile-names',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ user_ids: [target] }),
+    }),
+  );
+});

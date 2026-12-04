@@ -3,7 +3,10 @@
 Web and Android open another account from a channel author's avatar/name, the
 explicit member action beside role/contact actions, or the selected DM header.
 The dialog displays only name, photo, description, effective activity and a finite
-window of communities in common. Private account fields and messages are never
+window of communities in common. The optional custom status is fetched through
+the existing profile summary reader after the public profile succeeds. It shares
+the dialog lifetime without blocking the profile or the common-server list.
+Private account fields and messages are never
 used as a fallback. Empty descriptions and confirmed empty common lists are
 explicit. Suspended/missing targets show “Perfil no disponible.”; temporary
 failures show retry, including a separate common-list retry.

@@ -3,6 +3,7 @@ import type { MutualServer, PublicProfileData } from './publicProfile';
 export type PublicProfileState = Readonly<{
   status: 'closed' | 'loading' | 'ready' | 'unavailable' | 'error';
   profile: PublicProfileData | null;
+  customStatus?: string;
   servers: readonly MutualServer[];
   serversLoading: boolean;
   serversError: string | null;
