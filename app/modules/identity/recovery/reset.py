@@ -7,6 +7,7 @@ atomic transition.
 """
 
 import hmac
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.identity.passwords import require_strong_password
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidRecoveryLinkError(Exception):
@@ -162,6 +165,7 @@ class PasswordResetService:
         reset_id = _parse_reset_id(command.reset_id)
         token_lookup_key = self._token_lookup_key_deriver.derive(command.token)
         if reset_id is None or token_lookup_key is None:
+            logger.info("Password reset rejected", extra={"reason": "malformed_link"})
             raise InvalidRecoveryLinkError
         if command.new_password != command.new_password_confirmation:
             raise PasswordConfirmationMismatchError
@@ -175,10 +179,15 @@ class PasswordResetService:
                 token_lookup_key=token_lookup_key,
             )
             if user_id is None or not await transaction.lock_account(user_id):
+                logger.info("Password reset rejected", extra={"reason": "unknown_link"})
                 raise InvalidRecoveryLinkError
 
             token = await transaction.lock_token(reset_id=reset_id, user_id=user_id)
             if not _is_usable_token(token, token_lookup_key, consumed_at):
+                logger.info(
+                    "Password reset rejected",
+                    extra={"reason": "unusable_link", "user_id": user_id, "reset_id": reset_id},
+                )
                 raise InvalidRecoveryLinkError
 
             await transaction.mark_token_consumed(reset_id, consumed_at)
@@ -195,6 +204,7 @@ class PasswordResetService:
                     session_id=session_id,
                     revoked_at=consumed_at,
                 )
+        logger.info("Password reset completed", extra={"user_id": user_id, "reset_id": reset_id})
 
 
 def _parse_reset_id(presented_reset_id: str) -> UUID | None:

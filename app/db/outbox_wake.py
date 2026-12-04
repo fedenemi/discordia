@@ -127,6 +127,7 @@ class OutboxWakeListener:
             await connection.add_listener(
                 IDENTITY_OUTBOX_CHANNEL, lambda *_notification: self._wake.notify()
             )
+            logger.debug("Outbox wake listener connected")
             # Rows committed while no connection was listening produced no signal.
             self._wake.notify()
             await wait_for_outbox_work(self._stop_requested, closed, timeout=None)

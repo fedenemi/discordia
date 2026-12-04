@@ -7,6 +7,7 @@ origins; password, lifecycle, and persistence decisions remain in application an
 infrastructure layers.
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -26,6 +27,7 @@ from app.modules.identity.sessions.lifecycle import (
     SessionValidationClaims,
 )
 from app.modules.identity.sessions.login import (
+    EstablishedSession,
     InvalidCredentialsError,
     LoginCommand,
     LoginService,
@@ -43,6 +45,8 @@ from app.modules.identity.sessions.schemas import (
     UntrustedOriginErrorResponse,
 )
 from app.modules.identity.two_factor.schemas import TwoFactorChallengeResponse
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/users", tags=["sessions"])
 internal_router = APIRouter(prefix="/internal/v1", tags=["internal-sessions"])
@@ -89,13 +93,18 @@ async def create_session(
 ) -> CreateSessionResponse | TwoFactorChallengeResponse:
     """Create a session or return a committed first-factor challenge, never both."""
 
-    result = await login_service.establish(
-        LoginCommand(
-            email=submitted_credentials.email,
-            password=submitted_credentials.password,
-            refresh_token_delivery=submitted_credentials.refresh_token_delivery.value,
-        ),
-    )
+    try:
+        result = await login_service.establish(
+            LoginCommand(
+                email=submitted_credentials.email,
+                password=submitted_credentials.password,
+                refresh_token_delivery=submitted_credentials.refresh_token_delivery.value,
+            ),
+        )
+    except InvalidCredentialsError:
+        logger.info("Password login rejected")
+        raise
+    _log_accepted_password(result)
     if isinstance(result, PendingTwoFactorChallenge):
         response.status_code = status.HTTP_202_ACCEPTED
         response.headers["Cache-Control"] = "no-store"
@@ -108,6 +117,23 @@ async def create_session(
         submitted_credentials.refresh_token_delivery,
         response,
         request.app.state.settings,
+    )
+
+
+def _log_accepted_password(result: EstablishedSession | PendingTwoFactorChallenge) -> None:
+    """Log a committed password login by identifiers, never by submitted input.
+
+    Password login is logged at this transport boundary, after the service has
+    committed. A rejection carries no account identifier because the service
+    reports every rejected credential and account state as one indistinguishable
+    failure, and a pending second factor exposes none either.
+    """
+    if isinstance(result, PendingTwoFactorChallenge):
+        logger.info("Password login accepted; second factor required")
+        return
+    logger.info(
+        "Password login succeeded",
+        extra={"user_id": result.user_id, "session_id": result.session_id},
     )
 
 

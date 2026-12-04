@@ -7,6 +7,7 @@ The service keeps those policies independent of HTTP and SQLAlchemy while narrow
 repository operations provide the required atomicity.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +15,8 @@ from typing import Protocol
 from uuid import UUID
 
 from app.modules.identity.sessions.login import AccessTokenIssuer, RefreshCredentialIssuer
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidSessionError(Exception):
@@ -124,6 +127,10 @@ class SessionLifecycleService:
             self._clock(),
         )
         if current_identity is None:
+            logger.debug(
+                "Session validation rejected",
+                extra={"user_id": claims.user_id, "session_id": claims.session_id},
+            )
             raise InvalidSessionError
         return current_identity
 
@@ -139,6 +146,7 @@ class SessionLifecycleService:
             presented_refresh_token
         )
         if presented_lookup_key is None:
+            logger.info("Session refresh rejected", extra={"reason": "malformed_credential"})
             raise InvalidSessionError
 
         replacement_credential = self._refresh_credential_issuer.issue()
@@ -149,8 +157,13 @@ class SessionLifecycleService:
             rotated_at,
         )
         if current_identity is None:
+            logger.info("Session refresh rejected", extra={"reason": "no_current_session"})
             raise InvalidSessionError
 
+        logger.info(
+            "Session refreshed",
+            extra={"user_id": current_identity.user_id, "session_id": current_identity.session_id},
+        )
         access_token, access_expires_at = self._access_token_issuer.issue(
             user_id=current_identity.user_id,
             session_id=current_identity.session_id,
@@ -179,7 +192,8 @@ class SessionLifecycleService:
         if presented_lookup_key is None:
             return
         revoked_at = self._clock()
-        await self._session_repository.revoke_session(
+        revoked = await self._session_repository.revoke_session(
             presented_lookup_key,
             revoked_at,
         )
+        logger.info("Logout processed", extra={"session_revoked": revoked})

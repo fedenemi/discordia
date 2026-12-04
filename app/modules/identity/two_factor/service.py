@@ -7,6 +7,7 @@ recovery code in that order so credential consumption and session insertion comm
 one transition.
 """
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -26,6 +27,8 @@ from app.modules.identity.two_factor.security import (
     TotpSecretUnavailableError,
     build_provisioning_uri,
 )
+
+logger = logging.getLogger(__name__)
 
 ENROLLMENT_TTL = timedelta(minutes=10)
 MAX_CHALLENGE_ATTEMPTS = 5
@@ -307,6 +310,7 @@ class TwoFactorManagementService:
                 )
             )
 
+        logger.info("Two-factor enrollment started", extra={"user_id": user_id})
         return StartedTotpEnrollment(
             provisioning_uri=build_provisioning_uri(
                 secret=secret,
@@ -338,6 +342,7 @@ class TwoFactorManagementService:
                 raise TwoFactorSetupUnavailableError
             counter = self._verified_counter(configuration, code, confirmed_at)
             if counter is None:
+                logger.info("Two-factor enrollment code rejected", extra={"user_id": user_id})
                 raise InvalidTwoFactorCodeError
             await transaction.activate_configuration(
                 user_id,
@@ -346,6 +351,7 @@ class TwoFactorManagementService:
             )
             await transaction.replace_recovery_codes(user_id, new_codes)
 
+        logger.info("Two-factor authentication enabled", extra={"user_id": user_id})
         return ConfirmedTotpEnrollment(
             recovery_codes=tuple(issued.client_value for issued in issued_codes),
             confirmed_at=confirmed_at,
@@ -357,6 +363,7 @@ class TwoFactorManagementService:
         password_hash = candidate.password_hash if candidate is not None else None
         password_matches = await self._password_verifier.verify(password, password_hash)
         if candidate is None or not password_matches:
+            logger.info("Two-factor disable rejected", extra={"user_id": user_id})
             raise InvalidCurrentPasswordError
 
         async with self._unit_of_work.transaction() as transaction:
@@ -369,6 +376,7 @@ class TwoFactorManagementService:
             if configuration is None or configuration.status != "active":
                 raise TwoFactorNotEnabledError
             await transaction.delete_two_factor(user_id)
+        logger.info("Two-factor authentication disabled", extra={"user_id": user_id})
 
     def _verified_counter(
         self,
@@ -462,6 +470,7 @@ class TwoFactorVerificationService:
             raise failure
         if established is None:
             raise RuntimeError("two-factor verification completed without an outcome")
+        logger.info("Two-factor login succeeded", extra=_session_fields(established.session))
         return established
 
     async def _lock_login_state(
@@ -491,6 +500,10 @@ class TwoFactorVerificationService:
             or account.security_version != challenge.authenticated_security_version
             or not _challenge_is_usable(challenge, configuration, attempted_at)
         ):
+            logger.info(
+                "Two-factor login rejected",
+                extra={"reason": "invalid_challenge", "user_id": user_id},
+            )
             raise InvalidTwoFactorChallengeError
         return account, challenge, configuration
 
@@ -528,6 +541,14 @@ class TwoFactorVerificationService:
             challenge.challenge_id,
             failed_attempts=failed_attempts,
             consumed_at=attempted_at if exhausted else None,
+        )
+        logger.info(
+            "Two-factor login rejected",
+            extra={
+                "reason": "attempts_exceeded" if exhausted else "wrong_code",
+                "user_id": challenge.user_id,
+                "failed_attempts": failed_attempts,
+            },
         )
         return TwoFactorAttemptsExceededError() if exhausted else InvalidTwoFactorCodeError()
 
@@ -583,6 +604,11 @@ class TwoFactorVerificationService:
             user_id=account.user_id,
             is_staff=account.is_staff,
         )
+
+
+def _session_fields(session: EstablishedSession) -> dict[str, object]:
+    """Name a new session in the log by identifiers only, never by its credentials."""
+    return {"user_id": session.user_id, "session_id": session.session_id}
 
 
 def _pending_configuration_is_usable(

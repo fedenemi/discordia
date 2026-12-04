@@ -6,6 +6,7 @@ protected outbox intent in one transaction. RabbitMQ publication and token consu
 remain separate use cases; neither is performed while accepting a request.
 """
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from typing import Protocol
 from uuid import UUID, uuid4
 
 from email_validator import EmailNotValidError, validate_email
+
+logger = logging.getLogger(__name__)
 
 RECOVERY_EVENT_TYPE = "users.password_recovery_requested.v1"
 RECOVERY_ENVELOPE_VERSION = 1
@@ -153,19 +156,41 @@ class RecoveryRequestService:
         self._clock = clock or (lambda: datetime.now(UTC))
 
     async def request(self, command: RecoveryRequestCommand) -> None:
-        """Create eligible work while making every valid request externally identical."""
+        """Create eligible work while making every valid request externally identical.
+
+        The three outcomes differ only in the log, which never contains the submitted
+        email: an unknown address is logged without any identifier, and a known
+        account only by its user ID. ``event_id`` ties an accepted request to the
+        later background publication of its recovery event.
+        """
         normalized_email = _normalize_and_validate_email(command.email)
         requested_at = self._clock()
         async with self._unit_of_work.transaction() as transaction:
             account = await transaction.lock_account(normalized_email)
             if account is None or account.status != "active":
+                logger.info(
+                    "Password recovery request ignored",
+                    extra={"reason": "no_active_account"},
+                )
                 return
             latest_request_at = await transaction.latest_request_at(account.user_id)
             if _is_throttled(latest_request_at, requested_at):
+                logger.info(
+                    "Password recovery request ignored",
+                    extra={"reason": "throttled", "user_id": account.user_id},
+                )
                 return
             recovery_request = self._prepare_request(account, requested_at)
             await transaction.revoke_outstanding(account.user_id, requested_at)
             transaction.add(recovery_request)
+        logger.info(
+            "Password recovery requested",
+            extra={
+                "user_id": recovery_request.user_id,
+                "reset_id": recovery_request.reset_id,
+                "event_id": recovery_request.event_id,
+            },
+        )
 
     def _prepare_request(
         self,

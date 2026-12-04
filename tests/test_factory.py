@@ -7,7 +7,7 @@ import asyncpg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core import factory
+from app.core import factory, logs
 from app.core.config import (
     RabbitMqSettings,
     RecoveryPublisherSettings,
@@ -21,6 +21,8 @@ from app.core.config import (
 def test_importing_main_does_not_open_a_database_connection(monkeypatch) -> None:
     connect = AsyncMock(side_effect=AssertionError("imports must not connect"))
     monkeypatch.setattr(asyncpg, "connect", connect)
+    # The entrypoint configures process-wide logging; keep that out of the test run.
+    monkeypatch.setattr(logs, "configure_logging", Mock())
     sys.modules.pop("app.main", None)
 
     importlib.import_module("app.main")
