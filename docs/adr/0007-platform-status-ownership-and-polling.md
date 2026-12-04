@@ -15,6 +15,32 @@ Clients poll on login, foreground return and every 30 seconds after a completed 
 No RabbitMQ event is added: rare announcements tolerate this delay. Live chat still
 needs broker fan-out because connected sockets belong to different processes.
 
+## Alternatives discarded
+
+This section was added on 2026-12-04, after the decision. It lists the technically
+comparable options and why the decision above is preferred under constraints the
+repository documents. It is not a record of a discussion held when the decision was
+made, except where it quotes the Decision text.
+
+- **A dedicated status service with its own database.** It would add a deployment, a
+  database and a Gateway upstream for one small capability, which
+  [ADR 0001](0001-consolidate-service-boundaries.md) rejects when there is no scaling
+  or ownership need. It would keep incidents readable while Users is down, but not
+  while Gateway is down, so it would still not be an independent outage page.
+- **Servers or Notifications as the owner.** Incidents are platform-wide and are
+  written by platform staff. Users owns global staff state
+  ([system architecture](../system-architecture.md)); Servers owns community-scoped
+  data, and Notifications owns notification state and delivery. Either would hold a
+  fact outside its ownership, with the same Gateway dependency.
+- **Status computed from health probes.** A probe reports whether an endpoint answered
+  from where the probe ran. An incident is a staff-written title, description, kind
+  and list of affected services, and the [contract](../contracts/platform-status-v1.md)
+  defines the status as declared state. Probe-driven suggestions are not included.
+- **Pushing changes over RabbitMQ and the existing WebSocket instead of polling.** The
+  Decision records the reason it was not chosen then: rare announcements tolerate a
+  30-second delay. [ADR 0008](0008-payload-dispatch-live-updates.md) later adopted
+  this option for all live updates, as the status line above states.
+
 ## Consequences
 
 Users deliberately owns a small operational capability beyond identity. Its failure,

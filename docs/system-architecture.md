@@ -2,7 +2,10 @@
 
 Discordia has four business services behind one public API gateway.
 The diagram below is the canonical system-level view; update it whenever a
-service owner or top-level communication path changes.
+service owner or top-level communication path changes. It is the container level
+of the [C4 model](c4-model.md), which adds the context and component levels.
+[ADR 0012](adr/0012-database-technology-per-service.md) gives the reasons for the
+database in the Data column.
 
 | Component | Ownership | Data |
 | --- | --- | --- |
@@ -199,6 +202,9 @@ adds no migration, production environment variable or dependency in any owner.
 - Use synchronous HTTP only when an immediate user-facing decision or result is
   required. Gateway-to-Users session validation is one approved hop because it
   provides immediate logout/suspension semantics. Avoid longer synchronous chains.
+  [ADR 0014](adr/0014-synchronous-internal-calls.md) lists every internal call with
+  its reason, and [ADR 0013](adr/0013-cross-service-consistency.md) records how
+  asynchronous flows stay consistent.
 - Communications calls the Servers-owned
   `POST /internal/v1/channel-access-decisions` contract for single-channel
   decisions. Notifications uses its page form for text-channel visibility;
@@ -219,6 +225,10 @@ adds no migration, production environment variable or dependency in any owner.
   moderator decision. The call uses the existing runtime-only internal credential,
   and provider failure blocks only new message reports. See the
   [moderation-report deployment guide](moderation-reports-deployment.md).
+- The idempotent synchronous reads made by Communications and Notifications
+  retry transient failures with backoff behind one circuit breaker per
+  dependency, and still fail closed. See
+  [ADR 0009](adr/0009-resilience-of-synchronous-calls.md).
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Users writes a `users.session_revoked.v1` outbox row in the same transaction that
@@ -257,7 +267,7 @@ adds no migration, production environment variable or dependency in any owner.
   `voice_participation` decision withdraws only voice participation; a role-only
   `speak` denial keeps compatible clients listening with the microphone disabled.
   These voice decisions do not close the authenticated socket or decide text access. See the Servers
-  [temporary mute decision](../../discordia-servers/docs/adr/0005-temporary-member-mutes.md).
+  [temporary mute decision](../../discordia-servers/docs/adr/0014-temporary-member-mutes.md).
 - Notifications consumes the Communications-owned
   `communications.message_created.v1` event with a monotonic channel-activity
   high-water mark and the Servers-owned `servers.membership_changed.v1` event
@@ -292,7 +302,7 @@ serves attachment downloads to clients; provider URLs remain inside Communicatio
 See the [attachment contract](../../discordia-communications/docs/message-attachments.md).
 
 Point purchases and Premium subscriptions use Mercado Pago in ARS for users billed in
-Argentina and PayPal in USD for other users ([ADR 0007](adr/0007-payment-providers.md)).
+Argentina and PayPal in USD for other users ([ADR 0015](adr/0015-payment-providers.md)).
 No service integrates them yet; the owning service, its provider selection,
 entitlement data and public Gateway webhook routes are decided with the Monetization
 stories. Local Compose offers opt-in, in-memory stand-ins for both providers behind the
@@ -315,8 +325,10 @@ it owns no business history. Every backend rejects its opt-in outside developmen
 and production Backoffice builds reject its HTTP iframe URL. See the
 [Datadog local setup](observability/datadog.md#local-development-emulator).
 
-Production deployment and broker topology/credentials, provider credentials, and
-any required STUN/TURN provider remain explicit deferred decisions. Cloudinary
+Production runs on Render with managed PostgreSQL, MongoDB, RabbitMQ, SMTP and
+image storage; [ADR 0011](adr/0011-cloud-deployment.md) records the choice and the
+[deployment guide](deployment.md) the release flow, variables and rollback. Any
+required STUN/TURN provider remains an explicit deferred decision. Cloudinary
 adapters are available when configured; the local image origin is Compose-only.
 Local RabbitMQ realtime fan-out is implemented. The Users
 [authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
@@ -400,11 +412,16 @@ instances. Media remains WebRTC between clients. The service's
 and [coordination decision](../../discordia-communications/docs/adr/0006-private-call-coordination.md)
 define the separate lifecycle, with no new service or Gateway route.
 
-Users commits manual activity preferences with durable outbox events. Communications
-will reconcile the current choice from Users and derive effective presence in DIS-375;
-the event alone does not guarantee synchronization. The
+Users commits manual activity preferences with durable outbox events. Each
+Communications process consumes `users.activity_preference_changed.v1` only as a hint:
+it ignores a revision it has already applied, re-reads the current choice through the
+Users-owned `POST /internal/v1/activity-preferences`, and derives effective presence
+from that answer and its MongoDB socket leases. The event's value is never published,
+and when Users or MongoDB cannot be read the observer receives
+`presence.unavailable.v1` instead of an assumed status. The
 [activity preference contract](contracts/activity-preference-v1.md) defines the
-service boundary, duplicate handling, and rollout.
+service boundary, duplicate handling, and rollout; the
+[presence contract](contracts/presence-v1.md) defines what observers receive.
 
 The [recent notification history contract](contracts/notification-history-v1.md) defines the
 content-free center. Notifications retains authorized mention creation facts; Communications

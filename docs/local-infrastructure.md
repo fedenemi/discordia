@@ -1,8 +1,9 @@
 # Local infrastructure
 
 `discordia-infra` connects the independent repositories for local development.
-It contains Compose wiring and database bootstrap scripts, not business logic or
-the production deployment definition.
+It contains Compose wiring and database bootstrap scripts, not business logic.
+Production is described in the [deployment guide](deployment.md) and the
+`render.yaml` Blueprint; nothing in this document applies to it.
 
 ## Stack
 
