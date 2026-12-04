@@ -38,6 +38,7 @@ from app.integrations.rabbitmq import (
     RabbitMQEventPublisher,
     RabbitMQRevocationConsumer,
 )
+from app.integrations.resilience import DependencyReads
 from app.integrations.unread import MemoryUnreadConsumer, RabbitMQUnreadConsumer
 from app.integrations.user_directory import HttpRecipientDirectory
 from app.modules.attachments.cleanup import AttachmentCleanup
@@ -103,16 +104,33 @@ def _configure_mongodb(application: FastAPI, settings: Settings) -> None:
 
 
 def _configure_channel_access(application: FastAPI, settings: Settings) -> None:
-    """Create one bounded HTTP client and the configured Servers verifier."""
+    """Create one bounded HTTP client, the read policies and the decision adapters.
+
+    One ``DependencyReads`` exists per dependency for the whole process, so every
+    adapter calling Servers shares one circuit breaker and every adapter calling
+    Users shares another. A Users outage therefore cannot reject Servers reads.
+    The adapters built later, and per request in ``get_message_service``, borrow
+    the same two policies from application state.
+    """
     client = httpx.AsyncClient()
+    servers_reads = DependencyReads(
+        "servers", settings.resilience, settings.servers.timeout_seconds
+    )
+    users_reads = DependencyReads("users", settings.resilience, settings.users.timeout_seconds)
     verifier: ChannelAccessVerifier
     if settings.servers.base_url:
-        verifier = HttpServersChannelAccessVerifier(settings.servers, client=client)
+        verifier = HttpServersChannelAccessVerifier(settings.servers, client, servers_reads)
     else:
         verifier = DefaultChannelAccessVerifier()
     set_channel_access_verifier(verifier)
     application.state.channel_access_verifier = verifier
     application.state.http_client = client
+    application.state.servers_reads = servers_reads
+    application.state.users_reads = users_reads
+    application.state.live_audience = HttpLiveAudience(settings.servers, client, servers_reads)
+    application.state.activity_preferences = HttpActivityPreferences(
+        settings.users, settings.internal_service, client, users_reads
+    )
 
 
 def _configure_message_runtime(application: FastAPI, settings: Settings) -> None:
@@ -175,9 +193,7 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
     manager.presence = PresenceCoordinator(
         manager,
         PresenceRepository(application.state.mongo_database),
-        HttpActivityPreferences(
-            settings.users, settings.internal_service, application.state.http_client
-        ),
+        application.state.activity_preferences,
         presence_adapter,
         settings.presence_idle_timeout_seconds,
     )
@@ -191,9 +207,7 @@ def _configure_realtime_runtime(application: FastAPI, settings: Settings) -> Non
     manager.voice = VoiceRooms(voice_adapter, application.state.channel_access_verifier, manager)
     application.state.voice_adapter = voice_adapter
     feed = NotificationFeed(manager, application.state.channel_access_verifier)
-    manager.gateway = GatewaySessions(
-        manager, HttpLiveAudience(settings.servers, application.state.http_client)
-    )
+    manager.gateway = GatewaySessions(manager, application.state.live_audience)
     if settings.rabbitmq is not None:
         unread_consumer = RabbitMQUnreadConsumer(settings.rabbitmq, feed=feed)
         revocation_consumer = RabbitMQRevocationConsumer(settings.rabbitmq, handler=manager)
@@ -216,7 +230,10 @@ def _configure_direct_runtime(application: FastAPI, settings: Settings, manager)
     service = DirectService(
         DirectRepository(application.state.mongo_database, application.state.mongo_client),
         HttpRecipientDirectory(
-            settings.users, settings.internal_service, application.state.http_client
+            settings.users,
+            settings.internal_service,
+            application.state.http_client,
+            application.state.users_reads,
         ),
     )
     application.state.direct_service = service

@@ -7,7 +7,8 @@ from uuid import UUID
 import httpx
 from pydantic import ValidationError
 
-from app.core.config import ServersSettings
+from app.core.config import ResilienceSettings, ServersSettings
+from app.integrations.resilience import CircuitOpenError, DependencyReads
 from app.integrations.schemas import (
     ChannelAccessDecisionRequest,
     ChannelAccessDecisionResponse,
@@ -226,15 +227,27 @@ class DefaultChannelAccessVerifier:
 
 
 class HttpServersChannelAccessVerifier:
-    """Channel access verifier making HTTP queries to the Servers internal API."""
+    """Channel access verifier making HTTP queries to the Servers internal API.
+
+    Every request is a read-only decision, so each one runs through the Servers
+    ``DependencyReads`` policy: transient failures are retried within a bounded
+    budget and a circuit breaker rejects calls during an outage. The process lends
+    the instance it shares with the other Servers adapters; a standalone verifier
+    gets its own with default settings. Retries and rejections never change an
+    outcome: they end in the same denied or unavailable result as one failed call.
+    """
 
     def __init__(
         self,
         settings: ServersSettings,
         client: httpx.AsyncClient | None = None,
+        reads: DependencyReads | None = None,
     ) -> None:
         self._settings = settings
         self._client = client
+        self._reads = reads or DependencyReads(
+            "servers", ResilienceSettings(), settings.timeout_seconds
+        )
         self._endpoint = (
             f"{settings.base_url.rstrip('/')}/{settings.channel_access_path.lstrip('/')}"
         )
@@ -249,7 +262,10 @@ class HttpServersChannelAccessVerifier:
         """Request one current Servers decision without borrowing the HTTP client.
 
         The application lends a lifespan client; standalone calls own a short-lived
-        one. Missing/failed responses never grant access, so None means denied.
+        one. Missing/failed responses never grant access, so None means denied. A
+        read rejected by the open circuit is denied the same way; only its log
+        level differs, because the breaker already reported the outage once and a
+        warning per rejected command would bury it.
         """
         request = ChannelAccessDecisionRequest(
             user_id=user_id,
@@ -263,16 +279,20 @@ class HttpServersChannelAccessVerifier:
         context = nullcontext(self._client) if self._client is not None else httpx.AsyncClient()
         try:
             async with context as client:
-                response = await client.post(
-                    self._endpoint,
-                    json=request.model_dump(mode="json", exclude_none=True),
-                    headers=headers,
-                    timeout=self._settings.timeout_seconds,
+                response = await self._reads.run(
+                    lambda: client.post(
+                        self._endpoint,
+                        json=request.model_dump(mode="json", exclude_none=True),
+                        headers=headers,
+                        timeout=self._settings.timeout_seconds,
+                    )
                 )
             if response.status_code == 200:
                 return ChannelAccessDecisionResponse.model_validate(response.json())
             if response.status_code not in (403, 404):
                 logger.warning("Unexpected Servers access status %s", response.status_code)
+        except CircuitOpenError:
+            logger.debug("Servers circuit is open; channel access denied without a request")
         except Exception as exc:
             logger.warning("Failed to query Servers channel access: %s", type(exc).__name__)
         return None
@@ -314,22 +334,19 @@ class HttpServersChannelAccessVerifier:
 
         The unread path reuses the configured endpoint, service credential, timeout,
         and lifespan client. Transport failures cross this adapter as one safe typed
-        error so callers never confuse provider failure with an access denial.
+        error so callers never confuse provider failure with an access denial. That
+        includes a read whose retries ran out and one the open circuit rejected.
         """
+        context = nullcontext(self._client) if self._client is not None else httpx.AsyncClient()
         try:
-            if self._client is not None:
-                return await self._client.post(
-                    endpoint or self._endpoint,
-                    json=payload,
-                    headers=self._headers(),
-                    timeout=self._settings.timeout_seconds,
-                )
-            async with httpx.AsyncClient() as client:
-                return await client.post(
-                    endpoint or self._endpoint,
-                    json=payload,
-                    headers=self._headers(),
-                    timeout=self._settings.timeout_seconds,
+            async with context as client:
+                return await self._reads.run(
+                    lambda: client.post(
+                        endpoint or self._endpoint,
+                        json=payload,
+                        headers=self._headers(),
+                        timeout=self._settings.timeout_seconds,
+                    )
                 )
         except httpx.HTTPError as exc:
             raise ChannelAccessUnavailable("Servers access decision is unavailable") from exc
