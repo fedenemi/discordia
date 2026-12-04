@@ -225,6 +225,10 @@ adds no migration, production environment variable or dependency in any owner.
   moderator decision. The call uses the existing runtime-only internal credential,
   and provider failure blocks only new message reports. See the
   [moderation-report deployment guide](moderation-reports-deployment.md).
+- The idempotent synchronous reads made by Communications and Notifications
+  retry transient failures with backoff behind one circuit breaker per
+  dependency, and still fail closed. See
+  [ADR 0009](adr/0009-resilience-of-synchronous-calls.md).
 - RabbitMQ carries asynchronous business events. Consumers must tolerate
   duplicates, retries, and out-of-order delivery.
 - Users writes a `users.session_revoked.v1` outbox row in the same transaction that
