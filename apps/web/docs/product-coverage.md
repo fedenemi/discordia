@@ -10,6 +10,10 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Login with email and password, with a second step for a 2FA code.
 - Registration with inline validation and a readiness bar.
 - Password recovery request and the reset form opened from the emailed link.
+- On an Android browser, the reset form, the sign-in screen with a pending
+  invitation and the join dialog offer "Abrir en la app de Android", which
+  passes the proof to the installed app through `discordia://`. The page never
+  opens the app by itself.
 - Google sign-in, including the step that asks for the existing password to link
   an account. Hidden when `VITE_GOOGLE_CLIENT_ID` is empty.
 - Session restore on reload, scheduled refresh and logout.

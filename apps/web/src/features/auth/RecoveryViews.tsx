@@ -1,4 +1,5 @@
 import {
+  recoveryAppLink,
   useRecoveryForm,
   useResetPasswordForm,
   type PasswordRecoveryAdapter,
@@ -7,6 +8,7 @@ import {
 import type { FormEvent } from 'react';
 
 import { Button, Field } from '../../design/primitives';
+import { AppHandoff } from './AppHandoff';
 import type { AuthView } from './AuthScreen';
 import { LinkButton } from './LoginView';
 
@@ -137,6 +139,9 @@ export function ResetView({
           </LinkButton>
         ) : null}
         <LinkButton onClick={() => onNavigate('login')}>Volver</LinkButton>
+        <AppHandoff href={recoveryAppLink(credentials)}>
+          Abrir en la app de Android
+        </AppHandoff>
       </div>
     </form>
   );

@@ -274,6 +274,23 @@ describe('joining and leaving', () => {
     );
   });
 
+  it('offers the app hand-off for a link opened on an Android browser', () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Linux; Android 16) Mobile Safari/537.36');
+    withServices(
+      <JoinServerDialog
+        onClose={() => undefined}
+        onJoined={() => undefined}
+        initialToken={token}
+      />,
+    );
+    expect(
+      screen.getByRole('link', { name: /en la app de Android/ }),
+    ).toHaveAttribute('href', `discordia://invite#token=${token}`);
+    agent.mockRestore();
+  });
+
   it('shows why an invitation could not be used', async () => {
     withServices(
       <JoinServerDialog

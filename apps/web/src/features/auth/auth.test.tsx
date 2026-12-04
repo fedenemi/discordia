@@ -5,7 +5,7 @@ import {
   type RegisterHandler,
 } from '@discordia/shared';
 import { render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { takeRecoveryCredentials } from '../../platform/recoveryLink';
 import { user } from '../../test/user';
@@ -158,6 +158,48 @@ describe('password recovery', () => {
     expect(
       await screen.findByRole('button', { name: 'Enviar enlace' }),
     ).toBeInTheDocument();
+  });
+
+  describe('Android hand-off', () => {
+    const android =
+      'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36';
+    const handoff = { name: /en la app de Android/ };
+    afterEach(() => vi.restoreAllMocks());
+
+    it('is not offered to a desktop browser', () => {
+      render(
+        <AuthScreen
+          services={services()}
+          resetCredentials={{ resetId: 'r1', token: 't1' }}
+          invitationToken={'a'.repeat(43)}
+        />,
+      );
+      expect(screen.queryByRole('link', handoff)).toBeNull();
+    });
+
+    it('passes the recovery proof to the app from an Android browser', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(android);
+      render(
+        <AuthScreen
+          services={services()}
+          resetCredentials={{ resetId: 'r1', token: 't1' }}
+        />,
+      );
+      expect(screen.getByRole('link', handoff)).toHaveAttribute(
+        'href',
+        'discordia://reset-password#reset_id=r1&token=t1',
+      );
+    });
+
+    it('passes a pending invitation to the app from the sign-in screen', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(android);
+      const token = 'a'.repeat(43);
+      render(<AuthScreen services={services()} invitationToken={token} />);
+      expect(screen.getByRole('link', handoff)).toHaveAttribute(
+        'href',
+        `discordia://invite#token=${token}`,
+      );
+    });
   });
 
   it('takes the proof out of the address bar', () => {

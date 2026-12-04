@@ -102,6 +102,7 @@ export function App({ services, resetCredentials, invitationToken }: AppProps) {
         services={services}
         notice={expired ? SESSION_EXPIRED_NOTICE : undefined}
         resetCredentials={resetCredentials}
+        invitationToken={invitationToken}
       />
     );
   }

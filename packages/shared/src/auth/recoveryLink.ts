@@ -19,3 +19,18 @@ export function parseRecoveryCredentials(
   if (!resetId || !token) return undefined;
   return { resetId, token };
 }
+
+/**
+ * The same proof as a link the Android app opens through its own scheme.
+ *
+ * The emailed link is an HTTPS page, so on a phone it opens the browser. Web
+ * offers this link there as an explicit choice; it is never followed
+ * automatically, because another installed app could claim the scheme.
+ */
+export function recoveryAppLink(credentials: RecoveryCredentials): string {
+  const proof = new URLSearchParams({
+    reset_id: credentials.resetId,
+    token: credentials.token,
+  });
+  return `discordia://reset-password#${proof.toString()}`;
+}

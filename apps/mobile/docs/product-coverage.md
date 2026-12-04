@@ -9,6 +9,11 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 
 - Login with email and password, with a second step for a 2FA code.
 - Registration, password recovery request and reset from the emailed deep link.
+- The emailed reset link and invitation links are HTTPS pages: on a phone they
+  open the web page, whose "Abrir en la app de Android" link hands the proof to
+  the app as `discordia://reset-password#…` or `discordia://invite#…`.
+  `app/+native-intent.ts` sends every incoming link to the entry route, which
+  reads the proof. There are no verified Android App Links.
 - Android Gateway selector on password sign-in and registration: Render or
   localhost by USB, with a remembered choice and isolated saved credentials.
 - Google sign-in (hidden when `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is empty).

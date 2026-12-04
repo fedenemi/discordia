@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import {
   createGatewayInvitationRedemption,
+  invitationAppLink,
   InvitationJoinError,
   parseInvitationToken,
 } from './redeemInvitation';
@@ -31,6 +32,7 @@ it('reads the same exact bearer from Web and Android fragments', () => {
   const token = 'a'.repeat(43);
   expect(parseInvitationToken(`/invite#token=${token}`)).toBe(token);
   expect(parseInvitationToken(`discordia://invite#token=${token}`)).toBe(token);
+  expect(parseInvitationToken(invitationAppLink(token))).toBe(token);
   expect(parseInvitationToken('/invite#token=short')).toBeUndefined();
   expect(
     parseInvitationToken(`/invite#token=${token}&other=1`),

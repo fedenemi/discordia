@@ -111,9 +111,15 @@
   justify-self: start;
   color: var(--accent);
   font-weight: 600;
+  /* The Android hand-off is an anchor; it reads like the link buttons beside it. */
+  text-decoration: none;
 }
 .auth__link:hover {
   text-decoration: underline;
+}
+/* The Android hand-off for a pending invitation, under whichever view shows. */
+.auth__handoff {
+  margin-top: var(--space-md);
 }
 .auth__error {
   margin-top: var(--space-md);
