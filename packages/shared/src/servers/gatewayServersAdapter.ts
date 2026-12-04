@@ -283,7 +283,9 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
     value.position < 0 ||
     typeof value.version !== 'number' ||
     !Number.isInteger(value.version) ||
-    value.version < 1
+    value.version < 1 ||
+    ('can_send_messages' in value &&
+      typeof value.can_send_messages !== 'boolean')
   ) {
     throw unexpectedResponse();
   }
@@ -297,7 +299,24 @@ function parseChannel(value: unknown): ServerDetail['channels'][number] {
       : {}),
     position: value.position,
     version: value.version,
+    // Only a refusal is kept: a Servers build without the hint and an allowed
+    // channel both leave the composer enabled.
+    ...(value.can_send_messages === false ? { canSendMessages: false } : {}),
   };
+}
+
+/**
+ * The member's own mute deadline. A Servers build without the field and `null`
+ * both mean "not muted", so neither restricts the composer.
+ */
+function muteProjection(
+  value: Record<string, unknown>,
+): Pick<ServerDetail, 'muteExpiresAt'> {
+  const deadline = value.mute_expires_at;
+  if (deadline === undefined || deadline === null) return {};
+  if (typeof deadline !== 'string' || !Number.isFinite(Date.parse(deadline)))
+    throw unexpectedResponse();
+  return { muteExpiresAt: deadline };
 }
 
 function parseCategory(value: unknown): ServerDetail['categories'][number] {
@@ -455,7 +474,7 @@ function parseNavigationDetail(value: unknown): ServerDetail {
     if (new Set(group.map((channel) => channel.position)).size !== group.length)
       throw unexpectedResponse();
   }
-  return detail;
+  return { ...detail, ...muteProjection(value) };
 }
 
 function parseServerPage(value: unknown): ServerPage {

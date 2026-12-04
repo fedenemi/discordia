@@ -36,6 +36,8 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Mentions with a picker (members, roles, everyone where permitted).
 - Image and PDF attachments by picker, paste or drop.
 - Forbidden-word rejection shown at the composer.
+- Read-only channels and active mutes keep the history readable and disable the
+  composer, which shows the reason (and the time a mute ends) as its prompt.
 - Read progress and the "new messages" divider.
 - Server-wide message search in the right panel.
 - "Personas del canal" in the same right panel: who can see the selected text

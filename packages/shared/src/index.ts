@@ -26,6 +26,7 @@ export * from './servers/mockServersAdapter';
 export * from './servers/gatewayServersAdapter';
 export * from './servers/hooks';
 export * from './servers/membership';
+export * from './servers/channelSendAccess';
 export * from './servers/useServerDeparture';
 export * from './servers/serverDeletion';
 export * from './servers/useServerDeletion';
