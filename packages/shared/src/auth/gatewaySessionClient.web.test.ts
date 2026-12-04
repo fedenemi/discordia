@@ -221,6 +221,7 @@ describe('createGatewaySessionClient', () => {
   it.each([
     [401, 'invalid_credentials'],
     [422, 'invalid_request'],
+    [429, 'too_many_attempts'],
     [500, 'unexpected_response'],
   ] as const)('maps status %s to %s', async (status, code) => {
     const client = createGatewaySessionClient({
