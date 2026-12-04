@@ -2,6 +2,14 @@
 
 Local Docker Compose environment for Discordia.
 
+Production is described separately: the [deployment guide](docs/deployment.md)
+covers the release flow, migration order, per-service variable names, health
+checks, rollback and the Android APK, [`render.yaml`](render.yaml) is the Render
+Blueprint of the seven deployed services, and
+[ADR 0011](docs/adr/0011-cloud-deployment.md) records the platform choice. The
+Blueprint documents the environment and has not been applied to the existing
+Render workspace.
+
 ## Requirements
 
 - Docker with Compose and Buildx (BuildKit local artifact export)

@@ -1,0 +1,402 @@
+# yaml-language-server: $schema=https://render.com/schema/render.yaml.json
+#
+# Render Blueprint for the Discordia production environment.
+#
+# This file documents the seven Render services and can recreate them in an
+# empty workspace. It has NOT been applied to the existing "discordia"
+# workspace, whose services were created by hand, and it is not connected to
+# that workspace as a Blueprint. Changing this file therefore deploys nothing.
+# See docs/deployment.md and docs/adr/0011-cloud-deployment.md.
+#
+# Sources:
+# - Service type, repository, branch, runtime, plan, region, Dockerfile path and
+#   context, start command, health check path, auto-deploy trigger, preview
+#   setting, static build command and publish path were read from the Render
+#   API on 2026-12-04.
+# - Environment variable NAMES come from each repository's settings code,
+#   `.env.example` and README. The Render API used for this record does not
+#   return environment variables or secret files, so the set actually stored
+#   in the dashboard is unverified.
+#
+# Rules for this file:
+# - Never commit a value for a secret or for anything specific to one
+#   environment (hosts, URLs, identifiers, feature switches). Those entries use
+#   `sync: false`: Render asks for the value when the Blueprint is first
+#   created and ignores the entry on later syncs.
+# - The only literal values are the production-mode switches that the owning
+#   repository's README or settings code defines for Render. Without them a
+#   backend would start with its development defaults and skip the credential
+#   checks that protect its public origin.
+# - Optional tuning variables with safe defaults (timeouts, pool sizes, batch
+#   sizes, header names) are omitted; each service's `.env.example` lists them.
+# - Migration identities are not listed: no Render service receives them.
+#
+# Not expressible here, to be created by hand after applying the Blueprint:
+# - Secret files: the Users RS256 private key (read from AUTH_PRIVATE_KEY_PATH)
+#   and its public half for Gateway (DISCORDIA_AUTH_PUBLIC_KEY_PATH).
+# - The Render project and environment that group the services.
+# - Everything outside Render: the PostgreSQL databases, the MongoDB replica
+#   set, the RabbitMQ broker, the SMTP provider, Cloudinary and Firebase.
+
+services:
+  # Kong API gateway: the only origin clients call.
+  - type: web
+    name: discordia-gateway
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-gateway
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    previews:
+      generation: manual
+    envVars:
+      - key: DISCORDIA_ENVIRONMENT
+        value: production
+      - key: DISCORDIA_USERS_BASE_URL
+        sync: false
+      - key: DISCORDIA_SERVERS_BASE_URL
+        sync: false
+      - key: DISCORDIA_COMMUNICATIONS_BASE_URL
+        sync: false
+      - key: DISCORDIA_NOTIFICATIONS_BASE_URL
+        sync: false
+      - key: DISCORDIA_AUTH_PUBLIC_KEY_PATH
+        sync: false
+      - key: DISCORDIA_AUTH_KEY_ID
+        sync: false
+      - key: DISCORDIA_CORS_ORIGINS
+        sync: false
+      - key: DISCORDIA_BACKEND_SERVICE_CREDENTIAL
+        sync: false
+
+  # Users: accounts, sessions, 2FA, recovery, profiles. PostgreSQL.
+  - type: web
+    name: discordia-users
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-users
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    previews:
+      generation: "off"
+    envVars:
+      - key: DISCORDIA_ENVIRONMENT
+        value: production
+      - key: DATABASE_HOST
+        sync: false
+      - key: DATABASE_PORT
+        sync: false
+      - key: DATABASE_NAME
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: GATEWAY_SERVICE_CREDENTIAL
+        sync: false
+      - key: INTERNAL_SERVICE_CREDENTIAL
+        sync: false
+      - key: AUTH_PRIVATE_KEY_PATH
+        sync: false
+      - key: AUTH_KEY_ID
+        sync: false
+      - key: AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: TWO_FACTOR_ENABLED
+        sync: false
+      - key: TWO_FACTOR_ENCRYPTION_KEY_ID
+        sync: false
+      - key: TWO_FACTOR_ENCRYPTION_KEY
+        sync: false
+      - key: RECOVERY_ENABLED
+        sync: false
+      - key: RECOVERY_ENVELOPE_KEY_ID
+        sync: false
+      - key: RECOVERY_ENVELOPE_KEY
+        sync: false
+      - key: RECOVERY_PUBLISHER_ENABLED
+        sync: false
+      - key: SESSION_REVOCATION_PUBLISHER_ENABLED
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: DATADOG_SITE
+        sync: false
+      - key: DATADOG_API_KEY
+        sync: false
+      - key: DATADOG_EMBED_BASE_URL
+        sync: false
+      - key: DATADOG_EMBED_CREDENTIAL
+        sync: false
+
+  # Servers: communities, membership, channels, roles, moderation. PostgreSQL.
+  - type: web
+    name: discordia-servers
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-servers
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Read from the existing service: it replaces the image's default command to
+    # force TLS towards PostgreSQL. It does not run migrations.
+    dockerCommand: /usr/bin/env PGSSLMODE=require /app/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port "$PORT"
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    previews:
+      generation: "off"
+    envVars:
+      - key: DISCORDIA_ENVIRONMENT
+        value: production
+      - key: DATABASE_HOST
+        sync: false
+      - key: DATABASE_PORT
+        sync: false
+      - key: DATABASE_NAME
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: GATEWAY_SERVICE_CREDENTIAL
+        sync: false
+      - key: INTERNAL_SERVICE_CREDENTIAL
+        sync: false
+      - key: COMMUNICATIONS_BASE_URL
+        sync: false
+      - key: INVITATIONS_LANDING_URL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: DATADOG_SITE
+        sync: false
+      - key: DATADOG_API_KEY
+        sync: false
+
+  # Communications: messages, realtime WebSocket, presence, signaling. MongoDB.
+  - type: web
+    name: discordia-communications
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-communications
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    previews:
+      generation: "off"
+    envVars:
+      - key: DISCORDIA_ENVIRONMENT
+        value: production
+      - key: MONGODB_HOST
+        sync: false
+      - key: MONGODB_PORT
+        sync: false
+      - key: MONGODB_NAME
+        sync: false
+      - key: MONGODB_USER
+        sync: false
+      - key: MONGODB_PASSWORD
+        sync: false
+      - key: MONGODB_AUTH_SOURCE
+        sync: false
+      - key: MONGODB_REPLICA_SET
+        sync: false
+      - key: MONGODB_TLS
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
+      - key: RABBITMQ_TLS
+        sync: false
+      - key: GATEWAY_SERVICE_CREDENTIAL
+        sync: false
+      - key: INTERNAL_SERVICE_CREDENTIAL
+        sync: false
+      - key: SERVERS_BASE_URL
+        sync: false
+      - key: SERVERS_SERVICE_CREDENTIAL
+        sync: false
+      - key: USERS_BASE_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: DATADOG_SITE
+        sync: false
+      - key: DATADOG_API_KEY
+        sync: false
+
+  # Notifications: unread state, email, push delivery. PostgreSQL.
+  - type: web
+    name: discordia-notifications
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-notifications
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /readyz
+    autoDeployTrigger: checksPass
+    previews:
+      generation: "off"
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: production
+      - key: DATABASE_HOST
+        sync: false
+      - key: DATABASE_PORT
+        sync: false
+      - key: DATABASE_NAME
+        sync: false
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: GATEWAY_SERVICE_AUTH_CREDENTIAL
+        sync: false
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_PORT
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VIRTUAL_HOST
+        sync: false
+      - key: SPRING_RABBITMQ_SSL_ENABLED
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SERVERS_BASE_URL
+        sync: false
+      - key: COMMUNICATIONS_BASE_URL
+        sync: false
+      - key: CHANNEL_READ_SERVICE_CREDENTIAL
+        sync: false
+      - key: CHANNEL_READ_ENABLED
+        sync: false
+      - key: CHANNEL_UNREAD_ENABLED
+        sync: false
+      - key: UNREAD_LIVE_ENABLED
+        sync: false
+      - key: RECOVERY_EMAIL_ENABLED
+        sync: false
+      - key: RECOVERY_EMAIL_FROM
+        sync: false
+      - key: RECOVERY_EMAIL_LINK_BASE_URL
+        sync: false
+      - key: RECOVERY_ENVELOPE_KEY_ID
+        sync: false
+      - key: RECOVERY_ENVELOPE_KEY
+        sync: false
+      - key: PUSH_NOTIFICATIONS_ENABLED
+        sync: false
+      - key: FCM_SERVICE_ACCOUNT_BASE64
+        sync: false
+
+  # Web client: Vite build served by unprivileged nginx. Render passes these
+  # variables to the image build as Docker build arguments; they are public
+  # values compiled into the browser bundle, never secrets.
+  - type: web
+    name: discordia-app
+    runtime: docker
+    repo: https://github.com/discordia-is2/discordia-app
+    branch: main
+    plan: free
+    region: ohio
+    dockerfilePath: ./apps/web/Dockerfile
+    dockerContext: .
+    healthCheckPath: /
+    autoDeployTrigger: checksPass
+    previews:
+      generation: "off"
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+      - key: VITE_GOOGLE_CLIENT_ID
+        sync: false
+      - key: VITE_ICE_SERVERS
+        sync: false
+
+  # Backoffice: static Vite build. Auto-deploy is off on the existing site, so
+  # each release is deployed by hand.
+  - type: web
+    name: discordia-backoffice
+    runtime: static
+    repo: https://github.com/discordia-is2/discordia-backoffice
+    branch: main
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: "off"
+    previews:
+      generation: "off"
+    # Not read from the existing site: the API does not return static routes.
+    # The application uses browser-history routing, so deep links such as
+    # /login must fall back to the application shell.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
