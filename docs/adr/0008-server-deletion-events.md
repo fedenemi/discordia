@@ -367,3 +367,39 @@ acceptance during a broker outage, eventual purge, correlated completion and
 preservation of a neighboring community. It records the source revisions used.
 The canonical sequence is maintained in
 [Servers architecture](../architecture.md#administrative-and-owner-server-deletion).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — deleting the other services' data from the administrative
+  request.** Calling foreign databases could expose a server as active after a
+  partial deletion and would make availability depend on three services
+  ("Why").
+- **Recorded — keeping an active-looking root without a shared mutation lock.**
+  A channel or category insertion could commit after the cleanup ("Why").
+- **Recorded — physically dropping the server root row.** It would discard
+  creation idempotency and require weakening the outbox foreign key ("Why").
+- **Recorded — a new request-ID namespace, a second purge workflow, direct
+  foreign-database deletion or a restoration path for the owner API.** The owner
+  route reuses the existing deletion service, retained root, operation row and
+  event ("Durable cleanup, compatibility and rollback").
+- **Recorded — resending the destructive POST automatically after a lost
+  response.** Recovery is a read-only GET by server UUID; the client must not
+  claim success or resend without fresh data and explicit confirmation ("Result
+  and safe recovery").
+- **Recorded — the deletion event UUID as a bearer credential for recovery.** It
+  is an operation identity; recovery is authorized by the retained requester or
+  current staff authority.
+- **Recorded — a historical-owner lookup or a new audit field to authorize
+  recovery.** The retained `ServerDeletion.requested_by_user_id` is enough after
+  memberships are removed.
+- **Recorded — publisher confirmation or the WebSocket `server_deleted` signal
+  as proof of purge.** Only both correlated receipts complete the operation.
+- **Recorded — downgrade or restoration as rollback.** Once a deletion is
+  retained, downgrade is refused and recovery is forward-only ("Failure and
+  recovery").

@@ -514,3 +514,53 @@ multipart examples, the matrix and Mermaid syntax, then run the documented
 Servers full validation and App `npm run validate`. Record commands, exit codes
 and unavailable checks. Those checks validate the existing implementation and
 document structure; they do not prove the future runtime feature or DIS-36 done.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — refreshing settings only on reload.** Live refresh must cover
+  every visible server entry, including an unopened one in a sidebar; reload
+  alone cannot satisfy that ("Decision and existing boundaries").
+- **Recorded — reusing the navigation watch, or reading `access_version`,
+  `order_version` or `servers.permissions_changed.v1` as a metadata revision.**
+  The navigation watch has one server per socket and uses access revisions;
+  settings need their own revision and several scopes.
+- **Recorded — a `manage_server` permission.** There is none; only the current
+  owner or an explicit `administrator` grant authorizes settings ("Authority,
+  lifecycle and transaction ordering").
+- **Recorded — replacing an image through JSON, a URL or a file path.** A
+  replacement is multipart only with exactly one file; request fields never
+  supply an image URL or provider identity.
+- **Recorded — holding the database transaction open during the provider
+  upload.** The save checks under the server fence, releases the transaction
+  before external I/O, then repeats every check in the final transaction; no
+  earlier grant is a lease.
+- **Recorded — automatic compensation or orphan cleanup for unreferenced
+  uploads.** Unreferenced objects can remain; no overwrite, provider purge or
+  cleanup project is introduced.
+- **Recorded — request-ID replay history for saves.** There is none; after a
+  lost response the client reconciles through a fresh authorized read and never
+  resends automatically.
+- **Recorded — names, URLs, grants or recipient lists in the event.** The event
+  carries only `server_id` and `settings_version`; clients read current settings
+  through the authorized HTTP route ("Settings event and socket controls").
+- **Recorded — one shared competing queue for socket delivery.** Each
+  Communications instance owns different sockets, so each binds the key to its
+  own durable queue.
+- **Recorded — HTTP polling, or subscribing to every membership.** Timers only
+  reconnect sockets, and the client watches the rendered server IDs instead of
+  enumerating all memberships ("Visible-scope reconciliation and lifecycle").
+- **Recorded — role-name normalization for server names.** The rule matches the
+  existing `CreateServerRequest.name` order so creation and settings agree
+  ("Exact name normalization").
+
+Source has moved since this record was written, without changing the decision:
+Communications now implements the multi-scope settings controls and binds
+`servers.settings_changed.v1` (`app/modules/realtime/settings.py` and
+`app/integrations/rabbitmq.py` in `discordia-communications`), so the status
+lines that call socket delivery pending describe an earlier stage.

@@ -1,4 +1,6 @@
-# ADR 0008: Retain ownership transfer audit by membership incarnation
+# ADR 0015: Retain ownership transfer audit by membership incarnation
+
+_Numbering note: this record was `0008-ownership-transfer-lifecycle.md` until 2026-12-04. It was renumbered because `0008-server-deletion-events.md` already used 0008; the content is unchanged._
 
 Status: accepted. Servers owns server ownership, current memberships, role
 assignments, the transfer audit, and the permission-invalidation intent. Gateway
@@ -103,3 +105,33 @@ sequenceDiagram
   not promise active-session eviction, client refresh, or downstream completion.
 - This decision adds no migration, runtime environment variable, dependency,
   Gateway route change, new broker consumer, or manual-cancellation/history API.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. No comparable option outside the record is
+added here.
+
+- **Recorded — identifying the proposed recipient only by user ID.** That user
+  could leave and rejoin with a different membership incarnation, so the
+  proposal is bound to `target_membership_id` and a rejoin does not inherit it
+  ("Context").
+- **Recorded — a request-ID protocol, a new event type, a member-by-member
+  permission diff or a cross-service transaction.** The decision must reuse the
+  existing `OwnershipTransfer` persistence, server fence, `access_version` and
+  `servers.permissions_changed.v1` outbox contract ("Context").
+- **Recorded — an event payload that names the old and new owner or describes
+  the role cleanup.** The event carries only `server_id`, `access_version`,
+  `actor_id` and `changed_at`; it is an invalidation signal and receivers
+  requery Servers ("Consequences" and
+  [ADR 0006](0006-role-access-versioning.md)).
+- **Recorded — distinct errors that reveal a proposal to other members.** An
+  actor other than the retained target, and an absent or other-server transfer,
+  get the same non-disclosing 404 so membership and audit data are not revealed
+  ("Decision").
+- **Recorded — a manual cancellation command and a public transfer-history
+  list.** Neither exists. A pending proposal ends by acceptance, rejection, or
+  cancellation when its target membership is removed or its state is stale
+  ("Decision").

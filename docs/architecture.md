@@ -438,7 +438,7 @@ attaches the restriction to one membership incarnation and cascades on membershi
 deletion. Applying or manually revoking a mute increments `Server.access_version`
 and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
 The underlying role grants are never edited. See the
-[temporary member mute decision](adr/0005-temporary-member-mutes.md).
+[temporary member mute decision](adr/0014-temporary-member-mutes.md).
 
 `GET /api/v1/servers/{server_id}/moderation/members` exposes a bounded,
 non-cacheable control projection. It repeats the same current owner,
@@ -701,7 +701,7 @@ shapes and no-cache responses; `community/ownership_transfers.py` owns proposal
 authorization, participant privacy, lifecycle, replay, and terminal-decision
 policy; `community/ownership_transfer_repository.py` owns the SQLAlchemy
 transaction. The [public contract](../README.md#ownership-transfers) and
-[ownership-transfer decision](adr/0008-ownership-transfer-lifecycle.md) are the
+[ownership-transfer decision](adr/0015-ownership-transfer-lifecycle.md) are the
 canonical behavior records.
 
 A proposal retains stable source and target user IDs for audit but binds its
@@ -1270,7 +1270,7 @@ not affect `view_channels`, `connect_voice`, or `add_reactions`. PostgreSQL eval
 the exclusive `expires_at > clock_timestamp()` boundary in the same statement as membership,
 grants, and channel kind; the decision is current at that statement, not a lease.
 See the [voice admission decision](adr/0004-voice-channel-admission.md) and
-[temporary member mute decision](adr/0005-temporary-member-mutes.md).
+[temporary member mute decision](adr/0014-temporary-member-mutes.md).
 
 ## Role access versioning contract
 
@@ -1362,7 +1362,7 @@ consumer applies the event.
 
 The mute payload retains the target membership and user, affected
 `send_messages` and `speak` permissions, restriction state, optional effective
-deadline, actor, change time, and access version defined in ADR 0005. Role
+deadline, actor, change time, and access version defined in ADR 0014. Role
 permission replacement, assignment/removal, and deletion use the smaller
 invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
 contains no mute-specific recipient, restriction, or expiry fields. The shared

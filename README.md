@@ -1432,7 +1432,7 @@ which lets a muted member see permitted channels, listen in permitted voice room
 and react when their grants allow it. Publication
 of `servers.permissions_changed.v1` is implemented, but Communications consumption
 and active connection revalidation belong to DIS-217. Web and Mobile controls
-belong to DIS-218. See the [temporary mute decision](docs/adr/0005-temporary-member-mutes.md).
+belong to DIS-218. See the [temporary mute decision](docs/adr/0014-temporary-member-mutes.md).
 
 ## Server bans
 
