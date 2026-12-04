@@ -60,13 +60,18 @@ type Draft = ReturnType<typeof usePublication>;
 export function IncidentForm({ services, busy, submit }: Props) {
   const draft = usePublication(submit);
   return (
-    <section className="incident-card">
-      <h2>Publish an incident</h2>
-      <form onSubmit={draft.prepare}>
+    <section className="publish-card" aria-labelledby="publish-incident-heading">
+      <h2 id="publish-incident-heading" className="status-section-title">
+        Publish an incident
+      </h2>
+      <p className="publish-hint">
+        Shown to every signed-in user until an incident is resolved.
+      </p>
+      <form className="publish-form" onSubmit={draft.prepare}>
         <fieldset disabled={busy || !!draft.review}>
           <TextFields draft={draft} />
           <ServiceChoices draft={draft} services={services} />
-          <button className="primary-button" disabled={!draft.selected.length}>
+          <button className="publish-submit" disabled={!draft.selected.length}>
             Review publication
           </button>
         </fieldset>
@@ -120,51 +125,53 @@ function ServiceChoices({
   services: Props['services'];
 }) {
   return (
-    <fieldset>
+    <fieldset className="service-choices">
       <legend>Affected services</legend>
-      {services.map(service => (
-        <label className="service-choice" key={service.id}>
-          <input
-            type="checkbox"
-            checked={draft.selected.includes(service.id)}
-            onChange={event =>
-              draft.setSelected(current =>
-                event.target.checked
-                  ? [...current, service.id]
-                  : current.filter(id => id !== service.id),
-              )
-            }
-          />
-          {service.name}
-        </label>
-      ))}
+      <div className="service-choice-list">
+        {services.map(service => (
+          <label className="service-choice" key={service.id}>
+            <input
+              type="checkbox"
+              checked={draft.selected.includes(service.id)}
+              onChange={event =>
+                draft.setSelected(current =>
+                  event.target.checked
+                    ? [...current, service.id]
+                    : current.filter(id => id !== service.id),
+                )
+              }
+            />
+            <span>{service.name}</span>
+          </label>
+        ))}
+      </div>
     </fieldset>
   );
 }
 
 function PublicationReview({ draft, busy }: { draft: Draft; busy: boolean }) {
   return (
-    <div role="group" aria-label="Confirm publication">
-      <p>
+    <div className="confirm-panel" role="group" aria-label="Confirm publication">
+      <p className="confirm-title">
         Publish “{draft.review?.title}” as {draft.review?.kind} to all signed-in users?
       </p>
       {draft.attempted && (
-        <p>A previous attempt may have saved this notice. Retrying uses the same ID.</p>
+        <p className="confirm-detail">
+          A previous attempt may have saved this notice. Retrying uses the same ID.
+        </p>
       )}
-      <button
-        className="primary-button"
-        disabled={busy}
-        onClick={() => void draft.confirm()}
-      >
-        {busy
-          ? 'Saving…'
-          : draft.attempted
-            ? 'Retry same publication'
-            : 'Confirm publication'}
-      </button>{' '}
-      <button className="secondary-button" disabled={busy} onClick={draft.cancel}>
-        {draft.attempted ? 'Leave review (does not undo publication)' : 'Cancel'}
-      </button>
+      <div className="confirm-actions">
+        <button disabled={busy} onClick={() => void draft.confirm()}>
+          {busy
+            ? 'Saving…'
+            : draft.attempted
+              ? 'Retry same publication'
+              : 'Confirm publication'}
+        </button>
+        <button className="secondary-button" disabled={busy} onClick={draft.cancel}>
+          {draft.attempted ? 'Leave review (does not undo publication)' : 'Cancel'}
+        </button>
+      </div>
     </div>
   );
 }
