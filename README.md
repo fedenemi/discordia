@@ -10,6 +10,7 @@ controls and coverage of each client are documented per app:
   [product coverage](apps/web/docs/product-coverage.md), [backend integration](apps/web/docs/backend-integration.md)
 - Android: [architecture](apps/mobile/docs/architecture.md), [design](apps/mobile/docs/design.md),
   [product coverage](apps/mobile/docs/product-coverage.md), [backend integration](apps/mobile/docs/backend-integration.md)
+- Both clients: [design system and accessibility](docs/ux/design-system.md)
 
 The feature paragraphs below remain accurate for Shared behavior and backend
 contracts. Where they describe where a control sits, a screen flow, or a past
@@ -91,14 +92,15 @@ Native APK compilation uses `scripts/build-local-android.mjs`; see
 
 For a standalone APK to copy to a physical Android phone, run
 `bash scripts/local-up.sh` from the compatible Infra checkout. Its Docker builder
-uses this App source context, bundles the resolved public Gateway URL, enables
-HTTP only in the disposable local testing native project, and exports a signed
-testing APK. Metro and host Node/Java/SDK installations are not required.
-The wrapper prints its absolute output path; rerun and reinstall after source or
-LAN address changes. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase
-Android config as a BuildKit secret to enable push. This local signing key and HTTP policy are unsuitable for
-public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
-for configuration and physical-phone smoke checks.
+uses this App source context and exports a signed testing APK. It bundles the
+Android Render and localhost Gateway origins. To try Local with a connected USB
+device, run `adb reverse tcp:18006 tcp:18006` and choose **Local** on sign-in.
+Switching servers does not require a new APK. Rebuild only when App source or a
+bundled address changes. Metro and host Node/Java/SDK installations are not
+required. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase Android
+config as a BuildKit secret to enable push. The disposable signing key is for
+testing only. See [Android backend integration](apps/mobile/docs/backend-integration.md).
+GitHub Actions builds the same APK for releases; see [Android APK](#android-apk).
 
 The root install applies two version-pinned security backports for braces and
 decode-uri-component, which have no compatible published fixes for this workspace.
@@ -140,10 +142,18 @@ any, cannot be recovered because its credentials never reached the client.
 
 After login, registration, or session restoration, both clients read the authenticated profile and use its authoritative name as the visible account label. If that profile read is temporarily unavailable, the valid session remains usable with its existing label.
 
+Web (Tu cuenta → Perfil) and Android (Vos) show the own profile as a read-only summary before editing: photo, name, activity status, custom status, description and the registration date as "Miembro desde". Shared's `useOwnProfile` keeps the last confirmed profile on screen while it is read again and shows a saved profile at once; `getOwnActivityLabel` names a manual preference (No molestar, Invisible) and otherwise the effective presence. "Editar perfil" opens the editor, and a confirmed save returns to the summary with a success toast. No Gateway contract, dependency, environment variable or migration is added.
+
 Reload/startup waits for session validation. If the check is unavailable, Web and
 Android retain their saved restoration data and offer **Reintentar** without opening
 protected screens. Rejected credentials still require login. See the
 [short session-restoration decision](docs/adr/0029-session-restoration-after-outages.md).
+
+A session that expires or is revoked during use is noticed on the next feature call:
+Gateway `401 invalid_session` renews once and repeats the request, and a rejected
+credential opens login with "Tu sesión expiró…" and afterwards returns the same user
+to the open text channel and its draft. See the
+[session-expiry decision](docs/adr/0030-session-expiry-during-use.md).
 
 Android can enroll a device-bound PIN from the authenticated profile and later create
 the ordinary Mobile session without sending email or password. The opaque device
@@ -174,11 +184,15 @@ icon URLs appear in server navigation and detail.
 
 Web and Android ownership-transfer panels consume the existing authenticated
 Servers contract through Gateway. They display the owner membership, select only
-current roster memberships, require confirmation before proposing or responding,
+current roster memberships, require a second confirming step before proposing,
 and keep uncertain mutations explicit rather than automatically resending them.
+A member who is offered a server sees it in a banner above the workspace, with
+Aceptar and Rechazar, without opening that server's settings: a session-wide
+shared owner reads the pending request of every listed server at sign-in and
+follows `server.ownership_transfer.changed` afterwards.
 Servers remains the authorization authority. See the [ownership-transfer guide](docs/ownership-transfers.md)
-for the paths, membership-incarnation rule, non-revealing pending read, and
-Verification handoff.
+for the paths, membership-incarnation rule, non-revealing pending read, offer
+discovery limits, and Verification handoff.
 
 Web and Android owner deletion uses the management danger section, current-owner
 and typed-name confirmation, UUID-only account recovery and scoped workspace
@@ -332,6 +346,20 @@ messages after reconnect without inventing backend tombstones. Communications
 reauthorizes every command. See [message deletion](docs/message-deletion.md) for
 errors, recovery, accessible controls, and runtime acceptance.
 
+Web and Android keep a channel readable and disable its composer when Servers
+navigation says the member cannot write there: `can_send_messages: false` on the
+channel, with `mute_expires_at` when an active mute is the cause. The composer
+then shows "No podés escribir en este canal." or "Estás silenciado hasta" the
+deadline as an `es-AR` short time (with the date when the mute ends another
+day). Shared maps the fields to `canSendMessages` and `muteExpiresAt`; an absent
+field means the member may write, and a present malformed one rejects the
+response. The hint is not a permission lease: Communications authorizes every
+send, and a refused send still reports "No tenés permiso para enviar mensajes en
+este canal.". Navigation is re-read on the member's own
+`server.member.mute_updated` event, when the known deadline passes, and on the
+existing navigation invalidation for role and channel-rule changes, so the
+composer follows without a reload.
+
 Web and Android let a user confirm a Users-owned block or unblock from an existing
 server-message author or direct-conversation participant and reverse it from the
 own-block list in the profile. Shared uses Gateway, rereads every mutation, retires
@@ -481,6 +509,56 @@ docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://localho
 ```
 
 Web and Mobile remain separate build outputs and can be delivered independently. See each application's `docs` directory for design references and the Gateway integration constraints. Existing backend integration gaps are not resolved by this reorganization.
+
+## Android APK
+
+The `Android APK` workflow (`.github/workflows/android-apk.yml`) builds the standalone
+APK in GitHub Actions with the same `apps/mobile/Dockerfile.local` builder that Infra's
+`scripts/local-up.sh` uses, and publishes it:
+
+- **Published release.** Publishing a GitHub release attaches
+  `discordia-android-<tag>.apk`, its `.sha256` and `build-info.json` to that release.
+- **Manual run.** **Actions → Android APK → Run workflow** uploads the same three files,
+  named after the commit, as the `discordia-android-apk` workflow artifact for 30 days.
+
+Configure it under **Settings → Secrets and variables → Actions → Variables**. Both
+values are compiled into the APK, so they are variables and never secrets:
+
+| Variable                   | Required | Purpose                                                                                                                     |
+| -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `ANDROID_API_BASE_URL`     | Yes      | Credential-free HTTPS origin of the deployed Gateway, without a path. The run fails before building when it is not HTTPS.   |
+| `ANDROID_GOOGLE_CLIENT_ID` | No       | Public Web OAuth client ID passed as `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Empty hides Google login, as in the local testing APK. |
+
+The workflow passes `ANDROID_API_BASE_URL` to the builder as `EXPO_PUBLIC_API_RENDER_URL`.
+`scripts/build-local-android.mjs` rejects anything but a bare HTTPS origin, and fails
+unless the APK carries the network policy that permits cleartext traffic to `localhost`
+only. The published APK is the same build as the local one: it also bundles
+`http://localhost:18006` and shows the server selector on sign-in, which reaches a local
+stack only over `adb reverse`. `build-info.json` records both origins, the source
+revision, `signing` and `push_notifications` of each APK.
+
+Limits of the published APK:
+
+- **Debug signature.** The release variant is signed with the debug key of the generated
+  Android project (`"signing": "local-testing-only"`), not with a release key. It installs as a
+  sideloaded APK only: enable installation from unknown sources, and it cannot be
+  uploaded to Google Play. A release-signed build would need a private keystore kept out
+  of Git, repository secrets for the keystore, its password, the key alias and the key
+  password, a release `signingConfig` in the generated Gradle project fed from those
+  values (for example through an Expo config plugin), and a workflow step that mounts
+  them as BuildKit secrets. Changing the signing certificate requires uninstalling the
+  debug-signed APK first, and registering the new SHA-1 on the Google OAuth Android
+  client.
+- **No push notifications.** The workflow supplies no Firebase `google-services.json`, so
+  `push_notifications` is `false` and the app hides its push controls. Supplying it would
+  follow the `google_services` BuildKit secret and `GOOGLE_SERVICES_SHA256` argument
+  that the Dockerfile already accepts.
+- **Public STUN only.** `EXPO_PUBLIC_ICE_SERVERS` is not a build argument of the
+  Dockerfile, so voice and calls use public STUN without a TURN relay.
+
+The workflow was linted with actionlint but, as of 2026-12-04, has not run on GitHub
+Actions. Infra's [deployment guide](../discordia-infra/docs/deployment.md#android-apk)
+explains where the APK fits in a release.
 
 ## Migration origin
 

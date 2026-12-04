@@ -20,7 +20,7 @@ function stagedUri(operation: ServerImageOperation, saved?: string | null) {
   return operation.upload.kind === 'native' ? operation.upload.uri : undefined;
 }
 
-function IconEditor({ settings }: { settings: Settings }) {
+function IconEditor({ settings, readOnly }: { settings: Settings; readOnly: boolean }) {
   const { spacing } = useTheme();
   const operation = settings.draft.icon;
   const uri = stagedUri(operation, settings.baseline?.iconUrl);
@@ -31,15 +31,17 @@ function IconEditor({ settings }: { settings: Settings }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
       <Avatar name={settings.draft.name || '?'} uri={uri} size={56} />
-      <View style={{ gap: spacing.xs }}>
-        <LinkText label="Elegir ícono" onPress={() => void choose()} />
-        {uri ? (
-          <LinkText label="Quitar ícono" onPress={() => settings.setImage('icon')} />
-        ) : null}
-        {operation.action !== 'keep' ? (
-          <LinkText label="Deshacer" onPress={() => settings.discardImage('icon')} />
-        ) : null}
-      </View>
+      {readOnly ? null : (
+        <View style={{ gap: spacing.xs }}>
+          <LinkText label="Elegir ícono" onPress={() => void choose()} />
+          {uri ? (
+            <LinkText label="Quitar ícono" onPress={() => settings.setImage('icon')} />
+          ) : null}
+          {operation.action !== 'keep' ? (
+            <LinkText label="Deshacer" onPress={() => settings.discardImage('icon')} />
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -143,7 +145,7 @@ function BannerPreview({ uri }: { uri?: string | null }) {
 }
 
 /** Pick, crop on the device and stage a banner; nothing is sent until saving. */
-function BannerEditor({ settings }: { settings: Settings }) {
+function BannerEditor({ settings, readOnly }: { settings: Settings; readOnly: boolean }) {
   const { spacing } = useTheme();
   const [picked, setPicked] = useState<PickedImage>();
   const [busy, setBusy] = useState(false);
@@ -178,16 +180,20 @@ function BannerEditor({ settings }: { settings: Settings }) {
   return (
     <View style={{ gap: spacing.sm }}>
       <BannerPreview uri={uri} />
-      <LinkText
-        label="Elegir banner"
-        onPress={() => void pickImage('banner.jpg').then(setPicked)}
-      />
-      {uri ? (
-        <LinkText label="Quitar banner" onPress={() => settings.setImage('banner')} />
-      ) : null}
-      {operation.action !== 'keep' ? (
-        <LinkText label="Deshacer" onPress={() => settings.discardImage('banner')} />
-      ) : null}
+      {readOnly ? null : (
+        <>
+          <LinkText
+            label="Elegir banner"
+            onPress={() => void pickImage('banner.jpg').then(setPicked)}
+          />
+          {uri ? (
+            <LinkText label="Quitar banner" onPress={() => settings.setImage('banner')} />
+          ) : null}
+          {operation.action !== 'keep' ? (
+            <LinkText label="Deshacer" onPress={() => settings.discardImage('banner')} />
+          ) : null}
+        </>
+      )}
     </View>
   );
 }
@@ -248,10 +254,10 @@ export function GeneralSection({ detail, onNavigationChanged }: AdminSectionProp
         maxLength={100}
       />
       <Heading text="Ícono" />
-      <IconEditor settings={settings} />
+      <IconEditor settings={settings} readOnly={readOnly} />
       <Notice text={settings.errors.icon} />
       <Heading text="Banner" />
-      <BannerEditor settings={settings} />
+      <BannerEditor settings={settings} readOnly={readOnly} />
       <Notice text={settings.errors.banner} />
       <Notice text={settings.error || settings.refreshError} />
       <Recovery settings={settings} />

@@ -79,3 +79,46 @@ it('retains the original caption and IDs through an uncertain send and clears on
   expect(result.current.files).toHaveLength(0);
   expect(result.current.error).toBe('');
 });
+it('unlocks the draft and lets the user edit or remove files after a definite rejection', async () => {
+  login();
+  const { result } = renderHook(() =>
+    useAttachmentDraft('peer', { recipient_id: peer }, 'http://gateway.test'),
+  );
+  await act(() => result.current.add(async () => [attachmentFile]));
+  await act(() =>
+    result.current.send('Blocked word', async (upload) => {
+      await upload.prepare(new AbortController().signal);
+      upload.markSubmitted();
+      upload.markRejected();
+    }),
+  );
+  expect(result.current.locked).toBe(false);
+  expect(result.current.files).toHaveLength(1);
+  await act(() =>
+    result.current.send('Clean text', async (upload) => {
+      const prepared = await upload.prepare(new AbortController().signal);
+      expect(prepared.content).toBe('Clean text');
+      upload.markSubmitted();
+      upload.confirm();
+    }),
+  );
+  expect(result.current.files).toHaveLength(0);
+  expect(result.current.locked).toBe(false);
+});
+it('unlocks the draft so an invalid file can be removed when preparation fails', async () => {
+  login();
+  const { MessageAttachmentError } = await import('./attachments');
+  const { result } = renderHook(() =>
+    useAttachmentDraft('peer', { recipient_id: peer }, 'http://gateway.test'),
+  );
+  await act(() => result.current.add(async () => [attachmentFile]));
+  await act(() =>
+    result.current.send('', async () => {
+      throw new MessageAttachmentError('invalid');
+    }),
+  );
+  expect(result.current.error).toBeTruthy();
+  expect(result.current.locked).toBe(false);
+  act(() => result.current.remove(0));
+  expect(result.current.files).toHaveLength(0);
+});

@@ -1,5 +1,7 @@
 import {
+  SESSION_EXPIRED_NOTICE,
   useAuthSession,
+  useSessionExpired,
   useSessionRestoration,
   type PlatformStatusReader,
   type RecoveryCredentials,
@@ -8,6 +10,7 @@ import {
 import { MotionConfig } from 'motion/react';
 import { useEffect, useState } from 'react';
 
+import { Logo } from '../design/Logo';
 import { applyTheme, readStoredTheme, storeTheme } from '../design/theme';
 import { AuthScreen, type AuthServices } from '../features/auth/AuthScreen';
 import type { WorkspaceServices } from '../platform/services';
@@ -26,7 +29,7 @@ export type AppServices = AuthServices & {
 function Splash() {
   return (
     <div className="splash" role="status">
-      <span className="splash__logo" aria-hidden="true" />
+      <Logo className="splash__logo" size={64} />
       Conectando…
     </div>
   );
@@ -60,10 +63,15 @@ type AppProps = {
  * Restoration rejects both when there is no saved login and when the server
  * cannot be reached; the two are indistinguishable here, so either one shows
  * the sign-in screen and nothing is discarded (the cookie is not readable).
+ *
+ * A session that ends while the workspace is open is different: the sign-in
+ * screen then says that it expired, and the workspace returns to the channel
+ * that was open once the same user is back (`Workspace`).
  */
 export function App({ services, resetCredentials, invitationToken }: AppProps) {
   const { theme, toggle } = useTheme();
   const { session } = useAuthSession();
+  const expired = useSessionExpired();
   const restoration = useSessionRestoration(services.restoreSession);
   const { startSessionRefresh } = services;
 
@@ -90,7 +98,12 @@ export function App({ services, resetCredentials, invitationToken }: AppProps) {
       return <Splash />;
     }
     return (
-      <AuthScreen services={services} resetCredentials={resetCredentials} />
+      <AuthScreen
+        services={services}
+        notice={expired ? SESSION_EXPIRED_NOTICE : undefined}
+        resetCredentials={resetCredentials}
+        invitationToken={invitationToken}
+      />
     );
   }
 

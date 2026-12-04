@@ -114,19 +114,21 @@ export function VoiceControls({ owner, room }: ControlsProps) {
     <>
       <IconButton
         label={muted ? 'Activar micrófono' : 'Silenciar micrófono'}
-        active={muted}
+        danger={muted}
+        aria-pressed={muted}
         disabled={!microphone || microphone.canSpeak === false}
         onClick={() => owner.setMuted(!muted)}
       >
-        <Icon name="mic" />
+        <Icon name={muted ? 'micOff' : 'mic'} />
       </IconButton>
       <IconButton
         label={deafened ? 'Activar audio' : 'Desactivar audio'}
-        active={deafened}
+        danger={deafened}
+        aria-pressed={deafened}
         disabled={!microphone}
         onClick={() => owner.setDeafened(!deafened)}
       >
-        <Icon name="headphones" />
+        <Icon name={deafened ? 'headphonesOff' : 'headphones'} />
       </IconButton>
       <IconButton label="Salir del canal de voz" onClick={owner.leave}>
         <Icon name="logout" />

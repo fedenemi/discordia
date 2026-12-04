@@ -138,7 +138,7 @@ export function DirectsTab() {
   return (
     <View style={styles.fill}>
       {dm.selected ? (
-        <DirectConversation dm={dm} recipient={dm.selected} />
+        <DirectConversation key={dm.selected.userId} dm={dm} recipient={dm.selected} />
       ) : (
         <ConversationList dm={dm} />
       )}

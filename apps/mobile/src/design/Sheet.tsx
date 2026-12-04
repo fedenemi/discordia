@@ -21,6 +21,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { Icon, type IconName } from './icons';
@@ -101,6 +102,7 @@ function SheetHeader({ title }: { title: string }) {
 function SheetBody({ title, onClose, children }: SheetBodyProps) {
   const { colors, radius, spacing } = useTheme();
   const { height } = useWindowDimensions();
+  const { bottom } = useSafeAreaInsets();
   const { offset, drag, dismiss } = useSheetMotion(height, onClose);
   const panel = useAnimatedStyle(() => ({
     transform: [{ translateY: offset.get() }],
@@ -130,7 +132,8 @@ function SheetBody({ title, onClose, children }: SheetBodyProps) {
               backgroundColor: colors.surface2,
               borderTopLeftRadius: radius.lg * 1.5,
               borderTopRightRadius: radius.lg * 1.5,
-              paddingBottom: spacing.xl,
+              // The translucent modal reaches behind the system navigation bar.
+              paddingBottom: spacing.xl + bottom,
             },
             panel,
           ]}>

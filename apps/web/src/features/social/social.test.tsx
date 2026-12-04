@@ -190,7 +190,7 @@ describe('direct messages', () => {
 
   it('sends, edits and deletes in the open conversation', async () => {
     const view = model();
-    render(<DirectConversationView model={view} />);
+    mount(<DirectConversationView model={view} />, fakeSocial());
     expect(screen.getByText('Mensaje eliminado.')).toBeInTheDocument();
     expect(screen.getByText(/\(editado\)/)).toBeInTheDocument();
 
@@ -238,11 +238,104 @@ describe('direct messages', () => {
     await user.click(screen.getByRole('button', { name: /Beto/ }));
     expect(openProfile).toHaveBeenCalledWith(OTHER);
   });
+
+  it('formats messages with avatars and timestamps and attaches files', async () => {
+    const sendAttachments = vi.fn(async () => undefined);
+    const view = model({
+      selected: {
+        userId: OTHER,
+        name: 'Beto',
+        avatarUrl: 'https://cdn.example/beto.png',
+      },
+      messages: [
+        {
+          id: 'm1',
+          authorId: OTHER,
+          author: 'Beto',
+          content: 'hola',
+          createdAt: '2026-06-01T14:00:00Z',
+          own: false,
+        },
+        {
+          id: 'm2',
+          authorId: ME,
+          author: 'Vos',
+          content: 'buenas',
+          createdAt: '2026-06-01T14:02:00Z',
+          own: true,
+        },
+      ],
+      draft: '',
+      sendAttachments,
+    });
+    const { container } = render(
+      <DirectConversationView
+        model={view}
+        ownAvatarUrl="https://cdn.example/ana.png"
+        attachmentsBase="http://gateway.test"
+      />,
+    );
+    expect(
+      container.querySelector('img[src="https://cdn.example/beto.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('img[src="https://cdn.example/ana.png"]'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText('Archivos para adjuntar');
+    const file = new File(['hello'], 'foto.png', { type: 'image/png' });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+    });
+    expect(await screen.findByText('foto.png')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Quitar foto.png' }));
+    expect(screen.queryByText('foto.png')).not.toBeInTheDocument();
+  });
+
+  it('saves a DM edit on Enter and allows clearing text when an attachment is present', async () => {
+    const view = model({
+      messages: [
+        {
+          id: 'm1',
+          authorId: ME,
+          author: 'Vos',
+          content: 'con foto',
+          attachments: [
+            {
+              id: 'a1',
+              filename: 'foto.png',
+              content_type: 'image/png',
+              size: 120,
+              url: 'https://cdn.example/foto.png',
+            },
+          ],
+          own: true,
+        },
+      ],
+    });
+    mount(<DirectConversationView model={view} />, fakeSocial());
+    await user.click(screen.getByRole('button', { name: 'Editar' }));
+    const editor = screen.getByLabelText('Editar mensaje');
+    await user.type(editor, '');
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: 'Enter' });
+    });
+    expect(view.edit).toHaveBeenCalledWith('m1', '');
+  });
 });
 
 describe('profile card', () => {
   it('shows the profile, blocks, and starts a conversation', async () => {
-    const social = fakeSocial();
+    const base = fakeSocial();
+    const social = {
+      ...base,
+      publicProfiles: {
+        ...base.publicProfiles,
+        readCustomStatus: vi.fn(async () => 'Jugando ajedrez'),
+      },
+    };
     const openDirect = vi.fn();
     const onClose = vi.fn();
     mount(
@@ -254,6 +347,7 @@ describe('profile card', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Beto' }));
     expect(dialog.getByText('Juego ajedrez')).toBeInTheDocument();
     expect(await dialog.findByText('Ajedrez')).toBeInTheDocument();
+    expect(await dialog.findByText('Jugando ajedrez')).toBeInTheDocument();
 
     const block = await dialog.findByRole('button', { name: 'Bloquear' });
     await waitFor(() => expect(block).toBeEnabled());
@@ -287,16 +381,95 @@ describe('settings', () => {
     await user.click(screen.getByRole('radio', { name: tab }));
   }
 
-  it('saves a profile change', async () => {
-    const social = fakeSocial();
+  it('opens the own profile as a read-only summary', async () => {
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => ({
+        ...profile,
+        customStatus: 'Programando',
+        activityPreference: 'invisible' as const,
+        avatarUrl: 'https://cdn.example/ana.png',
+        registeredAt: '2026-09-01T12:00:00Z',
+      })),
+    });
+    const { container } = mount(
+      <SettingsDialog social={social} onClose={() => undefined} />,
+      social,
+    );
+    expect(await screen.findByText('Hola')).toBeInTheDocument();
+    expect(screen.getByText('Ana')).toBeInTheDocument();
+    expect(screen.getByText('Invisible')).toBeInTheDocument();
+    expect(screen.getByText('Programando')).toBeInTheDocument();
+    expect(
+      screen.getByText('Miembro desde el 1 de septiembre de 2026'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('img[src="https://cdn.example/ana.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Editar perfil' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+  });
+
+  it('leaves out what the profile does not have', async () => {
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => ({ ...profile, description: '' })),
+    });
     mount(<SettingsDialog social={social} onClose={() => undefined} />, social);
-    await user.type(await screen.findByLabelText('Nombre'), 'Ana Pérez');
+    expect(
+      await screen.findByText('Todavía no escribiste una descripción.'),
+    ).toBeInTheDocument();
+    // No presence connection in this tree: the status is not invented.
+    expect(screen.getByText('Estado no disponible')).toBeInTheDocument();
+    expect(screen.queryByText(/Miembro desde/)).toBeNull();
+  });
+
+  it('saves from the editor, confirms with a toast and shows the saved profile', async () => {
+    let stored = profile;
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => stored),
+      updateProfile: vi.fn(async (input) => (stored = { ...stored, ...input })),
+    });
+    const onProfileUpdated = vi.fn();
+    mount(
+      <SettingsDialog
+        social={social}
+        onClose={() => undefined}
+        onProfileUpdated={onProfileUpdated}
+      />,
+      social,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Editar perfil' }),
+    );
+    await user.type(screen.getByLabelText('Nombre'), 'Ana Pérez');
     await user.click(screen.getByRole('button', { name: 'Guardar perfil' }));
+
     await waitFor(() =>
       expect(social.updateProfile).toHaveBeenCalledWith(
         expect.objectContaining({ displayName: 'Ana Pérez' }),
       ),
     );
+    const toast = await screen.findByText('Perfil guardado.');
+    expect(toast.closest('.ui-toast--success')).not.toBeNull();
+    expect(screen.getByText('Ana Pérez')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    expect(onProfileUpdated).toHaveBeenCalled();
+    // The saved answer is shown at once; the profile is still read again.
+    await waitFor(() => expect(social.readProfile).toHaveBeenCalledTimes(2));
+  });
+
+  it('cancels an edit without saving', async () => {
+    const social = fakeSocial();
+    mount(<SettingsDialog social={social} onClose={() => undefined} />, social);
+    await user.click(
+      await screen.findByRole('button', { name: 'Editar perfil' }),
+    );
+    await user.type(screen.getByLabelText('Nombre'), 'Otro nombre');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.getByText('Ana')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    expect(social.updateProfile).not.toHaveBeenCalled();
   });
 
   it('changes the activity preference', async () => {

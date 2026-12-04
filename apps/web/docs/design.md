@@ -38,6 +38,15 @@ character by character) is bundled the same way, weights 100–800, with its
 licence in `public/fonts/OFL-JetBrainsMono.txt`; the browser downloads it only
 on a page that shows such text.
 
+## Logo
+
+The brand mark is a white speech bubble with a sideways ":D" smiley (stacked
+eyes and an upright "D" mouth holding a small "D") on the accent-gradient squircle. Its geometry is `brandMark` in the shared token
+module; `design/Logo.tsx` draws it on the auth card, the startup splash, the
+Home rail entry and the Home welcome state. `public/favicon.svg` and
+`public/apple-touch-icon.png` are exports of the same geometry, so redraw them
+whenever `brandMark` changes.
+
 ## Layout
 
 `shell/Shell.tsx` is a four-column frame:

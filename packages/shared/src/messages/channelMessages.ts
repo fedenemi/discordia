@@ -1,4 +1,4 @@
-import type { MessageAttachment } from './attachments';
+import { MessageAttachmentError, type MessageAttachment } from './attachments';
 import type { MentionTarget } from './mentions';
 import type {
   ChannelReaction,
@@ -139,6 +139,7 @@ export function validateChannelMessage(
 }
 
 export function channelMessagesErrorMessage(error: unknown): string {
+  if (error instanceof MessageAttachmentError) return error.message;
   if (!(error instanceof ChannelMessagesError)) {
     return 'No pudimos completar la operación. Intentá nuevamente.';
   }

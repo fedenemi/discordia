@@ -18,7 +18,11 @@ import { useRoleMembers } from './useRoleMembers';
 
 /** Users names enrich an assignment without replacing its membership identity. */
 export type NamedRoleMember = RoleMember &
-  Readonly<{ displayName?: string; customStatus?: string }>;
+  Readonly<{
+    displayName?: string;
+    avatarUrl?: string | null;
+    customStatus?: string;
+  }>;
 
 export type NamedRoleMembersState = Omit<
   ReturnType<typeof useRoleMembers>,
@@ -666,6 +670,7 @@ function enrichNames(
       : {
           ...member,
           displayName: profile.displayName,
+          ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
           ...(profile.customStatus !== undefined
             ? { customStatus: profile.customStatus }
             : {}),

@@ -10,6 +10,10 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
+import {
+  useResumableChannel,
+  type SessionResumePoint,
+} from '../auth/sessionExpiry';
 import { useChannelMessageList } from './useChannelMessageList';
 import {
   ChannelMessagesError,
@@ -363,7 +367,7 @@ function useChannelConnection(
   };
 }
 
-function useMessageDraft(destination: string) {
+function useMessageDraft(channel: SessionResumePoint, destination: string) {
   const composer = useMentionComposer(destination);
   const [draftError, setDraftError] = useState('');
   const pending = useRef<PendingMessage | undefined>(undefined);
@@ -375,6 +379,9 @@ function useMessageDraft(destination: string) {
     composer.setText(value, cursor);
     setDraftError('');
   }
+  // The draft's owner is the one place both clients share, so an expired
+  // session keeps this channel and what was typed without platform code.
+  useResumableChannel(channel, composer.text, setDraft);
   function completeSend(target: string, clientMessageId: string) {
     if (
       target !== destination ||
@@ -443,6 +450,7 @@ async function executeChannelSend(args: {
   isCurrent: () => boolean;
   onPersisted: (message: ChannelMessage) => void;
   onCommandFailure: (failure: unknown) => void;
+  onSendForbidden: () => void;
   onRejected?: () => void;
   failConnection: (failure: unknown) => void;
 }) {
@@ -478,9 +486,14 @@ async function executeChannelSend(args: {
       args.onRejected?.();
     if (
       failure instanceof ChannelMessagesError &&
-      (failure.code === 'connection' || failure.code === 'forbidden')
+      failure.code === 'connection'
     ) {
       args.failConnection(failure);
+    } else if (
+      failure instanceof ChannelMessagesError &&
+      failure.code === 'forbidden'
+    ) {
+      args.onSendForbidden();
     } else {
       args.onCommandFailure(failure);
     }
@@ -619,6 +632,10 @@ async function sendChannelMessage(
       },
       onRejected: () => upload?.markRejected(),
       onCommandFailure: args.channel.reportCommandFailure,
+      onSendForbidden: () =>
+        args.draft.setDraftError(
+          'No tenés permiso para enviar mensajes en este canal.',
+        ),
       failConnection: args.channel.failConnection,
     });
   } catch (failure) {
@@ -691,7 +708,7 @@ export function useChannelMessages(
   const messages = useChannelMessageList(serverId, channelId, scope);
   const admission = useAdmissionSnapshot(messages.representedMessages);
   const destination = messages.destination;
-  const draft = useMessageDraft(destination);
+  const draft = useMessageDraft({ serverId, channelId }, destination);
   const attempt = useSendAttempt();
   const channel = useChannelConnection(
     serverId,

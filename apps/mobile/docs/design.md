@@ -40,6 +40,15 @@ set plus a few touch-only ones. Do not use a text glyph or an emoji as an icon;
 emoji are for reactions and user content. An icon is decorative, so the
 control around it carries the accessibility label.
 
+## Logo
+
+`design/Logo.tsx` draws the shared `brandMark` (a white speech bubble with a sideways
+":D" smiley on the accent-gradient squircle) on the auth screen. The launcher,
+adaptive-icon layers, notification icon and splash image in `assets/images` are
+PNG exports of the same geometry: the adaptive foreground and monochrome layers
+keep the mark inside the 66 dp safe zone, and the background layer carries the
+gradient. Re-export them whenever `brandMark` changes.
+
 ## Layout
 
 ```text

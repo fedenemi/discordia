@@ -4,6 +4,7 @@ import {
   metricPreset,
   setActiveSession,
   setAuthenticatedUser,
+  useOwnershipTransferOfferServers,
   type CustomEmojiCatalog,
   type ForbiddenWords,
   type Invitation,
@@ -29,6 +30,7 @@ import {
   type WorkspaceServices,
 } from '../../platform/services';
 import { user } from '../../test/user';
+import { OwnershipOfferBanner } from './OwnershipOfferBanner';
 import { BannerCropper } from './sections/general/BannerCropper';
 import { EmojisSection, WordsSection } from './sections/general/Catalogs';
 import {
@@ -120,7 +122,15 @@ type Mounted = {
   servers?: Partial<WorkspaceServices['servers']>;
   detail?: Partial<ServerDetail>;
   onClose?: () => void;
+  /** Give the login its administration services, as the real Gateway does. */
+  offers?: boolean;
 };
+
+/** The banner as the workspace mounts it: the listed server, then the offers. */
+function Offers() {
+  useOwnershipTransferOfferServers([{ id: SERVER, name: 'Ajedrez' }]);
+  return <OwnershipOfferBanner />;
+}
 
 function mount(
   Section: (typeof GENERAL_SECTIONS)[number]['component'],
@@ -144,6 +154,7 @@ function mount(
         ...base,
         servers: { ...base.servers, ...options.servers },
         profileNames: async () => new Map([[OTHER, 'Beto']]),
+        ...(options.offers ? { admin } : {}),
       }}
       readPlatformStatus={async () => {
         throw new Error('platform_status_unavailable');
@@ -588,8 +599,21 @@ describe('ownership transfer', () => {
     const select = await screen.findByLabelText('Nuevo propietario');
     await screen.findByRole('option', { name: 'Beto' });
     fireEvent.change(select, { target: { value: OTHER_MEMBERSHIP } });
+    const start = () =>
+      user.click(
+        screen.getByRole('button', { name: 'Proponer transferencia' }),
+      );
+    await start();
+    expect(
+      await screen.findByText(
+        /Vas a proponerle a Beto que sea propietario de Ajedrez\. No podés cancelar la propuesta/,
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(propose).not.toHaveBeenCalled();
+    await start();
     await user.click(
-      screen.getByRole('button', { name: 'Proponer transferencia' }),
+      screen.getByRole('button', { name: 'Confirmar propuesta' }),
     );
     await waitFor(() =>
       expect(propose).toHaveBeenCalledWith(
@@ -601,6 +625,62 @@ describe('ownership transfer', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'transferencia pendiente hacia Beto',
     );
+  });
+
+  it('tells the recipient above the workspace and accepts from there', async () => {
+    const admin = fakeAdmin();
+    const resolve = vi.fn(async () => ({
+      ...transfer,
+      status: 'accepted' as const,
+      resolvedAt: '2026-11-17T10:05:00Z',
+    }));
+    admin.transfers = {
+      ...admin.transfers,
+      pending: async () => transfer,
+      resolve,
+    };
+    mount(Offers, { admin, offers: true });
+    expect(
+      await screen.findByText('Beto quiere transferirte el servidor Ajedrez.'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Aceptar' }));
+    await waitFor(() =>
+      expect(resolve).toHaveBeenCalledWith(
+        SERVER,
+        't1',
+        'accepted',
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Ahora sos propietario de Ajedrez.',
+    );
+    expect(screen.queryByRole('button', { name: 'Aceptar' })).toBeNull();
+  });
+
+  it('keeps the offer and reports an answer that was not confirmed', async () => {
+    const admin = fakeAdmin();
+    const resolve = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    admin.transfers = {
+      ...admin.transfers,
+      pending: async () => transfer,
+      resolve,
+    };
+    mount(Offers, { admin, offers: true });
+    await user.click(await screen.findByRole('button', { name: 'Rechazar' }));
+    expect(
+      await screen.findByText(/No pudimos confirmar el resultado/),
+    ).toBeInTheDocument();
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled();
+  });
+
+  it('shows no banner to a member without an offer', async () => {
+    const admin = mount(Offers, { offers: true });
+    await waitFor(() => expect(admin.transfers.pending).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Aceptar' })).toBeNull();
   });
 
   it('lets the recipient accept', async () => {

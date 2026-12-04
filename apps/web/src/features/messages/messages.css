@@ -5,6 +5,13 @@
   height: 100%;
   min-height: 0;
 }
+.conversation__viewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
 .conversation__scroll {
   flex: 1;
   min-height: 0;
@@ -50,7 +57,7 @@
 .conversation__jump {
   position: absolute;
   right: var(--space-lg);
-  bottom: 64px;
+  bottom: var(--space-md);
   padding: var(--space-xs) var(--space-md);
   border-radius: var(--radius-pill);
   color: var(--on-accent);

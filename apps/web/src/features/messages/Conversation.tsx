@@ -1,5 +1,6 @@
 import {
   channelReactionOptions,
+  channelSendNotice,
   customEmojiLookup,
   reactionLabel,
   useActionToastMessage,
@@ -279,6 +280,7 @@ export function Conversation(props: ConversationProps) {
         channelId={props.channel.id}
         channelName={props.channel.name}
         emojis={view.emojis}
+        sendNotice={channelSendNotice(props.server, props.channel)}
       />
       <ConversationOverlays
         chat={chat}
@@ -301,7 +303,7 @@ type TimelineProps = {
 
 function Timeline({ rows, context, scroll }: TimelineProps) {
   return (
-    <>
+    <div className="conversation__viewport">
       <div
         ref={scroll.list}
         className="conversation__scroll"
@@ -334,7 +336,7 @@ function Timeline({ rows, context, scroll }: TimelineProps) {
           Ir a lo más nuevo
         </button>
       )}
-    </>
+    </div>
   );
 }
 

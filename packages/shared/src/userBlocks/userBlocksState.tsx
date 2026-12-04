@@ -394,15 +394,14 @@ export function useOptionalUserBlocks() {
 export function useUserBlock(userId: string) {
   const context = useContext(UserBlocksContext);
   if (!context) throw new Error('UserBlocksProvider is required');
-  const state = context.target(userId);
+  const { target, inspect, change } = context;
+  // Reading a target publishes a new context value. Depend on the operations,
+  // not that value, so an effect that inspects on open cannot trigger itself.
   return {
-    ...state,
-    inspect: useCallback(() => context.inspect(userId), [context, userId]),
-    block: useCallback(() => context.change(userId, true), [context, userId]),
-    unblock: useCallback(
-      () => context.change(userId, false),
-      [context, userId],
-    ),
+    ...target(userId),
+    inspect: useCallback(() => inspect(userId), [inspect, userId]),
+    block: useCallback(() => change(userId, true), [change, userId]),
+    unblock: useCallback(() => change(userId, false), [change, userId]),
   };
 }
 
@@ -428,6 +427,27 @@ export function useUserBlockList() {
 /** Names are optional presentation data. Missing or failed lookups retain the
  * authoritative user IDs so a block can always be found and reversed.
  */
+async function readBlockedIdentities(
+  reader: ProfileNamesReader,
+  ids: readonly string[],
+  signal: AbortSignal,
+): Promise<{
+  names: ReadonlyMap<string, string>;
+  avatars: ReadonlyMap<string, string | null>;
+}> {
+  if (reader.readSummaries) {
+    const summaries = await reader.readSummaries(ids, signal);
+    const names = new Map<string, string>();
+    const avatars = new Map<string, string | null>();
+    for (const [id, summary] of summaries) {
+      names.set(id, summary.displayName);
+      avatars.set(id, summary.avatarUrl);
+    }
+    return { names, avatars };
+  }
+  return { names: await reader(ids, signal), avatars: new Map() };
+}
+
 export function useUserBlockNames(
   blocks: readonly UserBlock[],
   reader?: ProfileNamesReader,
@@ -442,25 +462,39 @@ export function useUserBlockNames(
   const [result, setResult] = useState<{
     key: string;
     names: ReadonlyMap<string, string>;
+    avatars: ReadonlyMap<string, string | null>;
     loading: boolean;
     error: string;
-  }>({ key: '', names: new Map(), loading: false, error: '' });
+  }>({
+    key: '',
+    names: new Map(),
+    avatars: new Map(),
+    loading: false,
+    error: '',
+  });
   useEffect(() => {
     if (!reader || !login || key === '[]') {
-      setResult({ key, names: new Map(), loading: false, error: '' });
+      setResult({
+        key,
+        names: new Map(),
+        avatars: new Map(),
+        loading: false,
+        error: '',
+      });
       return;
     }
     const controller = new AbortController();
     setResult((previous) => ({
       key,
       names: previous.key === key ? previous.names : new Map(),
+      avatars: previous.key === key ? previous.avatars : new Map(),
       loading: true,
       error: '',
     }));
-    void reader(JSON.parse(key), controller.signal).then(
-      (names) => {
+    void readBlockedIdentities(reader, JSON.parse(key), controller.signal).then(
+      ({ names, avatars }) => {
         if (!controller.signal.aborted && sessionKey() === login)
-          setResult({ key, names, loading: false, error: '' });
+          setResult({ key, names, avatars, loading: false, error: '' });
       },
       () => {
         if (!controller.signal.aborted && sessionKey() === login)
@@ -475,6 +509,8 @@ export function useUserBlockNames(
   }, [key, login, reader, revision]);
   return {
     names: result.key === key ? result.names : new Map<string, string>(),
+    avatars:
+      result.key === key ? result.avatars : new Map<string, string | null>(),
     loading: result.key === key && result.loading,
     error: result.key === key ? result.error : '',
     retry: () => setRevision((value) => value + 1),

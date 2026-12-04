@@ -10,8 +10,10 @@ export type DirectRecipient = {
 export type DirectConversation = { id: string; recipient: DirectRecipient };
 export type DirectMessage = {
   id: string;
+  authorId?: string;
   author: string;
   content: string;
+  createdAt?: string;
   attachments?: readonly MessageAttachment[];
   own: boolean;
   edited?: boolean;

@@ -1,10 +1,17 @@
 # Android backend integration
 
-The app talks only to the Gateway. Its origin comes from
-`EXPO_PUBLIC_API_BASE_URL`; a missing value fails at startup in
-`platform/session.ts`. Request shapes, parsing and error text live in the shared
-adapters; this app supplies the native pieces and builds the adapters once in
-`platform/services.ts`.
+Android embeds two public Gateway origins at build time:
+`EXPO_PUBLIC_API_RENDER_URL` (HTTPS Render) and `EXPO_PUBLIC_API_LOCAL_URL`
+(`http://localhost:18006` by default). The selector is only available on password
+sign-in and registration. Render is the initial choice. Switching persists the
+choice and reloads the JS runtime so every HTTP and socket adapter is created for
+the same origin. An unavailable Local endpoint never switches to Render on its
+own. For USB use, run `adb reverse tcp:18006 tcp:18006` on the PC hosting the
+Gateway before selecting Local. The Android manifest permits HTTP only for
+`localhost`. Other platforms keep using the single `EXPO_PUBLIC_API_BASE_URL`.
+
+Request shapes, parsing and error text remain in the shared adapters. This
+app supplies the native pieces and builds the adapters in `platform/services.ts`.
 
 ## Session
 
@@ -18,6 +25,9 @@ SecureStore (Android Keystore-backed):
 
 A malformed or unreadable entry reads as "nothing saved", so a damaged entry
 cannot lock the user out of the sign-in screen.
+On Android both keys are namespaced by the exact Gateway origin. Old unqualified
+entries are not reused because they do not identify their issuing server. Users
+might need to sign in and enroll their device PIN once after updating.
 
 - **Delivery**: the refresh token travels in the request body (no cookies).
 - **Restore**: refresh, then a profile read. When the service is unavailable the
@@ -25,6 +35,13 @@ cannot lock the user out of the sign-in screen.
   credential clears them.
 - **Refresh**: `createSessionRefresh` from shared, started in `app/_layout.tsx`;
   same rule, only a rejected credential clears the session.
+- **Expiry during use**: every HTTP adapter in `platform/services.ts` is given
+  `sessionFetch` (`createSessionFetch`). A Gateway `401 invalid_session` renews
+  once and repeats the request; a rejected credential ends the login with
+  `expireActiveSession`, the sign-in screen shows the expiry notice, and
+  `shell/Workspace.tsx` reopens the text channel the same user had open. The
+  place is kept in memory only, never in SecureStore. See
+  [the decision](../../../docs/adr/0030-session-expiry-during-use.md).
 - **Logout**: remove this device's push registration, revoke best-effort, then
   clear local state.
 - **PIN**: "Quitar PIN" forgets the local link only.
@@ -56,6 +73,11 @@ React Native has no `File`. `platform/services.ts` passes native multipart
 encoders to the shared adapters, and `platform/attachmentFiles.ts` /
 `adminFiles.ts` pick files and read the bytes and metadata the shared pipeline
 validates (type, count, size, digest) before sending.
+
+The own-profile avatar encoder wraps the picker URI in an `expo-file-system`
+`File`. Expo fetch serializes its bytes, filename, and content type alongside
+the other profile fields. A plain React Native URI descriptor is not supported
+by that serializer and fails before sending the request.
 
 ## Voice and calls
 
@@ -112,7 +134,8 @@ package and signing certificate must also be registered with Google.
 ## Pending server deletions
 
 `platform/deletionRecovery.ts` stores the locator of an accepted-but-unconfirmed
-deletion in SecureStore (`discordia.serverDeletions`) so the outcome can be read
+deletion in SecureStore (`discordia.serverDeletions`, scoped to the Gateway on
+Android) so the outcome can be read
 after a restart. The locator grants no authority.
 
 ## Failure handling to rely on

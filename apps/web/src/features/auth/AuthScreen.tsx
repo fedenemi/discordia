@@ -1,14 +1,17 @@
-import type {
-  GoogleLoginHandler,
-  LoginHandler,
-  PasswordRecoveryAdapter,
-  RecoveryCredentials,
-  RegisterHandler,
+import {
+  invitationAppLink,
+  type GoogleLoginHandler,
+  type LoginHandler,
+  type PasswordRecoveryAdapter,
+  type RecoveryCredentials,
+  type RegisterHandler,
 } from '@discordia/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 
+import { Logo } from '../../design/Logo';
 import { popIn } from '../../design/motion';
+import { AppHandoff } from './AppHandoff';
 import { LoginView } from './LoginView';
 import { RecoveryView, ResetView } from './RecoveryViews';
 import { RegisterView } from './RegisterView';
@@ -33,10 +36,12 @@ const LEADS: Record<AuthView, string> = {
 
 type AuthScreenProps = {
   services: AuthServices;
-  /** Shown when the saved session could not be checked at startup. */
+  /** Why sign-in is showing when the session ended on its own (it expired). */
   notice?: string;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
+  /** An invitation waiting for a login; an Android browser may hand it to the app. */
+  invitationToken?: string;
 };
 
 /**
@@ -48,6 +53,7 @@ export function AuthScreen({
   services,
   notice,
   resetCredentials,
+  invitationToken,
 }: AuthScreenProps) {
   const [view, setView] = useState<AuthView>(
     resetCredentials ? 'reset' : 'login',
@@ -89,7 +95,7 @@ export function AuthScreen({
         animate="visible"
       >
         <div className="auth__brand">
-          <span className="auth__logo" aria-hidden="true" />
+          <Logo className="auth__logo" size={36} />
           <h1>Discordia</h1>
         </div>
         <p className="auth__lead">{LEADS[view]}</p>
@@ -105,6 +111,13 @@ export function AuthScreen({
             {content()}
           </motion.div>
         </AnimatePresence>
+        {invitationToken && view !== 'reset' ? (
+          <p className="auth__handoff">
+            <AppHandoff href={invitationAppLink(invitationToken)}>
+              Abrir la invitación en la app de Android
+            </AppHandoff>
+          </p>
+        ) : null}
       </motion.main>
     </div>
   );

@@ -22,6 +22,8 @@ export type ProfileAvatarUpload =
       uri: string;
       mimeType: string;
       fileName: string;
+      /** Bytes reported by the native picker; absent when it does not say. */
+      fileSize?: number;
     }>;
 
 export type ProfileUpdateInput = Readonly<{
@@ -61,6 +63,29 @@ export const readMockProfile: ProfileReader = async (user) => {
     registeredAt: '2026-09-01',
   };
 };
+
+/**
+ * Registration date for the "Miembro desde" line of the own profile, for
+ * example "1 de septiembre de 2026", or `null` when Users sent none or the
+ * value is not a date. Users sends an instant, shown in the reader's own
+ * timezone. A value without a time is parsed by JavaScript as UTC midnight, so
+ * it is formatted in UTC: west of Greenwich it would otherwise show the day
+ * before.
+ */
+export function formatRegistrationDate(
+  registeredAt: string | null,
+): string | null {
+  if (!registeredAt) return null;
+  const date = new Date(registeredAt);
+  if (Number.isNaN(date.getTime())) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(registeredAt);
+  return new Intl.DateTimeFormat('es-AR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: dateOnly ? 'UTC' : undefined,
+  }).format(date);
+}
 
 /** PostgreSQL/Python count code points; JS string.length would split emoji. */
 export const PROFILE_STATUS_MAX_LENGTH = 64;

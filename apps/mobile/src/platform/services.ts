@@ -33,12 +33,12 @@ import {
   ServerError,
   type CreateServerInput,
   type PrivateCallOptions,
-  type ProfileAvatarUpload,
   type VoiceRoomOptions,
   createLiveGateway,
 } from '@discordia/shared';
 
-import { apiBaseUrl, gatewaySession } from './session';
+import { appendNativeAvatar } from './profileAvatar';
+import { apiBaseUrl, gatewaySession, sessionFetch } from './session';
 import { createCallAudio, createVoiceRoomMedia } from './webrtc';
 
 type NativeWebSocket = new (
@@ -113,9 +113,16 @@ function createEmojiFormData(name: string, image: CustomEmojiImage): FormData {
   return form;
 }
 
-/** Servers through the Gateway, with live navigation and settings invalidation. */
+/**
+ * Servers through the Gateway, with live navigation and settings invalidation.
+ *
+ * Like every adapter in this file that makes HTTP calls, it is given the
+ * session-aware `fetch`, which is how a rejected session is noticed on any
+ * feature call. A new adapter must be given it too.
+ */
 export const serversAdapter = createGatewayServersAdapter({
   apiBaseUrl,
+  fetch: sessionFetch,
   navigationLive: createGatewayNavigationLiveAdapter(apiBaseUrl, openGatewaySocket),
   settingsLive: createGatewaySettingsLiveAdapter(apiBaseUrl, openGatewaySocket),
   createMultipartFormData: createServerFormData,
@@ -129,12 +136,18 @@ export const serversAdapter = createGatewayServersAdapter({
   },
 });
 
-export const unreadAdapter = createGatewayUnreadAdapter({ apiBaseUrl });
+export const unreadAdapter = createGatewayUnreadAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
 export const unreadLiveAdapter = createGatewayUnreadLiveAdapter(
   apiBaseUrl,
   openGatewaySocket,
 );
-export const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
+export const redeemInvitation = createGatewayInvitationRedemption(
+  apiBaseUrl,
+  sessionFetch,
+);
 
 /**
  * Channel messaging. Writes and live delivery share one `/ws` connection per
@@ -145,31 +158,37 @@ export const redeemInvitation = createGatewayInvitationRedemption(apiBaseUrl);
 export const channelMessagesAdapter = createGatewayChannelMessagesAdapter(
   apiBaseUrl,
   openGatewaySocket,
+  sessionFetch,
 );
-export const attachmentsAdapter = createGatewayMessageAttachments(apiBaseUrl);
-export const searchMessages = createGatewayMessageSearchReader(apiBaseUrl);
-export const readMentionOptions = createGatewayMentionOptionsReader(apiBaseUrl);
-export const readProfileNames = createGatewayProfileNamesReader(apiBaseUrl);
-export const readProfileSummaries = createGatewayProfileSummariesReader(apiBaseUrl);
-export const moderationAdapter = createGatewayModerationAdapter({ apiBaseUrl });
-
-/**
- * React Native has no Blob for a picked image: the avatar travels as a
- * `{ uri, name, type }` descriptor, which the shared default (Web shape only)
- * rejects.
- */
-function appendNativeAvatar(form: FormData, avatar: ProfileAvatarUpload): void {
-  if (!('uri' in avatar)) throw new Error('Avatar must be a picked native file');
-  const file = { uri: avatar.uri, name: avatar.fileName, type: avatar.mimeType };
-  form.append('avatar', file as unknown as Blob);
-}
+export const attachmentsAdapter = createGatewayMessageAttachments(
+  apiBaseUrl,
+  sessionFetch,
+);
+export const searchMessages = createGatewayMessageSearchReader(apiBaseUrl, sessionFetch);
+export const readMentionOptions = createGatewayMentionOptionsReader(
+  apiBaseUrl,
+  sessionFetch,
+);
+export const readProfileNames = createGatewayProfileNamesReader(apiBaseUrl, sessionFetch);
+export const readProfileSummaries = createGatewayProfileSummariesReader(
+  apiBaseUrl,
+  sessionFetch,
+);
+export const moderationAdapter = createGatewayModerationAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
 
 /**
  * Direct messages, presence, profiles and account settings. Direct messages
  * and presence each own one `/ws` connection for the whole login; the rest are
  * plain Gateway reads and writes.
  */
-export const directAdapter = createGatewayDirectAdapter(apiBaseUrl, openGatewaySocket);
+export const directAdapter = createGatewayDirectAdapter(
+  apiBaseUrl,
+  openGatewaySocket,
+  sessionFetch,
+);
 
 /** The session socket every live update arrives on. */
 export const liveGateway = createLiveGateway(apiBaseUrl, openGatewaySocket);
@@ -177,17 +196,33 @@ export const presenceAdapter = createGatewayPresenceAdapter(
   apiBaseUrl,
   openGatewaySocket,
 );
-export const userBlocksAdapter = createGatewayUserBlocksAdapter({ apiBaseUrl });
-export const publicProfileAdapter = createGatewayPublicProfileAdapter({ apiBaseUrl });
-export const readOwnProfile = createGatewayProfileReader(apiBaseUrl);
+export const userBlocksAdapter = createGatewayUserBlocksAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
+export const publicProfileAdapter = createGatewayPublicProfileAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
+export const readOwnProfile = createGatewayProfileReader(apiBaseUrl, {
+  fetch: sessionFetch,
+});
 export const updateOwnProfile = createGatewayProfileUpdater(apiBaseUrl, {
+  fetch: sessionFetch,
   appendAvatar: appendNativeAvatar,
 });
 export const notificationHistoryAdapter = createGatewayNotificationHistoryAdapter({
   apiBaseUrl,
+  fetch: sessionFetch,
 });
-export const pushAdapter = createGatewayPushNotificationsAdapter({ apiBaseUrl });
-export const twoFactorAdapter = createGatewayTwoFactorAdapter({ apiBaseUrl });
+export const pushAdapter = createGatewayPushNotificationsAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
+export const twoFactorAdapter = createGatewayTwoFactorAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
 
 const createId = () => globalThis.crypto.randomUUID();
 
@@ -219,12 +254,20 @@ export const privateCallOptions: PrivateCallOptions = {
  * Adapters used only by server administration. Settings, forbidden words,
  * custom emojis, metrics and deletion hang off `serversAdapter`.
  */
-export const rolesAdapter = createGatewayRolesAdapter({ apiBaseUrl });
+export const rolesAdapter = createGatewayRolesAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
 export const channelOverridesAdapter = createGatewayChannelRoleOverridesAdapter({
   apiBaseUrl,
+  fetch: sessionFetch,
 });
 export const ownershipTransfersAdapter = createGatewayOwnershipTransfersAdapter({
   apiBaseUrl,
+  fetch: sessionFetch,
 });
-export const invitationsAdapter = createGatewayInvitationsAdapter({ apiBaseUrl });
+export const invitationsAdapter = createGatewayInvitationsAdapter({
+  apiBaseUrl,
+  fetch: sessionFetch,
+});
 export { apiBaseUrl };

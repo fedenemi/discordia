@@ -41,7 +41,7 @@ export function UserDock({
       ) : null}
       {onOpenSettings ? (
         <IconButton label="Tu cuenta" onClick={onOpenSettings}>
-          <Icon name="settings" />
+          <Icon name="user" />
         </IconButton>
       ) : null}
       <IconButton

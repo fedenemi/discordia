@@ -7,7 +7,7 @@ import {
   type ProfileSummary,
   type ReactionEmoji,
 } from '@discordia/shared';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -58,7 +58,9 @@ type ReactionProps = {
 function ReactionChip({ reaction, emojiUrl, disabled, onPress }: ReactionProps) {
   const { colors, radius, spacing, fontSize } = useTheme();
   const reduced = useReducedMotion();
+  const [failedUri, setFailedUri] = useState<string>();
   const label = reactionLabel(reaction.emoji);
+  const showImage = Boolean(emojiUrl && failedUri !== emojiUrl);
   return (
     <Animated.View entering={reduced ? undefined : ZoomIn.springify().damping(12)}>
       <PressableScale
@@ -77,8 +79,12 @@ function ReactionChip({ reaction, emojiUrl, disabled, onPress }: ReactionProps) 
             backgroundColor: reaction.reactedByMe ? colors.surface3 : colors.surface1,
           },
         ]}>
-        {emojiUrl ? (
-          <Image source={{ uri: emojiUrl }} style={styles.reactionImage} />
+        {showImage && emojiUrl ? (
+          <Image
+            source={{ uri: emojiUrl }}
+            style={styles.reactionImage}
+            onError={() => setFailedUri(emojiUrl)}
+          />
         ) : (
           <Text style={{ fontSize: fontSize('body') }}>{label}</Text>
         )}
@@ -173,9 +179,11 @@ function MessageRow(props: RowProps) {
     <Animated.View entering={reduced ? undefined : FadeInDown.duration(160)}>
       <PressableScale
         accessibilityRole="button"
-        accessibilityHint="Mantené presionado para ver acciones"
+        accessibilityHint={
+          message.deletedAt ? undefined : 'Mantené presionado para ver acciones'
+        }
         delayLongPress={280}
-        onLongPress={() => props.onActions(message)}
+        onLongPress={message.deletedAt ? undefined : () => props.onActions(message)}
         style={[
           styles.message,
           {

@@ -1,7 +1,9 @@
 import {
   useMemberRoleAssignments,
+  useMemberRoleNames,
   useRoleCatalog,
   useServerModeration,
+  type MemberRoleName,
   type ModerationMember,
   type ServerRole,
 } from '@discordia/shared';
@@ -10,7 +12,11 @@ import { View } from 'react-native';
 
 import { Avatar, Button, Field, LinkText, ToggleRow } from '../../design/primitives';
 import { useTheme } from '../../design/theme';
-import { moderationAdapter, rolesAdapter } from '../../platform/services';
+import {
+  moderationAdapter,
+  readProfileNames,
+  rolesAdapter,
+} from '../../platform/services';
 import { useWorkspaceNavigation } from '../../shell/navigation';
 import { Choice, Heading, Hint, Notice, Row, type AdminSectionProps } from './adminKit';
 import { MUTE_DURATIONS, shortDateTime } from './adminModel';
@@ -203,14 +209,19 @@ function MemberPanel({ member, moderation, serverId, roles }: MemberPanelProps) 
   );
 }
 
+function memberAvatar(name: MemberRoleName | undefined): string | null {
+  return name?.status === 'resolved' ? (name.avatarUrl ?? null) : null;
+}
+
 type MemberItemProps = MemberPanelProps & {
   index: number;
+  avatarUrl?: string | null;
   open: boolean;
   onToggle: (open: boolean) => void;
 };
 
 /** A member row that expands in place into its roles and sanctions. */
-function MemberItem({ index, open, onToggle, ...panel }: MemberItemProps) {
+function MemberItem({ index, avatarUrl, open, onToggle, ...panel }: MemberItemProps) {
   const name = panel.member.displayName ?? 'Miembro';
   return (
     <View>
@@ -219,7 +230,7 @@ function MemberItem({ index, open, onToggle, ...panel }: MemberItemProps) {
         title={name}
         detail={panel.member.currentMute ? 'Silenciado' : undefined}
         onPress={() => onToggle(!open)}>
-        <Avatar name={name} size={28} />
+        <Avatar name={name} uri={avatarUrl} size={28} />
       </Row>
       {open ? <MemberPanel {...panel} /> : null}
     </View>
@@ -241,6 +252,12 @@ export function MembersSection({ detail, onNavigationChanged }: AdminSectionProp
   const catalog = useRoleCatalog(detail.id, rolesAdapter);
   const [openId, setOpenId] = useState<string>();
   const { members } = moderation;
+  const profiles = useMemberRoleNames(
+    detail.id,
+    members.members,
+    readProfileNames,
+    rolesAdapter,
+  );
   if (!moderation.available) {
     return <Hint text="No tenés permiso para gestionar miembros." />;
   }
@@ -258,6 +275,7 @@ export function MembersSection({ detail, onNavigationChanged }: AdminSectionProp
         <MemberItem
           key={member.membershipId}
           index={index}
+          avatarUrl={memberAvatar(profiles.names.get(member.membershipId))}
           open={openId === member.membershipId}
           onToggle={open => setOpenId(open ? member.membershipId : undefined)}
           member={member}

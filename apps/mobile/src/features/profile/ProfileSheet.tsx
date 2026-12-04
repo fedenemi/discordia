@@ -18,7 +18,13 @@ import { useTheme } from '../../design/theme';
 import { publicProfileAdapter } from '../../platform/services';
 import { useWorkspaceNavigation } from '../../shell/navigation';
 
-function Heading({ profile }: { profile: PublicProfileData }) {
+function Heading({
+  profile,
+  customStatus,
+}: {
+  profile: PublicProfileData;
+  customStatus?: string;
+}) {
   const { colors, spacing, fontSize } = useTheme();
   const presence = usePresence([profile.userId]);
   const status = presence.statuses.get(profile.userId.toLowerCase());
@@ -42,6 +48,7 @@ function Heading({ profile }: { profile: PublicProfileData }) {
           {profile.displayName}
         </Text>
         <Text style={{ color: colors.textMuted }}>{shown.label}</Text>
+        {customStatus ? <Text style={{ color: colors.text }}>{customStatus}</Text> : null}
       </View>
     </View>
   );
@@ -163,7 +170,7 @@ function Body({ userId, onClose }: { userId: string; onClose: () => void }) {
   const own = session?.identity.userId === userId;
   return (
     <View style={{ gap: spacing.lg }}>
-      <Heading profile={model.profile} />
+      <Heading profile={model.profile} customStatus={model.customStatus} />
       {model.profile.description ? (
         <Text style={{ color: colors.text }}>{model.profile.description}</Text>
       ) : null}

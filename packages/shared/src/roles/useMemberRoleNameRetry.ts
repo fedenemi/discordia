@@ -32,7 +32,11 @@ function recordRetry(
   context: RetryContext,
   membershipId: string,
   status: 'missing' | 'failed' | 'resolved',
-  profile?: { displayName: string; customStatus?: string },
+  profile?: {
+    displayName: string;
+    avatarUrl?: string | null;
+    customStatus?: string;
+  },
 ): void {
   context.runtime.commit(context.scopeVersion, (previous) => {
     const names = new Map(previous.names);
@@ -42,6 +46,7 @@ function recordRetry(
         ? {
             status,
             displayName: profile?.displayName ?? '',
+            ...(profile?.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
             ...(profile?.customStatus !== undefined
               ? { customStatus: profile.customStatus }
               : {}),

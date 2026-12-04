@@ -306,6 +306,51 @@ describe('conversation (in-memory services)', () => {
     ).toBeInTheDocument();
   });
 
+  async function openBlocked(scope: {
+    server?: ServerDetail;
+    channel?: ServerDetail['channels'][number];
+  }) {
+    mount(
+      <Conversation
+        server={scope.server ?? server}
+        channel={scope.channel ?? channel}
+        onRefreshNavigation={() => undefined}
+      />,
+    );
+    // History finishing proves the member still reads the channel.
+    await screen.findByText('Este es el comienzo del canal.', undefined, wait);
+    return screen.getByLabelText('Mensaje para #general');
+  }
+
+  it('keeps a read-only channel readable with a disabled composer and its reason', async () => {
+    const input = await openBlocked({
+      channel: { ...channel, canSendMessages: false },
+    });
+    expect(screen.getByRole('list', { name: 'Mensajes' })).toBeInTheDocument();
+    expect(input).toBeDisabled();
+    expect(input).toHaveAttribute(
+      'placeholder',
+      'No podés escribir en este canal.',
+    );
+    for (const name of ['Adjuntar archivos', 'Emojis del servidor', 'Enviar']) {
+      expect(screen.getByRole('button', { name })).toBeDisabled();
+    }
+  });
+
+  it('tells a muted member when the mute ends', async () => {
+    const until = new Date();
+    until.setHours(23, 59, 0, 0);
+    const input = await openBlocked({
+      server: { ...server, muteExpiresAt: until.toISOString() },
+      channel: { ...channel, canSendMessages: false },
+    });
+    expect(input).toBeDisabled();
+    // Either clock es-AR locale data has used for a short time.
+    expect(input.getAttribute('placeholder')).toMatch(
+      /^Estás silenciado hasta (23:59|11:59\sp\.\sm)\.$/,
+    );
+  });
+
   it('suggests a role mention and inserts it', async () => {
     const mentionOptions = vi.fn(async ({ kind }: { kind: string }) => ({
       options:

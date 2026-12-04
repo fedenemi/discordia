@@ -65,4 +65,25 @@ describe('Gateway login and session lifecycle', () => {
     ).rejects.toMatchObject({ code: 'login_failed' });
     expect(getActiveSession()).toBeUndefined();
   });
+  it('tells a throttled user to wait instead of reporting a broken response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+          status: 429,
+        }),
+      ),
+    );
+    await expect(
+      createGatewayLogin(
+        'https://gateway.example.test',
+        'cookie',
+      )({ email: 'user@example.test', password: 'secret' }),
+    ).rejects.toMatchObject({
+      code: 'login_failed',
+      message:
+        'Hiciste demasiados intentos. Esperá un minuto y volvé a probar.',
+    });
+    expect(getActiveSession()).toBeUndefined();
+  });
 });

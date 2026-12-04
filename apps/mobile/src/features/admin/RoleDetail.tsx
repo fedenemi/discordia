@@ -45,8 +45,10 @@ function Recovery({ model }: Props) {
 
 /** One switch per permission; nothing is sent until "Guardar permisos". */
 function Permissions({ model }: Props) {
-  const { editor } = model;
+  const { editor, authority } = model;
   const { edit } = editor;
+  const readOnly = authority.authority.ready && !authority.authority.canManageRoles;
+  const isAdmin = edit.permissions.includes('administrator');
   const error =
     edit.error?.message ??
     edit.permissionsError ??
@@ -54,31 +56,38 @@ function Permissions({ model }: Props) {
     edit.refreshError?.message;
   return (
     <>
-      {PERMISSION_ORDER.map(permission => (
-        <ToggleRow
-          key={permission}
-          label={PERMISSION_LABELS[permission]}
-          value={edit.permissions.includes(permission)}
-          disabled={editor.controlsDisabled}
-          onChange={granted =>
-            edit.setPermissions(togglePermission(edit.permissions, permission, granted))
-          }
-        />
-      ))}
+      {PERMISSION_ORDER.map(permission => {
+        const impliedByAdmin = isAdmin && permission !== 'administrator';
+        return (
+          <ToggleRow
+            key={permission}
+            label={PERMISSION_LABELS[permission]}
+            value={impliedByAdmin || edit.permissions.includes(permission)}
+            disabled={editor.controlsDisabled || impliedByAdmin || readOnly}
+            onChange={granted =>
+              edit.setPermissions(togglePermission(edit.permissions, permission, granted))
+            }
+          />
+        );
+      })}
       <Notice text={error} />
       <Recovery model={model} />
-      <Button
-        label="Guardar permisos"
-        busy={editor.busy}
-        disabled={!editor.dirty || editor.submitDisabled}
-        onPress={() => void edit.submit()}
-      />
-      <Button
-        variant="ghost"
-        label="Descartar"
-        disabled={!editor.dirty || editor.busy}
-        onPress={editor.discardChanges}
-      />
+      {readOnly ? null : (
+        <>
+          <Button
+            label="Guardar permisos"
+            busy={editor.busy}
+            disabled={!editor.dirty || editor.submitDisabled}
+            onPress={() => void edit.submit()}
+          />
+          <Button
+            variant="ghost"
+            label="Descartar"
+            disabled={!editor.dirty || editor.busy}
+            onPress={editor.discardChanges}
+          />
+        </>
+      )}
     </>
   );
 }
@@ -113,7 +122,7 @@ function MemberRow({ member, role, serverId, index, onChanged }: MemberRowProps)
       title={name}
       detail={assignments.mutationError?.message}
       onPress={() => openProfile(member.userId)}>
-      <Avatar name={name} size={24} />
+      <Avatar name={name} uri={member.avatarUrl} size={24} />
       {!assignments.loaded || assignments.busy || role.isDefault ? null : (
         <LinkText label="Quitar" onPress={() => void remove()} />
       )}

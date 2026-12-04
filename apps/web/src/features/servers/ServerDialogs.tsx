@@ -1,4 +1,5 @@
 import {
+  invitationAppLink,
   InvitationJoinError,
   parseInvitationToken,
   useCreateServer,
@@ -11,6 +12,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useServices } from '../../app/SignedIn';
 import { Modal } from '../../design/overlays';
 import { Button, Field } from '../../design/primitives';
+import { AppHandoff } from '../auth/AppHandoff';
 
 type Close = { onClose: () => void };
 
@@ -166,6 +168,11 @@ export function JoinServerDialog({
           onChange={(event) => setInput(event.target.value)}
           autoFocus
         />
+        {initialToken ? (
+          <AppHandoff href={invitationAppLink(initialToken)}>
+            Abrir la invitación en la app de Android
+          </AppHandoff>
+        ) : null}
         <DialogError message={error} />
         <DialogActions onClose={onClose}>
           <Button type="submit" busy={busy}>

@@ -22,6 +22,14 @@ export function parseInvitationToken(
   return /^#token=([A-Za-z0-9_-]{43})$/.exec(fragmentOrUrl.slice(marker))?.[1];
 }
 
+/**
+ * The same invitation as a link the Android app opens through its own scheme.
+ * Web offers it on a phone, where the HTTPS invitation opens the browser.
+ */
+export function invitationAppLink(token: string): string {
+  return `discordia://invite#token=${token}`;
+}
+
 export class InvitationJoinError extends Error {
   constructor(
     public readonly code:

@@ -407,6 +407,26 @@ describe('roles', () => {
     );
   });
 
+  it('checks and disables all other permissions while Administrador is enabled', async () => {
+    const { services, props } = setup({});
+    mount(<RolesSection {...props} />, services);
+    await user.click(await screen.findByRole('button', { name: 'Mods' }, wait));
+    const admin = await screen.findByRole('switch', { name: 'Administrador' });
+    const send = screen.getByRole('switch', { name: 'Enviar mensajes' });
+    expect(send).toHaveAttribute('aria-checked', 'false');
+    expect(send).toBeEnabled();
+
+    await user.click(admin);
+    expect(admin).toHaveAttribute('aria-checked', 'true');
+    expect(send).toHaveAttribute('aria-checked', 'true');
+    expect(send).toBeDisabled();
+
+    await user.click(admin);
+    expect(admin).toHaveAttribute('aria-checked', 'false');
+    expect(send).toHaveAttribute('aria-checked', 'false');
+    expect(send).toBeEnabled();
+  });
+
   it('deletes a role only after its name is typed', async () => {
     const { roles, services, props } = setup({});
     mount(<RolesSection {...props} />, services);

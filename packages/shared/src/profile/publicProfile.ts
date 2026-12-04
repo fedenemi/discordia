@@ -16,6 +16,10 @@ export type MutualServersPage = Readonly<{
 }>;
 export type PublicProfileAdapter = Readonly<{
   readProfile(target: string, signal: AbortSignal): Promise<PublicProfileData>;
+  readCustomStatus?(
+    target: string,
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
   readMutualServers(
     target: string,
     cursor: string | null,

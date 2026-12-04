@@ -89,3 +89,30 @@ Explicit leave and pending-join cancellation use the lifecycle in
 and the distinction between local confirmation and remote roster convergence.
 
 Listen-only admission opens no recording permission or capture. The [canonical contract](../../../discordia-infra/docs/contracts/voice-listening-v1.md) defines capability updates, late-capture fencing and restoration.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — running voice in Expo Go.** Expo Go does not include the native WebRTC
+  module; a development build is required.
+- **Recorded — the browser media APIs used by Web.** They are unavailable in React
+  Native.
+- **Recorded — device integration in Shared.** It would import native dependencies into
+  Shared or Web; Mobile owns it and reuses Shared's event parser and session boundary.
+- **Recorded — calls that continue in the background.** They would require an explicit
+  service, lifecycle and notification design, outside this scope.
+  [ADR 0027](0027-android-screen-sharing.md) later adds the screen-sharing exception.
+- **Recorded — React Native AppState alone to detect leaving the app.** A permission
+  dialog pauses a still-visible activity, which AppState cannot tell apart; a small
+  local Expo module checks native window visibility.
+- **Recorded — importing the native module at start-up.** It is imported at join time so
+  that unavailable voice does not prevent other screens from loading.
+- **Recorded — the default release of remote view containers.** It would destroy a track
+  needed when video resumes; receivers own those tracks, hence `release(false)`.
+- **Recorded — a STUN/TURN provider or credential in the public build configuration.**
+  None is added by this record. Current source has since changed this point:
+  `apps/mobile/src/platform/webrtcModel.ts` uses the shared public STUN default unless
+  the build sets `EXPO_PUBLIC_ICE_SERVERS`.

@@ -68,7 +68,16 @@ export function useRolesModel(serverId: string, adapter: RolesGateway) {
     refreshCatalog: catalog.refresh,
     refreshAuthority: authority.refresh,
   });
-  return { serverId, adapter, catalog, deletion, roles, editor, ordering };
+  return {
+    serverId,
+    adapter,
+    catalog,
+    deletion,
+    roles,
+    editor,
+    ordering,
+    authority,
+  };
 }
 
 export type RolesModel = ReturnType<typeof useRolesModel>;
@@ -123,7 +132,9 @@ function CreateRoleForm({ model }: { model: RolesModel }) {
  */
 export function RolesSection({ server, admin }: AdminSectionProps) {
   const model = useRolesModel(server.id, admin.roles);
-  const { catalog, deletion, ordering } = model;
+  const { catalog, deletion, ordering, authority } = model;
+  const readOnly =
+    authority.authority.ready && !authority.authority.canManageRoles;
   const access = deletion.accessError ?? model.editor.accessError;
   if (access) {
     return (
@@ -134,7 +145,13 @@ export function RolesSection({ server, admin }: AdminSectionProps) {
   }
   return (
     <div className="admin-stack people-wide">
-      <CreateRoleForm model={model} />
+      {readOnly ? (
+        <p className="admin-hint" role="status">
+          No tenés permiso para gestionar los roles de este servidor.
+        </p>
+      ) : (
+        <CreateRoleForm model={model} />
+      )}
       <DefaultRolePicker model={model} />
       {catalog.error ? (
         <p className="admin-error" role="alert">

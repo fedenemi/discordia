@@ -1,7 +1,12 @@
 import {
+  formatRegistrationDate,
+  getOwnActivityLabel,
+  getPresencePresentation,
   setAuthenticatedUser,
+  useActionToasts,
   useAuthSession,
   useOwnProfile,
+  usePresence,
   usePushSettings,
   type OwnProfile,
 } from '@discordia/shared';
@@ -9,7 +14,7 @@ import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { Avatar, Button, ToggleRow } from '../../design/primitives';
+import { Avatar, Button, LinkText, ToggleRow } from '../../design/primitives';
 import { Sheet, SheetAction } from '../../design/Sheet';
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
@@ -30,14 +35,26 @@ const TITLES: Record<Section, string> = {
 
 type OwnState = ReturnType<typeof useOwnProfile>;
 
-function Identity({ own }: { own: OwnState }) {
+/**
+ * Who is signed in: photo, name, the activity status in force, the custom
+ * status and the account email. The name falls back to the session label until
+ * the profile has been read.
+ */
+function Identity({ profile }: { profile?: OwnProfile }) {
   const { colors, spacing, fontSize } = useTheme();
-  const { user } = useAuthSession();
-  const profile = own.state.status === 'ready' ? own.state.profile : undefined;
+  const { user, session } = useAuthSession();
+  const userId = session?.identity.userId;
+  const presence = usePresence(userId ? [userId] : []);
+  const status = userId ? presence.statuses.get(userId.toLowerCase()) : undefined;
   const name = profile?.displayName ?? (user?.displayName || 'Tu cuenta');
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
-      <Avatar name={name} uri={profile?.avatarUrl} size={56} />
+      <Avatar
+        name={name}
+        uri={profile?.avatarUrl}
+        size={56}
+        presence={getPresencePresentation(status).status}
+      />
       <View style={{ flex: 1 }}>
         <Text
           numberOfLines={1}
@@ -48,6 +65,11 @@ function Identity({ own }: { own: OwnState }) {
           }}>
           {name}
         </Text>
+        {profile ? (
+          <Text numberOfLines={1} style={{ color: colors.textMuted }}>
+            {getOwnActivityLabel(profile.activityPreference, status)}
+          </Text>
+        ) : null}
         {profile?.customStatus ? (
           <Text numberOfLines={1} style={{ color: colors.text }}>
             {profile.customStatus}
@@ -60,6 +82,22 @@ function Identity({ own }: { own: OwnState }) {
         ) : null}
       </View>
     </View>
+  );
+}
+
+/** The rest of the own profile: the description and the registration date. */
+function About({ profile }: { profile: OwnProfile }) {
+  const { colors } = useTheme();
+  const since = formatRegistrationDate(profile.registeredAt);
+  return (
+    <>
+      <Text style={{ color: profile.description ? colors.text : colors.textFaint }}>
+        {profile.description || 'Todavía no escribiste una descripción.'}
+      </Text>
+      {since ? (
+        <Text style={{ color: colors.textFaint }}>{`Miembro desde el ${since}`}</Text>
+      ) : null}
+    </>
   );
 }
 
@@ -95,7 +133,7 @@ type SectionSheetProps = {
 };
 
 function SectionSheet({ section, own, onClose, onSaved }: SectionSheetProps) {
-  const profile = own.state.status === 'ready' ? own.state.profile : undefined;
+  const { profile } = own;
   return (
     <Sheet
       open={Boolean(section)}
@@ -142,29 +180,50 @@ export type AccountTabProps = {
   pin: Omit<PinSettingsProps, 'userId'>;
 };
 
+function ProfileReadError({ onRetry }: { onRetry: () => void }) {
+  const { colors, spacing } = useTheme();
+  return (
+    <View style={{ gap: spacing.xs }}>
+      <Text style={{ color: colors.danger }}>No pudimos cargar tu perfil.</Text>
+      <LinkText label="Reintentar" onPress={onRetry} />
+    </View>
+  );
+}
+
 /**
- * The "Vos" tab: who is signed in and every account setting. Each section
- * opens in a sheet whose body mounts on open, so secrets shown there (a 2FA
- * key, recovery codes) are discarded when it closes.
+ * The "Vos" tab: the own profile as a read-only summary, then every account
+ * setting. Each section opens in a sheet whose body mounts on open, so secrets
+ * shown there (a 2FA key, recovery codes) are discarded when it closes.
  */
 export function AccountTab({ onLogOut, pin }: AccountTabProps) {
   const { spacing, toggle, name } = useTheme();
   const { user, session } = useAuthSession();
   const own = useOwnProfile(readOwnProfile);
+  const publish = useActionToasts()?.publish;
   const [section, setSection] = useState<Section>();
 
   function saved(profile: OwnProfile) {
     // The session label follows the profile so every screen shows the new name.
     if (user) setAuthenticatedUser({ ...user, displayName: profile.displayName });
-    own.retry();
+    own.accept(profile);
+    setSection(undefined);
+    publish?.('Perfil guardado.', 'success');
+  }
+
+  function close() {
+    // The activity preference is a profile field that changes without a
+    // profile event, so the summary reads it again when its sheet closes.
+    if (section === 'activity') own.retry();
     setSection(undefined);
   }
 
   return (
     <Animated.View entering={FadeIn.duration(160)} style={{ flex: 1 }}>
       <ScrollView contentContainerStyle={{ gap: spacing.md, padding: spacing.lg }}>
-        <Identity own={own} />
-        <SectionLinks ready={own.state.status === 'ready'} onOpen={setSection} />
+        <Identity profile={own.profile} />
+        {own.profile ? <About profile={own.profile} /> : null}
+        {own.state.status === 'error' ? <ProfileReadError onRetry={own.retry} /> : null}
+        <SectionLinks ready={Boolean(own.profile)} onOpen={setSection} />
         <PushToggle />
         <PinSettings {...pin} userId={session?.identity.userId ?? ''} />
         <Button
@@ -174,12 +233,7 @@ export function AccountTab({ onLogOut, pin }: AccountTabProps) {
         />
         <Button variant="ghost" label="Cerrar sesión" onPress={onLogOut} />
       </ScrollView>
-      <SectionSheet
-        section={section}
-        own={own}
-        onClose={() => setSection(undefined)}
-        onSaved={saved}
-      />
+      <SectionSheet section={section} own={own} onClose={close} onSaved={saved} />
     </Animated.View>
   );
 }

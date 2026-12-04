@@ -29,6 +29,7 @@ import { dismissCallNotices } from '../../platform/push';
 import { readProfileSummaries } from '../../platform/services';
 import { useForeground } from '../../platform/useForeground';
 import { hostVisible, onHostHidden } from '../../platform/voiceVisibility';
+import { setPrivateCallSpeaker } from '../../platform/webrtc';
 import { useWorkspaceNavigation } from '../../shell/navigation';
 import { voiceChannelName } from '../voice/useSpeaking';
 import {
@@ -231,10 +232,14 @@ function LiveBar({ call, contact, onOpenCall }: RoomBarProps) {
 
 /** Bar and full-screen overlay for a login that can place private calls. */
 function WithCalls({ owner }: { owner: PrivateCallSession }) {
-  const { state, label, name } = usePrivateCallPresentation(owner, readProfileSummaries);
+  const { state, label, name, avatarUrl } = usePrivateCallPresentation(
+    owner,
+    readProfileSummaries,
+  );
   // Expansion is remembered per call, so a new call never opens expanded
   // because the previous one was.
   const [expandedFor, setExpandedFor] = useState<string>();
+  const [speakerFor, setSpeakerFor] = useState<string>();
   const callId = state.call?.id;
   const foreground = useForeground();
   // The call is on screen here, so its ringing notification has done its job.
@@ -242,6 +247,7 @@ function WithCalls({ owner }: { owner: PrivateCallSession }) {
     if (callId && foreground) void dismissCallNotices(callId);
   }, [callId, foreground]);
   const expanded = Boolean(callId) && expandedFor === callId;
+  const speaker = Boolean(callId) && speakerFor === callId;
   const visible = Boolean(state.call) && (state.incoming || expanded);
   return (
     <>
@@ -252,6 +258,17 @@ function WithCalls({ owner }: { owner: PrivateCallSession }) {
         state={state}
         label={label ?? ''}
         name={name}
+        avatarUrl={avatarUrl}
+        speaker={speaker}
+        onToggleSpeaker={() =>
+          void setPrivateCallSpeaker(!speaker).then(on =>
+            setSpeakerFor(on ? callId : undefined),
+          )
+        }
+        onAccept={() => {
+          setExpandedFor(callId);
+          owner.accept();
+        }}
         onMinimize={() => setExpandedFor(undefined)}
       />
     </>

@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   useId,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import { popIn, spring } from './motion';
 import './primitives.css';
@@ -41,6 +43,7 @@ export function Button({
 type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
   active?: boolean;
+  danger?: boolean;
   children: ReactNode;
 };
 
@@ -48,6 +51,7 @@ type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 export function IconButton({
   label,
   active = false,
+  danger = false,
   children,
   className = '',
   ...rest
@@ -59,7 +63,7 @@ export function IconButton({
         {...rest}
         aria-label={label}
         aria-pressed={rest['aria-pressed'] ?? (active || undefined)}
-        className={`ui-icon-button ${active ? 'is-active' : ''} ${className}`}
+        className={`ui-icon-button ${active ? 'is-active' : ''} ${danger ? 'is-danger' : ''} ${className}`}
       >
         {children}
       </button>
@@ -116,30 +120,50 @@ type TooltipProps = {
  * hear the label twice.
  */
 export function Tooltip({ label, side = 'top', children }: TooltipProps) {
-  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [position, setPosition] = useState<{ left: number; top: number }>();
+
+  function show() {
+    const rect = anchor.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPosition(
+      side === 'right'
+        ? { left: rect.right + 10, top: rect.top + rect.height / 2 }
+        : { left: rect.left + rect.width / 2, top: rect.top - 6 },
+    );
+  }
+
+  const popup = (
+    <AnimatePresence>
+      {position ? (
+        <motion.span
+          aria-hidden="true"
+          className={`ui-tooltip ui-tooltip--${side}`}
+          style={{ left: position.left, top: position.top }}
+          variants={popIn}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+        >
+          {label}
+        </motion.span>
+      ) : null}
+    </AnimatePresence>
+  );
+
   return (
     <span
+      ref={anchor}
       className="ui-tooltip-anchor"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
+      onMouseEnter={show}
+      onMouseLeave={() => setPosition(undefined)}
+      onFocus={show}
+      onBlur={() => setPosition(undefined)}
     >
       {children}
-      <AnimatePresence>
-        {open ? (
-          <motion.span
-            aria-hidden="true"
-            className={`ui-tooltip ui-tooltip--${side}`}
-            variants={popIn}
-            initial="hidden"
-            animate="visible"
-            exit="exit"
-          >
-            {label}
-          </motion.span>
-        ) : null}
-      </AnimatePresence>
+      {typeof document === 'undefined'
+        ? popup
+        : createPortal(popup, document.body)}
     </span>
   );
 }

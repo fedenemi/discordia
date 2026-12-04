@@ -59,7 +59,13 @@ function MutualServers({ model }: { model: PublicProfileModel }) {
  * blocked", so the button is disabled until the server has answered and after
  * an uncertain change, when only re-checking is safe.
  */
-function BlockButton({ userId }: { userId: string }) {
+function ProfileActions({
+  userId,
+  onMessage,
+}: {
+  userId: string;
+  onMessage: () => void;
+}) {
   const block = useUserBlock(userId);
   const { inspect } = block;
   const inspected = useRef<string | undefined>(undefined);
@@ -72,25 +78,30 @@ function BlockButton({ userId }: { userId: string }) {
   const busy = block.phase === 'loading' || block.phase === 'pending';
   return (
     <>
-      {block.phase === 'uncertain' ? (
-        <Button variant="ghost" onClick={() => void block.inspect()}>
-          Comprobar bloqueo
-        </Button>
-      ) : (
-        <Button
-          variant={block.blocked ? 'ghost' : 'danger'}
-          busy={busy}
-          disabled={block.blocked === null}
-          onClick={() => void (block.blocked ? block.unblock() : block.block())}
-        >
-          {block.blocked ? 'Desbloquear' : 'Bloquear'}
-        </Button>
-      )}
       {block.error ? (
         <p className="ui-modal__error" role="alert">
           {block.error}
         </p>
       ) : null}
+      <div className="ui-modal__actions">
+        {block.phase === 'uncertain' ? (
+          <Button variant="ghost" onClick={() => void block.inspect()}>
+            Comprobar bloqueo
+          </Button>
+        ) : (
+          <Button
+            variant={block.blocked ? 'ghost' : 'danger'}
+            busy={busy}
+            disabled={block.blocked === null}
+            onClick={() =>
+              void (block.blocked ? block.unblock() : block.block())
+            }
+          >
+            {block.blocked ? 'Desbloquear' : 'Bloquear'}
+          </Button>
+        )}
+        <Button onClick={onMessage}>Enviar mensaje</Button>
+      </div>
     </>
   );
 }
@@ -165,7 +176,10 @@ function ProfileBody({ data, model, onClose }: BodyProps) {
           size={64}
           presence={tone}
         />
-        <span>{getPresencePresentation(status).label}</span>
+        <div className="profile__identity">
+          <span>{getPresencePresentation(status).label}</span>
+          {model.customStatus ? <span>{model.customStatus}</span> : null}
+        </div>
       </div>
       {data.description ? (
         <p className="profile__about">{data.description}</p>
@@ -173,12 +187,10 @@ function ProfileBody({ data, model, onClose }: BodyProps) {
       <h3 className="profile__heading">Servidores en común</h3>
       <MutualServers model={model} />
       {own ? null : (
-        <div className="ui-modal__actions">
-          <BlockButton userId={userId} />
-          <Button onClick={() => (onClose(), openDirect(recipient))}>
-            Enviar mensaje
-          </Button>
-        </div>
+        <ProfileActions
+          userId={userId}
+          onMessage={() => (onClose(), openDirect(recipient))}
+        />
       )}
     </>
   );

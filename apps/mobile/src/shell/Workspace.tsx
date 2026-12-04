@@ -1,4 +1,5 @@
 import {
+  takeSessionResume,
   useAuthSession,
   useDirectMessages,
   type PlatformStatusReader,
@@ -12,6 +13,7 @@ import { Icon } from '../design/icons';
 import { PressableScale } from '../design/primitives';
 import { Text } from '../design/text';
 import { useTheme } from '../design/theme';
+import { OwnershipOfferBanner } from '../features/admin/OwnershipOfferBanner';
 import type { PinSettingsProps } from '../features/auth/PinViews';
 import { CallLayer } from '../features/calls/CallLayer';
 import { DirectsTab } from '../features/directs/DirectsTab';
@@ -111,6 +113,14 @@ function useNavigationState() {
     }),
     [select],
   );
+  // After an expired session, return to the channel that was open. It goes
+  // through `openChannel` like a tapped notification, so a server the user has
+  // since lost is refused with the same notice.
+  const userId = useAuthSession().session?.identity.userId;
+  useEffect(() => {
+    const resume = userId ? takeSessionResume(userId) : undefined;
+    if (resume) navigation.openChannel(resume.serverId, resume.channelId);
+  }, [userId, navigation]);
   return { tab, setTab, profile, setProfile, target, navigation, dm };
 }
 
@@ -162,8 +172,13 @@ function Body({ onLogOut, readPlatformStatus, pin, invitationToken }: WorkspaceP
     <NavigationContext.Provider value={state.navigation}>
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
         <StatusBanner reader={readPlatformStatus} />
+        <OwnershipOfferBanner />
         <View style={[styles.fill, tab === 'servers' ? null : styles.hidden]}>
-          <ServersTab invitationToken={invitationToken} target={state.target} />
+          <ServersTab
+            active={tab === 'servers'}
+            invitationToken={invitationToken}
+            target={state.target}
+          />
         </View>
         {tab === 'messages' ? <DirectsTab /> : null}
         {tab === 'notifications' ? <NotificationsTab /> : null}

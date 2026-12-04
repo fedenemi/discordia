@@ -14,28 +14,8 @@
   gap: var(--space-sm);
   min-width: 0;
 }
-.dm-message {
-  position: relative;
-  padding: var(--space-xs) var(--space-lg);
-}
-.dm-message:hover,
-.dm-message:focus-within {
-  background: color-mix(in srgb, var(--surface1) 55%, transparent);
-}
-.dm-message:hover .message__toolbar,
-.dm-message:focus-within .message__toolbar {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
-.dm-message strong {
-  color: var(--text-strong);
-}
-.dm-message.is-own strong {
-  color: var(--accent);
-}
-/* A message the server has not confirmed yet. */
-.dm-message.is-pending {
+/* A direct message the server has not confirmed yet. */
+.dm-message--pending {
   opacity: 0.55;
 }
 
@@ -48,6 +28,17 @@
 }
 .profile__head > .ui-field {
   flex: 1;
+}
+/* Own profile summary: name, activity status and custom status in a column. */
+.profile__identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile__identity strong {
+  color: var(--text-strong);
+  font-size: 1.15em;
 }
 .profile__about {
   margin: 0;
@@ -77,7 +68,7 @@
   align-items: center;
   gap: var(--space-sm);
 }
-.settings__blocked span {
+.settings__blocked > li > span:not(.ui-avatar) {
   flex: 1;
   min-width: 0;
   overflow: hidden;

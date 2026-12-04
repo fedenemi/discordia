@@ -80,6 +80,7 @@ export class PublicProfileController {
         profile,
         serversLoading: true,
       });
+      void this.loadCustomStatus(request);
       await this.loadServers(null, request);
     } catch (error) {
       if (!this.current(request)) return;
@@ -90,6 +91,21 @@ export class PublicProfileController {
             : 'error',
         ),
       );
+    }
+  }
+  /** Optional metadata never delays the profile or the common-server list.
+   * Use the same target/login scope so an old status cannot reach a new card. */
+  private async loadCustomStatus(request: AbortController) {
+    try {
+      const value = await this.adapter.readCustomStatus?.(
+        this.target!,
+        request.signal,
+      );
+      if (value?.trim() && this.current(request))
+        this.publish({ ...this.state, customStatus: value });
+    } catch {
+      // A failed summary is not a failed public profile. The next live refresh
+      // or opening will fetch current metadata without retrying in a loop.
     }
   }
   retryServers = () => {

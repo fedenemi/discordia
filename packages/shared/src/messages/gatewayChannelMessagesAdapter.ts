@@ -523,6 +523,12 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
       return;
     }
 
+    if (pendingSend && error.code === 'forbidden') {
+      // A command denial does not revoke read access to an admitted channel.
+      this.rejectPending(error);
+      return;
+    }
+
     if (error.code === 'delivery_failed') {
       // This envelope has no message ID, so a concurrent pending send remains uncertain.
       // Terminal feedback closes the stream; closing rejects that send as a connection loss.
@@ -662,13 +668,18 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
 export function createGatewayChannelMessagesAdapter(
   apiBaseUrl: string,
   openSocket: (url: string, accessToken: string) => WebSocket,
+  fetchImplementation: typeof fetch = fetch,
 ): ChannelMessagesWithHistoryAdapter {
   const url = new URL('/ws', apiBaseUrl);
   if (url.protocol === 'https:') url.protocol = 'wss:';
   else if (url.protocol === 'http:') url.protocol = 'ws:';
   else throw new Error('Unsupported Gateway URL protocol');
   return {
-    loadHistory: createGatewayChannelHistory(apiBaseUrl, getActiveSession),
+    loadHistory: createGatewayChannelHistory(
+      apiBaseUrl,
+      getActiveSession,
+      fetchImplementation,
+    ),
     connect(context, listener) {
       const session = getActiveSession();
       if (!session?.accessToken || context.signal?.aborted) {

@@ -1,10 +1,14 @@
 import {
   ACTIVITY_PREFERENCE_OPTIONS,
   createTwoFactorQrMatrix,
+  formatRegistrationDate,
+  getOwnActivityLabel,
   setAuthenticatedUser,
+  useActionToasts,
   useActivityPreference,
   useAuthSession,
   useOwnProfile,
+  usePresence,
   useProfileEditor,
   useTwoFactorManagement,
   useUserBlock,
@@ -13,13 +17,31 @@ import {
   type OwnProfile,
   type TotpEnrollment,
 } from '@discordia/shared';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 import { useServices } from '../../app/SignedIn';
 import { Avatar, Button, Field, Skeleton } from '../../design/primitives';
 import type { SocialServices } from '../../platform/services';
+import { presenceToneFor } from './people';
 
 type Section = { social: SocialServices };
+type ProfileSectionProps = Section & {
+  onProfileUpdated?: (profile: OwnProfile) => void;
+};
+
+function useBlobPreview(data: unknown): string | undefined {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!(data instanceof Blob) || typeof URL.createObjectURL !== 'function') {
+      setUrl(undefined);
+      return;
+    }
+    const created = URL.createObjectURL(data);
+    setUrl(created);
+    return () => URL.revokeObjectURL(created);
+  }, [data]);
+  return url;
+}
 
 function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
@@ -34,15 +56,64 @@ function Notice({ text, onRetry }: { text: string; onRetry?: () => void }) {
   );
 }
 
-function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
-  const { user } = useAuthSession();
-  const form = useProfileEditor(profile, social.updateProfile, (updated) =>
-    // The dock and message headers read the name from the session store.
-    setAuthenticatedUser({
-      email: user?.email ?? '',
-      displayName: updated.displayName,
-    }),
+type ProfileSummaryProps = { profile: OwnProfile; onEdit: () => void };
+
+/**
+ * Read-only view of the own profile: photo, name, the activity status in
+ * force, the custom status, the description and the registration date. Editing
+ * is a separate, explicit step.
+ */
+function ProfileSummary({ profile, onEdit }: ProfileSummaryProps) {
+  const { session } = useAuthSession();
+  const userId = session?.identity.userId;
+  const presence = usePresence(userId ? [userId] : []);
+  const status = userId
+    ? presence.statuses.get(userId.toLowerCase())
+    : undefined;
+  const since = formatRegistrationDate(profile.registeredAt);
+  return (
+    <div className="ui-form">
+      <div className="profile__head">
+        <Avatar
+          name={profile.displayName}
+          src={profile.avatarUrl}
+          size={64}
+          presence={presenceToneFor(status)}
+        />
+        <div className="profile__identity">
+          <strong>{profile.displayName}</strong>
+          <span>{getOwnActivityLabel(profile.activityPreference, status)}</span>
+          {profile.customStatus ? <span>{profile.customStatus}</span> : null}
+        </div>
+      </div>
+      {profile.description ? (
+        <p className="profile__about">{profile.description}</p>
+      ) : (
+        <p className="ui-modal__hint">Todavía no escribiste una descripción.</p>
+      )}
+      {since ? (
+        <p className="ui-modal__hint">Miembro desde el {since}</p>
+      ) : null}
+      <div className="ui-modal__actions">
+        <Button onClick={onEdit}>Editar perfil</Button>
+      </div>
+    </div>
   );
+}
+
+type ProfileFormProps = Section & {
+  profile: OwnProfile;
+  onSaved: (profile: OwnProfile) => void;
+  onCancel: () => void;
+};
+
+function ProfileForm({ profile, social, onSaved, onCancel }: ProfileFormProps) {
+  const form = useProfileEditor(profile, social.updateProfile, onSaved);
+  const avatarData =
+    form.values.avatar && 'data' in form.values.avatar
+      ? form.values.avatar.data
+      : undefined;
+  const preview = useBlobPreview(avatarData);
   function submit(event: FormEvent) {
     event.preventDefault();
     void form.submit();
@@ -50,7 +121,11 @@ function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
   return (
     <form className="ui-form" onSubmit={submit} noValidate>
       <div className="profile__head">
-        <Avatar name={profile.displayName} src={profile.avatarUrl} size={64} />
+        <Avatar
+          name={form.values.displayName || profile.displayName}
+          src={preview ?? profile.avatarUrl}
+          size={64}
+        />
         <Field
           label="Avatar (JPEG, PNG o WebP)"
           type="file"
@@ -67,9 +142,14 @@ function ProfileForm({ profile, social }: Section & { profile: OwnProfile }) {
       </div>
       <ProfileFields form={form} />
       {form.formError ? <Notice text={form.formError} /> : null}
-      <Button type="submit" busy={form.busy}>
-        Guardar perfil
-      </Button>
+      <div className="ui-modal__actions">
+        <Button variant="ghost" onClick={onCancel}>
+          Cancelar
+        </Button>
+        <Button type="submit" busy={form.busy}>
+          Guardar perfil
+        </Button>
+      </div>
     </form>
   );
 }
@@ -103,13 +183,47 @@ function ProfileFields({
   );
 }
 
-export function ProfileSection({ social }: Section) {
+/**
+ * The profile opens as a read-only summary; "Editar perfil" swaps it for the
+ * form. A confirmed save returns to the summary, which already shows the saved
+ * values, and announces itself with a toast because the form is gone by then.
+ */
+export function ProfileSection({
+  social,
+  onProfileUpdated,
+}: ProfileSectionProps) {
+  const { user } = useAuthSession();
   const own = useOwnProfile(social.readProfile);
-  if (own.state.status === 'loading') return <Skeleton width="60%" />;
-  if (own.state.status === 'error') {
-    return <Notice text="No pudimos cargar tu perfil." onRetry={own.retry} />;
+  const publish = useActionToasts()?.publish;
+  const [editing, setEditing] = useState(false);
+  function saved(updated: OwnProfile) {
+    // The dock and message headers read the name from the session store.
+    setAuthenticatedUser({
+      email: user?.email ?? '',
+      displayName: updated.displayName,
+    });
+    own.accept(updated);
+    setEditing(false);
+    publish?.('Perfil guardado.', 'success');
+    onProfileUpdated?.(updated);
   }
-  return <ProfileForm profile={own.state.profile} social={social} />;
+  if (!own.profile) {
+    return own.state.status === 'error' ? (
+      <Notice text="No pudimos cargar tu perfil." onRetry={own.retry} />
+    ) : (
+      <Skeleton width="60%" />
+    );
+  }
+  return editing ? (
+    <ProfileForm
+      profile={own.profile}
+      social={social}
+      onSaved={saved}
+      onCancel={() => setEditing(false)}
+    />
+  ) : (
+    <ProfileSummary profile={own.profile} onEdit={() => setEditing(true)} />
+  );
 }
 
 /** How the user appears to others: automatic, do not disturb or invisible. */
@@ -287,11 +401,19 @@ export function SecuritySection({ social }: Section) {
   );
 }
 
-function BlockedRow({ userId, name }: { userId: string; name: string }) {
+function BlockedRow({
+  userId,
+  name,
+  avatarUrl,
+}: {
+  userId: string;
+  name: string;
+  avatarUrl?: string | null;
+}) {
   const block = useUserBlock(userId);
   return (
     <li>
-      <Avatar name={name} size={24} />
+      <Avatar name={name} src={avatarUrl} size={24} />
       <span>{name}</span>
       <Button
         variant="ghost"
@@ -322,6 +444,7 @@ export function BlockedSection() {
             key={block.userId}
             userId={block.userId}
             name={names.names.get(block.userId) ?? block.userId}
+            avatarUrl={names.avatars.get(block.userId)}
           />
         ))}
       </ul>

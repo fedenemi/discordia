@@ -11,3 +11,22 @@ Receiving a WebSocket event or loading history does not mean a person viewed it.
 ## Consequences
 
 Read progress may lag until a layout or scroll event and a successful request. Backgrounded Mobile does not propose new progress; its separate unread feed suspends while backgrounded and resubscribes with a fresh baseline on foreground. The client does not silently retry failed writes or guess that all indicators disappeared after mark-all. Physical Android verification remains necessary for viewport behavior and DIS-273's integrated unread delivery acceptance.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — marking messages read when a WebSocket event arrives or history loads.**
+  Neither means a person viewed them.
+- **Recorded — marking the highest received number.** A later event can arrive before an
+  earlier sequence, so it would clear activity the client has not recovered.
+- **Recorded — reusing the Web DOM observer.** It cannot be reused; native layout and
+  scroll events give Mobile its own observation boundary.
+- **Recorded — silently retrying failed writes, or assuming every indicator disappeared
+  after mark-all.** Notifications remains the only authority for read state; a failed
+  write stays visible with a manual retry and mark-all reconciles every represented
+  server.
+- **Recorded — proposing progress while backgrounded.** Backgrounded Mobile proposes
+  none; its unread feed suspends and resubscribes with a fresh baseline on foreground.
