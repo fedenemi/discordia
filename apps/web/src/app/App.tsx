@@ -90,7 +90,11 @@ export function App({ services, resetCredentials, invitationToken }: AppProps) {
       return <Splash />;
     }
     return (
-      <AuthScreen services={services} resetCredentials={resetCredentials} />
+      <AuthScreen
+        services={services}
+        resetCredentials={resetCredentials}
+        invitationToken={invitationToken}
+      />
     );
   }
 

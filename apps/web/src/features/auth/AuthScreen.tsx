@@ -1,14 +1,16 @@
-import type {
-  GoogleLoginHandler,
-  LoginHandler,
-  PasswordRecoveryAdapter,
-  RecoveryCredentials,
-  RegisterHandler,
+import {
+  invitationAppLink,
+  type GoogleLoginHandler,
+  type LoginHandler,
+  type PasswordRecoveryAdapter,
+  type RecoveryCredentials,
+  type RegisterHandler,
 } from '@discordia/shared';
 import { AnimatePresence, motion } from 'motion/react';
 import { useState } from 'react';
 
 import { popIn } from '../../design/motion';
+import { AppHandoff } from './AppHandoff';
 import { LoginView } from './LoginView';
 import { RecoveryView, ResetView } from './RecoveryViews';
 import { RegisterView } from './RegisterView';
@@ -37,6 +39,8 @@ type AuthScreenProps = {
   notice?: string;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
+  /** An invitation waiting for a login; an Android browser may hand it to the app. */
+  invitationToken?: string;
 };
 
 /**
@@ -48,6 +52,7 @@ export function AuthScreen({
   services,
   notice,
   resetCredentials,
+  invitationToken,
 }: AuthScreenProps) {
   const [view, setView] = useState<AuthView>(
     resetCredentials ? 'reset' : 'login',
@@ -105,6 +110,13 @@ export function AuthScreen({
             {content()}
           </motion.div>
         </AnimatePresence>
+        {invitationToken && view !== 'reset' ? (
+          <p className="auth__handoff">
+            <AppHandoff href={invitationAppLink(invitationToken)}>
+              Abrir la invitación en la app de Android
+            </AppHandoff>
+          </p>
+        ) : null}
       </motion.main>
     </div>
   );
