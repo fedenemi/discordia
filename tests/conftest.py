@@ -1,14 +1,17 @@
 import os
 import subprocess
 import sys
+import threading
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -181,3 +184,102 @@ async def database_connection(runtime_engine: AsyncEngine) -> AsyncIterator[Asyn
         finally:
             if transaction.is_active:
                 await transaction.rollback()
+
+
+@dataclass(frozen=True)
+class ExportedSpan:
+    """One span as a collector received it, reduced to what the tests assert on."""
+
+    service_name: str
+    name: str
+    kind: int
+    trace_id: str
+    span_id: str
+    attributes: dict[str, object]
+
+
+class OtlpCollector:
+    """Stand in for an OTLP/HTTP collector on a loopback port chosen by the system.
+
+    It records every request it receives, so a test can prove both that spans were
+    exported and that nothing was sent at all.
+    """
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, bytes]] = []
+        collector = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                collector.requests.append((self.command, self.path, body))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *_arguments: object) -> None:
+                return None
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    @property
+    def endpoint(self) -> str:
+        return f"http://127.0.0.1:{self._server.server_port}"
+
+    def spans(self) -> list[ExportedSpan]:
+        """Decode every span exported so far to ``/v1/traces``."""
+        exported = []
+        for method, path, body in self.requests:
+            if (method, path) != ("POST", "/v1/traces"):
+                continue
+            for resource_spans in ExportTraceServiceRequest.FromString(body).resource_spans:
+                resource = _attributes(resource_spans.resource.attributes)
+                for scope_spans in resource_spans.scope_spans:
+                    exported.extend(
+                        ExportedSpan(
+                            service_name=str(resource.get("service.name")),
+                            name=span.name,
+                            kind=span.kind,
+                            trace_id=span.trace_id.hex(),
+                            span_id=span.span_id.hex(),
+                            attributes=_attributes(span.attributes),
+                        )
+                        for span in scope_spans.spans
+                    )
+        return exported
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+
+def _attributes(pairs) -> dict[str, object]:
+    return {
+        pair.key: getattr(pair.value, pair.value.WhichOneof("value") or "string_value")
+        for pair in pairs
+    }
+
+
+@pytest.fixture
+def otel_environment(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Start every tracing test from an environment without any ``OTEL_*`` variable."""
+    for name in [name for name in os.environ if name.startswith("OTEL_")]:
+        monkeypatch.delenv(name)
+    return monkeypatch
+
+
+@pytest.fixture
+def otlp_collector(otel_environment: pytest.MonkeyPatch) -> Iterator[OtlpCollector]:
+    """Run a local collector and point the standard OTLP endpoint variable at it."""
+    collector = OtlpCollector()
+    otel_environment.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.endpoint)
+    otel_environment.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "5")
+    try:
+        yield collector
+    finally:
+        collector.close()

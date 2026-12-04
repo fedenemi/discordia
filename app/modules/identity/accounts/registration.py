@@ -7,6 +7,7 @@ session. It reuses the existing session credentials and token contracts so regis
 and logging in establish the same client identity.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,8 @@ from app.modules.identity.sessions.login import (
     NewSession,
     RefreshCredentialIssuer,
 )
+
+logger = logging.getLogger(__name__)
 
 _INITIAL_ACCOUNT_STATUS = "active"
 _INITIAL_SECURITY_VERSION = 1
@@ -126,6 +129,10 @@ class RegistrationService:
                 is_staff=_INITIAL_STAFF_STATE,
                 session=new_session,
             )
+        )
+        logger.info(
+            "Account registered",
+            extra={"user_id": user_id, "session_id": new_session.session_id},
         )
         return established_session
 

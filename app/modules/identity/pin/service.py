@@ -6,6 +6,7 @@ database disclosure alone does not make a six-digit PIN an offline-verifiable se
 Successful PIN authentication establishes the same session type as password login.
 """
 
+import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from app.modules.identity.sessions.login import (
     NewSession,
     RefreshCredentialIssuer,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_FAILED_ATTEMPTS = 5
 LOCK_DURATION = timedelta(minutes=15)
@@ -231,6 +234,7 @@ class PinEnrollmentService:
                 )
             )
 
+        logger.info("Device PIN enrolled", extra={"user_id": command.user_id})
         return EnrolledPinCredential(
             device_credential=credential.client_value,
             created_at=created_at,
@@ -270,6 +274,7 @@ class PinAuthenticationService:
             candidate.pin_hash if candidate is not None else None,
         )
         if candidate is None:
+            logger.info("PIN login rejected", extra={"reason": "unknown_credential"})
             raise InvalidPinCredentialsError
 
         attempted_at = self._clock()
@@ -304,6 +309,7 @@ class PinAuthenticationService:
                     attempted_at,
                 )
 
+        _log_committed_outcome(candidate.user_id, established_session, locked_until)
         if locked_until is not None:
             raise PinTemporarilyLockedError(locked_until)
         if established_session is None:
@@ -349,6 +355,31 @@ class PinAuthenticationService:
             user_id=account.user_id,
             is_staff=account.is_staff,
         )
+
+
+def _log_committed_outcome(
+    user_id: UUID,
+    established_session: EstablishedSession | None,
+    locked_until: datetime | None,
+) -> None:
+    """Log the PIN attempt that just committed, by identifiers and outcome only.
+
+    Neither the PIN nor the device credential is logged: the credential is a bearer
+    secret, and together with the PIN it is everything needed to sign in.
+    """
+    if established_session is not None:
+        logger.info(
+            "PIN login succeeded",
+            extra={"user_id": user_id, "session_id": established_session.session_id},
+        )
+        return
+    logger.info(
+        "PIN login rejected",
+        extra={
+            "reason": "credential_locked" if locked_until is not None else "wrong_pin",
+            "user_id": user_id,
+        },
+    )
 
 
 def _candidate_is_current(

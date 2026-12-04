@@ -1,7 +1,8 @@
 """Define and validate the Users service's runtime configuration.
 
 The settings classes in this module read environment variables for PostgreSQL,
-connection pooling, authentication, protected recovery work, and avatar storage.
+connection pooling, authentication, protected recovery work, avatar storage, the
+log level, and optional tracing.
 Validation happens during application startup so missing secrets or invalid resource
 limits stop the service before it accepts requests. Other modules receive these
 typed settings instead of reading environment variables themselves.
@@ -12,7 +13,7 @@ import binascii
 import re
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import (
     AliasChoices,
@@ -65,6 +66,65 @@ class HealthSettings(BaseModel):
     """Prevent an unavailable database from making readiness probes wait indefinitely."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class LoggingSettings(BaseSettings):
+    """Choose how much of this service's own activity reaches the JSON log stream.
+
+    ``LOG_LEVEL`` is read on its own, before the full settings object exists, because
+    logging must be configured when the process starts: Uvicorn writes its first
+    lines before the application lifespan validates the database and key settings.
+    An unknown level fails that first validation instead of silently falling back,
+    and a blank value means the default so an unset Compose mapping stays valid.
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="LOG_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
+    )
+
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def accept_any_letter_case(cls, value: object) -> object:
+        """Let ``info`` and `` INFO `` name the same level as ``INFO``."""
+        return value.strip().upper() if isinstance(value, str) else value
+
+
+class TelemetrySettings(BaseSettings):
+    """Turn OpenTelemetry tracing on only when an OTLP endpoint is configured.
+
+    The names are the standard OpenTelemetry environment variables, so the same
+    deployment values work for every Discordia service and for any OTLP backend.
+    Users reads only the two it must decide on: the endpoint is the on/off switch,
+    and the service name needs a Discordia default. The SDK reads every other
+    ``OTEL_*`` variable itself (headers, sampler, timeouts) from the process
+    environment. That is why this class neither loads ``.env`` nor belongs to
+    :class:`Settings`, which does: a value present only in that file would enable
+    tracing here while the exporter could not see it. The endpoint is kept as
+    plain text and never validated through Pydantic's input-echoing errors,
+    because a collector URL may embed a credential.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="OTEL_", env_ignore_empty=True, extra="ignore")
+
+    exporter_otlp_endpoint: str = ""
+    service_name: str = "discordia-users"
+
+    @field_validator("service_name", mode="before")
+    @classmethod
+    def default_blank_service_name(cls, value: object) -> object:
+        """Keep the Discordia name when a deployment maps the variable to nothing."""
+        return "discordia-users" if isinstance(value, str) and not value.strip() else value
+
+    @property
+    def enabled(self) -> bool:
+        """Report whether an exporter may be created; blank means no telemetry I/O."""
+        return bool(self.exporter_otlp_endpoint.strip())
 
 
 class GatewayIngressSettings(BaseSettings):

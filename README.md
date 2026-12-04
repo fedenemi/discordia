@@ -714,3 +714,67 @@ function. No new environment variable or dependency is required.
 
 The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
 status precedence and coordinated rollout. No environment variables are added.
+
+## Observability
+
+### Logs
+
+The process writes one JSON object per line on standard output, including
+Uvicorn's server and access lines:
+
+```json
+{"timestamp": "2026-12-04T12:00:00.123Z", "level": "INFO", "logger": "app.modules.identity.sessions.router", "message": "Password login succeeded", "service": "users", "request_id": "6f1f6a0e-5f0b-4a53-9c57-0f0d2a8f6b11", "user_id": "0b0e3a4c-7f55-4c0e-9d41-2f6f6f0f8a10", "session_id": "c1b6a6f2-3f0a-4f3e-8a55-7d0f4b2e9a77"}
+```
+
+`timestamp` (UTC), `level`, `logger`, `message` and `service` (`users`) are always
+present. `request_id` appears while a request is handled, `trace_id` and `span_id`
+while a trace span is active, and `exception` holds a traceback. Other members are
+identifiers added by the log call.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LOG_LEVEL` | `INFO` | Lowest level written by Users' own code: `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any letter case. Any other value stops the process at start. |
+
+Levels mean: `ERROR` a failure that prevented the operation, `WARNING` an anomaly
+the service worked around (an unreachable provider, a lost listener connection),
+`INFO` an action a user or the system started (registration, login outcome,
+refresh, logout, recovery, second factor, suspension), and `DEBUG` technical
+context at the outbox listener, RabbitMQ, Google and avatar-storage boundaries.
+`LOG_LEVEL` governs `app.*` loggers only. Libraries stay at `WARNING` and Uvicorn
+at `INFO` even with `LOG_LEVEL=DEBUG`, because their debug output is not reviewed
+for personal data.
+
+Logs never contain email addresses, passwords, tokens, codes, recovery links,
+credential headers or request bodies: log calls pass identifiers (UUIDs) and
+outcomes only. Access lines are written without the query string and without the
+peer address.
+
+### Request correlation
+
+Users reads `X-Request-ID` (set by Kong's `correlation-id` plugin), binds it to
+every log line of that request and returns it in the `X-Request-ID` response
+header. A missing, repeated or malformed value (anything other than 8 to 128
+letters, digits, `.`, `_` or `-`) is replaced by a new UUID. Events are published
+later by background workers and do not carry the request identifier; the
+`event_id` logged by the request and by the publisher (at `DEBUG`) joins the two.
+
+### Tracing
+
+OpenTelemetry tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set in the
+process environment (not in `.env`). When off, no exporter, thread or library
+patch is created. When on, spans are exported with OTLP over HTTP for inbound
+requests (except `/livez` and `/readyz`), SQL statements (text with placeholders,
+never values), outbound HTTP through `httpx`, `urllib3` and `urllib`, and RabbitMQ
+publication. Request query strings are removed from spans. The names are the
+standard OpenTelemetry ones and the SDK reads them itself:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Base URL of an OTLP/HTTP collector. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Collector authentication headers. Secret. |
+| `OTEL_SERVICE_NAME` | `discordia-users` | Service name on exported spans. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | SDK default (`parentbased_always_on`) | Sampling. |
+
+The Datadog daily gauges described under [Global activity metrics](#global-activity-metrics)
+are separate and unchanged. See [Architecture](docs/architecture.md#observability)
+for the design and its limits.

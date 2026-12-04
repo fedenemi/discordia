@@ -6,6 +6,7 @@ session. Native requests use explicit body credentials and no ambient cookies.
 The application service, not this transport, owns linking and account creation.
 """
 
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -24,6 +25,8 @@ from app.modules.identity.federation.service import (
 from app.modules.identity.sessions.delivery import deliver_established_session
 from app.modules.identity.sessions.router import DisallowedRefreshCookieOriginError
 from app.modules.identity.sessions.schemas import CreateSessionResponse, RefreshTokenDelivery
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/users/sessions/federated/google", tags=["google-login"])
 
@@ -108,7 +111,11 @@ async def federation_error_handler(
     | FederatedLinkRequiredError
     | FederationConflictError,
 ) -> JSONResponse:
-    """Return stable failures without provider diagnostics, tokens, or submitted passwords."""
+    """Return stable failures without provider diagnostics, tokens, or submitted passwords.
+
+    The log line carries only the public failure code. No account identifier is
+    available here, and the Google subject and email are deliberately not logged.
+    """
     if isinstance(error, FederationUnavailableError):
         status, code, message = (
             503,
@@ -139,6 +146,7 @@ async def federation_error_handler(
             "invalid_federated_proof",
             "Google login could not be verified.",
         )
+    logger.info("Google login rejected", extra={"reason": code})
     return JSONResponse(
         status_code=status,
         content={"code": code, "message": message},

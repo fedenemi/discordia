@@ -558,3 +558,81 @@ function. No new environment variable or dependency is required.
 
 The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
 status precedence and coordinated rollout. No environment variables are added.
+
+## Observability
+
+Three modules in `app/core` implement the log, correlation and tracing rules shared
+by Discordia's backend services. They add no business behaviour, no HTTP body
+member and no event field.
+
+**Logs (`app/core/logs.py`).** `app/main.py` installs one JSON formatter on the root
+logger before the application is created and makes Uvicorn's loggers propagate to
+it, so every line of the process has the same members. This is done in the process
+entrypoint, not in the application factory, because it changes process-wide state
+and Uvicorn offers that one moment between installing its own handlers and writing
+its first line. `LOG_LEVEL` is read by a small settings class of its own for the
+same reason: logging must work before the full settings object is validated.
+
+Users handles credentials, recovery links and second factors, so the formatter
+removes the leaks that do not depend on a call site. Access lines are rebuilt from
+method, path and status without the query string (the staff account search takes
+an email or name prefix in `q`) and without the peer address. Structured `extra`
+fields are emitted only for `app.*` loggers and cannot replace a shared member.
+`LOG_LEVEL` applies to `app.*` only; library loggers stay at `WARNING` and Uvicorn
+at `INFO`, so unreviewed third-party debug output is never one variable away from
+the log stream. Call sites follow one rule: identifiers and outcomes, never an
+email, password, token, code, recovery proof, credential header or request body.
+An unknown recovery address or a rejected password is logged without any account
+identifier, matching the indistinguishable public response.
+
+Info lines mark the identity use cases after their transaction commits:
+registration, password/PIN/Google/second-factor login outcome, session refresh,
+logout and revocation, recovery request and password reset, second-factor
+enrollment and removal, and staff suspension or reactivation (logged where the
+audit row is staged, which only a real transition reaches). Debug lines mark the
+integration boundaries: RabbitMQ connection and confirmed publication, the outbox
+`LISTEN` connection, Google proof verification and avatar storage. Password login
+is logged in the session router rather than in `LoginService`.
+
+**Request correlation (`app/core/request_context.py`).** A plain ASGI middleware,
+registered last so it also wraps the Gateway and internal-service credential
+checks, accepts one well-formed `X-Request-ID` or creates a UUID4, keeps it in a
+context variable for the duration of the request and returns it in the response
+header. The accepted alphabet and length stop a caller that reaches the backend
+port directly from injecting text into the log stream. The value stays bound when
+a request fails with an unhandled exception, so the server's traceback line names
+its request; Starlette writes that generic 500 response outside every registered
+middleware, so it has no `X-Request-ID` from Users (Kong adds its own).
+
+Users calls no other Discordia service, serves no WebSocket and consumes no
+events, so there is nothing to forward the identifier to. Events are published
+only by background outbox workers, outside any request: no AMQP `correlation_id`
+is set, the JSON envelope is unchanged, and `identity_outbox` has no metadata
+column to persist the identifier without a migration. A request is joined to its
+events through `event_id`, which the request logs when it stages a recovery or
+session-revocation event and the publisher logs at Debug when RabbitMQ confirms
+it. Live-cue and activity-preference rows are not logged when staged.
+
+**Tracing (`app/core/tracing.py`).** OpenTelemetry is wired but inert unless
+`OTEL_EXPORTER_OTLP_ENDPOINT` is present in the process environment; the factory
+then builds one `Tracing` object. Without it, no tracer provider, exporter thread
+or library patch exists. The provider is passed to each instrumentation
+explicitly instead of being installed globally, so one process can build several
+applications (as the tests do) without sharing exporter state. FastAPI is
+instrumented when the application is built; the OTLP/HTTP exporter (batched on
+its own thread) and the SQLAlchemy, `httpx`, `urllib3`, `urllib` and aio-pika
+instrumentations start with the lifespan and are removed when it ends.
+
+SQL is traced through SQLAlchemy because its asyncpg dialect uses prepared
+statements, which the asyncpg instrumentation does not observe; spans hold the
+statement text with placeholders, never bound values. Server spans exclude the
+`/livez` and `/readyz` probes and the per-message ASGI child spans, and their
+request target is stored without the query string. The aio-pika instrumentation
+adds W3C trace-context entries to AMQP message headers, not to the JSON envelope;
+because publication happens in a background worker, those spans start their own
+trace instead of continuing the request's. The local development avatar origin is
+called through `http.client` and is not traced. Flushing at shutdown waits for
+the collector for at most the OTLP export timeout.
+
+The Datadog daily gauges (`app/integrations/datadog.py`) are a product metric,
+not request telemetry, and are unchanged.

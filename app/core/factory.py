@@ -6,16 +6,24 @@ and shutdown resources.
 """
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 
-from app.core.config import GatewayIngressSettings, InternalServiceSettings, Settings
+from app.core.config import (
+    GatewayIngressSettings,
+    InternalServiceSettings,
+    Settings,
+    TelemetrySettings,
+)
 from app.core.errors import InvalidRequestError, invalid_request_handler
 from app.core.gateway_auth import GatewayServiceAuthMiddleware, InternalServiceAuthMiddleware
 from app.core.health import router as health_router
+from app.core.request_context import RequestIdMiddleware
+from app.core.tracing import Tracing
 from app.db.outbox_wake import OutboxWake, OutboxWakeListener
 from app.db.session import SessionFactory, create_database_engine, create_session_factory
 from app.integrations.datadog import datadog_exporter
@@ -196,6 +204,8 @@ from app.modules.profile.router import (
 from app.modules.profile.router import router as profile_router
 from app.modules.profile.service import ProfileNotFoundError, ProfileService, ProfileValidationError
 
+logger = logging.getLogger(__name__)
+
 
 def _create_access_token_issuer(settings: Settings) -> RsaAccessTokenIssuer:
     """Load signing capability early so invalid key material fails before database setup."""
@@ -253,8 +263,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     Database resources are created when the application lifespan starts and are
     disposed when it ends. An explicit settings object may be supplied by tests
-    or alternate process entrypoints.
+    or alternate process entrypoints. Tracing is decided here from the process
+    environment alone, because the request instrumentation must wrap the
+    application before it serves anything.
     """
+    telemetry = TelemetrySettings()
+    tracing = Tracing(telemetry) if telemetry.enabled else None
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -267,6 +281,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         PostgreSQL last so an in-flight row can record its final outcome.
         The optional Datadog context cancels its isolated exporter before these
         resources close; provider failures never participate in authentication.
+        Optional tracing starts just before the workers can run and stops last, so
+        its library patches never outlive the resources they observe.
         """
         resolved_settings = settings or Settings()
         access_token_issuer = _create_access_token_issuer(resolved_settings)
@@ -461,6 +477,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             live_task = asyncio.create_task(live_worker.run(), name="live-outbox-publisher")
 
+        if tracing is not None:
+            tracing.start(engine)
+        logger.info(
+            "Users application started",
+            extra={
+                "environment": resolved_settings.environment,
+                "tracing_enabled": tracing is not None,
+                "event_publication_enabled": identity_event_publisher is not None,
+                "recovery_enabled": recovery_material is not None,
+                "two_factor_enabled": two_factor_material is not None,
+            },
+        )
         try:
             async with datadog_exporter(
                 resolved_settings.datadog,
@@ -494,6 +522,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if identity_event_publisher is not None:
                 await identity_event_publisher.close()
             await engine.dispose()
+            if tracing is not None:
+                tracing.stop()
 
     application = FastAPI(
         title="Discordia Users",
@@ -514,6 +544,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "/internal/v1/activity-preferences",
         ),
     )
+    # Added last so it wraps the credential checks: their rejections are correlated too.
+    application.add_middleware(RequestIdMiddleware)
+    if tracing is not None:
+        tracing.instrument_application(application)
     application.include_router(health_router)
     application.include_router(platform_status_router)
     application.include_router(identity_registration_router)

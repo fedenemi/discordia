@@ -8,6 +8,7 @@ never acquire mutation locks and writes cannot partially restore account access.
 The staff-grant adapter follows the same locking order for the operator command.
 """
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime
@@ -32,6 +33,31 @@ from app.modules.identity.models import AccountAction, Profile, User
 from app.modules.identity.models import Session as LoginSession
 from app.modules.identity.sessions.revocation import new_session_revocation_event
 from app.modules.live.events import staff_accounts_changed
+
+logger = logging.getLogger(__name__)
+
+
+def _log_account_action(
+    action: str, user_id: UUID, actor_user_id: UUID, security_version: int
+) -> None:
+    """Log a staff account transition where its audit row is staged.
+
+    Suspension and reactivation are logged here instead of in the service because
+    this point is reached only for a real transition: a repeated request for an
+    account already in the target state stages no audit row and logs nothing. The
+    line is written inside the transaction, so the commit that follows makes it
+    true; a failed commit is reported by the error that aborts the request.
+    """
+    logger.info(
+        "Account %s by staff",
+        action,
+        extra={
+            "action": action,
+            "user_id": user_id,
+            "actor_user_id": actor_user_id,
+            "security_version": security_version,
+        },
+    )
 
 
 class SqlAlchemyAdministrativeUserRepository:
@@ -230,6 +256,7 @@ class SqlAlchemyAccountReactivationRepository:
             )
         )
         self._session.add(staff_accounts_changed(actor_id, user_id))
+        _log_account_action("reactivated", user_id, actor_id, security_version)
 
     def add_revocation_event(self, user_id: UUID, session_id: UUID, revoked_at: datetime) -> None:
         """Reuse the existing outbox contract for each newly revoked session."""
@@ -304,6 +331,7 @@ class SqlAlchemyAccountSuspensionTransaction:
             )
         )
         self._session.add(staff_accounts_changed(actor_user_id, user_id))
+        _log_account_action("suspended", user_id, actor_user_id, security_version)
 
     def add_session_revocation_event(
         self, *, user_id: UUID, session_id: UUID, revoked_at: datetime
