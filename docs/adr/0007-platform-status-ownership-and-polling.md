@@ -5,6 +5,16 @@ Status: accepted; the polling choice is superseded by
 Android in DIS-391, which also added the `platform.status.changed` live event.
 Users ownership stands. The Backoffice status page is unchanged until DIS-392.
 
+## Context
+
+Platform staff need to declare incidents, each a title, description, kind and list of
+affected services, and Web and Android need to show them. The
+[contract](../contracts/platform-status-v1.md) defines the status as declared state,
+not as the result of health probes. The capability needs an owning service and a way
+for clients to learn about changes. [ADR 0001](0001-consolidate-service-boundaries.md)
+avoids new services without a scaling or ownership need, and staff authorization
+already lives in Users.
+
 ## Decision
 
 Keep staff-declared incidents in a separate Users module and its PostgreSQL database.
