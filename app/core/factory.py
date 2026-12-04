@@ -1,6 +1,7 @@
 """Construct the Communications application and own its process resources."""
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -16,6 +17,8 @@ from app.core.errors import channel_stream_fenced_handler, message_validation_ha
 from app.core.gateway_auth import GatewayServiceAuthMiddleware
 from app.core.health import router as health_router
 from app.core.internal_service_auth import InternalServiceAuthMiddleware
+from app.core.request_context import RequestIdMiddleware
+from app.core.tracing import configure_tracing
 from app.db.client import create_mongo_client
 from app.db.outbox_wake import OutboxCommitListener
 from app.integrations.activity_preferences import HttpActivityPreferences
@@ -82,6 +85,8 @@ from app.modules.realtime.private_calls import PrivateCallSockets
 from app.modules.realtime.router import router as realtime_router
 from app.modules.realtime.settings import SettingsSubscriptions
 from app.modules.realtime.voice import VoiceRooms
+
+logger = logging.getLogger(__name__)
 
 
 def _configure_mongodb(application: FastAPI, settings: Settings) -> None:
@@ -329,6 +334,7 @@ async def _application_lifespan(
     _configure_runtime(application, resolved_settings)
     try:
         await _start_runtime(application)
+        logger.info("Communications started in the %s environment", resolved_settings.environment)
         async with datadog_exporter(
             resolved_settings.datadog,
             MessageMetricRepository(application.state.mongo_database).daily_counts,
@@ -338,7 +344,14 @@ async def _application_lifespan(
         ):
             yield
     finally:
-        await _stop_runtime(application)
+        try:
+            await _stop_runtime(application)
+            logger.info("Communications stopped")
+        finally:
+            tracing = getattr(application.state, "tracing", None)
+            if tracing is not None:
+                # Last, so spans of the teardown itself are still exported.
+                await asyncio.to_thread(tracing.shutdown)
 
 
 class _DummyDeletionHandler:
@@ -411,6 +424,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         InternalServiceAuthMiddleware,
         settings=settings.internal_service if settings is not None else None,
     )
+    # Added last so it wraps the authentication middlewares: a rejected request
+    # is logged with its request id and still receives the response header.
+    application.add_middleware(RequestIdMiddleware)
     application.add_exception_handler(RequestValidationError, validation_error_handler)
     application.add_exception_handler(ChannelStreamFencedError, channel_stream_fenced_handler)
     application.add_exception_handler(MessageValidationError, message_validation_handler)
@@ -423,5 +439,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(messages_router)
     application.include_router(internal_messages_router)
     application.include_router(realtime_router)
+    application.state.tracing = configure_tracing(application)
 
     return application

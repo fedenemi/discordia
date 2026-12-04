@@ -7,12 +7,15 @@ preserving private history after a block. Storage is never a public redirect.
 """
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 
 from app.modules.attachments.repository import AttachmentNotFound, reference
 from app.modules.attachments.storage import AttachmentStorage, StorageUnavailable
 from app.modules.attachments.validation import validate_file
 from app.modules.messages.exceptions import MessageValidationError
+
+logger = logging.getLogger(__name__)
 
 
 class AttachmentService:
@@ -81,6 +84,7 @@ class AttachmentService:
             raise StorageUnavailable("Attachment storage unavailable")
         await asyncio.to_thread(validate_file, stored, doc)
         await self.repository.ready(doc)
+        logger.info("Attachment %s uploaded to %s storage", identifier, self.storage.provider)
         return reference(doc)
 
     async def download(self, user, identifier):

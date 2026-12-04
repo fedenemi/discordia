@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.core.config import InternalServiceIngressSettings, ResilienceSettings, UsersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import DependencyReads
 from app.modules.messages.direct_service import DirectError
 
@@ -56,7 +57,7 @@ class HttpRecipientDirectory:
             response = await self.reads.run(
                 lambda: self.client.post(
                     self.settings.base_url.rstrip("/") + "/internal/v1/account-existence",
-                    headers={self.auth.auth_header: credential},
+                    headers={self.auth.auth_header: credential, **request_id_headers()},
                     json={"user_id": str(user_id)},
                     timeout=self.settings.timeout_seconds,
                     follow_redirects=False,
@@ -77,7 +78,7 @@ class HttpRecipientDirectory:
             response = await self.reads.run(
                 lambda: self.client.post(
                     self.settings.base_url.rstrip("/") + "/internal/v1/contact-decisions",
-                    headers={self.auth.auth_header: credential},
+                    headers={self.auth.auth_header: credential, **request_id_headers()},
                     json={
                         "initiator_user_id": str(initiator_user_id),
                         "recipient_user_id": str(recipient_user_id),

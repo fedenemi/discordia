@@ -1,5 +1,7 @@
 """Load typed application, MongoDB, migration, and health configuration."""
 
+from typing import Literal
+
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,6 +37,22 @@ class HealthSettings(BaseModel):
     """Configure bounded checks of external readiness dependencies."""
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+
+class LoggingSettings(BaseSettings):
+    """Read ``LOG_LEVEL`` before the rest of the configuration is resolved.
+
+    Logging is configured when ``app.main`` is imported, so Uvicorn's first lines
+    already use the JSON format, while ``Settings`` is only built inside the
+    lifespan. An unknown level stops the import, and therefore the process, with
+    the same validation error as any other invalid setting. Names are uppercase
+    only; ``CRITICAL`` is not offered because nothing in the service logs above
+    ``ERROR``.
+    """
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
 
 class GatewayIngressSettings(BaseSettings):

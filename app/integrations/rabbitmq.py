@@ -17,6 +17,7 @@ import aio_pika
 from aio_pika.abc import AbstractExchange, AbstractRobustChannel, AbstractRobustConnection
 
 from app.core.config import RabbitMQSettings
+from app.core.request_context import correlated
 from app.integrations.activity_preferences import PreferenceChangedEvent
 from app.integrations.schemas import (
     PermissionsChangedEventEnvelope,
@@ -453,6 +454,7 @@ class RabbitMQRevocationConsumer:
             raise TypeError("event session_id must be a string")
         return UUID(user_id_raw), UUID(session_id_raw) if session_id_raw else None
 
+    @correlated
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Validate one untrusted event and choose acknowledgement versus retry.
 
@@ -783,6 +785,7 @@ class RabbitMQEventConsumer:
             content_type=message.content_type or "application/json",
             delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
             headers=headers,
+            correlation_id=message.correlation_id,
         )
         await self._channel.default_exchange.publish(
             failed_msg,
@@ -825,6 +828,7 @@ class RabbitMQEventConsumer:
             await asyncio.sleep(1.0)
             await message.nack(requeue=True)
 
+    @correlated
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Process one incoming domain event with explicit ACK / requeue / reject policy."""
         routing_key = message.routing_key

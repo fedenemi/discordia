@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.core.config import ResilienceSettings, ServersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import DependencyReads
 
 _BATCH = 500
@@ -82,7 +83,10 @@ class HttpLiveAudience:
             response = await self._reads.run(
                 lambda: self._client.post(
                     self._settings.base_url.rstrip("/") + path,
-                    headers={self._settings.service_auth_header: self._settings.service_credential},
+                    headers={
+                        self._settings.service_auth_header: self._settings.service_credential,
+                        **request_id_headers(),
+                    },
                     json=body,
                     timeout=self._settings.timeout_seconds,
                     follow_redirects=False,

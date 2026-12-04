@@ -21,6 +21,7 @@ from uuid import UUID
 from fastapi import WebSocket, WebSocketDisconnect
 from pymongo.errors import PyMongoError
 
+from app.core.request_context import start_shared_task
 from app.integrations.channel_access import (
     ChannelAccessUnavailable,
     ChannelAccessVerifier,
@@ -746,7 +747,7 @@ class ConnectionManager:
             if server_id is not None:
                 self._channel_servers[channel_id] = server_id
             if channel_id not in self._listener_tasks:
-                self._listener_tasks[channel_id] = asyncio.create_task(
+                self._listener_tasks[channel_id] = start_shared_task(
                     self._listen_to_adapter(channel_id)
                 )
 

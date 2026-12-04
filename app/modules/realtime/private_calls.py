@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
+from app.core.request_context import start_shared_task
 from app.modules.calls.schemas import (
     CallChanged,
     CallCommand,
@@ -113,7 +114,7 @@ class PrivateCallSockets:
             if user not in self.listeners:
                 await self.adapter.prepare_subscription(user)
                 entered = asyncio.Event()
-                self.listeners[user] = asyncio.create_task(self._listen(user, entered))
+                self.listeners[user] = start_shared_task(self._listen(user, entered))
                 await entered.wait()
             if (
                 self.manager.identity_for(socket) != identity

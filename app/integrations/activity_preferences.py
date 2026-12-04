@@ -15,6 +15,7 @@ from pydantic import (
 )
 
 from app.core.config import InternalServiceIngressSettings, ResilienceSettings, UsersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import DependencyReads
 from app.integrations.schemas import _parse_canonical_uuid
 
@@ -78,7 +79,7 @@ class HttpActivityPreferences:
             response = await self.reads.run(
                 lambda: self.client.post(
                     self.settings.base_url.rstrip("/") + "/internal/v1/activity-preferences",
-                    headers={self.auth.auth_header: credential},
+                    headers={self.auth.auth_header: credential, **request_id_headers()},
                     json={"user_ids": [str(user_id) for user_id in user_ids]},
                     timeout=self.settings.timeout_seconds,
                     follow_redirects=False,

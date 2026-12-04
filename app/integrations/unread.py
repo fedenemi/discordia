@@ -24,6 +24,7 @@ from aio_pika.abc import (
 )
 
 from app.core.config import RabbitMQSettings
+from app.core.request_context import correlated
 from app.modules.realtime.notification_schemas import parse_unread_event
 
 logger = logging.getLogger(__name__)
@@ -298,6 +299,7 @@ class RabbitMQUnreadConsumer:
             timeout=self._settings.connection_timeout_seconds,
         )
 
+    @correlated
     async def _on_message(self, message: aio_pika.abc.AbstractIncomingMessage) -> None:
         """Validate and ACK only registered controls, exposing pending local work."""
         self._set_delivery_degraded("consumer_pending", True)

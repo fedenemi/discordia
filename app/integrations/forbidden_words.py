@@ -6,6 +6,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import ResilienceSettings, ServersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import DependencyReads
 from app.modules.messages.forbidden_words import MessageFilterUnavailable, normalize
 
@@ -38,7 +39,7 @@ class HttpForbiddenWordsProvider:
         """Fetch a bounded, canonical snapshot for exactly the requested server."""
         if not self._settings.base_url:
             raise MessageFilterUnavailable("Message filter unavailable")
-        headers = {}
+        headers = request_id_headers()
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
         url = (
