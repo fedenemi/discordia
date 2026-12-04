@@ -29,6 +29,17 @@
 .profile__head > .ui-field {
   flex: 1;
 }
+/* Own profile summary: name, activity status and custom status in a column. */
+.profile__identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile__identity strong {
+  color: var(--text-strong);
+  font-size: 1.15em;
+}
 .profile__about {
   margin: 0;
   color: var(--text);
@@ -70,12 +81,6 @@
   gap: var(--space-md);
   min-height: 180px;
   align-content: start;
-}
-.settings__saved {
-  margin: 0;
-  color: var(--success);
-  font-size: 0.9em;
-  font-weight: 600;
 }
 .settings__option {
   display: grid;

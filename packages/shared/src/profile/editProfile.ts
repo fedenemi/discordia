@@ -53,25 +53,30 @@ export function validateProfileEdit(
     errors.customStatus = 'Usá hasta 64 caracteres sin caracteres nulos.';
   }
 
-  if (values.avatar) {
-    const mimeType =
-      'data' in values.avatar
-        ? values.avatar.data.type
-        : values.avatar.mimeType;
-    if (
-      !PROFILE_AVATAR_TYPES.includes(
-        mimeType as (typeof PROFILE_AVATAR_TYPES)[number],
-      )
-    ) {
-      errors.avatar = 'Elegí una imagen JPG, PNG o WebP.';
-    } else if (
-      'data' in values.avatar &&
-      values.avatar.data.size > PROFILE_AVATAR_MAX_BYTES
-    ) {
-      errors.avatar = 'La imagen puede pesar hasta 5 MB.';
-    }
-  }
+  const avatarError = values.avatar && validateAvatar(values.avatar);
+  if (avatarError) errors.avatar = avatarError;
   return errors;
+}
+
+/** Refuse a wrong type or an oversized image before uploading it. The browser
+ * knows the size from the Blob and Android from the picker; when a picker
+ * reports no size the image is sent and Users remains the limit's authority. */
+function validateAvatar(avatar: ProfileAvatarUpload): string | undefined {
+  const [mimeType, size] =
+    'data' in avatar
+      ? [avatar.data.type, avatar.data.size]
+      : [avatar.mimeType, avatar.fileSize];
+  if (
+    !PROFILE_AVATAR_TYPES.includes(
+      mimeType as (typeof PROFILE_AVATAR_TYPES)[number],
+    )
+  ) {
+    return 'Elegí una imagen JPG, PNG o WebP.';
+  }
+  if (size !== undefined && size > PROFILE_AVATAR_MAX_BYTES) {
+    return 'La imagen puede pesar hasta 5 MB.';
+  }
+  return undefined;
 }
 
 export function createProfileUpdate(

@@ -373,16 +373,95 @@ describe('settings', () => {
     await user.click(screen.getByRole('radio', { name: tab }));
   }
 
-  it('saves a profile change', async () => {
-    const social = fakeSocial();
+  it('opens the own profile as a read-only summary', async () => {
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => ({
+        ...profile,
+        customStatus: 'Programando',
+        activityPreference: 'invisible' as const,
+        avatarUrl: 'https://cdn.example/ana.png',
+        registeredAt: '2026-09-01T12:00:00Z',
+      })),
+    });
+    const { container } = mount(
+      <SettingsDialog social={social} onClose={() => undefined} />,
+      social,
+    );
+    expect(await screen.findByText('Hola')).toBeInTheDocument();
+    expect(screen.getByText('Ana')).toBeInTheDocument();
+    expect(screen.getByText('Invisible')).toBeInTheDocument();
+    expect(screen.getByText('Programando')).toBeInTheDocument();
+    expect(
+      screen.getByText('Miembro desde el 1 de septiembre de 2026'),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('img[src="https://cdn.example/ana.png"]'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Editar perfil' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+  });
+
+  it('leaves out what the profile does not have', async () => {
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => ({ ...profile, description: '' })),
+    });
     mount(<SettingsDialog social={social} onClose={() => undefined} />, social);
-    await user.type(await screen.findByLabelText('Nombre'), 'Ana Pérez');
+    expect(
+      await screen.findByText('Todavía no escribiste una descripción.'),
+    ).toBeInTheDocument();
+    // No presence connection in this tree: the status is not invented.
+    expect(screen.getByText('Estado no disponible')).toBeInTheDocument();
+    expect(screen.queryByText(/Miembro desde/)).toBeNull();
+  });
+
+  it('saves from the editor, confirms with a toast and shows the saved profile', async () => {
+    let stored = profile;
+    const social = fakeSocial({
+      readProfile: vi.fn(async () => stored),
+      updateProfile: vi.fn(async (input) => (stored = { ...stored, ...input })),
+    });
+    const onProfileUpdated = vi.fn();
+    mount(
+      <SettingsDialog
+        social={social}
+        onClose={() => undefined}
+        onProfileUpdated={onProfileUpdated}
+      />,
+      social,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'Editar perfil' }),
+    );
+    await user.type(screen.getByLabelText('Nombre'), 'Ana Pérez');
     await user.click(screen.getByRole('button', { name: 'Guardar perfil' }));
+
     await waitFor(() =>
       expect(social.updateProfile).toHaveBeenCalledWith(
         expect.objectContaining({ displayName: 'Ana Pérez' }),
       ),
     );
+    const toast = await screen.findByText('Perfil guardado.');
+    expect(toast.closest('.ui-toast--success')).not.toBeNull();
+    expect(screen.getByText('Ana Pérez')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    expect(onProfileUpdated).toHaveBeenCalled();
+    // The saved answer is shown at once; the profile is still read again.
+    await waitFor(() => expect(social.readProfile).toHaveBeenCalledTimes(2));
+  });
+
+  it('cancels an edit without saving', async () => {
+    const social = fakeSocial();
+    mount(<SettingsDialog social={social} onClose={() => undefined} />, social);
+    await user.click(
+      await screen.findByRole('button', { name: 'Editar perfil' }),
+    );
+    await user.type(screen.getByLabelText('Nombre'), 'Otro nombre');
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(screen.getByText('Ana')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Nombre')).toBeNull();
+    expect(social.updateProfile).not.toHaveBeenCalled();
   });
 
   it('changes the activity preference', async () => {
