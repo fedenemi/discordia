@@ -524,6 +524,9 @@ Gateway. [The versioned contract](docs/contracts/global-metrics-v1.md) defines U
 periods, distinct activity, retained send counts and explicit rollout coverage.
 [Datadog setup](docs/observability/datadog.md) covers optional daily gauges, the secure
 embed, required variables, two migrations and isolated Gateway/browser verification.
+[Logs and tracing](docs/observability/logs-and-tracing.md) describes the JSON log
+lines, the request id that links them across services and the optional OpenTelemetry
+export ([ADR 0010](docs/adr/0010-logs-correlation-and-tracing.md)).
 
 ## Daily membership growth
 
