@@ -7,6 +7,7 @@ password-recovery email delivery, FCM push notices for mentions, direct messages
 ringing private calls,
 and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
 before bounded cleanup and durable completion acknowledgements.
+The [architecture document](docs/architecture.md) maps the modules, owned data, events, endpoints, readiness and configuration.
 
 ## Requirements
 
