@@ -560,6 +560,20 @@ Actuator exposes health functionality only. Shutdown is graceful and bounded;
 virtual threads remain enabled and readiness executor tasks are awaited during
 shutdown.
 
+## API documentation
+
+SpringDoc generates the OpenAPI document from the controllers at runtime, with the
+default paths:
+
+| Endpoint | Local process | Docker Compose |
+| --- | --- | --- |
+| Swagger UI | `http://127.0.0.1:8080/swagger-ui/index.html` | `http://127.0.0.1:18005/swagger-ui/index.html` |
+| OpenAPI JSON | `http://127.0.0.1:8080/v3/api-docs` | `http://127.0.0.1:18005/v3/api-docs` |
+
+The asynchronous RabbitMQ and live-event contracts are not part of this document;
+they are described in [Events and JSON](#events-and-json) and in the shared
+[Infra contracts](../discordia-infra/docs/contracts/).
+
 ## Tests
 
 ```bash
