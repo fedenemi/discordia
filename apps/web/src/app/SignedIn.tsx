@@ -3,6 +3,7 @@ import {
   DirectMessagesProvider,
   LiveGatewayProvider,
   LiveProfileRefresh,
+  OwnershipTransferOffersProvider,
   PrivateCallsProvider,
   VoiceRoomProvider,
   type PrivateCallSession,
@@ -158,6 +159,26 @@ function Live({
 }
 
 /**
+ * Ownership transfers offered to this login are looked for above navigation,
+ * so the recipient is told wherever they are. Without administration services
+ * (the preview) nothing is looked for and the banner stays empty.
+ */
+function OwnershipOffers({
+  admin,
+  children,
+}: {
+  admin: WorkspaceServices['admin'];
+  children: ReactNode;
+}) {
+  if (!admin) return <>{children}</>;
+  return (
+    <OwnershipTransferOffersProvider adapter={admin.transfers}>
+      {children}
+    </OwnershipTransferOffersProvider>
+  );
+}
+
+/**
  * Everything that lives for one login: toasts, server metadata and unread
  * state sit above navigation, so switching server or channel never drops a
  * notice, a live connection or an activity baseline. The order matters: each
@@ -179,12 +200,14 @@ export function SignedIn({
               canAlert={pageVisible}
             >
               <NotificationLifecycle />
-              <SocialProviders social={services.social}>
-                <div className="app-frame">
-                  <StatusBanner reader={readPlatformStatus} />
-                  {children}
-                </div>
-              </SocialProviders>
+              <OwnershipOffers admin={services.admin}>
+                <SocialProviders social={services.social}>
+                  <div className="app-frame">
+                    <StatusBanner reader={readPlatformStatus} />
+                    {children}
+                  </div>
+                </SocialProviders>
+              </OwnershipOffers>
               <ToastHost />
             </NotificationSessionProvider>
           </ServerMetadataSessionProvider>
