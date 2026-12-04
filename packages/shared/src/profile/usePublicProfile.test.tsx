@@ -134,3 +134,53 @@ it('aborts in the background and refreshes fresh metadata on foreground return',
   await act(async () => pending.resolve(profile(other)));
   expect(hook.result.current.profile?.userId).toBe(target);
 });
+
+it('shows, updates and clears the custom status without delaying core profile data', async () => {
+  const pending = deferred<string>();
+  const reader = {
+    ...adapter(),
+    readCustomStatus: vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce('New status')
+      .mockResolvedValueOnce(''),
+  };
+  const hook = renderHook(() => usePublicProfile(reader, target));
+  await waitFor(() =>
+    expect(isMutualServersEmpty(hook.result.current)).toBe(true),
+  );
+  expect(hook.result.current.customStatus).toBeUndefined();
+  await act(async () => pending.resolve('Original status'));
+  expect(hook.result.current.customStatus).toBe('Original status');
+  act(() => hook.result.current.refresh());
+  await waitFor(() =>
+    expect(hook.result.current.customStatus).toBe('New status'),
+  );
+  act(() => hook.result.current.refresh());
+  await waitFor(() =>
+    expect(isMutualServersEmpty(hook.result.current)).toBe(true),
+  );
+  expect(hook.result.current.customStatus).toBeUndefined();
+});
+
+it('ignores a retired custom status and keeps the replacement profile visible if its summary fails', async () => {
+  const pending = deferred<string>();
+  const reader = {
+    ...adapter(),
+    readProfile: vi.fn(async (id: string) => profile(id)),
+    readCustomStatus: vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('Optional summary unavailable')),
+  };
+  const hook = renderHook(({ id }) => usePublicProfile(reader, id), {
+    initialProps: { id: target },
+  });
+  await waitFor(() => expect(reader.readCustomStatus).toHaveBeenCalledOnce());
+  hook.rerender({ id: other });
+  await waitFor(() => expect(hook.result.current.profile?.userId).toBe(other));
+  expect(reader.readCustomStatus.mock.calls[0][1].aborted).toBe(true);
+  await act(async () => pending.resolve('Stale status'));
+  expect(hook.result.current.customStatus).toBeUndefined();
+  expect(isMutualServersEmpty(hook.result.current)).toBe(true);
+});

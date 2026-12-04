@@ -176,7 +176,10 @@ function ProfileBody({ data, model, onClose }: BodyProps) {
           size={64}
           presence={tone}
         />
-        <span>{getPresencePresentation(status).label}</span>
+        <div className="profile__identity">
+          <span>{getPresencePresentation(status).label}</span>
+          {model.customStatus ? <span>{model.customStatus}</span> : null}
+        </div>
       </div>
       {data.description ? (
         <p className="profile__about">{data.description}</p>

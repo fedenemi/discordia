@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { StrictMode, useState, type PropsWithChildren } from 'react';
+import { StrictMode, useEffect, useState, type PropsWithChildren } from 'react';
 import { clearActiveSession, setActiveSession } from '../auth/activeSession';
 import { UserBlockError, type UserBlocksAdapter } from './userBlocks';
 import {
@@ -45,6 +45,45 @@ afterEach(() => {
 });
 
 describe('shared user block state', () => {
+  it.each([false, true])(
+    'does not repeat a profile-open read after it settles (error: %s)',
+    async (fails) => {
+      const state = vi
+        .fn<UserBlocksAdapter['state']>()
+        .mockImplementationOnce(async () => {
+          if (fails) throw new UserBlockError('service_unavailable');
+          return false;
+        })
+        .mockResolvedValueOnce(true)
+        .mockReturnValue(new Promise<boolean>(() => undefined));
+      const view = renderHook(
+        ({ target }) => {
+          const action = useUserBlock(target);
+          const { inspect } = action;
+          useEffect(() => {
+            void inspect();
+          }, [inspect]);
+          return action;
+        },
+        {
+          wrapper: wrapper(adapter({ state })),
+          initialProps: { target: id(3) },
+        },
+      );
+
+      await waitFor(() =>
+        expect(view.result.current.phase).toBe(fails ? 'error' : 'ready'),
+      );
+      expect(state).toHaveBeenCalledTimes(1);
+      await act(async () => view.result.current.inspect());
+      expect(state).toHaveBeenCalledTimes(2);
+      expect(view.result.current.blocked).toBe(true);
+      view.rerender({ target: id(4) });
+      expect(state).toHaveBeenCalledTimes(3);
+      expect(state.mock.calls[2][0]).toBe(id(4));
+    },
+  );
+
   it('reads before mutation, serializes duplicate confirmation, and rereads after 204', async () => {
     let finish!: () => void;
     const value = adapter({

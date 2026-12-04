@@ -394,15 +394,14 @@ export function useOptionalUserBlocks() {
 export function useUserBlock(userId: string) {
   const context = useContext(UserBlocksContext);
   if (!context) throw new Error('UserBlocksProvider is required');
-  const state = context.target(userId);
+  const { target, inspect, change } = context;
+  // Reading a target publishes a new context value. Depend on the operations,
+  // not that value, so an effect that inspects on open cannot trigger itself.
   return {
-    ...state,
-    inspect: useCallback(() => context.inspect(userId), [context, userId]),
-    block: useCallback(() => context.change(userId, true), [context, userId]),
-    unblock: useCallback(
-      () => context.change(userId, false),
-      [context, userId],
-    ),
+    ...target(userId),
+    inspect: useCallback(() => inspect(userId), [inspect, userId]),
+    block: useCallback(() => change(userId, true), [change, userId]),
+    unblock: useCallback(() => change(userId, false), [change, userId]),
   };
 }
 

@@ -328,7 +328,14 @@ describe('direct messages', () => {
 
 describe('profile card', () => {
   it('shows the profile, blocks, and starts a conversation', async () => {
-    const social = fakeSocial();
+    const base = fakeSocial();
+    const social = {
+      ...base,
+      publicProfiles: {
+        ...base.publicProfiles,
+        readCustomStatus: vi.fn(async () => 'Jugando ajedrez'),
+      },
+    };
     const openDirect = vi.fn();
     const onClose = vi.fn();
     mount(
@@ -340,6 +347,7 @@ describe('profile card', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Beto' }));
     expect(dialog.getByText('Juego ajedrez')).toBeInTheDocument();
     expect(await dialog.findByText('Ajedrez')).toBeInTheDocument();
+    expect(await dialog.findByText('Jugando ajedrez')).toBeInTheDocument();
 
     const block = await dialog.findByRole('button', { name: 'Bloquear' });
     await waitFor(() => expect(block).toBeEnabled());
