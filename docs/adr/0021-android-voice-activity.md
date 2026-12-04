@@ -40,3 +40,23 @@ No session, Gateway, broker, environment or schema contract changes.
 See [Android voice ownership](0012-android-voice-client.md),
 [cross-instance signaling](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md)
 and [behavior and verification](../android-voice-activity.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — Web Audio analysis, as on Web.** React Native has no browser Web Audio
+  context.
+- **Recorded — another native dependency, an extra microphone capture, PCM transfer
+  across the bridge, recording, or a backend speaking-event contract.** Reading existing
+  RTP statistics avoids all of them.
+- **Recorded — packet counts, presence or microphone permission as the indicator.** They
+  do not measure sound.
+- **Recorded — polling as often as Web samples.** The 200 ms poll reduces native bridge
+  traffic, at the recorded cost of missing very short sounds
+  ([ADR 0020](0020-web-voice-activity.md) samples every 80 ms).
+- **Comparable — thresholds owned by Mobile.** Shared owns the timing rule so that the
+  start, hold and release values match Web's.

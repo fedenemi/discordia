@@ -20,3 +20,24 @@ The native dialog must support Android Back, cancellation, progress, and errors.
 The success message says cleanup is in progress: Servers has fenced the channel,
 while Communications and Notifications purge their own data asynchronously.
 The permission flag is a presentation hint, never client-side authorization.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — Android's system alert.** It cannot collect the channel-name field the
+  confirmation contract requires, so the dialog is a React Native `Modal`.
+- **Recorded — client-side authorization from the flag.** The flag is a presentation
+  hint; Servers remains the authority for permission and name matching.
+  [ADR 0001](0001-channel-deletion-ui.md) records why the permission is not derived
+  on the client.
+- **Recorded — automatically repeating DELETE after an uncertain result.** The dialog
+  offers a navigation refresh instead; ADR 0001 records that a retry would meet the
+  `404` of an already fenced channel.
+- **Comparable — a Mobile-specific deletion client.** One confirmed DELETE goes
+  through the shared hook and Gateway. The repository rule in
+  [AGENTS.md](../../AGENTS.md) keeps business rules in `packages/shared` and forbids
+  duplicating them in a platform.

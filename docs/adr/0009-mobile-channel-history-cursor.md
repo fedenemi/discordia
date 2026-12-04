@@ -34,3 +34,23 @@ highest revision, retaining newer live events. Refresh cancellation and readines
 are tied to the current connection; failure cannot unlock an uncertain edit.
 Received deletion tombstones stay in internal cursor tracking without rendering
 removed content. See the [message editing guide](../message-editing.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — retrying after the highest visible sequence.** The example above shows
+  the loss: after seeing 10, 11 and 13, retrying after 13 never delivers 12.
+- **Recorded — moving the anchor when older pages load.** Older pages do not move it;
+  the contiguous run is measured from the first recent page.
+- **Recorded — reading initial history at `connected`.** Mobile waits for `subscribed`,
+  sent after admission and recovery, so the live subscription covers messages committed
+  after the HTTP page.
+- **Recorded — resuming without an anchor when the first load fails.** Mobile retries
+  the initial load instead.
+- **Comparable — a Mobile-only history state.** Mobile uses the shared history state,
+  the same merge by persisted identity and sequence that
+  [ADR 0007](0007-web-channel-history-and-reconnect.md) records for Web.

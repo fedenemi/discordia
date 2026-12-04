@@ -31,3 +31,23 @@ Older responses leave the Web delete control hidden. The flag is only a
 presentation hint; the DELETE endpoint remains the security boundary. The
 current Web has no channel route, so its fallback is the same server detail
 with the removed channel absent.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — derive the permission from roles held by the client.** _Why_ rejects it:
+  it would duplicate Servers' policy and could become stale. Servers computes
+  `can_delete_channels` with the same rule DELETE applies.
+- **Recorded — a plain browser confirmation.** It would not satisfy the existing
+  name-confirmation contract (`confirm_channel_name`).
+- **Recorded — automatically repeating a DELETE whose result is unknown.** It would
+  confuse an accepted deletion with the `404` returned for an already fenced channel;
+  Web offers a navigation refresh instead.
+- **Comparable — keeping the channel visible until Communications and Notifications
+  finish purging.** The acknowledgement only states that the channel is fenced and
+  cleanup is queued, and this record defines no completion signal the client could
+  wait for.

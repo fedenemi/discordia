@@ -48,3 +48,20 @@ No dependency, environment variable or migration is added. Existing STUN/TURN
 limitations remain. Android screen reception belongs to its platform implementation;
 reserving a lane alone does not display it. Rolling back removes Web controls and
 screen views; compatible clients need a fresh call to negotiate the shared layout.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — replacing the camera with the screen.** Participants may use both.
+- **Recorded — renegotiation to start or stop sharing.** The reserved lane already
+  supports both without offer collisions.
+- **Recorded — an in-place source switch.** It adds capture replacement states without a
+  requirement; explicit stop and share keeps the privacy boundary visible.
+- **Recorded — cropping or mirroring the screen tile like the camera.** It would cut off
+  or reverse shared text.
+- **Recorded as excluded — system audio, automatic capture, recording or persistence.**
+  The picker is opened with `audio: false` and only on an explicit action.
+- **Recorded — a new offer or backend command.** None is introduced.

@@ -26,3 +26,24 @@ snapshot. The live notification feed does not alter the visible contiguous-seque
 rule above. The DIS-272 feed contract and App client are implemented, but
 automated client tests do not prove integrated delivery. DIS-273 owns the real-stack
 Web and Android acceptance and the parent badge-latency measurement.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — marking a channel read when it is opened or when a background message
+  arrives.** Neither proves that the person saw the message.
+- **Recorded — marking the highest received sequence.** It could hide an unseen gap; Web
+  proposes the last contiguous visible sequence, after the first history page.
+- **Recorded — a sequence chosen by Web for "mark all as read".** Notifications captures
+  the accessible activity in each channel itself.
+- **Recorded — clearing badges optimistically.** The client does not; the shared unread
+  owner reconciles snapshots whether the command succeeds or partially fails, and a
+  failed request stays visible and retryable.
+- **Comparable — advancing read progress from the live notification feed.** The feed
+  does not alter the visible contiguous-sequence rule;
+  [ADR 0006](0006-web-unread-indicators.md) limits it to invalidation and recovery
+  controls.

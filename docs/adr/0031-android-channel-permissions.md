@@ -2,6 +2,10 @@
 
 Status: accepted.
 
+Numbering: this record was `0023-android-channel-permissions.md` until 2026-12-04. It
+became 0031 because the number 0023 was already taken by the older
+[Web camera record](0023-web-camera.md); the decision is unchanged.
+
 ## Decision and reason
 
 - Reuse Shared's editor and Gateway adapter. Android presents choices; Servers
@@ -29,6 +33,25 @@ rules; it does not restore unsaved edits.
 No new backend contract, dependency, migration or application variable is needed.
 Native test-renderer integration does not establish installed-device acceptance.
 
-The [Shared decision](0020-channel-role-overrides-client.md) owns revisions and
+The [Shared decision](0030-channel-role-overrides-client.md) owns revisions and
 recovery; the [client guide](../channel-role-overrides.md) owns the walkthrough
 and verification commands.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — reimplementing the policy in native controls.** It would create a second
+  rulebook; Android reuses Shared's editor and Gateway adapter.
+- **Recorded — tying the entry to channel-deletion authority.** The two powers have
+  different owners and eligible actors.
+- **Recorded — an editor owner inside the Sheet, unmounted on close.** It would erase an
+  uncertain save and invite an accidental repeat.
+- **Recorded — choosing another target while a draft or unresolved save exists.** It
+  would lose work silently; explicit discard or adoption comes first.
+- **Recorded — one confirmation reused across changes.** Consent is bound to the current
+  draft, so a changed choice, target or login cannot reuse it.
+- **Recorded — a checkbox per permission.** It cannot distinguish ordinary inheritance
+  from an explicit restriction.

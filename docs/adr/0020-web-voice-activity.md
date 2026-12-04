@@ -32,3 +32,26 @@ timing. The room still owns stopping tracks, independently of analysis cleanup.
 Existing [admission and session decisions](0011-web-voice-client.md) and
 [cross-instance room signaling](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md)
 remain the surrounding contracts. See [behavior and verification](../web-voice-activity.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — a backend speaking-event contract, or broadcasting every meter change.**
+  It would add network traffic for information each receiving browser can already
+  derive.
+- **Recorded — an extra capture, or recording and storing audio.** Measuring the call's
+  existing streams avoids both.
+- **Recorded — keying activity by account.** Participant identity keeps separate tabs of
+  the same account independent.
+- **Recorded — treating the indicator as speech recognition, moderation or
+  authorization.** It detects sound, including noise.
+- **Comparable — a single threshold without a release time.** Two thresholds and a
+  250 ms release reduce flicker between words.
+- **Comparable — polling WebRTC statistics, as Android does.**
+  [ADR 0021](0021-android-voice-activity.md) uses statistics because React Native has no
+  Web Audio context, and records that its 200 ms poll may miss very short sounds. The
+  browser has Web Audio, which this decision samples every 80 ms.

@@ -46,3 +46,23 @@ Login sessions and voice admission are unchanged; media remains peer-to-peer.
 This is a screen-sharing exception to [ADR 0012](0012-android-voice-client.md).
 See Android's [MediaProjection](https://developer.android.com/media/grow/media-projection)
 and [foreground service requirements](https://developer.android.com/develop/background-work/services/fgs/service-types).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — keeping the foreground-only policy while presenting.** The call would
+  disconnect as soon as someone opens what they want to show.
+- **Recorded — keeping every call alive in the background.** It would broaden this
+  feature unnecessarily; ordinary calls still end when hidden.
+- **Recorded — leaving the camera capturing while hidden.** It stops to avoid unseen
+  camera capture and needs an explicit action to restart.
+- **Recorded — app-only capture.** It is not supported in this version; whole-display
+  capture avoids Android's separate app-selection task changing the call's visibility
+  while consent is pending.
+- **Recorded — patching WebRTC's capture service to keep audio.** A small native
+  service with separate ownership avoids it.
+- **Recorded — saved consent or automatic restart.** Android asks for consent every
+  time, and the service is never restarted automatically.
