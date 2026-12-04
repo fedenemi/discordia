@@ -58,6 +58,38 @@ surface does not add public history, manual cancellation, role administration,
 external-user selection, push notifications, a new Gateway route, or a new
 event.
 
+## Telling the recipient
+
+A member who is offered a server must not have to open its settings to find
+out. `OwnershipTransferOffersProvider` (Shared) keeps, for the whole login, the
+pending requests addressed to the signed-in user, and each client words them in
+a banner above the workspace (`features/admin/OwnershipOfferBanner.tsx`): who
+offers which server, with **Rechazar** and **Aceptar**. A confirmed answer is
+acknowledged with a toast and the banner leaves; an answer that failed or could
+not be confirmed is reported as a persistent error, never resent, and the
+pending request is read again, so the banner stays only while Servers still
+reports the offer.
+
+The owner learns about offers in three ways, all through the existing contract:
+
+- At sign-in, and after every reconnection of the session socket, it reads the
+  pending request of each server in the loaded server list.
+- `server.ownership_transfer.changed`, which Servers addresses to the outgoing
+  owner and the candidate with `data.server_id`, makes it read that server
+  again. The event carries no state, so creation, rejection, cancellation and
+  acceptance are all observed by that read.
+- A change that arrives while a read is in flight triggers exactly one more.
+
+The proposer keeps seeing the pending request in the transfer entry, which now
+asks for a second, explicit confirmation naming the member and the server
+before the proposal is sent.
+
+Known limits. Servers has no read of the offers addressed to a user, so the
+sign-in discovery costs one pending read per listed server and cannot see a
+server on a page of the list that was never loaded; such an offer appears when
+its live event arrives. A single Servers read (the pending-by-recipient index
+already exists) would replace both. No push notification is sent for an offer.
+
 ## Failure and reconciliation rules
 
 The adapter waits at most 15 seconds for each request. It never automatically

@@ -30,6 +30,7 @@ async function pickAvatar(): Promise<ProfileAvatarUpload | undefined> {
     uri: asset.uri,
     fileName: asset.fileName ?? 'avatar.jpg',
     mimeType: asset.mimeType ?? 'image/jpeg',
+    fileSize: asset.fileSize,
   };
 }
 

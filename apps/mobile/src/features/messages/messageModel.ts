@@ -1,6 +1,7 @@
 import {
   MAX_MESSAGE_ATTACHMENT_BYTES,
   MESSAGE_ATTACHMENT_TYPES,
+  type ChannelConnectionStatus,
   type ChannelMessage,
   type MessageAttachmentType,
 } from '@discordia/shared';
@@ -111,4 +112,43 @@ export function sizeLabel(bytes: number): string {
     unit += 1;
   }
   return `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
+
+/**
+ * What the message field shows. While the member may not write here, the
+ * reason replaces the prompt and the kept draft is hidden so it cannot cover
+ * it; the draft comes back with the permission.
+ */
+export function composerField(
+  sendNotice: string | undefined,
+  placeholder: string,
+  draft: string,
+): Readonly<{ editable: boolean; placeholder: string; value: string }> {
+  return sendNotice
+    ? { editable: false, placeholder: sendNotice, value: '' }
+    : { editable: true, placeholder, value: draft };
+}
+
+type ComposerChat = Readonly<{
+  draftError: string;
+  error: string;
+  status: ChannelConnectionStatus;
+}>;
+
+/**
+ * The one problem line above the message field. A send the channel rejects
+ * while it stays connected is reported nowhere else on the screen, so it
+ * belongs here. A lost or refused connection is already the status strip's
+ * text and is left to it. The draft's own error is dropped while writing is
+ * blocked, because the notice in the field already says why nothing is sent.
+ */
+export function composerProblem(
+  chat: ComposerChat,
+  attachmentError: string,
+  blocked: boolean,
+): string {
+  const terminal = chat.status === 'error' || chat.status === 'closed';
+  return (
+    (blocked ? '' : chat.draftError) || attachmentError || (terminal ? '' : chat.error)
+  );
 }

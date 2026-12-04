@@ -14,6 +14,8 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
   the app as `discordia://reset-password#…` or `discordia://invite#…`.
   `app/+native-intent.ts` sends every incoming link to the entry route, which
   reads the proof. There are no verified Android App Links.
+- Android Gateway selector on password sign-in and registration: Render or
+  localhost by USB, with a remembered choice and isolated saved credentials.
 - Google sign-in (hidden when `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is empty).
 - Device PIN: enrol, sign in with the PIN, forget the local link.
 - Session restore from SecureStore with an "unavailable, retry" state, scheduled
@@ -37,6 +39,10 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 - Reactions, including custom emojis.
 - Mentions with a picker.
 - Image and PDF attachments from the native picker.
+- Read-only channels and active mutes keep the history readable and disable the
+  composer, which shows the reason (and the time a mute ends) as its prompt.
+- A send the channel rejects is shown above the composer; a lost connection
+  stays in the status strip only.
 - Server-wide search in the right pane.
 - "Personas" in the right pane, next to "Buscar": who can see the selected text
   channel, with avatar and live presence; tapping a person opens the profile
@@ -64,8 +70,12 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 
 ### Account (`features/settings`)
 
-- Profile (name, description, avatar), activity preference, theme toggle
-  (kept across restarts).
+- Own profile summary at the top of "Vos": photo, name, activity status, custom
+  status, email, description and "Miembro desde". "Editar perfil" opens the
+  editor (name, custom status, description, avatar; an image over 5 MB is
+  refused before upload when the picker reports its size) and a confirmed save
+  shows a "Perfil guardado." toast.
+- Activity preference, theme toggle (kept across restarts).
 - Security: 2FA set-up and disable, PIN, blocked users, push switch, logout.
 
 ### Voice and calls (`features/voice`, `features/calls`)
@@ -97,6 +107,10 @@ General, Roles (with role detail), Miembros, Moderación, Invitaciones, Emojis,
 Palabras prohibidas, Métricas and Zona de riesgo, offered according to the
 permissions Servers reports. Channel permissions open from the channel sheet
 ("Permisos del canal").
+
+Transferir propiedad (in Zona de riesgo) confirms the proposal in a second step
+and shows the proposer the pending request. The member who is offered a server
+sees a banner above every tab with Aceptar and Rechazar.
 
 ### Platform status (`features/status`)
 
@@ -132,6 +146,11 @@ Limits that come from the backend contract:
   only from a profile.
 - A call needs an existing conversation id.
 - A proposed ownership transfer cannot be cancelled by the proposer.
+- Servers has no read of the ownership offers addressed to a user. The banner
+  asks each listed server for its pending request at sign-in and after a
+  reconnection; an offer for a server on a page of the list that was never
+  loaded appears only when its live event arrives. No push notification is sent
+  for an offer, so a closed app learns about it when it is opened.
 - "Quitar PIN" only forgets the local link.
 - No friends list, typing indicators, pins, replies or threads, embeds, read
   receipts, group DMs, server discovery, invitation preview, role or category

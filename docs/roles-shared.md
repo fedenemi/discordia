@@ -297,7 +297,7 @@ See Servers' [member-read contract](https://github.com/discordia-is2/discordia-s
 and [member-read and refresh sequence](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/architecture.md#member-read-and-refresh-flow)
 for the canonical wire, authorization, and snapshot behavior. Natural mute
 expiry can change the presentation while `access_version` stays equal; see
-the Servers [temporary member mute decision](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/adr/0005-temporary-member-mutes.md).
+the Servers [temporary member mute decision](https://github.com/discordia-is2/discordia-servers/blob/dev/docs/adr/0014-temporary-member-mutes.md).
 Shared uses the latest successfully received presentation, including when a
 new page has the same access revision. It adds no timer or realtime refresh,
 and neither a matching revision nor completed paging is a time-independent

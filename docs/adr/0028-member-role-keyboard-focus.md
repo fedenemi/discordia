@@ -33,3 +33,20 @@ No dependency, backend contract, environment variable or migration changes.
 
 The [role guide](../roles-ui.md#member-role-keyboard-verification) describes the
 real-browser regression and its limits.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — `aria-disabled` instead of disabled controls.** It would require
+  rebuilding activation protection; disabled controls preserve the existing mutation
+  guards.
+- **Recorded — leaving focus on the button that started the change.** A disabled button
+  can lose browser focus, and a removed role deletes its button; the stable
+  **Roles del miembro** section handles both cases.
+- **Recorded — a completion callback that refocuses the member.** None focuses an old
+  member after navigation.
+- **Recorded — trapping Tab in the inline directory.** Inline content keeps ordinary Tab
+  navigation; only the modal traps Tab and Shift+Tab.

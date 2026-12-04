@@ -8,6 +8,7 @@ import {
 import { MotionConfig } from 'motion/react';
 import { useEffect, useState } from 'react';
 
+import { Logo } from '../design/Logo';
 import { applyTheme, readStoredTheme, storeTheme } from '../design/theme';
 import { AuthScreen, type AuthServices } from '../features/auth/AuthScreen';
 import type { WorkspaceServices } from '../platform/services';
@@ -26,7 +27,7 @@ export type AppServices = AuthServices & {
 function Splash() {
   return (
     <div className="splash" role="status">
-      <span className="splash__logo" aria-hidden="true" />
+      <Logo className="splash__logo" size={64} />
       Conectando…
     </div>
   );

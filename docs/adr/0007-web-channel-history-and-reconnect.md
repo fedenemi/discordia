@@ -37,3 +37,22 @@ highest revision, retaining newer live events. Refresh cancellation and readines
 are tied to the current connection; failure cannot unlock an uncertain edit.
 Received deletion tombstones stay in internal cursor tracking without rendering
 removed content. See the [message editing guide](../message-editing.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — using the last received event as the reconnect cursor.** It could skip a
+  message when events arrive out of order; Web requests sequences after the last
+  contiguous one.
+- **Recorded — loading history before subscribing.** It would leave a gap between the
+  HTTP response and the live connection.
+- **Recorded — one cursor for both directions.** Separate "before the oldest" and
+  "after the last contiguous" cursors make both reading directions explicit.
+- **Recorded — starting the first history read at `connected`.** That event reports
+  socket readiness only. The shared adapter resolves after `subscribed`, so the read
+  cannot start while channel admission is pending.
+- **Recorded — establishing a recovery cursor when the first page fails.** Without that
+  page there is nothing contiguous to resume from; Web offers to retry the read.

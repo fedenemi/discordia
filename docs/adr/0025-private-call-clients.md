@@ -56,3 +56,31 @@ ICE-server configuration matches existing server voice: restrictive networks may
 need a later approved TURN setup. No new environment variables, native permissions,
 dependencies or App migrations are required. Rebuilt APK and audible cross-device
 acceptance remain separate from component tests and JavaScript exports.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — a call owned by a screen.** It would disappear when visiting Profile or
+  another DM.
+- **Recorded — reusing the DM socket.** It would couple calls to that socket's
+  visibility and recovery lifecycle; a separate socket costs one extra handshake.
+- **Recorded — negotiation written per platform.** It would allow different offer and
+  ICE rules on Web and Android; Shared owns negotiation without importing native WebRTC
+  into the browser.
+- **Recorded — presenting a private call as a server room.** Server room controllers
+  keep their real channel and server identity.
+- **Recorded — replaying start, accept, SDP or ICE after reconnect, or transferring the
+  call to the new endpoint.** Reconnect reads call state; uncertain commands are
+  reconciled by reads, not repeated.
+- **Recorded — ringing a single device.** Ringing every socket lets the person choose a
+  device, and the backend selects the winner.
+- **Recorded — requesting the microphone while ringing.** Incoming ringing requests
+  none; audio is created only after the consenting socket is selected.
+- **Recorded as not introduced — a new background service, push, system call
+  integration, recording or a STUN/TURN provider.** The existing screen-sharing
+  foreground service is reused. On ICE servers, current source has since moved to a
+  public STUN default with a build-time override
+  (`packages/shared/src/voice/iceServers.ts`).

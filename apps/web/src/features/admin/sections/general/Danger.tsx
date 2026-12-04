@@ -1,5 +1,6 @@
 import {
   getActiveSession,
+  ownershipProposalConfirmationText,
   useOwnershipTransfer,
   useRoleManagementMembers,
   useServerDeletion,
@@ -16,7 +17,9 @@ import './general.css';
 type Transfer = ReturnType<typeof useOwnershipTransfer>;
 
 /** Display names for a set of users; ids stay as the fallback. */
-function useNames(userIds: readonly string[]): ReadonlyMap<string, string> {
+export function useNames(
+  userIds: readonly string[],
+): ReadonlyMap<string, string> {
   const { profileNames } = useServices();
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const key = [...new Set(userIds)].sort().join(',');
@@ -63,16 +66,72 @@ function MemberPicker({ roster, ownId, value, onChange }: PickerProps) {
   );
 }
 
-/** Choose the member who would receive the server. */
+type ConfirmationProps = {
+  userId: string;
+  serverName: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+};
+
+/** Second step of a proposal: both sides are named before anything is sent. */
+function ProposalConfirmation(props: ConfirmationProps) {
+  const { userId, serverName, onCancel, onConfirm } = props;
+  const name = useNames([userId]).get(userId);
+  return (
+    <div className="general-notice" role="alert">
+      {ownershipProposalConfirmationText(name, serverName)}
+      <Button variant="ghost" onClick={onCancel}>
+        Cancelar
+      </Button>
+      <Button variant="danger" onClick={onConfirm}>
+        Confirmar propuesta
+      </Button>
+    </div>
+  );
+}
+
+type ProposeActionsProps = {
+  roster: Roster;
+  busy: boolean;
+  disabled: boolean;
+};
+
+function ProposeActions({ roster, busy, disabled }: ProposeActionsProps) {
+  return (
+    <div className="admin-toolbar">
+      {roster.hasMore ? (
+        <Button
+          variant="ghost"
+          busy={roster.loadingMore}
+          onClick={() => void roster.loadMore()}
+        >
+          Cargar más miembros
+        </Button>
+      ) : null}
+      <Button type="submit" variant="danger" busy={busy} disabled={disabled}>
+        Proponer transferencia
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Choose the member who would receive the server. Submitting only asks for
+ * confirmation; the proposal is sent from that second step, because Servers
+ * offers no way to cancel it afterwards.
+ */
 function ProposeForm({ server, admin, transfer, ownId }: ProposeProps) {
   const roster = useRoleManagementMembers(server.id, admin.roles);
   const [target, setTarget] = useState('');
+  // The membership being confirmed: another selection withdraws the question.
+  const [confirming, setConfirming] = useState('');
+  const chosen = roster.members.find((item) => item.membershipId === target);
   return (
     <form
       className="admin-stack"
       onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        if (target) void transfer.propose(target);
+        setConfirming(target);
       }}
     >
       <p className="admin-hint">
@@ -90,25 +149,23 @@ function ProposeForm({ server, admin, transfer, ownId }: ProposeProps) {
           {roster.error.message}
         </p>
       ) : null}
-      <div className="admin-toolbar">
-        {roster.hasMore ? (
-          <Button
-            variant="ghost"
-            busy={roster.loadingMore}
-            onClick={() => void roster.loadMore()}
-          >
-            Cargar más miembros
-          </Button>
-        ) : null}
-        <Button
-          type="submit"
-          variant="danger"
+      {chosen && confirming === target ? (
+        <ProposalConfirmation
+          userId={chosen.userId}
+          serverName={server.name}
+          onCancel={() => setConfirming('')}
+          onConfirm={() => {
+            setConfirming('');
+            void transfer.propose(target);
+          }}
+        />
+      ) : (
+        <ProposeActions
+          roster={roster}
           busy={transfer.busy}
           disabled={!target}
-        >
-          Proponer transferencia
-        </Button>
-      </div>
+        />
+      )}
     </form>
   );
 }

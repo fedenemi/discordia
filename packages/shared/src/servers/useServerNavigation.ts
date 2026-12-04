@@ -69,15 +69,8 @@ export function useServerNavigation(
     () => owner.setActive(options.active !== false),
     [owner, options.active],
   );
-  // The channel tree is filtered per viewer by Servers, so its live event names
-  // no channel: each client re-reads its own authorized tree once per event.
-  useLiveEvent('server.navigation.changed', (dispatch) => {
-    if (dispatch.serverId === id) owner.refresh();
-  });
-  useLiveResync((resync) => {
-    if (!resync.serverId || resync.serverId === id) owner.refresh();
-  });
   const view = observation.owner === owner ? observation.view : initial;
+  useNavigationCues(id, owner, view.data?.muteExpiresAt);
   useEffect(() => {
     if (view.data) coordinator?.observe(view.data);
   }, [coordinator, view.data]);
@@ -93,6 +86,46 @@ export function useServerNavigation(
       owner.retry();
     }, [coordinator, id, owner]),
   };
+}
+
+/** `setTimeout` keeps its delay in a signed 32-bit integer. */
+const MAX_TIMER_MS = 2_147_483_647;
+/** Re-read slightly late, so Servers' clock has passed the deadline too. */
+const MUTE_EXPIRY_MARGIN_MS = 1_000;
+
+/** Everything that makes this viewer re-read its own navigation. */
+function useNavigationCues(
+  id: string,
+  owner: NavigationOwner,
+  muteExpiresAt: string | undefined,
+) {
+  // The channel tree is filtered per viewer by Servers, so its live event names
+  // no channel: each client re-reads its own authorized tree once per event.
+  useLiveEvent('server.navigation.changed', (dispatch) => {
+    if (dispatch.serverId === id) owner.refresh();
+  });
+  useLiveResync((resync) => {
+    if (!resync.serverId || resync.serverId === id) owner.refresh();
+  });
+  // A mute changes what this member may write without moving any navigation
+  // revision, so the member's own mute event is the cue. Another member's mute
+  // changes nothing this viewer reads.
+  useLiveEvent('server.member.mute_updated', (dispatch) => {
+    const own = getActiveSession()?.identity.userId;
+    if (own && dispatch.serverId === id && dispatch.data.user_id === own)
+      owner.refresh();
+  });
+  // The deadline is known in advance, so the composer comes back when the mute
+  // ends even if that event is missed. The effect is keyed by the deadline: a
+  // re-read that still reports the same one (clock skew) schedules nothing new.
+  useEffect(() => {
+    if (!muteExpiresAt) return undefined;
+    const delay =
+      Date.parse(muteExpiresAt) - Date.now() + MUTE_EXPIRY_MARGIN_MS;
+    if (delay > MAX_TIMER_MS) return undefined;
+    const timer = setTimeout(() => owner.refresh(), Math.max(delay, 0));
+    return () => clearTimeout(timer);
+  }, [muteExpiresAt, owner]);
 }
 
 /**

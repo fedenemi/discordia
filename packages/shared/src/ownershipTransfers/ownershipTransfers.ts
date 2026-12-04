@@ -142,6 +142,35 @@ export function parseOwnershipTransfer(value: unknown): OwnershipTransfer {
   };
 }
 
+/** What the recipient reads about one offer. A name the client could not read
+ * falls back to neutral wording instead of showing an identifier.
+ */
+export function ownershipOfferText(proposer?: string, server?: string): string {
+  const offered = server ? `el servidor ${server}` : 'un servidor';
+  return `${proposer ?? 'Un miembro'} quiere transferirte ${offered}.`;
+}
+
+/** Acknowledgement shown to the recipient after Servers confirms the answer. */
+export function ownershipOfferAnswerText(
+  decision: OwnershipTransferDecision,
+  server?: string,
+): string {
+  if (decision === 'accepted')
+    return `Ahora sos propietario de ${server ?? 'ese servidor'}.`;
+  return `Rechazaste la propiedad de ${server ?? 'ese servidor'}.`;
+}
+
+/** What the owner confirms before a proposal is sent. It states the two facts
+ * that cannot be undone from the client: Servers offers no cancellation of a
+ * pending proposal, and acceptance removes the proposer's ownership.
+ */
+export function ownershipProposalConfirmationText(
+  target: string | undefined,
+  server: string,
+): string {
+  return `Vas a proponerle a ${target ?? 'este miembro'} que sea propietario de ${server}. No podés cancelar la propuesta y, si la acepta, dejás de ser propietario.`;
+}
+
 /** Keep only memberships observed in the current Servers roster. A display
  * name, role, or user UUID cannot replace this incarnation-level identity.
  */

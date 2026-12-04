@@ -26,15 +26,16 @@ const tree: ServerDetail = {
 };
 
 function harness() {
-  const events = new Set<(dispatch: LiveDispatch) => void>();
+  const events = new Map<string, Set<(dispatch: LiveDispatch) => void>>();
   const resyncs = new Set<(resync: LiveResync) => void>();
   const gateway: LiveGateway = {
     start: () => () => undefined,
     status: () => 'ready',
     onStatus: () => () => undefined,
-    onEvent(_event, handler) {
-      events.add(handler);
-      return () => void events.delete(handler);
+    onEvent(event, handler) {
+      const handlers = events.get(event) ?? new Set();
+      events.set(event, handlers.add(handler));
+      return () => void handlers.delete(handler);
     },
     onResync(handler) {
       resyncs.add(handler);
@@ -52,18 +53,25 @@ function harness() {
   const hook = renderHook(() => useServerDetail(serverId, adapter), {
     wrapper,
   });
+  const emit = (dispatch: LiveDispatch) =>
+    events.get(dispatch.event)?.forEach((handler) => handler(dispatch));
   const changed = (server = serverId) =>
-    events.forEach((handler) =>
-      handler({
-        event: 'server.navigation.changed',
-        serverId: server,
-        data: { order_version: '2' },
-      }),
-    );
+    emit({
+      event: 'server.navigation.changed',
+      serverId: server,
+      data: { order_version: '2' },
+    });
+  const muteUpdated = (userId: string, server = serverId) =>
+    emit({
+      event: 'server.member.mute_updated',
+      serverId: server,
+      data: { user_id: userId, restricted: true },
+    });
   return {
     adapter,
     hook,
     changed,
+    muteUpdated,
     resync: (scope: LiveResync) => resyncs.forEach((h) => h(scope)),
   };
 }
@@ -117,4 +125,28 @@ it('coalesces a burst of events and re-reads on a resync', async () => {
   act(() => h.resync({}));
   await flush();
   expect(h.adapter.open).toHaveBeenCalledTimes(before + 1);
+});
+
+it('re-reads its send hints on its own mute event only', async () => {
+  const h = harness();
+  await flush();
+  const muted = {
+    ...tree,
+    muteExpiresAt: '2099-01-01T00:00:00Z',
+    channels: [{ ...tree.channels[0]!, canSendMessages: false }],
+  };
+  h.adapter.open.mockResolvedValue(muted);
+  act(() => h.muteUpdated('12000000-0000-4000-8000-000000000099'));
+  act(() =>
+    h.muteUpdated(
+      session.identity.userId,
+      '20000000-0000-4000-8000-000000000002',
+    ),
+  );
+  await flush();
+  expect(h.adapter.open).toHaveBeenCalledTimes(1);
+  act(() => h.muteUpdated(session.identity.userId));
+  await flush();
+  expect(h.adapter.open).toHaveBeenCalledTimes(2);
+  expect(h.hook.result.current.data).toMatchObject(muted);
 });

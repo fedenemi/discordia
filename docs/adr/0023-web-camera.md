@@ -46,3 +46,22 @@ stay beside camera controls and do not become whole-call failures.
 No dependency, environment variable or migration is added. Existing no-STUN/TURN
 connectivity remains unchanged. Rollback uses the previous audio-only Web UI;
 compatible clients must start a fresh call to negotiate video lanes.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — capture owned by the screen.** Navigation would interrupt the camera.
+- **Recorded — playing a combined audio/video stream.** It would duplicate audio and
+  bypass the existing local volume and mute controls.
+- **Recorded — guessing the video from stream order.** It would confuse the camera with
+  the independently reserved screen lane.
+- **Recorded — taking the camera receiver from `ontrack`.** That event may arrive before
+  the answerer adopts the track; the receiver is read from the negotiated MID layout
+  after SDP completes.
+- **Recorded — a new backend permission, signaling command or recording.** None is
+  added; channel admission remains the existing Servers decision.
+- **Recorded — turning camera errors into whole-call failures.** They stay beside the
+  camera controls and audio continues.

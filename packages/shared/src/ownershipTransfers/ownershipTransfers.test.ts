@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ServerMemberRef } from '../roles/memberRoles';
 import {
+  ownershipOfferAnswerText,
+  ownershipOfferText,
+  ownershipProposalConfirmationText,
   ownershipTransferCandidates,
   parseOwnershipTransfer,
 } from './ownershipTransfers';
@@ -46,6 +49,35 @@ describe('ownership transfer contract', () => {
     { ...wireTransfer('cancelled'), to_user_id: null },
   ])('rejects an inconsistent or incomplete audit', (value) => {
     expect(() => parseOwnershipTransfer(value)).toThrow();
+  });
+});
+
+describe('ownership transfer wording', () => {
+  it('names the proposer and the server, or stays neutral without them', () => {
+    expect(ownershipOfferText('Beto', 'Ajedrez')).toBe(
+      'Beto quiere transferirte el servidor Ajedrez.',
+    );
+    expect(ownershipOfferText()).toBe(
+      'Un miembro quiere transferirte un servidor.',
+    );
+  });
+
+  it('acknowledges the answer Servers confirmed', () => {
+    expect(ownershipOfferAnswerText('accepted', 'Ajedrez')).toBe(
+      'Ahora sos propietario de Ajedrez.',
+    );
+    expect(ownershipOfferAnswerText('rejected')).toBe(
+      'Rechazaste la propiedad de ese servidor.',
+    );
+  });
+
+  it('warns the owner that a proposal cannot be cancelled', () => {
+    expect(ownershipProposalConfirmationText('Beto', 'Ajedrez')).toBe(
+      'Vas a proponerle a Beto que sea propietario de Ajedrez. No podés cancelar la propuesta y, si la acepta, dejás de ser propietario.',
+    );
+    expect(ownershipProposalConfirmationText(undefined, 'Ajedrez')).toContain(
+      'a este miembro',
+    );
   });
 });
 

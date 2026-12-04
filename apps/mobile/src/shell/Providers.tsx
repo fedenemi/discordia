@@ -4,6 +4,7 @@ import {
   LiveGatewayProvider,
   LiveProfileRefresh,
   NotificationSessionProvider,
+  OwnershipTransferOffersProvider,
   PresenceProvider,
   PrivateCallsProvider,
   VoiceRoomProvider,
@@ -27,6 +28,7 @@ import { useTheme } from '../design/theme';
 import {
   directAdapter,
   liveGateway,
+  ownershipTransfersAdapter,
   presenceAdapter,
   privateCallOptions,
   readProfileSummaries,
@@ -184,7 +186,8 @@ function PresenceActivity({ children }: { children: ReactNode }) {
 
 /**
  * Session-scoped owners for the signed-in workspace, in dependency order:
- * toasts (used by everything below), the session socket, server metadata, unread activity, then
+ * toasts (used by everything below), the session socket, server metadata, unread activity,
+ * ownership offers, then
  * blocks, presence, direct messages, the voice room and private calls. They mount with the workspace and
  * unmount on logout, which closes their sockets and drops every cached item of
  * the previous account.
@@ -201,22 +204,24 @@ export function WorkspaceProviders({ children }: { children: ReactNode }) {
             liveAdapter={unreadLiveAdapter}
             canAlert={canAlert}>
             <NotificationLifecycle />
-            <UserBlocksProvider adapter={userBlocksAdapter}>
-              <PresenceProvider adapter={presenceAdapter} bindLifecycle={bindPresence}>
-                <DirectMessagesProvider
-                  adapter={directAdapter}
-                  names={readProfileSummaries}
-                  bindLifecycle={bindDirect}>
-                  <VoiceRoomProvider options={voiceRoomOptions}>
-                    <PrivateCallsProvider
-                      options={privateCallOptions}
-                      bindLifecycle={bindCalls}>
-                      <PresenceActivity>{children}</PresenceActivity>
-                    </PrivateCallsProvider>
-                  </VoiceRoomProvider>
-                </DirectMessagesProvider>
-              </PresenceProvider>
-            </UserBlocksProvider>
+            <OwnershipTransferOffersProvider adapter={ownershipTransfersAdapter}>
+              <UserBlocksProvider adapter={userBlocksAdapter}>
+                <PresenceProvider adapter={presenceAdapter} bindLifecycle={bindPresence}>
+                  <DirectMessagesProvider
+                    adapter={directAdapter}
+                    names={readProfileSummaries}
+                    bindLifecycle={bindDirect}>
+                    <VoiceRoomProvider options={voiceRoomOptions}>
+                      <PrivateCallsProvider
+                        options={privateCallOptions}
+                        bindLifecycle={bindCalls}>
+                        <PresenceActivity>{children}</PresenceActivity>
+                      </PrivateCallsProvider>
+                    </VoiceRoomProvider>
+                  </DirectMessagesProvider>
+                </PresenceProvider>
+              </UserBlocksProvider>
+            </OwnershipTransferOffersProvider>
             <ToastHost />
           </NotificationSessionProvider>
         </ServerMetadataSessionProvider>

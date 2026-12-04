@@ -52,3 +52,33 @@ The [listening contract](../../../discordia-infra/docs/contracts/voice-listening
 now separates participation from speech. Role-denied speech joins without capture;
 capability loss stops outgoing tracks while preserving playback. Restoration stays
 muted until explicit action. Native and production audio remain separate evidence.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — an `Authorization` header on the browser socket.** The browser
+  `WebSocket` cannot attach one.
+- **Recorded in [Gateway ADR 0004](../../../discordia-gateway/docs/adr/0004-browser-websocket-authentication.md)
+  — a token in the URL, ambient refresh cookies or a one-use ticket.** That record
+  rejects them: a URL token leaks to request logs, cookies raise CSRF and origin
+  questions, and a ticket needs a new issuance route and a shared store.
+- **Recorded — treating a valid login session, or `connected`, as room admission.** A
+  session alone grants no channel access; Web waits for `voice_joined` and Servers stays
+  the authority for `connect_voice`.
+- **Recorded — identifying peers by login-session ID.** Temporary participant IDs keep
+  voice negotiation separate from private login-session IDs.
+- **Recorded — another signaling command to resolve simultaneous offers.** Deterministic
+  offer ownership (the smaller participant ID offers) avoids it.
+- **Recorded — closing only `/ws` on departure.** Already connected peer audio would
+  keep running.
+- **Recorded — configuring a STUN/TURN provider in this decision.** The record avoids
+  choosing a provider or exposing a credential in the client build until a real test
+  shows the need. Current source has since changed this point:
+  `packages/shared/src/voice/iceServers.ts` defaults to one public STUN server and
+  accepts a build-time list (`VITE_ICE_SERVERS`); no TURN relay is configured by default.
+- **Recorded in [Communications ADR 0001](../../../discordia-communications/docs/adr/0001-peer-to-peer-webrtc.md)
+  — a media server (LiveKit or a self-hosted SFU).** That record rejects it for its
+  infrastructure and operational cost; here the backend neither carries nor stops audio.
