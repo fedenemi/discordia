@@ -27,7 +27,7 @@ import {
   selectedGateway,
 } from '../../platform/gatewayEnvironment';
 import { GatewaySelector } from './GatewaySelector';
-import { LoginView } from './LoginView';
+import { FormError, LoginView } from './LoginView';
 import { PinLoginView } from './PinViews';
 import { RecoveryView, ResetView } from './RecoveryViews';
 import { RegisterView } from './RegisterView';
@@ -55,6 +55,8 @@ type AuthScreenProps = {
   services: AuthServices;
   /** The account linked to this device's PIN, when one is saved. */
   pinAccount?: PinAccountReference;
+  /** Why sign-in is showing when the session ended on its own (it expired). */
+  notice?: string;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
   /** An offline saved session must not force the user back to PIN mode. */
@@ -132,10 +134,12 @@ function useLocalGatewayWarning(enabled: boolean) {
 
 function AuthCard({
   view,
+  notice,
   localUnavailable,
   children,
 }: {
   view: AuthView;
+  notice?: string;
   localUnavailable: boolean;
   children: React.ReactNode;
 }) {
@@ -162,6 +166,8 @@ function AuthCard({
         Discordia
       </Text>
       <Text style={{ color: colors.textMuted }}>{LEADS[view]}</Text>
+      {/* Both ways back in show it: the PIN view is the first one when a PIN is saved. */}
+      <FormError message={view === 'login' || view === 'pin' ? notice : undefined} />
       {localUnavailable ? (
         <Text accessibilityLiveRegion="polite" style={{ color: colors.textMuted }}>
           No pudimos conectar con Local. Revisá el USB y que el servidor esté levantado.
@@ -203,7 +209,10 @@ export function AuthScreen(props: AuthScreenProps) {
             <Animated.View entering={ZoomIn.springify()}>
               <Logo size={64} />
             </Animated.View>
-            <AuthCard view={view} localUnavailable={localUnavailable}>
+            <AuthCard
+              view={view}
+              notice={props.notice}
+              localUnavailable={localUnavailable}>
               {content(props, view, setView, setPasswordStep)}
             </AuthCard>
           </ScrollView>

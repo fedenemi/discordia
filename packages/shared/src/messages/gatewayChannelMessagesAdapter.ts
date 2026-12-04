@@ -668,13 +668,18 @@ class GatewayChannelMessagesConnection implements ChannelMessagesConnection {
 export function createGatewayChannelMessagesAdapter(
   apiBaseUrl: string,
   openSocket: (url: string, accessToken: string) => WebSocket,
+  fetchImplementation: typeof fetch = fetch,
 ): ChannelMessagesWithHistoryAdapter {
   const url = new URL('/ws', apiBaseUrl);
   if (url.protocol === 'https:') url.protocol = 'wss:';
   else if (url.protocol === 'http:') url.protocol = 'ws:';
   else throw new Error('Unsupported Gateway URL protocol');
   return {
-    loadHistory: createGatewayChannelHistory(apiBaseUrl, getActiveSession),
+    loadHistory: createGatewayChannelHistory(
+      apiBaseUrl,
+      getActiveSession,
+      fetchImplementation,
+    ),
     connect(context, listener) {
       const session = getActiveSession();
       if (!session?.accessToken || context.signal?.aborted) {

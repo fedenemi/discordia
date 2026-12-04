@@ -1,4 +1,5 @@
 import {
+  takeSessionResume,
   useAuthSession,
   useNotificationSession,
   useOwnProfile,
@@ -426,11 +427,21 @@ function Rail({ state }: { state: ReturnType<typeof useWorkspaceState> }) {
   );
 }
 
-/** Navigation to people and to notification targets. */
+/**
+ * Navigation to people and to notification targets, and the return to the
+ * channel that was open when the previous session of this user expired.
+ */
 function useDestinations(state: ReturnType<typeof useWorkspaceState>) {
   const { select, setOverlay } = state;
   const directs = useDirects();
   const [focus, setFocus] = useState<{ serverId: string; channelId: string }>();
+  const userId = useAuthSession().session?.identity.userId;
+  useEffect(() => {
+    const resume = userId ? takeSessionResume(userId) : undefined;
+    if (!resume) return;
+    setFocus(resume);
+    select(resume.serverId);
+  }, [userId, select]);
   const people = useMemo<PeopleActions>(
     () => ({
       openProfile: (userId) => setOverlay({ kind: 'profile', userId }),

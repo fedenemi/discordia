@@ -15,6 +15,15 @@ chooses the delivery mode, supplies browser-only pieces and injects the result.
 | Refresh  | `createSessionRefresh` from shared                  | Scheduled one minute before the access token expires, single-flight. A rejected credential clears the session; any other failure backs off and retries.         |
 | Logout   | `logOut()`                                          | Revokes best-effort, then always clears the local session.                                                                                                      |
 
+Feature calls go through `createSessionFetch`, which `platform/session.ts`
+passes to `createGatewayWorkspaceServices`: a Gateway `401 invalid_session`
+renews once through the same single-flight refresh and repeats the request. A
+rejected credential ends the login with `expireActiveSession`, so `App` shows
+the expiry notice on the sign-in screen and `Workspace` returns the same user to
+the text channel they had open (`takeSessionResume`). Nothing about it is
+written to browser storage. See
+[the decision](../../../docs/adr/0030-session-expiry-during-use.md).
+
 Restoration rejects both when there is no saved login and when the server
 cannot be reached, and the two cannot be told apart from the page (the cookie is
 unreadable), so either one shows the sign-in screen.

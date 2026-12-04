@@ -1,5 +1,7 @@
 import {
+  SESSION_EXPIRED_NOTICE,
   useAuthSession,
+  useSessionExpired,
   useSessionRestoration,
   type PlatformStatusReader,
   type RecoveryCredentials,
@@ -61,10 +63,15 @@ type AppProps = {
  * Restoration rejects both when there is no saved login and when the server
  * cannot be reached; the two are indistinguishable here, so either one shows
  * the sign-in screen and nothing is discarded (the cookie is not readable).
+ *
+ * A session that ends while the workspace is open is different: the sign-in
+ * screen then says that it expired, and the workspace returns to the channel
+ * that was open once the same user is back (`Workspace`).
  */
 export function App({ services, resetCredentials, invitationToken }: AppProps) {
   const { theme, toggle } = useTheme();
   const { session } = useAuthSession();
+  const expired = useSessionExpired();
   const restoration = useSessionRestoration(services.restoreSession);
   const { startSessionRefresh } = services;
 
@@ -93,6 +100,7 @@ export function App({ services, resetCredentials, invitationToken }: AppProps) {
     return (
       <AuthScreen
         services={services}
+        notice={expired ? SESSION_EXPIRED_NOTICE : undefined}
         resetCredentials={resetCredentials}
         invitationToken={invitationToken}
       />
