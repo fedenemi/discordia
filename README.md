@@ -200,7 +200,7 @@ withdrawal. Accepted/pending and completed purge remain separate. See the
 [deletion UI guide](docs/server-deletion-ui.md) for lifecycle, storage, checks and
 the separate browser/Android acceptance record.
 
-The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#agreed-owner-api-v1--awaiting-dis-310)
+The [agreed owner-deletion API](../discordia-servers/docs/adr/0008-server-deletion-events.md#owner-api-v1)
 defines explicit owner confirmation, a stable operation with a lossless revision,
 and requester/current-staff status recovery after membership removal. Backend
 routes require DIS-310. Shared implements the optional `ServersAdapter.deletion`
