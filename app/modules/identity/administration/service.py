@@ -5,6 +5,9 @@ permission to enumerate private account emails. The narrow repository boundary
 keeps authorization and continuation policy independent of SQLAlchemy.
 Reactivation applies the same staff authority while coordinating one atomic
 state, audit and credential transition through an operation-specific contract.
+The staff grant at the end of this module is the one transition without a staff
+actor: it is the operator bootstrap that creates the first staff account, and it
+is reachable only from the ``grant_staff`` command, never from an HTTP route.
 """
 
 from collections.abc import Callable
@@ -308,3 +311,91 @@ async def suspend_account(
                 session_id=session_id,
                 revoked_at=suspended_at,
             )
+
+
+@dataclass(frozen=True, slots=True)
+class LockedStaffCandidate:
+    """Expose the locked account state that decides whether a grant changes anything."""
+
+    user_id: UUID
+    status: AccountStatus
+    security_version: int
+    is_staff: bool
+
+
+@dataclass(frozen=True, slots=True)
+class StaffGrantResult:
+    """Report what one grant command changed, without credentials or the email."""
+
+    user_id: UUID
+    newly_granted: bool
+    status: AccountStatus
+    revoked_sessions: int
+
+
+class StaffGrantRepository(Protocol):
+    """Own the atomic writes of one operator staff grant.
+
+    The account is found and locked by its normalized email before any session is
+    touched, matching login, refresh, reset, suspension and reactivation. Audit and
+    outbox rows are staged in the same transaction as the flag, so a failure leaves
+    the account exactly as it was.
+    """
+
+    def transaction(self) -> AbstractAsyncContextManager: ...
+
+    async def lock_account_by_email(self, email: str) -> LockedStaffCandidate | None: ...
+
+    async def mark_staff(
+        self, user_id: UUID, security_version: int, changed_at: datetime
+    ) -> None: ...
+
+    async def revoke_sessions(self, user_id: UUID, revoked_at: datetime) -> list[UUID]: ...
+
+    def record_staff_grant(
+        self, user_id: UUID, security_version: int, changed_at: datetime
+    ) -> None: ...
+
+    def add_revocation_event(
+        self, user_id: UUID, session_id: UUID, revoked_at: datetime
+    ) -> None: ...
+
+
+async def grant_staff_by_email(repository: StaffGrantRepository, email: str) -> StaffGrantResult:
+    """Give one existing account global staff authority as an operator bootstrap.
+
+    Every other administrative transition requires a staff actor, so the first
+    staff account cannot be created through the API. This function has no actor
+    check on purpose: its authority is possession of the operator database
+    identity used by the ``grant_staff`` command. It must never be wired to an
+    HTTP route, because that would let any caller promote an account.
+
+    The grant is a security transition like suspension. It advances the security
+    version, which invalidates access tokens issued before the grant, and revokes
+    the account's open sessions with reason ``staff_change`` so that no session or
+    realtime socket keeps running with the staff state it was opened with. The
+    account signs in again and that new session carries staff authority. The
+    ``bootstrap`` audit action has no actor and is recorded at the new version;
+    one revocation event per newly revoked session reuses the existing outbox
+    contract so Communications closes sockets that are already open.
+
+    An account that is already staff is a no-op: repeating the command does not
+    advance the version, add audit history or revoke a later login. A suspended
+    account can be granted staff, but it still cannot sign in until it is
+    reactivated; the result carries the status so the operator is told. The email
+    is normalized exactly as registration and login normalize it.
+    """
+    async with repository.transaction():
+        account = await repository.lock_account_by_email(email.strip().lower())
+        if account is None:
+            raise AdministrativeAccountNotFoundError
+        if account.is_staff:
+            return StaffGrantResult(account.user_id, False, account.status, 0)
+        changed_at = datetime.now(UTC)
+        next_security_version = account.security_version + 1
+        await repository.mark_staff(account.user_id, next_security_version, changed_at)
+        revoked = await repository.revoke_sessions(account.user_id, changed_at)
+        repository.record_staff_grant(account.user_id, next_security_version, changed_at)
+        for session_id in revoked:
+            repository.add_revocation_event(account.user_id, session_id, changed_at)
+        return StaffGrantResult(account.user_id, True, account.status, len(revoked))

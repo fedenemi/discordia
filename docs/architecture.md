@@ -335,6 +335,26 @@ or revoke a subsequent login. Reactivation does not issue credentials. The
 isolated Users/Gateway runner verifies this contract using fixture-only suspension,
 without requiring the separate administrative suspension endpoint.
 
+## Operator staff grant
+
+`identity/administration/grant_staff.py` is the one administrative transition
+without a staff actor and without a route: a command an operator runs to give an
+existing account, found by normalized email, global staff authority. It exists
+because every HTTP transition requires a staff caller, so the first one cannot be
+created through the API. Its authority is possession of the database migration
+settings; nothing in the application factory or startup imports it.
+
+The command only composes a one-shot engine and translates outcomes into exit
+codes. `grant_staff_by_email` in the administration service owns the policy and
+the SQLAlchemy adapter owns the writes, in the same account-first transaction as
+suspension and reactivation: set `is_staff`, advance `security_version`, record a
+`staff_granted` action with origin `bootstrap` and no actor at the new version,
+revoke open sessions with reason `staff_change`, and stage their standard
+revocation events. The version advance is required as well as wanted, because
+`account_actions` allows one action per account version. An account that is
+already staff is a no-op. Usage is in the
+[README](../README.md#granting-platform-staff).
+
 ## Persistence and lifecycle
 
 Users owns the `discordia_users` PostgreSQL database. API operations use the
