@@ -34,6 +34,8 @@ jobs:
         run: node scripts/audit-npm-vulnerabilities.mjs
       - name: Validate all workspaces
         run: npm run validate
+      - name: Test Android build target rules
+        run: node --test scripts/android-build-target.test.mjs
       - name: Build web runtime image
         run: docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL="$VITE_API_BASE_URL" --tag discordia-web:ci .
       - name: Verify runtime identity

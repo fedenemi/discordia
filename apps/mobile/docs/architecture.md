@@ -131,8 +131,13 @@ Server administration is a full-screen modal with its own level stack
 | `platform/cryptoPolyfill.ts`                   | `crypto` functions the shared package expects                                              |
 
 Expo Go cannot load the native modules; use a development or release build.
-`scripts/build-local-android.mjs` at the repository root builds the APK used by
-the local stack.
+`scripts/build-local-android.mjs` at the repository root builds the standalone APK
+inside `Dockerfile.local`, both for the local stack and for the `Android APK`
+workflow that attaches it to GitHub releases. `scripts/android-build-target.mjs`
+picks the target from the Gateway origin: `http://<IPv4>` is the LAN testing build
+with cleartext traffic, and an HTTPS origin is the published build with cleartext
+disabled. Both carry the generated project's debug signature; see
+[Android APK](../../../README.md#android-apk) for the variables and limits.
 
 ## Services and tests
 

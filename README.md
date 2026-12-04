@@ -98,7 +98,8 @@ The wrapper prints its absolute output path; rerun and reinstall after source or
 LAN address changes. Infra's optional `GOOGLE_SERVICES_JSON` path adds the Firebase
 Android config as a BuildKit secret to enable push. This local signing key and HTTP policy are unsuitable for
 public distribution. See [Infra LAN setup](../discordia-infra/docs/local-infrastructure.md#lan-refresh-and-android-testing)
-for configuration and physical-phone smoke checks.
+for configuration and physical-phone smoke checks. For an APK that talks to the
+deployed Gateway over HTTPS, use the workflow described in [Android APK](#android-apk).
 
 The root install applies two version-pinned security backports for braces and
 decode-uri-component, which have no compatible published fixes for this workspace.
@@ -481,6 +482,54 @@ docker build -f apps/web/Dockerfile --build-arg VITE_API_BASE_URL=http://localho
 ```
 
 Web and Mobile remain separate build outputs and can be delivered independently. See each application's `docs` directory for design references and the Gateway integration constraints. Existing backend integration gaps are not resolved by this reorganization.
+
+## Android APK
+
+The `Android APK` workflow (`.github/workflows/android-apk.yml`) builds the standalone
+APK in GitHub Actions with the same `apps/mobile/Dockerfile.local` builder that Infra's
+`scripts/local-up.sh` uses, and publishes it:
+
+- **Published release.** Publishing a GitHub release attaches
+  `discordia-android-<tag>.apk`, its `.sha256` and `build-info.json` to that release.
+- **Manual run.** **Actions → Android APK → Run workflow** uploads the same three files,
+  named after the commit, as the `discordia-android-apk` workflow artifact for 30 days.
+
+Configure it under **Settings → Secrets and variables → Actions → Variables**. Both
+values are compiled into the APK, so they are variables and never secrets:
+
+| Variable                   | Required | Purpose                                                                                                                     |
+| -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `ANDROID_API_BASE_URL`     | Yes      | Credential-free HTTPS origin of the deployed Gateway, without a path. The run fails before building when it is not HTTPS.   |
+| `ANDROID_GOOGLE_CLIENT_ID` | No       | Public Web OAuth client ID passed as `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Empty hides Google login, as in the local testing APK. |
+
+`scripts/android-build-target.mjs` derives the build target from the Gateway origin. An
+HTTPS origin produces an APK with Android cleartext traffic disabled, and the build fails
+unless the packaged manifest agrees; `http://<IPv4>` remains the LAN testing build with
+cleartext enabled. Any other origin is rejected. `build-info.json` records the origin,
+source revision, `cleartext_http`, `signing` and `push_notifications` of each APK.
+
+Limits of the published APK:
+
+- **Debug signature.** The release variant is signed with the debug key of the generated
+  Android project (`"signing": "debug-key"`), not with a release key. It installs as a
+  sideloaded APK only: enable installation from unknown sources, and it cannot be
+  uploaded to Google Play. A release-signed build would need a private keystore kept out
+  of Git, repository secrets for the keystore, its password, the key alias and the key
+  password, a release `signingConfig` in the generated Gradle project fed from those
+  values (for example through an Expo config plugin), and a workflow step that mounts
+  them as BuildKit secrets. Changing the signing certificate requires uninstalling the
+  debug-signed APK first, and registering the new SHA-1 on the Google OAuth Android
+  client.
+- **No push notifications.** The workflow supplies no Firebase `google-services.json`, so
+  `push_notifications` is `false` and the app hides its push controls. Supplying it would
+  follow the `google_services` BuildKit secret and `GOOGLE_SERVICES_SHA256` argument
+  that the Dockerfile already accepts.
+- **Public STUN only.** `EXPO_PUBLIC_ICE_SERVERS` is not a build argument of the
+  Dockerfile, so voice and calls use public STUN without a TURN relay.
+
+The workflow was linted with actionlint but, as of 2026-12-04, has not run on GitHub
+Actions. Infra's [deployment guide](../discordia-infra/docs/deployment.md#android-apk)
+explains where the APK fits in a release.
 
 ## Migration origin
 

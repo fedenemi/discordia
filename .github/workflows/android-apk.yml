@@ -1,0 +1,97 @@
+name: Android APK
+# Builds the standalone Android APK with the same containerized builder as the
+# local stack and publishes it: attached to a published GitHub release, or as a
+# workflow artifact on a manual run. The APK is signed with the debug key of the
+# generated project; see README.md "Android APK" before distributing it.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Repository variables, never secrets: both values ship inside the APK.
+      ANDROID_API_BASE_URL: ${{ vars.ANDROID_API_BASE_URL }}
+      ANDROID_GOOGLE_CLIENT_ID: ${{ vars.ANDROID_GOOGLE_CLIENT_ID }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+    outputs:
+      apk: ${{ steps.package.outputs.apk }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 22.22.3
+      - name: Test Android build target rules
+        run: node --test scripts/android-build-target.test.mjs
+      - name: Require an HTTPS Gateway origin
+        run: |
+          node --input-type=module --eval '
+          import { resolveAndroidBuildTarget } from "./scripts/android-build-target.mjs";
+          const target = resolveAndroidBuildTarget(process.env.ANDROID_API_BASE_URL);
+          if (target.cleartext) {
+            throw new Error("A published APK requires an HTTPS ANDROID_API_BASE_URL.");
+          }
+          '
+      - name: Build APK
+        run: |
+          docker buildx build --file apps/mobile/Dockerfile.local \
+            --build-arg "EXPO_PUBLIC_API_BASE_URL=$ANDROID_API_BASE_URL" \
+            --build-arg "EXPO_PUBLIC_GOOGLE_CLIENT_ID=$ANDROID_GOOGLE_CLIENT_ID" \
+            --build-arg "APP_SOURCE_REVISION=$GITHUB_SHA" \
+            --build-arg "APP_SOURCE_DIRTY=false" \
+            --output "type=local,dest=$RUNNER_TEMP/android" .
+      - name: Name and checksum the APK
+        id: package
+        working-directory: ${{ runner.temp }}/android
+        run: |
+          label="${RELEASE_TAG:-${GITHUB_SHA::12}}"
+          apk="discordia-android-${label//\//-}.apk"
+          mv discordia-local.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          cat build-info.json "$apk.sha256"
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: discordia-android-apk
+          path: |
+            ${{ runner.temp }}/android/${{ steps.package.outputs.apk }}
+            ${{ runner.temp }}/android/${{ steps.package.outputs.apk }}.sha256
+            ${{ runner.temp }}/android/build-info.json
+          if-no-files-found: error
+          retention-days: 30
+  release:
+    name: Attach APK to release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      APK: ${{ needs.build.outputs.apk }}
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: discordia-android-apk
+          path: apk
+      - name: Attach APK to the release
+        run: |
+          gh release upload "$RELEASE_TAG" \
+            "apk/$APK" "apk/$APK.sha256" "apk/build-info.json" \
+            --repo "$GITHUB_REPOSITORY" --clobber
