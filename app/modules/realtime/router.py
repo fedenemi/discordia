@@ -8,6 +8,7 @@ permission and never treats RabbitMQ as message history.
 """
 
 import json
+import logging
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -87,6 +88,7 @@ from app.modules.realtime.voice_schemas import (
     VoiceWatch,
 )
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["realtime"])
 
 
@@ -853,6 +855,7 @@ async def websocket_connection(
 
     await websocket.accept()
     manager.connect(websocket, current_user_id, current_session_id)
+    logger.info("WebSocket opened for user %s, session %s", current_user_id, current_session_id)
     await manager.send_json(websocket, ConnectedEvent().model_dump(mode="json"))
 
     try:
@@ -866,13 +869,9 @@ async def websocket_connection(
                 break
             if data is None:
                 continue
+            logger.debug("WebSocket command %.64s", data.get("type"))
             if not await _dispatch_chat_command(
-                websocket,
-                current_user_id,
-                data,
-                access_verifier,
-                message_service,
-                manager,
+                websocket, current_user_id, data, access_verifier, message_service, manager
             ):
                 break
 
@@ -882,3 +881,4 @@ async def websocket_connection(
         await websocket.close(code=1013)
     finally:
         await manager.disconnect(websocket)
+        logger.info("WebSocket closed for user %s, session %s", current_user_id, current_session_id)

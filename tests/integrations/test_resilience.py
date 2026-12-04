@@ -17,6 +17,7 @@ from app.core.config import (
     Settings,
     UsersSettings,
 )
+from app.core.request_context import bound_request_id
 from app.integrations.activity_preferences import HttpActivityPreferences
 from app.integrations.channel_access import (
     DefaultChannelAccessVerifier,
@@ -425,6 +426,19 @@ async def test_every_inter_service_read_retries_a_transient_failure(case):
         assert value == expected
     assert len(dependency.requests) == 3
     assert time.sleeps == pytest.approx([0.1, 0.2])
+
+
+@pytest.mark.parametrize("case", ADAPTER_READS)
+async def test_every_attempt_of_a_read_forwards_the_request_id(case):
+    name, body, _expected, call = ADAPTER_READS[case]
+    dependency = Dependency(503, body=body)
+    async with dependency.client() as client:
+        with bound_request_id("kong-request-0001"):
+            await _outcome(call(client, reads_for(FakeTime(), name)))
+        await _outcome(call(client, reads_for(FakeTime(), name)))
+
+    forwarded = [request.headers.get("X-Request-ID") for request in dependency.requests]
+    assert forwarded == ["kong-request-0001", "kong-request-0001", None]
 
 
 @pytest.mark.parametrize("case", ADAPTER_READS)

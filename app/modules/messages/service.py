@@ -1,5 +1,6 @@
 """Application service for channel text messages and history."""
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +36,8 @@ from app.modules.messages.schemas import (
     MessageResult,
     SendMessageCommand,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MessageService:
@@ -128,7 +131,14 @@ class MessageService:
         Live distribution deliberately happens after this method returns so a broker
         outage cannot make the router lie about whether MongoDB accepted the message.
         """
-        return await self._repository.save_message(command)
+        result = await self._repository.save_message(command)
+        logger.info(
+            "Message %s stored in channel %s (sequence %s)",
+            result.id,
+            result.channel_id,
+            result.sequence,
+        )
+        return result
 
     async def edit_message(self, command: EditMessageCommand) -> MessageResult:
         """Persist an author's text edit before any live delivery is attempted.
@@ -137,7 +147,14 @@ class MessageService:
         second connection cannot overwrite a newer result with an old read. This
         returns the committed state for the sender acknowledgement and fan-out.
         """
-        return await self._repository.edit_message(command)
+        result = await self._repository.edit_message(command)
+        logger.info(
+            "Message %s edited in channel %s (revision %s)",
+            result.id,
+            result.channel_id,
+            result.revision,
+        )
+        return result
 
     async def delete_message(
         self, command: DeleteMessageCommand, access_verifier: ChannelAccessVerifier
@@ -159,7 +176,14 @@ class MessageService:
             command.requester_id, command.channel_id, server_id
         ):
             raise MessageNotFoundError("Message not found")
-        return await self._repository.delete_message(command)
+        result = await self._repository.delete_message(command)
+        logger.info(
+            "Message %s deleted in channel %s (revision %s)",
+            result.id,
+            result.channel_id,
+            result.revision,
+        )
+        return result
 
     async def get_channel_history(
         self,

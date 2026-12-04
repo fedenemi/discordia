@@ -21,6 +21,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, field_validator
 from pymongo.errors import PyMongoError
 
+from app.core.request_context import start_shared_task
 from app.integrations.activity_preferences import PreferencesUnavailable
 from app.modules.presence.service import effective_presence_for_activity
 from app.modules.realtime.adapter import FanoutPublishError
@@ -313,7 +314,7 @@ class PresenceCoordinator:
         if task is None and len(self.listeners) >= MAX_HINT_LISTENERS:
             return
         if task is None or task.done():
-            self.listeners[user_id] = asyncio.create_task(self._listen(user_id))
+            self.listeners[user_id] = start_shared_task(self._listen(user_id))
 
     async def _listen(self, user_id):
         """Ignore hint content and reread authorities; transient loss is reconciled."""

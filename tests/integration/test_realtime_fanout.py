@@ -11,6 +11,7 @@ import pytest
 from dotenv import dotenv_values
 
 from app.core.config import RabbitMQSettings
+from app.core.request_context import bound_request_id, current_request_id, start_shared_task
 from app.integrations.fanout import RabbitMQFanoutAdapter
 from app.integrations.rabbitmq import RabbitMQRevocationConsumer
 from app.modules.realtime.adapter import MemoryFanoutAdapter
@@ -89,6 +90,39 @@ async def test_two_process_adapters_receive_the_same_channel_event() -> None:
         await second_messages.aclose()
         await first.close()
         await second.close()
+
+
+async def test_live_event_carries_the_publishing_request_id_to_the_receiving_process() -> None:
+    """Prove the AMQP correlation_id survives the broker and rebinds the receiving listener."""
+    settings = _settings()
+    publisher = RabbitMQFanoutAdapter(settings)
+    receiver = RabbitMQFanoutAdapter(settings)
+    channel_id = uuid4()
+    await receiver.prepare_subscription(channel_id)
+    events = receiver.subscribe(channel_id)
+
+    async def receive_two() -> list[tuple[str, str | None]]:
+        seen: list[tuple[str, str | None]] = []
+        async for body in events:
+            seen.append((body, current_request_id()))
+            if len(seen) == 2:
+                break
+        return seen
+
+    listener = start_shared_task(receive_two())
+    try:
+        await asyncio.sleep(0)
+        with bound_request_id("kong-request-0001"):
+            await publisher.publish(channel_id, '{"n":1}')
+        await publisher.publish(channel_id, '{"n":2}')
+        assert await asyncio.wait_for(listener, timeout=5) == [
+            ('{"n":1}', "kong-request-0001"),
+            ('{"n":2}', None),
+        ]
+    finally:
+        await events.aclose()
+        await publisher.close()
+        await receiver.close()
 
 
 async def test_revocation_waits_in_durable_instance_queue_during_disconnect() -> None:

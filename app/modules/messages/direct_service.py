@@ -5,6 +5,7 @@ author mutations deliberately preserve prior contact after a block. Persistence
 owns message atomicity, idempotency, and transaction retries.
 """
 
+import logging
 from typing import Protocol
 from uuid import UUID
 
@@ -19,6 +20,8 @@ from app.modules.messages.direct_schemas import (
     DirectSend,
 )
 from app.modules.messages.exceptions import MessageValidationError
+
+logger = logging.getLogger(__name__)
 
 
 class DirectError(Exception):
@@ -106,9 +109,13 @@ class DirectService:
         ) is None and not await self.users.exists(command.recipient_id):
             raise DirectError("not_found")
         try:
-            return await self.store.send(author, command)
+            message = await self.store.send(author, command)
         except MessageValidationError as exc:
             raise DirectError("invalid_request") from exc
+        logger.info(
+            "Direct message %s stored in conversation %s", message.id, message.conversation_id
+        )
+        return message
 
     async def require_participant(self, user: UUID, conversation_id: UUID) -> DirectConversation:
         """Mask unknown and foreign conversations with the same neutral result."""
@@ -135,6 +142,13 @@ class DirectService:
         """Require membership and delegate the atomic author/active-state predicate."""
         await self.require_participant(user, command.conversation_id)
         try:
-            return await self.store.mutate(user, command)
+            message = await self.store.mutate(user, command)
         except MessageValidationError as exc:
             raise DirectError("invalid_request") from exc
+        logger.info(
+            "Direct message %s changed in conversation %s (revision %s)",
+            message.id,
+            message.conversation_id,
+            message.revision,
+        )
+        return message

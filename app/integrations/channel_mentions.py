@@ -7,6 +7,7 @@ from uuid import UUID
 import httpx
 
 from app.core.config import ResilienceSettings, ServersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import DependencyReads
 from app.modules.messages.mentions import (
     ChannelMentionDecisionResult,
@@ -57,7 +58,7 @@ class HttpChannelMentionDecisionsProvider:
             raise MentionsUnavailableError("Servers base URL is not configured")
 
         url = f"{self._settings.base_url.rstrip('/')}/internal/v1/channel-mention-decisions"
-        headers: dict[str, str] = {"Content-Type": "application/json"}
+        headers: dict[str, str] = {"Content-Type": "application/json", **request_id_headers()}
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
 

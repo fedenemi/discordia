@@ -471,6 +471,69 @@ depend on Users and not on Servers.
 Transitions are logged at warning level with the dependency name; retries are
 logged with the failure kind and attempt number, never a URL, header or body.
 
+## Observability
+
+Three modules in `app/core` implement the contract shared by the Discordia
+backends; the README lists the settings and log members.
+
+| Module | Responsibility |
+| --- | --- |
+| `logs.py` | One JSON formatter and handler on stdout for the root and Uvicorn loggers; applies `LOG_LEVEL` |
+| `request_context.py` | The request-id context variable, the ASGI middleware, the outbound header, AMQP correlation binding, and the starter for shared tasks |
+| `tracing.py` | OpenTelemetry setup, active only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set |
+
+`app/main.py` configures logging before it builds the application, so Uvicorn's
+own startup lines are JSON too. `LOG_LEVEL` is therefore read by a small settings
+class of its own; the rest of the configuration is still resolved in the lifespan.
+
+```mermaid
+sequenceDiagram
+  participant K as Kong
+  participant C as Communications
+  participant S as Servers / Users
+  participant B as RabbitMQ
+  participant P as Another Communications process
+  K->>C: request or WebSocket handshake, X-Request-ID
+  Note over C: id bound to the context; every log line carries request_id
+  C->>S: internal read, X-Request-ID (same on each retry)
+  C->>B: live fan-out event, AMQP correlation_id
+  B->>P: delivery
+  Note over P: listener rebinds request_id from correlation_id
+  C-->>K: response or handshake response, X-Request-ID
+```
+
+`RequestIdMiddleware` is the outermost application middleware, so requests the
+Gateway or internal-credential checks reject are logged with their id and still
+answer with the header. The id is a context variable: code awaited by the request
+and tasks it starts for its own socket see it without any parameter. That
+inheritance is wrong for tasks that outlive their creator. The per-channel,
+per-user and per-room fan-out listeners are created by whichever connection
+subscribes first and then serve every later one, so they are started with
+`start_shared_task` in an empty context. Each event a RabbitMQ listener receives
+then rebinds the listener to the publisher's `correlation_id`, or to none, which
+is how a delivery on a second process is logged under the request that caused it.
+The in-memory adapter used without a broker carries no id.
+
+Durable-event consumers (revocation, deletion, unread, live dispatch) bind a
+usable `correlation_id` for the duration of one handler call. Outbox publication
+carries none: the worker runs outside any request, and persisting the id would
+need a new field in the strictly validated `message_outbox` collection, hence a
+migration. A received id is used only when it matches the accepted token shape;
+anything else is ignored, because the value is logged and forwarded.
+
+Tracing instruments the application in `create_app` and is shut down last in the
+lifespan, from a worker thread because the final flush waits for the collector.
+The provider is passed to each instrumentation instead of being installed as the
+process-global provider. The log formatter reads the active span from the
+OpenTelemetry context, which is why `trace_id` and `span_id` need no coupling
+between the two modules. Shared listeners start without a parent span for the
+same reason they start without a request id. A WebSocket connection is one span
+for its whole life; operations inside it are child spans exported as they end,
+before their parent. Per-frame receive and send spans are excluded.
+
+The optional Datadog exporter (`app/integrations/datadog.py`) publishes business
+gauges and is unrelated to logs and traces.
+
 ## Health and lifecycle
 
 `/livez` checks only the process. `/readyz` checks the RabbitMQ fan-out connection,

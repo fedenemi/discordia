@@ -277,6 +277,7 @@ class OutboxProcessor:
                     }
                 },
             )
+            logger.info("Outbox event %s published as %s", outbox_id, routing_key)
             return True
         except Exception as exc:
             error_code = exc.__class__.__name__[:64]
@@ -295,6 +296,7 @@ class OutboxProcessor:
                 not requires_durable_retry or is_permanent_corruption
             ):
                 failed_now = datetime.now(UTC)
+                logger.error("Outbox event %s abandoned (attempt %s)", outbox_id, attempt_count)
                 await self._database.message_outbox.update_one(
                     {"_id": outbox_id, "lease_id": lease_id},
                     {

@@ -8,6 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from app.core.config import ResilienceSettings, ServersSettings
+from app.core.request_context import request_id_headers
 from app.integrations.resilience import CircuitOpenError, DependencyReads
 from app.integrations.schemas import (
     ChannelAccessDecisionRequest,
@@ -273,9 +274,7 @@ class HttpServersChannelAccessVerifier:
             server_id=server_id,
             permission=permission,
         )
-        headers = {"Content-Type": "application/json"}
-        if self._settings.service_credential:
-            headers[self._settings.service_auth_header] = self._settings.service_credential
+        headers = self._headers()
         context = nullcontext(self._client) if self._client is not None else httpx.AsyncClient()
         try:
             async with context as client:
@@ -321,8 +320,12 @@ class HttpServersChannelAccessVerifier:
         )
 
     def _headers(self) -> dict[str, str]:
-        """Build the same service-authenticated headers used by chat admission."""
-        headers = {"Content-Type": "application/json"}
+        """Build the service-authenticated headers of every decision request.
+
+        The current request id is forwarded so Servers logs the same value; a
+        retried read repeats these headers unchanged.
+        """
+        headers = {"Content-Type": "application/json", **request_id_headers()}
         if self._settings.service_credential:
             headers[self._settings.service_auth_header] = self._settings.service_credential
         return headers
