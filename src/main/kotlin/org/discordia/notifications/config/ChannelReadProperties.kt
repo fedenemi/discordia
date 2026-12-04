@@ -30,6 +30,16 @@ class ChannelReadProperties(
     @field:NotBlank val serviceAuthHeader: String = "X-Service-Authorization",
     /** Credential used for configured internal provider calls. */
     val serviceCredential: String = "",
+    /** Attempts per provider read, counting the first one; 1 turns retries off. */
+    @field:Min(1) @field:Max(10) val retryMaxAttempts: Int = 3,
+    /** Upper bound of the wait before the first retry; it doubles for each later retry. */
+    val retryInitialBackoff: Duration = Duration.ofMillis(100),
+    /** Largest upper bound a retry wait can grow to. */
+    val retryMaxBackoff: Duration = Duration.ofSeconds(1),
+    /** Consecutive transient failures that open one provider's circuit breaker. */
+    @field:Min(1) @field:Max(1_000) val breakerFailureThreshold: Int = 5,
+    /** Time an open breaker rejects calls before it lets one trial call through. */
+    val breakerOpenDuration: Duration = Duration.ofSeconds(10),
 ) {
     /** Returns whether both configured service URLs are absolute HTTP(S) URLs without user info. */
     @AssertTrue(message = "Channel-read dependency URLs must be absolute HTTP(S) URLs")
@@ -52,6 +62,15 @@ class ChannelReadProperties(
     /** Returns whether the complete unread visibility operation has a usable deadline. */
     @AssertTrue(message = "Channel-read unread deadline must be positive")
     fun hasPositiveUnreadDeadline(): Boolean = isUsableTimeout(unreadDeadline)
+
+    /** Returns whether retry waits are positive and the first one does not exceed the largest. */
+    @AssertTrue(message = "Channel-read retry backoff must be positive and ordered")
+    fun hasValidRetryBackoff(): Boolean =
+        isUsableTimeout(retryInitialBackoff) && retryMaxBackoff >= retryInitialBackoff
+
+    /** Returns whether an open circuit breaker waits a usable time before its trial call. */
+    @AssertTrue(message = "Channel-read breaker open duration must be positive")
+    fun hasPositiveBreakerOpenDuration(): Boolean = isUsableTimeout(breakerOpenDuration)
 
     /** Requires a safe provider credential for either enabled request-time workflow. */
     @AssertTrue(message = "Channel-read service credential must be nonblank and CR/LF-free")
