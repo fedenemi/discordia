@@ -1,5 +1,6 @@
 """HTTP tests for the member-scoped server navigation endpoint."""
 
+from datetime import UTC, datetime
 from unittest.mock import ANY, AsyncMock, patch
 from uuid import UUID, uuid4
 
@@ -59,6 +60,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
                 topic="General discussion",
                 position=0,
                 version=2,
+                can_send_messages=True,
             ),
             NavigationChannelResponse(
                 id=uuid4(),
@@ -68,6 +70,7 @@ def _navigation_response(server_id: UUID) -> ServerNavigationResponse:
                 topic="",
                 position=1,
                 version=1,
+                can_send_messages=False,
             ),
         ],
         can_delete_channels=True,
@@ -111,7 +114,34 @@ class TestGetServerNavigation:
             mock_get_navigation.return_value.categories[0].id
         )
         assert response.json()["channels"][1]["category_id"] is None
+        assert [item["can_send_messages"] for item in response.json()["channels"]] == [
+            True,
+            False,
+        ]
+        assert response.json()["mute_expires_at"] is None
         mock_get_navigation.assert_awaited_once_with(ANY, user_id, server_id)
+
+    @patch(
+        "app.modules.community.router.get_server_navigation",
+        new_callable=AsyncMock,
+    )
+    async def test_serializes_the_mute_deadline_as_a_utc_instant(
+        self,
+        mock_get_navigation: AsyncMock,
+        client: AsyncClient,
+    ) -> None:
+        server_id = uuid4()
+        mock_get_navigation.return_value = _navigation_response(server_id).model_copy(
+            update={"mute_expires_at": datetime(2026, 12, 3, 18, 30, tzinfo=UTC)}
+        )
+
+        response = await client.get(
+            f"/api/v1/servers/{server_id}",
+            headers={"X-Discordia-User-Id": str(uuid4())},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["mute_expires_at"] == "2026-12-03T18:30:00Z"
 
     @patch(
         "app.modules.community.router.get_server_navigation",

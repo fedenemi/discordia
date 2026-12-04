@@ -142,6 +142,22 @@ the hint. A later permission change appears on the next navigation read; an earl
 true hint never authorizes a mutation. Older clients ignore the additive field,
 and newer clients must treat its absence from an older server as no moderation hint.
 
+The per-channel `can_send_messages` hint and the response's `mute_expires_at`
+are not derived from that grant read. `access_repository._channel_operation_conditions`
+is the single definition of a channel operation (owner/administrator bypass,
+hierarchy-ordered channel rules over the server grant union, the mute fence and
+the channel kind). `find_internal_channel_access`, which Communications calls
+before storing a message, and `find_navigation_send_access` both build their
+statement from it, so the hint cannot follow a different rule than the refusal.
+The navigation read evaluates every channel in one outer-joined statement inside
+the same repeatable-read transaction: a muted member, who may write nowhere,
+still yields one row carrying the deadline. The deadline uses the mute fence's
+own conditions and is the instant that fence lifts. A mute and its manual
+revocation already announce `server.member.mute_updated`, and natural expiry
+publishes the same event at the deadline; none of them changes a revision, so
+clients re-read navigation on that event for their own user or when the
+deadline passes. Absent fields from an older server mean "may write".
+
 The ban hint uses that same effective-grant read: current owner, explicit
 administrator, or `ban_members` is sufficient without `view_channels`. It does
 not decide hierarchy or target state and cannot authorize a command. The ban

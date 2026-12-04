@@ -1,5 +1,6 @@
 """Unit tests for member-scoped server navigation decisions."""
 
+from datetime import UTC, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -7,7 +8,109 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from app.modules.community.access_repository import NavigationSendAccess
 from app.modules.community.service import get_server_navigation, list_member_servers
+
+
+@pytest.fixture(autouse=True)
+def send_access():
+    """Stand in for the send-decision statement; no channel is writable by default."""
+    with patch(
+        "app.modules.community.service.find_navigation_send_access",
+        new=AsyncMock(return_value=NavigationSendAccess(frozenset(), None)),
+    ) as mock:
+        yield mock
+
+
+def _navigation_server(server_id):
+    return SimpleNamespace(
+        id=server_id,
+        name="Study Group",
+        icon_url=None,
+        banner_url=None,
+        settings_version=1,
+        owner_membership_id=uuid4(),
+        order_version=1,
+    )
+
+
+def _navigation_channel(kind="text"):
+    return SimpleNamespace(
+        id=uuid4(), category_id=None, name=kind, kind=kind, topic="", position=0, version=1
+    )
+
+
+class TestNavigationSendHints:
+    """The send hint and mute deadline are copied from the shared decision read."""
+
+    @patch("app.modules.community.repository.get_effective_permissions")
+    @patch("app.modules.community.repository.find_visible_navigation_channels")
+    @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_marks_only_the_channels_the_decision_allows(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
+        mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
+        send_access: AsyncMock,
+    ) -> None:
+        session, user_id, server_id = AsyncMock(), uuid4(), uuid4()
+        writable, read_only, voice = (
+            _navigation_channel(),
+            _navigation_channel(),
+            _navigation_channel("voice"),
+        )
+        mock_find_server.return_value = _navigation_server(server_id)
+        mock_find_channels.return_value = [writable, read_only, voice]
+        # Owner status must not override the decision: the hint is never re-derived.
+        mock_permissions.return_value = (True, {"administrator"})
+        send_access.return_value = NavigationSendAccess(frozenset({writable.id}), None)
+
+        navigation = await get_server_navigation(session, user_id, server_id)
+
+        assert [channel.can_send_messages for channel in navigation.channels] == [
+            True,
+            False,
+            False,
+        ]
+        assert navigation.mute_expires_at is None
+        send_access.assert_awaited_once_with(session, user_id, server_id)
+
+    @patch("app.modules.community.repository.get_effective_permissions")
+    @patch("app.modules.community.repository.find_visible_navigation_channels")
+    @patch("app.modules.community.repository.find_categories_by_server", return_value=[])
+    @patch("app.modules.community.repository.find_server_for_member")
+    async def test_reports_the_mute_deadline_in_utc_while_nothing_is_writable(
+        self,
+        mock_find_server: AsyncMock,
+        mock_find_categories: AsyncMock,
+        mock_find_channels: AsyncMock,
+        mock_permissions: AsyncMock,
+        send_access: AsyncMock,
+    ) -> None:
+        server_id = uuid4()
+        deadline = datetime(2026, 12, 3, 15, 30, tzinfo=timezone(timedelta(hours=-3)))
+        mock_find_server.return_value = _navigation_server(server_id)
+        mock_find_channels.return_value = [_navigation_channel()]
+        mock_permissions.return_value = (False, {"view_channels", "send_messages"})
+        send_access.return_value = NavigationSendAccess(frozenset(), deadline)
+
+        navigation = await get_server_navigation(AsyncMock(), uuid4(), server_id)
+
+        assert navigation.channels[0].can_send_messages is False
+        assert navigation.mute_expires_at == deadline
+        assert navigation.mute_expires_at.tzinfo is UTC
+        assert navigation.model_dump(mode="json")["mute_expires_at"] == "2026-12-03T18:30:00Z"
+
+    @patch("app.modules.community.repository.find_server_for_member", return_value=None)
+    async def test_an_outsider_never_reaches_the_send_decision(
+        self, mock_find_server: AsyncMock, send_access: AsyncMock
+    ) -> None:
+        with pytest.raises(HTTPException):
+            await get_server_navigation(AsyncMock(), uuid4(), uuid4())
+
+        send_access.assert_not_awaited()
 
 
 class TestGetServerNavigation:

@@ -1340,6 +1340,20 @@ require the moderation hint. Responses use `Cache-Control: no-store`; role chang
 appear on the next navigation read. Clients consuming this additive field should
 treat its absence from an older backend as no moderation hint.
 
+Each channel also carries a boolean `can_send_messages`, and the response carries
+`mute_expires_at` next to `can_manage_messages`: the UTC instant the member's
+current mute ends, or `null` when the member is not muted. They let a client
+disable its composer and name the reason before a send. The flag is the internal
+`send_messages` decision for that channel, read with the same SQL conditions in
+one statement for the whole response: owner and administrator bypass, role
+grants, channel role overrides and the text-channel requirement. It is `false`
+for voice channels and for every channel while a mute is active, including for
+the owner. A muted member keeps `view_channels`, so the channels stay listed.
+Both fields are a snapshot, not authorization: Communications still asks Servers
+on every message, and a mute that ends naturally changes no revision. Clients
+treat an absent `can_send_messages` or `mute_expires_at` from an older backend as
+"may write" and "not muted", leaving the refusal to the send itself.
+
 Ban capability is true for the current owner, an explicit administrator, or a
 member with `ban_members`, without requiring `view_channels`. It is a presentation
 hint, not a lease or a decision about any target: the ban command rechecks current
