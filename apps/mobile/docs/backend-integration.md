@@ -74,6 +74,11 @@ encoders to the shared adapters, and `platform/attachmentFiles.ts` /
 `adminFiles.ts` pick files and read the bytes and metadata the shared pipeline
 validates (type, count, size, digest) before sending.
 
+The own-profile avatar encoder wraps the picker URI in an `expo-file-system`
+`File`. Expo fetch serializes its bytes, filename, and content type alongside
+the other profile fields. A plain React Native URI descriptor is not supported
+by that serializer and fails before sending the request.
+
 ## Voice and calls
 
 `platform/webrtc.ts` supplies room media and call audio with

@@ -33,11 +33,11 @@ import {
   ServerError,
   type CreateServerInput,
   type PrivateCallOptions,
-  type ProfileAvatarUpload,
   type VoiceRoomOptions,
   createLiveGateway,
 } from '@discordia/shared';
 
+import { appendNativeAvatar } from './profileAvatar';
 import { apiBaseUrl, gatewaySession, sessionFetch } from './session';
 import { createCallAudio, createVoiceRoomMedia } from './webrtc';
 
@@ -178,17 +178,6 @@ export const moderationAdapter = createGatewayModerationAdapter({
   apiBaseUrl,
   fetch: sessionFetch,
 });
-
-/**
- * React Native has no Blob for a picked image: the avatar travels as a
- * `{ uri, name, type }` descriptor, which the shared default (Web shape only)
- * rejects.
- */
-function appendNativeAvatar(form: FormData, avatar: ProfileAvatarUpload): void {
-  if (!('uri' in avatar)) throw new Error('Avatar must be a picked native file');
-  const file = { uri: avatar.uri, name: avatar.fileName, type: avatar.mimeType };
-  form.append('avatar', file as unknown as Blob);
-}
 
 /**
  * Direct messages, presence, profiles and account settings. Direct messages
