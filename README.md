@@ -375,7 +375,12 @@ Datadog graphs are optional and have their own timeframe controls. The browser
 receives only a staff-authorized one-use URL from Users and holds it in mounted
 memory; it never receives provider credentials. Reload graphs requests another grant.
 Session loss removes the iframe. Disabled/unavailable graphs leave totals usable.
-No new Backoffice environment variable, runtime dependency or migration is required.
+
+Staff also get an optional **Open in Datadog** link to the same dashboard when
+`VITE_DATADOG_DASHBOARD_URL` is set at build time (see `.env.example`). It does not
+depend on the embed grant, so it stays usable when Datadog refuses to serve the
+embed, but each viewer must sign in to the Discordia Datadog organization. Only an
+HTTPS `/dashboard/` page on a Datadog app host is accepted; anything else hides it.
 
 Run `bash ../discordia-infra/scripts/assert-global-metrics.sh` for real owner/Gateway
 acceptance, or prefix `METRICS_TEST_REVIEW=1` for the disposable browser fixture.

@@ -7,7 +7,7 @@ import { MetricsPage } from '../../pages/MetricsPage';
 import { browserSessionSupport, deferred, json, sessionBody } from '../../test/session';
 import { SessionGate } from '../auth/SessionGate';
 import { GlobalMetrics } from './GlobalMetrics';
-import { rangeError, readEmbed, utcToday } from './metrics';
+import { datadogDashboardLink, rangeError, readEmbed, utcToday } from './metrics';
 
 let fetchMock: ReturnType<typeof vi.fn>;
 function metricBody(
@@ -223,5 +223,48 @@ describe('global metrics', () => {
       fetchMock.mockResolvedValueOnce(json({ ...validEmbed(), url: url + query }));
       await expect(readEmbed()).rejects.toMatchObject({ code: 'invalid_response' });
     }
+  });
+
+  it('offers the Datadog link beside an unavailable embed and hides it when unset', async () => {
+    const dashboard =
+      'https://app.datadoghq.com/dashboard/abc-def-ghi/platform-usage?tpl_var_env=production';
+    vi.stubEnv('VITE_DATADOG_DASHBOARD_URL', dashboard);
+    fetchMock.mockImplementation(input =>
+      input.includes('datadog-embed')
+        ? Promise.resolve(json({}, 503))
+        : defaultFetch(input),
+    );
+    render(<GlobalMetrics />);
+    await screen.findByText('Datadog graphs are temporarily unavailable.');
+    const link = screen.getByRole('link', { name: 'Open in Datadog' });
+    expect(link.getAttribute('href')).toBe(dashboard);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    cleanup();
+    vi.stubEnv('VITE_DATADOG_DASHBOARD_URL', '');
+    fetchMock.mockImplementation(defaultFetch);
+    render(<GlobalMetrics />);
+    await screen.findByText('Datadog graphs are not configured.');
+    expect(screen.queryByRole('link', { name: 'Open in Datadog' })).toBeNull();
+  });
+
+  it('accepts only HTTPS dashboard pages on Datadog app hosts for the link', () => {
+    expect(
+      datadogDashboardLink(' https://us5.datadoghq.com/dashboard/abc-def-ghi/usage '),
+    ).toBe('https://us5.datadoghq.com/dashboard/abc-def-ghi/usage');
+    for (const value of [
+      '   ',
+      'not a url',
+      'javascript:alert(1)',
+      'http://app.datadoghq.com/dashboard/abc-def-ghi',
+      'https://malicious.test/dashboard/abc-def-ghi',
+      'https://app.datadoghq.com.malicious.test/dashboard/abc-def-ghi',
+      'https://p.datadoghq.com/sb/secure-embed/test',
+      'https://app.datadoghq.com/monitors/manage',
+      'https://key@app.datadoghq.com/dashboard/abc-def-ghi',
+      'https://app.datadoghq.com:8443/dashboard/abc-def-ghi',
+      'https://app.datadoghq.com/dashboard/abc-def-ghi#widget',
+    ])
+      expect(datadogDashboardLink(value)).toBeNull();
   });
 });
