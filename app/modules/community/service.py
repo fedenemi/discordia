@@ -1,5 +1,6 @@
 """Business logic for server creation and channel-access decisions."""
 
+from datetime import UTC
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -15,9 +16,11 @@ from app.integrations.object_storage.ports import (
 )
 from app.modules.community import repository
 from app.modules.community.access_repository import (
+    NavigationSendAccess,
     find_channel_mention_author_access,
     find_everyone_mention_candidate_user_ids,
     find_mention_recipient_memberships,
+    find_navigation_send_access,
     find_role_mention_candidate_user_ids,
     find_server_role_ids,
     find_visible_member_user_ids,
@@ -252,6 +255,8 @@ async def get_server_navigation(
     each channel's category ID lets clients regroup after a reload, and null still
     means synthetic General. Message and ban actions recheck their own current
     visibility, permission, membership, hierarchy, and target requirements.
+    Each channel's send hint and the mute deadline come from the same predicate
+    as the internal ``send_messages`` decision, read in one extra statement.
     """
     async with read_only_repeatable_read(session):
         server = await repository.find_server_for_member(session, user_id, server_id)
@@ -271,7 +276,32 @@ async def get_server_navigation(
             if can_view or channels
             else []
         )
-        return _build_navigation_response(server, categories, channels, is_owner, permissions)
+        send_access = await find_navigation_send_access(session, user_id, server_id)
+        return _build_navigation_response(
+            server, categories, channels, is_owner, permissions, send_access
+        )
+
+
+def _navigation_channel_response(
+    channel: Channel, send_access: NavigationSendAccess
+) -> NavigationChannelResponse:
+    """Map one visible channel with the member's current send decision for it.
+
+    The flag is presentation only: it lets a client disable its composer before
+    a send, while Communications still asks Servers on every message. It is false
+    for voice channels, for a denied or missing ``send_messages`` grant, and for
+    every channel while the member is muted.
+    """
+    return NavigationChannelResponse(
+        id=channel.id,
+        category_id=channel.category_id,
+        name=channel.name,
+        kind=channel.kind,
+        topic=channel.topic,
+        position=channel.position,
+        version=channel.version,
+        can_send_messages=channel.id in send_access.sendable_channel_ids,
+    )
 
 
 def _build_navigation_response(
@@ -280,13 +310,17 @@ def _build_navigation_response(
     channels: list[Channel],
     is_owner: bool,
     permissions: set[str],
+    send_access: NavigationSendAccess,
 ) -> ServerNavigationResponse:
     """Map one consistent navigation snapshot, including persisted settings.
 
     Serialize the independent bigint revision without a floating-point conversion.
     Metadata remains visible to zero-role members even when the caller supplies
     empty channel/category collections; this response grants no mutation authority.
+    The mute deadline explains why every send hint is false; a mute that ends
+    naturally changes neither a revision nor this already-returned response.
     """
+    mute_expires_at = send_access.mute_expires_at
     return ServerNavigationResponse(
         server=NavigationServerResponse(
             id=server.id,
@@ -301,22 +335,12 @@ def _build_navigation_response(
             NavigationCategoryResponse(id=item.id, name=item.name, position=item.position)
             for item in categories
         ],
-        channels=[
-            NavigationChannelResponse(
-                id=item.id,
-                category_id=item.category_id,
-                name=item.name,
-                kind=item.kind,
-                topic=item.topic,
-                position=item.position,
-                version=item.version,
-            )
-            for item in channels
-        ],
+        channels=[_navigation_channel_response(item, send_access) for item in channels],
         can_delete_channels=is_owner or bool(permissions & _CHANNEL_MANAGEMENT_PERMISSIONS),
         can_manage_messages=is_owner
         or "administrator" in permissions
         or {"view_channels", "manage_messages"} <= permissions,
+        mute_expires_at=mute_expires_at.astimezone(UTC) if mute_expires_at else None,
         can_manage_forbidden_words=is_owner
         or bool(permissions & {"administrator", "manage_messages"}),
         can_ban_members=is_owner or bool(permissions & {"administrator", "ban_members"}),

@@ -396,6 +396,7 @@ class NavigationChannelResponse(BaseModel):
     topic: str
     position: int = Field(ge=0)
     version: int = Field(gt=0)
+    can_send_messages: bool
 
 
 class NavigationCategoryResponse(BaseModel):
@@ -415,6 +416,7 @@ class ServerNavigationResponse(BaseModel):
     channels: list[NavigationChannelResponse]
     can_delete_channels: bool
     can_manage_messages: bool
+    mute_expires_at: AwareDatetime | None = None
     can_manage_forbidden_words: bool = False
     can_ban_members: bool
     can_view_metrics: bool = False

@@ -50,6 +50,19 @@ class VisibleTextChannelsResult:
 
 
 @dataclass(frozen=True, slots=True)
+class NavigationSendAccess:
+    """Channels the member may write in now, plus the mute that explains a denial.
+
+    ``mute_expires_at`` is the instant the mute fence lifts, or ``None`` when no
+    mute applies. Both facts come from one statement and are a snapshot: natural
+    expiry changes them without any write, so they are never a lease.
+    """
+
+    sendable_channel_ids: frozenset[UUID]
+    mute_expires_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelMentionAuthorAccessResult:
     """Author identity and evaluated authority for mention resolution."""
 
@@ -209,50 +222,81 @@ def _channel_access_filter(permission: str):
     return or_(owner, administrator, view_channels)
 
 
-def _active_mute_exists():
-    """Correlate the current membership with an unrevoked, unexpired mute.
+def _active_mute_conditions():
+    """Select the current membership's unrevoked, unexpired mute rows.
 
-    PostgreSQL evaluates ``now()`` in the same statement as membership, grants,
+    PostgreSQL evaluates the clock in the same statement as membership, grants,
     and channel kind. The exclusive comparison makes the restriction inactive at
-    the exact deadline without a cleanup job or application-side cache.
+    the exact deadline without a cleanup job or application-side cache. The mute
+    fence and the deadline shown to the muted member both use these conditions,
+    so the reported deadline is the instant the fence actually lifts.
     """
-
-    return exists(
-        select(MemberMute.id).where(
-            MemberMute.server_id == Server.id,
-            MemberMute.membership_id == Membership.id,
-            MemberMute.revoked_at.is_(None),
-            MemberMute.expires_at > func.clock_timestamp(),
-        )
+    return (
+        MemberMute.server_id == Server.id,
+        MemberMute.membership_id == Membership.id,
+        MemberMute.revoked_at.is_(None),
+        MemberMute.expires_at > func.clock_timestamp(),
     )
 
 
-def _channel_access_statement(
-    user_id: UUID, server_id: UUID | None, channel_id: UUID, permission: str
-):
-    """Build one snapshot of membership, kind, mute, grants and access revision.
+def _active_mute_exists():
+    """Correlate the current membership with an unrevoked, unexpired mute."""
+    return exists(select(MemberMute.id).where(*_active_mute_conditions()))
 
-    This is the complete operation predicate: owner/admin bypass affects grants
-    only, and voice_participation uses connect_voice plus the current mute fence.
+
+def _active_mute_expiry():
+    """Return when the current membership's mute fence lifts, or SQL null.
+
+    The service keeps one effective mute per membership; ``max`` still names the
+    last deadline if rows ever overlapped, which is when ``_active_mute_exists``
+    stops denying.
     """
-    access_conditions = [
-        Server.suspended_at.is_(None),
-        Server.deleted_at.is_(None),
+    return (
+        select(func.max(MemberMute.expires_at))
+        .where(*_active_mute_conditions())
+        .correlate(Membership, Server)
+        .scalar_subquery()
+    )
+
+
+def _channel_operation_conditions(permission: str) -> list:
+    """Return the grant, mute and channel-kind predicates of one channel operation.
+
+    This list is the single definition of "may this member do this in this
+    channel". The internal decision Communications enforces and the navigation
+    hint clients display both build their statement from it, so a rule change
+    cannot make the hint disagree with the enforced answer. Owner/admin bypass
+    affects grants only, and voice_participation uses connect_voice plus the
+    current mute fence. Callers add membership and the active-server conditions.
+    """
+    conditions = [
         _channel_access_filter(
             "connect_voice" if permission == "voice_participation" else permission
-        ),
+        )
     ]
     if (
         permission in _MEMBER_PERMISSIONS_RESTRICTED_WHILE_MUTED
         or permission == "voice_participation"
     ):
-        access_conditions.append(~_active_mute_exists())
+        conditions.append(~_active_mute_exists())
+    if permission in ("send_messages", "manage_messages", "add_reactions"):
+        conditions.append(Channel.kind == "text")
+    elif permission in ("connect_voice", "speak", "voice_participation"):
+        conditions.append(Channel.kind == "voice")
+    return conditions
+
+
+def _channel_access_statement(
+    user_id: UUID, server_id: UUID | None, channel_id: UUID, permission: str
+):
+    """Build one snapshot of membership, kind, mute, grants and access revision."""
+    access_conditions = [
+        Server.suspended_at.is_(None),
+        Server.deleted_at.is_(None),
+        *_channel_operation_conditions(permission),
+    ]
     if server_id is not None:
         access_conditions.append(Server.id == server_id)
-    if permission in ("send_messages", "manage_messages", "add_reactions"):
-        access_conditions.append(Channel.kind == "text")
-    elif permission in ("connect_voice", "speak", "voice_participation"):
-        access_conditions.append(Channel.kind == "voice")
     return (
         select(
             Server.id.label("server_id"),
@@ -421,6 +465,46 @@ async def find_visible_navigation_channels(
         .order_by(Category.position.asc().nulls_first(), Channel.position, Channel.id)
     )
     return list((await session.scalars(statement)).all())
+
+
+async def find_navigation_send_access(
+    session: AsyncSession,
+    user_id: UUID,
+    server_id: UUID,
+) -> NavigationSendAccess:
+    """Evaluate the send decision for every channel of one member in one statement.
+
+    A channel is returned exactly when ``find_internal_channel_access`` would
+    allow ``send_messages`` for it at the same instant: both join the active
+    server to the current membership and apply ``_channel_operation_conditions``.
+    The outer join keeps one row for a member who can write nowhere, which is
+    the muted case, so the deadline is still reported. The cost is one query for
+    the whole navigation response, never one per channel.
+    """
+    statement = (
+        select(
+            Channel.id.label("channel_id"),
+            _active_mute_expiry().label("mute_expires_at"),
+        )
+        .select_from(Server)
+        .join(Membership, and_(Membership.server_id == Server.id, Membership.user_id == user_id))
+        .outerjoin(
+            Channel,
+            and_(Channel.server_id == Server.id, *_channel_operation_conditions("send_messages")),
+        )
+        .where(
+            Server.id == server_id,
+            Server.suspended_at.is_(None),
+            Server.deleted_at.is_(None),
+        )
+    )
+    rows = (await session.execute(statement)).all()
+    return NavigationSendAccess(
+        sendable_channel_ids=frozenset(
+            row.channel_id for row in rows if row.channel_id is not None
+        ),
+        mute_expires_at=rows[0].mute_expires_at if rows else None,
+    )
 
 
 async def find_channel_mention_author_access(
