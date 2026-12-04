@@ -137,6 +137,29 @@ async def test_exact_replay_survives_deleted_membership_and_never_rebans(revoked
     repo.insert_ban_with_event.assert_not_awaited()
 
 
+async def test_ban_is_logged_once_without_its_reason_and_a_replay_is_silent(action_lines):
+    repo = repository()
+    original, _ = await apply(repo)
+    repo.find_ban_by_request.return_value = original
+    await ModerationService(repo).apply_ban(
+        original.server_id,
+        original.created_by_user_id,
+        original.user_id,
+        request_id=original.request_id,
+        reason="Disruption",
+    )
+
+    assert action_lines() == [
+        {
+            "message": "Member banned",
+            "server_id": str(original.server_id),
+            "ban_id": str(original.id),
+            "target_user_id": str(original.user_id),
+            "actor_user_id": str(original.created_by_user_id),
+        }
+    ]
+
+
 @pytest.mark.parametrize("changed", ["user", "reason", "active"])
 async def test_different_commands_conflict_without_target_lookup(changed):
     repo = repository()

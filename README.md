@@ -99,6 +99,102 @@ the explicit grants, never membership, server scope, suspension/deletion or chan
 kind. Temporary mutes do not restrict reactions. Decisions are current query
 snapshots, not leases; Communications owns storing and delivering reactions.
 
+## Observability
+
+### Logs
+
+Every line the process writes to standard output is one JSON object. Uvicorn's
+server and access lines go through the same formatter, so there is no second
+format to parse.
+
+| Member | Present | Content |
+| --- | --- | --- |
+| `timestamp` | always | ISO-8601 UTC with milliseconds, for example `2026-12-04T10:15:30.123Z` |
+| `level` | always | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `logger` | always | Logger name, for example `app.actions` or `uvicorn.access` |
+| `message` | always | The rendered message |
+| `service` | always | `servers` |
+| `request_id` | while a request or correlated delivery is handled | See [request identifiers](#request-identifiers) |
+| `trace_id`, `span_id` | while a span is active | Lowercase hexadecimal identifiers of that span |
+| `exception` | when the line reports an exception | The traceback as one string |
+
+Lines may carry further members holding identifiers and outcomes, such as
+`server_id`, `actor_user_id` or `status`.
+
+`LOG_LEVEL` selects the minimum level: `DEBUG`, `INFO` (default), `WARNING` or
+`ERROR`, case-insensitive. A blank value means `INFO`; any other value stops
+startup with a validation error. It is read from the process environment or
+`.env`.
+
+| Level | Meaning in this service |
+| --- | --- |
+| `ERROR` | A failure prevented the operation: an unhandled request error, an inbound event that could not be applied and stays pending |
+| `WARNING` | An anomaly that did not: a rejected inbound event, a failed Communications read, a publication that will be retried |
+| `INFO` | An action started by a user or the system took effect: one `app.actions` line per committed change, plus startup and access lines |
+| `DEBUG` | Technical context at integration boundaries: internal access decisions, Communications reads, confirmed publications, applied deliveries, stored images |
+
+`DEBUG` applies to this service's own `app.*` loggers. Libraries stay at `INFO`
+because their debug output is wire-level detail that may contain payloads or
+connection parameters.
+
+Each completed server, category, channel, navigation-order, role, invitation,
+membership, moderation, report, ownership-transfer, emoji, forbidden-word and
+settings change writes one `INFO` line from `app.actions` after its transaction
+commits.
+Idempotent replays and requests that change nothing write none. The internal
+access-decision endpoints that Communications and Notifications call for every
+message log at `DEBUG` only.
+
+Log lines hold UUIDs, counts and outcomes. They never hold e-mail addresses,
+invitation tokens or links, credentials, authorization headers, request bodies,
+message text, report or moderation reasons, or names typed by users. The access
+line keeps the path and drops the query string, which carries search text.
+
+### Request identifiers
+
+The Gateway sends `X-Request-ID` with every request. Servers accepts a value
+matching `^[A-Za-z0-9._-]{8,128}$`; a missing or different value is replaced by
+a generated UUID. The identifier is added to every log line of that request,
+returned in the `X-Request-ID` response header, and forwarded to Communications
+on the message-report target read. A consumed RabbitMQ delivery whose AMQP
+`correlation_id` passes the same check is logged under that identifier.
+
+Events published by Servers carry no `correlation_id`; see
+[Observability](docs/architecture.md#observability) in the architecture
+document for the reason.
+
+### Tracing
+
+Tracing uses OpenTelemetry and exports OTLP over HTTP to any compatible
+collector. It is **off** unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set: without it
+no exporter, background thread or library patch is created and no network call
+is made.
+
+| Variable | Default | Read by | Purpose |
+| --- | --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Servers and the SDK | Collector base URL; spans are posted to `<endpoint>/v1/traces`. Must be `http` or `https` without embedded credentials, otherwise startup fails |
+| `OTEL_SERVICE_NAME` | `discordia-servers` | Servers | `service.name` of exported spans |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | the SDK | Collector authentication headers; a secret, never logged |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | SDK default (`parentbased_always_on`) | the SDK | Sampling policy |
+
+These are the standard OpenTelemetry names, and the SDK reads them from the
+**process environment only**. They are not loaded from `.env`; export them in
+the shell or the deployment environment:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 uv run uvicorn app.main:app --host 127.0.0.1 --port 8002
+```
+
+When enabled, one request produces a server span with child spans for its
+PostgreSQL statements and its outbound Communications call; RabbitMQ
+publications and deliveries produce their own spans. `/livez` and `/readyz` are
+not traced. Spans record statement text without bound values and the request
+path without its query string. Spans are exported in the background, so an
+unreachable collector does not delay or fail requests.
+
+The Datadog daily gauges configured by `DATADOG_*` are a separate exporter and
+are unaffected by these settings.
+
 ## Custom emojis (DIS-92)
 
 Members read `GET /api/v1/servers/{server_id}/emojis`; the owner, administrators

@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from app.core.action_log import log_action
+
 
 class InvitationUnavailableError(Exception):
     """Hide whether a server, permission, cursor, or invitation was unavailable."""
@@ -204,6 +206,13 @@ class InvitationService:
             candidate.server_id, user_id, membership_id, self._clock()
         )
         await self._repository.commit()
+        log_action(
+            "Member joined",
+            server_id=candidate.server_id,
+            membership_id=membership_id,
+            user_id=user_id,
+            invitation_id=invitation.id,
+        )
         return InvitationJoin(candidate.server_id, membership_id, True)
 
     @staticmethod
@@ -252,6 +261,12 @@ class InvitationService:
             max_uses=max_uses,
         )
         await self._repository.commit()
+        log_action(
+            "Invitation created",
+            server_id=server_id,
+            invitation_id=invitation.id,
+            actor_user_id=user_id,
+        )
         return CreatedInvitation(invitation, f"{self._landing_url}#token={token}")
 
     async def list_active(
@@ -297,9 +312,17 @@ class InvitationService:
         invitation = await self._repository.find_invitation(server_id, invitation_id, lock=True)
         self._require_manageable(invitation, actor, user_id)
         assert invitation is not None
-        if invitation.revoked_at is None:
+        revoking = invitation.revoked_at is None
+        if revoking:
             await self._repository.revoke(invitation.id, max(self._clock(), invitation.created_at))
         await self._repository.commit()
+        if revoking:
+            log_action(
+                "Invitation revoked",
+                server_id=server_id,
+                invitation_id=invitation.id,
+                actor_user_id=user_id,
+            )
 
     async def _lock_server(self, server_id: UUID) -> None:
         """Acquire the community mutation fence before reading mutable authority."""

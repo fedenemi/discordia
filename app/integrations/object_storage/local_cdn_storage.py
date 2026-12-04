@@ -1,6 +1,7 @@
 """Upload immutable server icons to Infra's authenticated local image origin."""
 
 import asyncio
+import logging
 from functools import partial
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import urlsplit
@@ -11,6 +12,8 @@ from app.integrations.object_storage.ports import (
     ServerIconStorageError,
     ValidatedServerIcon,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class LocalCdnServerIconStorage:
@@ -41,6 +44,7 @@ class LocalCdnServerIconStorage:
             await run_bounded_thread(self._slots, upload)
         except (OSError, HTTPException):
             raise ServerIconStorageError("Local icon storage request failed") from None
+        logger.debug("Image stored provider=local-cdn bytes=%s", len(icon.content))
         return f"{self._public_url}/{filename}"
 
     def _post(self, filename: str, icon: ValidatedServerIcon) -> None:

@@ -18,6 +18,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
 
+from app.core.action_log import log_action
+
 
 class ModerationUnavailableError(Exception):
     """Conceal a missing server, actor membership, target membership, or mute."""
@@ -278,6 +280,14 @@ class ModerationService:
                 changed_at=self._clock(),
             )
         await self._repository.commit()
+        if target is not None:
+            log_action(
+                "Member kicked",
+                server_id=server_id,
+                membership_id=membership_id,
+                target_user_id=target.user_id,
+                actor_user_id=actor_user_id,
+            )
 
     async def apply_ban(
         self,
@@ -319,6 +329,13 @@ class ModerationService:
             created_at=self._clock(),
         )
         await self._repository.commit()
+        log_action(
+            "Member banned",
+            server_id=server_id,
+            ban_id=result.id,
+            target_user_id=target_user_id,
+            actor_user_id=actor_user_id,
+        )
         return result, True
 
     async def current_ban(
@@ -374,13 +391,22 @@ class ModerationService:
         ban = await self._repository.find_ban(server_id, ban_id)
         if ban is None:
             raise ModerationUnavailableError
-        if ban.revoked_at is None:
+        revoking = ban.revoked_at is None
+        if revoking:
             ban = await self._repository.revoke_ban(
                 ban=ban,
                 actor_user_id=actor_user_id,
                 changed_at=max(self._clock(), ban.created_at),
             )
         await self._repository.commit()
+        if revoking:
+            log_action(
+                "Ban revoked",
+                server_id=server_id,
+                ban_id=ban_id,
+                target_user_id=ban.user_id,
+                actor_user_id=actor_user_id,
+            )
         return ban
 
     async def apply(
@@ -421,6 +447,14 @@ class ModerationService:
             expires_at=expires_at,
         )
         await self._repository.commit()
+        log_action(
+            "Member muted",
+            server_id=server_id,
+            mute_id=result.id,
+            membership_id=membership_id,
+            target_user_id=target.user_id,
+            actor_user_id=actor_user_id,
+        )
         return result, True
 
     async def current(
@@ -446,13 +480,22 @@ class ModerationService:
         mute = await self._repository.find_mute(server_id, membership_id, mute_id, lock=True)
         if mute is None:
             raise ModerationUnavailableError
-        if mute.revoked_at is None:
+        revoking = mute.revoked_at is None
+        if revoking:
             await self._repository.revoke_mute_with_event(
                 mute_id=mute.id,
                 actor_user_id=actor_user_id,
                 changed_at=max(self._clock(), mute.created_at),
             )
         await self._repository.commit()
+        if revoking:
+            log_action(
+                "Mute revoked",
+                server_id=server_id,
+                mute_id=mute_id,
+                membership_id=membership_id,
+                actor_user_id=actor_user_id,
+            )
 
     async def list_members(
         self, server_id: UUID, actor_user_id: UUID, limit: int, cursor: UUID | None

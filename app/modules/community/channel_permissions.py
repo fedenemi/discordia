@@ -11,6 +11,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.db.transactions import read_only_repeatable_read
 from app.modules.community import channel_permission_repository as repository
 from app.modules.community import role_repository, roles
@@ -139,28 +140,24 @@ async def replace_channel_role_override(
     old_allow, old_deny = await repository.read_rules(session, server_id, channel_id, role_id)
     named = set(old_allow + old_deny + request.allow + request.deny)
     await _require_edit_ceiling(
-        session,
-        user_id,
-        server_id,
-        channel,
-        role_id,
-        is_owner,
-        actor_permissions,
-        named,
+        session, user_id, server_id, channel, role_id, is_owner, actor_permissions, named
     )
     _validate_channel_edit(channel, request)
-    if (old_allow, old_deny) != (request.allow, request.deny):
+    changed = (old_allow, old_deny) != (request.allow, request.deny)
+    if changed:
         if max(channel.permissions_version, server.access_version) == 2**63 - 1:
             raise HTTPException(status_code=409, detail="Channel permissions version exhausted")
         await repository.replace_rules(
-            session,
-            server,
-            channel,
-            role_id,
-            user_id,
-            request.allow,
-            request.deny,
+            session, server, channel, role_id, user_id, request.allow, request.deny
         )
     response = _response(server, channel, role_id, request.allow, request.deny)
     await session.commit()
+    if changed:
+        log_action(
+            "Channel role override replaced",
+            server_id=server_id,
+            channel_id=channel_id,
+            role_id=role_id,
+            actor_user_id=user_id,
+        )
     return response

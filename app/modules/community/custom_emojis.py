@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.db.transactions import read_only_repeatable_read
 from app.integrations.object_storage import (
     ServerIconStorage,
@@ -191,6 +192,9 @@ async def create_emoji(
     result = emoji_response(emoji)
     record_live_event(session, server, SERVER_MEMBERS, "server.emojis.changed", {})
     await session.commit()
+    log_action(
+        "Custom emoji created", server_id=server_id, emoji_id=result.id, actor_user_id=user_id
+    )
     return result
 
 
@@ -217,6 +221,9 @@ async def delete_emoji(
     await session.delete(emoji)
     record_live_event(session, server, SERVER_MEMBERS, "server.emojis.changed", {})
     await session.commit()
+    log_action(
+        "Custom emoji deleted", server_id=server_id, emoji_id=emoji_id, actor_user_id=user_id
+    )
 
 
 async def emoji_decision(

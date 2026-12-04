@@ -15,7 +15,8 @@ directly.
 - `app/main.py` is the process entrypoint and exposes the application created by
   the factory.
 - `app/core` owns configuration, application composition, health behavior, and
-  technical policy shared by concrete modules.
+  technical policy shared by concrete modules, including the log format,
+  request correlation and tracing described under [Observability](#observability).
 - `app/db` owns the SQLAlchemy engine, operation-scoped sessions, declarative
   model metadata, and database lifecycle.
 - `app/integrations` contains adapters for external services and event transport
@@ -1316,6 +1317,102 @@ or event payloads. Cursor, expiry, and consistency limits are recorded in the
 [role administration contract](adr/0007-role-administration-contract.md). The
 [member read and refresh sequence](#member-read-and-refresh-flow) shows how a
 fresh read follows the existing mutation commit.
+
+## Observability
+
+Servers writes structured logs, correlates them by request, and can export
+traces. The [README](../README.md#observability) lists the log members, the
+level meanings and every setting; this section records where each concern lives
+and why.
+
+### Log pipeline
+
+`app/core/log_config.py` installs one handler on the root logger that writes
+each record as a single JSON object to standard output. Uvicorn installs its own
+text handlers before it imports the application, so the application factory
+removes them and lets those loggers propagate; server, access and service lines
+therefore share one format and one `LOG_LEVEL`. The factory configures logging
+from the process environment before the first request, and the lifespan repeats
+it with the fully loaded settings so a value from `.env` also applies.
+
+`DEBUG` is applied to the `app` logger tree only. The root logger never goes
+below `INFO`, because third-party debug output is wire-level detail whose
+content Servers cannot vouch for.
+
+Use cases report a completed change through `log_action` in
+`app/core/action_log.py`. Services call it **after** the transaction commits and
+only when state really changed, so one line means one durable change: idempotent
+replays, no-op saves and rolled-back attempts stay silent. Its fields are
+identifiers and small outcome values. Reasons, names, tokens, links and message
+text are never passed to it, and the access-log filter removes query strings.
+The internal access-decision endpoints log at `DEBUG` only, since Communications
+and Notifications call them for every message.
+
+### Request correlation
+
+`RequestIdMiddleware` in `app/core/request_context.py` is the outermost
+application middleware, so rejections by the gateway-credential check and the
+forbidden-word guard are logged and answered with the identifier too.
+
+```mermaid
+sequenceDiagram
+    participant Gateway
+    participant Servers
+    participant Communications
+    Gateway->>Servers: request with X-Request-ID
+    Note over Servers: accept ^[A-Za-z0-9._-]{8,128}$ or generate a UUID,<br/>bind it for the duration of the request
+    Servers->>Communications: message-report target read with the same X-Request-ID
+    Communications-->>Servers: metadata
+    Servers-->>Gateway: response with X-Request-ID
+```
+
+The identifier lives in a context variable that is reset when the request ends,
+so it cannot leak into the next request handled by the same worker. An unhandled
+error is logged once with the identifier and then re-raised; the `500` body is
+still produced by the framework's outermost error handler, which runs outside
+this middleware, so that one response carries no `X-Request-ID` header.
+
+The RabbitMQ consumer binds a delivery's AMQP `correlation_id`, when it passes
+the same check, while the delivery is handled. Servers sets **no**
+`correlation_id` on the events it publishes. Every publication is made by the
+outbox worker after the request has ended, and `community_outbox` has no column
+for metadata: its `payload` is the published payload itself and the event
+envelope is fixed at `id`, `type`, `occurred_at` and `payload`. Carrying the
+identifier from the request to the publication therefore needs a schema
+migration and is not implemented.
+
+Servers has no WebSocket endpoints; the middleware passes non-HTTP scopes
+through unchanged.
+
+### Tracing
+
+`app/core/tracing.py` owns OpenTelemetry. `OTEL_EXPORTER_OTLP_ENDPOINT` in the
+process environment is the only switch. Without it the `Tracing` object is
+inert: no tracer provider, exporter or thread is created and no library is
+patched. The standard `OTEL_*` variables are read by the SDK from the process
+environment, which is why the settings field is not populated from `.env`: a
+value there would enable tracing in Servers while the exporter itself saw no
+endpoint.
+
+When enabled, one application instance owns one tracer provider, passed
+explicitly to each instrumentation rather than registered globally:
+
+| Boundary | Instrumentation | Scope |
+| --- | --- | --- |
+| Inbound HTTP | FastAPI/ASGI, wrapping the whole middleware stack | This application; `/livez` and `/readyz` excluded |
+| Outbound HTTP | httpx | The Communications client only |
+| PostgreSQL | SQLAlchemy, on the application engine | Statements of that engine; the outbox `LISTEN` connection is not traced |
+| RabbitMQ | aio-pika | Process-wide publish and consume; trace context travels in AMQP headers |
+
+The inbound span is the parent of the database and outbound spans of the same
+request, and the active span's identifiers are added to each log line. Spans
+record the request path without its query string and statement text without
+bound values. Export happens on a background thread with a bounded queue, so an
+unreachable collector drops spans instead of delaying requests. Shutdown removes
+the process-wide patches and flushes pending spans after the engine is disposed.
+
+The Datadog daily gauges in `app/integrations/datadog.py` are an independent
+exporter with their own settings and are not part of tracing.
 
 ## Persistence and lifecycle
 

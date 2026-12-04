@@ -12,6 +12,8 @@ from httpx import ASGITransport, AsyncClient
 
 from app.core.config import GatewayIngressSettings
 from app.core.factory import create_app
+from app.core.log_config import LogSettings
+from app.core.tracing import TracingSettings
 from app.db.session import get_session
 from app.modules.community import mention_options as service
 from app.modules.community.mention_options_schemas import MentionOptionsCursor, MentionOptionsPage
@@ -137,7 +139,9 @@ async def test_snapshot_releases_connection_on_cancellation_and_database_failure
 @pytest.fixture
 async def transport(scope, monkeypatch):
     settings = SimpleNamespace(
-        gateway=GatewayIngressSettings(service_credential="selector-test-only")
+        gateway=GatewayIngressSettings(service_credential="selector-test-only"),
+        log=LogSettings(),
+        tracing=TracingSettings(),
     )
     app = create_app(settings)
 

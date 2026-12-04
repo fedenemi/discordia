@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from app.core.action_log import log_action
+
 OwnershipTransferStatus = Literal["pending", "accepted", "rejected", "cancelled"]
 OwnershipDecision = Literal["accepted", "rejected"]
 
@@ -79,6 +81,22 @@ class OwnershipTransferDetails:
     created_at: datetime
     resolved_at: datetime | None
     from_membership_id: UUID | None = None
+
+
+def _log_transfer(action: str, transfer: OwnershipTransferDetails) -> None:
+    """Record one committed lifecycle step by the identifiers the transfer retains.
+
+    The proposer and the target are named by their stable user identifiers, so a
+    proposal, its automatic cancellation and its resolution can be followed as
+    one history even after either membership has ended.
+    """
+    log_action(
+        action,
+        server_id=transfer.server_id,
+        transfer_id=transfer.id,
+        from_user_id=transfer.from_user_id,
+        to_user_id=transfer.to_user_id,
+    )
 
 
 class OwnershipTransferRepository(Protocol):
@@ -178,6 +196,7 @@ class OwnershipTransferService:
         if created.from_membership_id is None:
             created = replace(created, from_membership_id=actor.membership_id)
         await self._repository.commit()
+        _log_transfer("Ownership transfer proposed", created)
         return created, True
 
     async def pending(self, server_id: UUID, actor_user_id: UUID) -> OwnershipTransferDetails:
@@ -246,6 +265,7 @@ class OwnershipTransferService:
                 resolved_at=resolved_at,
             )
         await self._repository.commit()
+        _log_transfer(f"Ownership transfer {decision}", resolved)
         return resolved
 
     async def _require_owner(
@@ -312,6 +332,7 @@ class OwnershipTransferService:
         """Persist automatic cancellation before returning a lifecycle conflict."""
         await self._repository.cancel_transfer(transfer, self._clock())
         await self._repository.commit()
+        _log_transfer("Ownership transfer cancelled", transfer)
 
     async def _replay_terminal(
         self, transfer: OwnershipTransferDetails, decision: OwnershipDecision

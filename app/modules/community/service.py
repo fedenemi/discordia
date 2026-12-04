@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.action_log import log_action
 from app.db.transactions import read_only_repeatable_read
 from app.integrations.object_storage.ports import (
     ServerIconStorage,
@@ -109,6 +110,7 @@ async def create_server(
         channels = await repository.find_channels_by_server(session, existing.id)
         return _build_response(existing, channels), False
 
+    log_action("Server created", server_id=result.server.id, actor_user_id=user_id)
     return _build_response(result.server, result.channels), True
 
 
@@ -385,6 +387,9 @@ async def create_category(
             detail="Category name already exists in this server",
         ) from exc
 
+    log_action(
+        "Category created", server_id=server_id, category_id=category.id, actor_user_id=user_id
+    )
     return CategoryDetailResponse(
         id=category.id,
         server_id=category.server_id,
@@ -459,7 +464,9 @@ async def create_channel(
                 detail="Category not found",
             )
 
-    return await _create_channel_with_unique_name(session, server, request)
+    created = await _create_channel_with_unique_name(session, server, request)
+    log_action("Channel created", server_id=server_id, channel_id=created.id, actor_user_id=user_id)
+    return created
 
 
 async def _create_channel_with_unique_name(
@@ -531,6 +538,7 @@ async def update_channel(
     updated = await _commit_channel_update(
         session, server_id, channel_id, request, category_was_provided
     )
+    log_action("Channel updated", server_id=server_id, channel_id=channel_id, actor_user_id=user_id)
     return _channel_detail_response(updated, server.order_version)
 
 
@@ -765,6 +773,7 @@ async def delete_channel(
             status_code=status.HTTP_409_CONFLICT, detail="Channel is already being deleted"
         ) from exc
 
+    log_action("Channel deleted", server_id=server_id, channel_id=channel_id, actor_user_id=user_id)
     return ChannelDeletionResponse(
         channel_id=tombstone.channel_id,
         server_id=tombstone.server_id,
