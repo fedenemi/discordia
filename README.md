@@ -487,6 +487,22 @@ Stop test dependencies with:
 docker compose --env-file .env.test -f compose.test.yaml down
 ```
 
+## Load and stress test
+
+Run the k6 scenario for password login, channel history and real-time delivery
+across the two Communications instances, through Gateway, in its own temporary
+Compose project:
+
+```bash
+bash scripts/run-load-test.sh .env.test.example compose.test.yaml /tmp/discordia-load/smoke
+```
+
+The runner uses the official k6 container, exports the k6 summary, container
+statistics and service logs to the given directory, and removes its project and
+volumes on exit. It runs on demand, not in CI. [Load and stress testing](docs/load-testing.md)
+lists the settings and profiles and records the measured results, the
+bottlenecks found and the actions taken.
+
 ## Stop
 
 ```bash

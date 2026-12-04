@@ -1,0 +1,13 @@
+# Load-test overlay for compose.test.yaml, applied only by scripts/run-load-test.sh.
+# The shared test stack leaves invitations unconfigured; the scenario joins the
+# second account of each pair through the public invitation routes, so Servers
+# needs the same loopback landing address the development stack uses. Nothing
+# listens there: the scenario reads only the token from the returned link.
+services:
+  servers:
+    environment:
+      INVITATIONS_LANDING_URL: http://127.0.0.1:18008/invite
+      # Servers' own defaults (5 pooled connections plus 5 overflow) unless a run
+      # sets these to measure how much of a limit the connection pool is.
+      DATABASE_POOL_SIZE: ${LOAD_SERVERS_DATABASE_POOL_SIZE:-5}
+      DATABASE_MAX_OVERFLOW: ${LOAD_SERVERS_DATABASE_MAX_OVERFLOW:-5}
