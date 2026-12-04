@@ -315,8 +315,10 @@ it owns no business history. Every backend rejects its opt-in outside developmen
 and production Backoffice builds reject its HTTP iframe URL. See the
 [Datadog local setup](observability/datadog.md#local-development-emulator).
 
-Production deployment and broker topology/credentials, provider credentials, and
-any required STUN/TURN provider remain explicit deferred decisions. Cloudinary
+Production runs on Render with managed PostgreSQL, MongoDB, RabbitMQ, SMTP and
+image storage; [ADR 0011](adr/0011-cloud-deployment.md) records the choice and the
+[deployment guide](deployment.md) the release flow, variables and rollback. Any
+required STUN/TURN provider remains an explicit deferred decision. Cloudinary
 adapters are available when configured; the local image origin is Compose-only.
 Local RabbitMQ realtime fan-out is implemented. The Users
 [authentication](../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
