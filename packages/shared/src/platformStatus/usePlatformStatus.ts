@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { getSessionState, subscribeToSession } from '../auth/activeSession';
-import { useLiveRefresh } from '../live/LiveGatewayProvider';
+import { useLiveRefresh, useLiveStatus } from '../live/LiveGatewayProvider';
 import type { PlatformSnapshot } from './contract';
 import type { PlatformStatusReader } from './gateway';
 
@@ -53,7 +53,15 @@ function useStatusReads(
  * The status is read when the user signs in, when the page becomes visible again
  * and when Users announces a change over the session socket (or that socket asks
  * for a re-read after reconnecting). Nothing is read on an interval: an unchanged
- * status costs no requests. Only a failed read is retried, with backoff. */
+ * status costs no requests. Only a failed read is retried, with backoff.
+ *
+ * It is also read once when the session socket drops. An incident is the likely
+ * cause, and this authenticated read is what tells a revoked session from a
+ * network cut: Communications closes a revoked session's sockets and a browser
+ * cannot see why the next handshake is refused, but the Gateway answers this
+ * request with `401 invalid_session`, which the platform's session-aware
+ * `fetch` turns into the sign-in screen. Renewing the token on every drop
+ * instead would spend a single-use refresh token on each network cut. */
 export function usePlatformStatus(
   reader: PlatformStatusReader,
   visible: boolean,
@@ -75,6 +83,10 @@ export function usePlatformStatus(
   useLiveRefresh([PLATFORM_STATUS_CHANGED], () =>
     setAttempt((value) => value + 1),
   );
+  const reconnecting = useLiveStatus() === 'reconnecting';
+  useEffect(() => {
+    if (reconnecting) setAttempt((value) => value + 1);
+  }, [reconnecting]);
   const current = useStatusReads(reader, {
     key,
     token: session?.accessToken,

@@ -34,7 +34,7 @@ const LEADS: Record<AuthView, string> = {
 
 type AuthScreenProps = {
   services: AuthServices;
-  /** Shown when the saved session could not be checked at startup. */
+  /** Why sign-in is showing when the session ended on its own (it expired). */
   notice?: string;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
