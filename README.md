@@ -194,6 +194,97 @@ provider writes and do not use this policy. See
 for the call classification and state diagram, and run
 `uv run pytest -q tests/integrations/test_resilience.py` for the focused checks.
 
+## Observability
+
+### Logs
+
+The process writes one JSON object per line on stdout. Application, Uvicorn
+(startup and access lines) and library records all use the same format:
+
+```json
+{"timestamp": "2026-12-04T15:02:11.482Z", "level": "INFO", "logger": "app.modules.messages.service", "message": "Message 5f0c… stored in channel 9a41… (sequence 18)", "service": "communications", "request_id": "b2f6c1d0-7d0e-4c58-9d5e-0e0f6a1c2b3d"}
+```
+
+| Member | Present | Content |
+| --- | --- | --- |
+| `timestamp` | always | ISO-8601 UTC with milliseconds |
+| `level` | always | `DEBUG`, `INFO`, `WARNING`, `ERROR` (or `CRITICAL` from a library) |
+| `logger` | always | Python logger name |
+| `message` | always | Formatted message |
+| `service` | always | `communications` |
+| `request_id` | inside a request, WebSocket session or correlated broker delivery | See request correlation below |
+| `trace_id`, `span_id` | while a trace span is active | Lowercase hexadecimal OpenTelemetry ids |
+| `exception` | when a traceback was logged | Formatted traceback |
+
+`LOG_LEVEL` selects the minimum level: `DEBUG`, `INFO` (default), `WARNING` or
+`ERROR`, uppercase. Another value stops startup with a validation error.
+
+| Level | Used for |
+| --- | --- |
+| `ERROR` | A failure that prevents the function, such as an abandoned outbox event or a contradictory deletion event |
+| `WARNING` | An anomaly the service absorbs: a retried read, a breaker transition, a discarded malformed event, a failed publish that will be retried |
+| `INFO` | An action traceable in history: process start and stop, WebSocket session opened and closed, message stored, edited or deleted, direct message stored or changed, attachment uploaded, private call ringing, accepted, ended or expired, outbox event published, each outbound HTTP request with its status, each inbound request |
+| `DEBUG` | Technical context: the type of each WebSocket command, reads rejected by an open circuit |
+
+Logs carry identifiers (UUIDs), event types and outcomes only. Message text,
+attachment bytes, credentials, authorization headers and request bodies are never
+logged. Two rules enforce this where a library would otherwise log them: Uvicorn's
+request lines lose their query string, because message search text travels there,
+and the MongoDB, RabbitMQ, HTTP transport, `urllib3` and Uvicorn protocol
+(`uvicorn.error`) loggers never go below `INFO`, because their `DEBUG` output
+contains stored documents, message bodies, signed URLs, WebSocket frames and
+handshake headers.
+
+### Request correlation
+
+Kong sets `X-Request-ID` on every proxied request and WebSocket handshake. The
+service keeps a received id made of 8 to 128 letters, digits, `.`, `_` or `-`,
+and generates a UUID4 otherwise. The id is
+
+- written as `request_id` on every log line of the request;
+- returned in the `X-Request-ID` response header, also on rejected requests and on
+  the WebSocket handshake response;
+- bound for the whole life of a WebSocket connection, so every line of that
+  session carries the handshake's id;
+- forwarded as `X-Request-ID` on every internal call to Servers and Users,
+  repeated unchanged on each retry;
+- sent as the AMQP `correlation_id` property of live fan-out events published
+  while handling the request, and bound again by the process that receives them.
+  Consumers of durable events bind a `correlation_id` when the publisher set one.
+  The JSON event envelope is unchanged.
+
+Events published by the transactional outbox carry no `correlation_id`: the
+worker publishes them after the request ended, and the outbox document has no
+field for the id.
+
+### Tracing
+
+Tracing uses OpenTelemetry and exports with OTLP over HTTP. It is off by default:
+without `OTEL_EXPORTER_OTLP_ENDPOINT` the service loads no exporter, starts no
+thread and makes no network call. Only standard OpenTelemetry variables are used,
+and they are read from the process environment (not from `.env`):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Base URL of the OTLP/HTTP collector; spans go to `<endpoint>/v1/traces` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Comma-separated `name=value` headers for the collector, such as its credential |
+| `OTEL_SERVICE_NAME` | `discordia-communications` | Service name on every span |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Standard sampler selection |
+
+With an endpoint set, spans are created for inbound HTTP requests and the
+WebSocket handshake (FastAPI), outbound HTTPX calls, MongoDB commands (PyMongo,
+without statements) and RabbitMQ publish and consume (aio-pika). Outbound HTTP
+calls and published messages then also carry the W3C `traceparent` header. A
+WebSocket connection is one span that ends when the socket closes; its frames
+get no spans of their own. The optional Datadog business gauges are independent
+of tracing and unchanged.
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 uv run uvicorn app.main:app --port 8000
+```
+
+Focused checks: `uv run pytest -q tests/test_logging.py tests/test_request_context.py tests/test_tracing.py`.
+
 ## Run
 
 ```bash
