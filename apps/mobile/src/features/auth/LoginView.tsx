@@ -4,7 +4,7 @@ import {
   type GoogleLoginHandler,
   type LoginHandler,
 } from '@discordia/shared';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button, Field, LinkText } from '../../design/primitives';
@@ -163,6 +163,7 @@ type LoginViewProps = {
   googleLogin?: GoogleLoginHandler;
   pinAvailable: boolean;
   onNavigate: (view: AuthView) => void;
+  onPasswordStep: (visible: boolean) => void;
 };
 
 /** Password sign-in with its second-factor step and the optional Google path. */
@@ -171,9 +172,14 @@ export function LoginView({
   googleLogin,
   pinAvailable,
   onNavigate,
+  onPasswordStep,
 }: LoginViewProps) {
   const form = useLoginForm(login, () => undefined);
   const google = useGoogleLogin(googleLogin, () => undefined);
+  const passwordStep = !form.twoFactor && !google.linkRequired;
+  useLayoutEffect(() => {
+    onPasswordStep(passwordStep);
+  }, [onPasswordStep, passwordStep]);
 
   function step() {
     if (form.twoFactor) return <FactorStep factor={form.twoFactor} />;

@@ -5,8 +5,9 @@ import {
   parseDeletionReferences,
   withDeletionReference,
 } from '../features/admin/adminModel';
+import { gatewayStorageKey } from './gatewayEnvironment';
 
-const KEY = 'discordia.serverDeletions';
+const KEY = gatewayStorageKey('discordia.serverDeletions');
 
 /** Serialises writes: two read-modify-write updates must not interleave. */
 let queue: Promise<void> = Promise.resolve();

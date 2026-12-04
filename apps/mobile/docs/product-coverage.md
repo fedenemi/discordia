@@ -9,6 +9,8 @@ knowingly not built. "Not built" items are decisions or gaps, not defects.
 
 - Login with email and password, with a second step for a 2FA code.
 - Registration, password recovery request and reset from the emailed deep link.
+- Android Gateway selector on password sign-in and registration: Render or
+  localhost by USB, with a remembered choice and isolated saved credentials.
 - Google sign-in (hidden when `EXPO_PUBLIC_GOOGLE_CLIENT_ID` is empty).
 - Device PIN: enrol, sign in with the PIN, forget the local link.
 - Session restore from SecureStore with an "unavailable, retry" state, scheduled

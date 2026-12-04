@@ -7,8 +7,8 @@ import type {
   RecoveryCredentials,
   RegisterHandler,
 } from '@discordia/shared';
-import { useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, StyleSheet } from 'react-native';
+import { useEffect, useState } from 'react';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, {
   FadeInDown,
   FadeInRight,
@@ -20,6 +20,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Text } from '../../design/text';
 import { useTheme } from '../../design/theme';
+import {
+  canSelectGateway,
+  localGatewayAvailable,
+  selectedGateway,
+} from '../../platform/gatewayEnvironment';
+import { GatewaySelector } from './GatewaySelector';
 import { LoginView } from './LoginView';
 import { PinLoginView } from './PinViews';
 import { RecoveryView, ResetView } from './RecoveryViews';
@@ -50,14 +56,25 @@ type AuthScreenProps = {
   pinAccount?: PinAccountReference;
   /** Proof read from a recovery link; opens the reset view directly. */
   resetCredentials?: RecoveryCredentials;
+  /** An offline saved session must not force the user back to PIN mode. */
+  showPasswordFirst?: boolean;
 };
 
-function initialView({ pinAccount, resetCredentials }: AuthScreenProps): AuthView {
+function initialView({
+  pinAccount,
+  resetCredentials,
+  showPasswordFirst,
+}: AuthScreenProps): AuthView {
   if (resetCredentials) return 'reset';
-  return pinAccount ? 'pin' : 'login';
+  return pinAccount && !showPasswordFirst ? 'pin' : 'login';
 }
 
-function content(props: AuthScreenProps, view: AuthView, go: (view: AuthView) => void) {
+function content(
+  props: AuthScreenProps,
+  view: AuthView,
+  go: (view: AuthView) => void,
+  onPasswordStep: (visible: boolean) => void,
+) {
   const { services, pinAccount, resetCredentials } = props;
   if (view === 'register') {
     return <RegisterView register={services.register} onNavigate={go} />;
@@ -85,59 +102,113 @@ function content(props: AuthScreenProps, view: AuthView, go: (view: AuthView) =>
       googleLogin={services.googleLogin}
       pinAvailable={Boolean(pinAccount)}
       onNavigate={go}
+      onPasswordStep={onPasswordStep}
     />
   );
 }
 
+/** The reachability check is advisory and never changes the chosen origin. */
+function useLocalGatewayWarning(enabled: boolean) {
+  const [localUnavailable, setLocalUnavailable] = useState(false);
+  useEffect(() => {
+    if (!enabled || selectedGateway !== 'local') return;
+    let alive = true;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    void localGatewayAvailable(controller.signal)
+      .then(available => {
+        if (alive) setLocalUnavailable(!available);
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      alive = false;
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [enabled]);
+  return enabled && localUnavailable;
+}
+
+function AuthCard({
+  view,
+  localUnavailable,
+  children,
+}: {
+  view: AuthView;
+  localUnavailable: boolean;
+  children: React.ReactNode;
+}) {
+  const { colors, radius, spacing, fontSize } = useTheme();
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(80).springify()}
+      layout={LinearTransition.springify().damping(30)}
+      style={{
+        alignSelf: 'stretch',
+        gap: spacing.md,
+        marginTop: spacing.lg,
+        padding: spacing.lg,
+        borderRadius: radius.lg,
+        backgroundColor: colors.surface1,
+      }}>
+      <Text
+        accessibilityRole="header"
+        style={{
+          color: colors.textStrong,
+          fontSize: fontSize('display'),
+          fontWeight: '800',
+        }}>
+        Discordia
+      </Text>
+      <Text style={{ color: colors.textMuted }}>{LEADS[view]}</Text>
+      {localUnavailable ? (
+        <Text accessibilityLiveRegion="polite" style={{ color: colors.textMuted }}>
+          No pudimos conectar con Local. Revisá el USB y que el servidor esté levantado.
+        </Text>
+      ) : null}
+      <Animated.View
+        key={view}
+        entering={FadeInRight.duration(180)}
+        exiting={FadeOutLeft.duration(120)}
+        style={{ gap: spacing.md }}>
+        {children}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
 /**
- * Signed-out frame for touch: logo, card and the switch between sign-in, PIN,
- * registration and recovery. Each view owns one shared form hook, so validation
- * and error text are identical on Web.
+ * Keep the server control on the password and registration views only.
+ * The inner password form hides it during second-factor or Google challenges.
  */
 export function AuthScreen(props: AuthScreenProps) {
-  const { colors, radius, spacing, fontSize } = useTheme();
+  const { colors, spacing } = useTheme();
   const [view, setView] = useState<AuthView>(() => initialView(props));
+  const [passwordStep, setPasswordStep] = useState(true);
+  const showSelector =
+    canSelectGateway && (view === 'register' || (view === 'login' && passwordStep));
+  const localUnavailable = useLocalGatewayWarning(showSelector);
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
-      <KeyboardAvoidingView behavior="padding" style={styles.fill}>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[styles.center, { padding: spacing.lg }]}>
-          <Animated.View
-            entering={ZoomIn.springify()}
-            style={[styles.logo, { backgroundColor: colors.accentMid }]}
-          />
-          <Animated.View
-            entering={FadeInDown.delay(80).springify()}
-            layout={LinearTransition.springify().damping(30)}
-            style={{
-              alignSelf: 'stretch',
-              gap: spacing.md,
-              marginTop: spacing.lg,
-              padding: spacing.lg,
-              borderRadius: radius.lg,
-              backgroundColor: colors.surface1,
-            }}>
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: colors.textStrong,
-                fontSize: fontSize('display'),
-                fontWeight: '800',
-              }}>
-              Discordia
-            </Text>
-            <Text style={{ color: colors.textMuted }}>{LEADS[view]}</Text>
+      <View style={styles.fill}>
+        {showSelector ? <GatewaySelector /> : null}
+        <KeyboardAvoidingView behavior="padding" style={styles.fill}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={[
+              styles.center,
+              { padding: spacing.lg, paddingTop: showSelector ? 52 : spacing.lg },
+            ]}>
             <Animated.View
-              key={view}
-              entering={FadeInRight.duration(180)}
-              exiting={FadeOutLeft.duration(120)}
-              style={{ gap: spacing.md }}>
-              {content(props, view, setView)}
-            </Animated.View>
-          </Animated.View>
-        </ScrollView>
-      </KeyboardAvoidingView>
+              entering={ZoomIn.springify()}
+              style={[styles.logo, { backgroundColor: colors.accentMid }]}
+            />
+            <AuthCard view={view} localUnavailable={localUnavailable}>
+              {content(props, view, setView, setPasswordStep)}
+            </AuthCard>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }
