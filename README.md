@@ -52,6 +52,10 @@ Before opening a pull request:
 npm run validate
 ```
 
+The Quality workflow runs the same command on pull requests into `dev` and `main` and
+on every push to those branches, so a commit on `main` carries a check result that a
+deployment can wait for.
+
 ## Structure
 
 ```text
