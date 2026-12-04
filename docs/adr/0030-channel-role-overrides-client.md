@@ -2,6 +2,10 @@
 
 Status: accepted.
 
+Numbering: this record was `0020-channel-role-overrides-client.md` until 2026-12-04. It
+became 0030 because the number 0020 was already taken by the older
+[Web voice activity record](0020-web-voice-activity.md); the decision is unchanged.
+
 ## Decision
 
 Keep one model, Gateway adapter and editor owner in Shared. Web and Android
@@ -38,3 +42,25 @@ The [Servers contract](../../../discordia-servers/docs/contracts/channel-role-ov
 and [policy ADR](../../../discordia-servers/docs/adr/0011-channel-role-overrides.md)
 own precedence, delegation and event delivery. The [client guide](../channel-role-overrides.md)
 defines the exported interface and verification path.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — one boolean per permission.** An unchecked box cannot represent both "use
+  the normal rule" and "forbid here"; inherit, allow and deny stay distinct.
+- **Recorded — numeric revisions.** Valid server counters can exceed JavaScript's safe
+  integer range, so revisions stay decimal strings.
+- **Recorded — a second DELETE client to reset inheritance.** It would add no behavior to
+  this editor; an empty PUT resets.
+- **Recorded — automatic replay after a conflict or an uncertain save.** It could
+  overwrite a later edit; the draft is preserved, read again and adopted explicitly.
+- **Recorded — unmounting the owner when its dialog is hidden.** Closing would erase
+  recovery.
+- **Recorded — renumbering saved channel positions after access filtering.** It would
+  misrepresent the saved order.
+- **Comparable — one model and adapter per platform.** The model, Gateway adapter and
+  editor owner live in Shared; Web and Android only provide controls.

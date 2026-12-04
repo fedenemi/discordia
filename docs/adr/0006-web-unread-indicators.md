@@ -101,3 +101,30 @@ lifecycle behavior; they do not prove integrated service delivery. DIS-274's
 targeted Web and Android runtime report should identify the tested browser or
 device and App build/source input. That gate does not complete DIS-273's remaining
 integrated platform, voice, or parent latency acceptance.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
+document. **Comparable** options are ruled out by the constraints cited; the repository
+does not record that they were evaluated when the decision was made.
+
+- **Recorded — inferring unread state from message activity or transport counters.**
+  Notifications is authoritative for unread state and scope access; only a validated
+  snapshot determines badge values.
+- **Recorded — carrying unread counts on the feed.** The feed carries versioned
+  invalidation and recovery controls; values come from the existing HTTP snapshot,
+  whose path and fields stay unchanged.
+- **Recorded — a timer-driven unread GET loop.** Recovery does not add one, and healthy
+  idle heartbeats cause no unread GETs; reads follow invalidations, readiness and
+  recovery signals, foreground, navigation or an explicit retry.
+- **Recorded — one feed per screen.** The provider is mounted above route navigation so
+  that list, detail and conversation changes do not replace the feed or discard the
+  represented server scopes.
+- **Recorded — treating a state-control ACK as completed reconciliation.** The ACK
+  confirms receipt only; snapshot coverage and a fresh healthy checkpoint are separate
+  conditions.
+- **Comparable — multiplexing unread controls into the chat socket.** The decision uses
+  a separate notification feed.
+  [ADR 0013](0013-voice-presence-navigation.md) records that multiplexing all features
+  into one socket would require changing the existing chat, call and unread lifetimes.

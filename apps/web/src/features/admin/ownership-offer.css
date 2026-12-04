@@ -1,0 +1,18 @@
+/* A row above the workspace frame, like the platform-status banner. */
+.ownership-offer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface1));
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.ownership-offer p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+}

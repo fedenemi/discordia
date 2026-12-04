@@ -167,10 +167,16 @@ export type ComposerProps = Scope & {
   chat: Chat;
   channelName: string;
   emojis: readonly CustomEmoji[];
+  /**
+   * Why this member cannot write here (read-only channel or active mute). The
+   * composer stays in place, disabled, with this text as its prompt.
+   */
+  sendNotice?: string;
 };
 
 /** Text, selection and submission wiring for the composer's textarea. */
-function useComposer({ chat, serverId, channelId }: ComposerProps) {
+function useComposer(props: ComposerProps) {
+  const { chat, serverId, channelId } = props;
   const { attachmentsBase } = useServices();
   const files = useAttachmentDraft(
     `${serverId}:${channelId}`,
@@ -196,7 +202,8 @@ function useComposer({ chat, serverId, channelId }: ComposerProps) {
   }
   function addFiles(list: FileList | null | undefined) {
     const chosen = [...(list ?? [])];
-    if (chosen.length > 0) {
+    // Picking, pasting and dropping all pass here, so one check covers them.
+    if (chosen.length > 0 && !props.sendNotice) {
       void files.add((signal) => prepareFiles(chosen, signal));
     }
   }
@@ -250,7 +257,10 @@ export function Composer(props: ComposerProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const { files, suggestions } = model;
-  const error = chat.draftError || files.error || chat.error;
+  const blocked = Boolean(props.sendNotice);
+  // The draft is hidden while writing is blocked, and so is its error: the
+  // notice already says why nothing can be sent.
+  const error = (blocked ? '' : chat.draftError) || files.error || chat.error;
 
   function insertEmoji(emoji: CustomEmoji) {
     const at = input.current?.selectionStart ?? chat.draft.length;
@@ -263,7 +273,7 @@ export function Composer(props: ComposerProps) {
   return (
     <div className="composer" {...dropTarget(model)}>
       <AnimatePresence>
-        {suggestions.items.length > 0 ? (
+        {blocked ? null : suggestions.items.length > 0 ? (
           <MentionPicker
             key="mentions"
             items={suggestions.items}
@@ -345,8 +355,11 @@ function AttachButton({
 
 function ComposerRow(props: RowProps) {
   const { chat, channelName, model } = props;
+  const blocked = Boolean(props.sendNotice);
   // Writing waits for the live subscription and the first history page.
-  const disabled = chat.status !== 'connected' || !chat.historyReady;
+  const disabled = blocked || chat.status !== 'connected' || !chat.historyReady;
+  // A kept draft would cover the notice; it comes back with the permission.
+  const draft = blocked ? '' : chat.draft;
   return (
     <div className="composer__row">
       <AttachButton model={model} disabled={disabled} />
@@ -354,9 +367,9 @@ function ComposerRow(props: RowProps) {
         ref={props.input}
         className="composer__input"
         aria-label={`Mensaje para #${channelName}`}
-        placeholder={`Escribí en #${channelName}`}
-        rows={Math.min(8, chat.draft.split('\n').length)}
-        value={chat.draft}
+        placeholder={props.sendNotice || `Escribí en #${channelName}`}
+        rows={Math.min(8, draft.split('\n').length)}
+        value={draft}
         disabled={disabled}
         onChange={(event) =>
           chat.setDraft(event.target.value, event.target.selectionStart)
@@ -372,6 +385,7 @@ function ComposerRow(props: RowProps) {
       <IconButton
         label="Emojis del servidor"
         active={props.emojiOpen}
+        disabled={blocked}
         onClick={props.onToggleEmoji}
       >
         <Icon name="smile" />

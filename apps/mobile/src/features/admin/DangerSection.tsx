@@ -1,5 +1,6 @@
 import {
   getActiveSession,
+  ownershipProposalConfirmationText,
   useOwnershipTransfer,
   useRoleManagementMembers,
   useServerDeletion,
@@ -20,7 +21,7 @@ import { Heading, Hint, Notice, type AdminSectionProps } from './adminKit';
 type Transfer = ReturnType<typeof useOwnershipTransfer>;
 
 /** Display names for a set of users; a missing name falls back at the caller. */
-function useNames(userIds: readonly string[]): ReadonlyMap<string, string> {
+export function useNames(userIds: readonly string[]): ReadonlyMap<string, string> {
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   const key = [...new Set(userIds)].sort().join(',');
   useEffect(() => {
@@ -36,14 +37,39 @@ function useNames(userIds: readonly string[]): ReadonlyMap<string, string> {
   return names;
 }
 
-type ProposeProps = { serverId: string; transfer: Transfer; ownId?: string };
+type ConfirmationProps = { text: string; onCancel: () => void; onConfirm: () => void };
 
-/** Choose the member who would receive the server; they must accept. */
-function ProposeTransfer({ serverId, transfer, ownId }: ProposeProps) {
+/** Second step of a proposal: both sides are named before anything is sent. */
+function ProposalConfirmation({ text, onCancel, onConfirm }: ConfirmationProps) {
+  return (
+    <>
+      <Hint text={text} />
+      <Button variant="danger" label="Confirmar propuesta" onPress={onConfirm} />
+      <Button variant="ghost" label="Cancelar" onPress={onCancel} />
+    </>
+  );
+}
+
+type ProposeProps = {
+  serverId: string;
+  serverName: string;
+  transfer: Transfer;
+  ownId?: string;
+};
+
+/**
+ * Choose the member who would receive the server; they must accept. The first
+ * button only asks for confirmation: the proposal is sent from the second
+ * step, because Servers offers no way to cancel it afterwards.
+ */
+function ProposeTransfer({ serverId, serverName, transfer, ownId }: ProposeProps) {
   const roster = useRoleManagementMembers(serverId, rolesAdapter);
   const [target, setTarget] = useState<string>();
+  // The membership being confirmed: another selection withdraws the question.
+  const [confirming, setConfirming] = useState<string>();
   const candidates = roster.members.filter(item => item.userId !== ownId);
   const names = useNames(candidates.map(item => item.userId));
+  const chosen = candidates.find(item => item.membershipId === target);
   return (
     <>
       <Hint text="La otra persona tiene que aceptar. Hasta entonces seguís siendo propietario." />
@@ -65,13 +91,24 @@ function ProposeTransfer({ serverId, transfer, ownId }: ProposeProps) {
           onPress={() => void roster.loadMore()}
         />
       ) : null}
-      <Button
-        variant="danger"
-        label="Proponer transferencia"
-        busy={transfer.busy}
-        disabled={!target}
-        onPress={() => (target ? void transfer.propose(target) : undefined)}
-      />
+      {chosen && confirming === chosen.membershipId ? (
+        <ProposalConfirmation
+          text={ownershipProposalConfirmationText(names.get(chosen.userId), serverName)}
+          onCancel={() => setConfirming(undefined)}
+          onConfirm={() => {
+            setConfirming(undefined);
+            void transfer.propose(chosen.membershipId);
+          }}
+        />
+      ) : (
+        <Button
+          variant="danger"
+          label="Proponer transferencia"
+          busy={transfer.busy}
+          disabled={!chosen}
+          onPress={() => setConfirming(target)}
+        />
+      )}
     </>
   );
 }
@@ -142,7 +179,12 @@ function Ownership({ detail, onNavigationChanged }: OwnershipProps) {
       {pending ? (
         <PendingTransfer pending={pending} transfer={transfer} ownId={ownId} />
       ) : (
-        <ProposeTransfer serverId={detail.id} transfer={transfer} ownId={ownId} />
+        <ProposeTransfer
+          serverId={detail.id}
+          serverName={detail.name}
+          transfer={transfer}
+          ownId={ownId}
+        />
       )}
     </>
   );

@@ -48,3 +48,23 @@ audible cross-client acceptance remain separate requirements.
 See the [shared contract](../voice-video-contract.md),
 [initial Web call](0011-web-voice-client.md) and
 [Android call ownership](0012-android-voice-client.md).
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
+above is unchanged._ The options below are taken from this ADR or a linked document; this
+section only gathers them.
+
+- **Recorded — reserving the lanes on both sides.** A real browser check left the
+  answerer's video slots unassociated.
+- **Recorded — RTP mute alone to signal "off".** It cannot express the user's intent.
+- **Recorded — a backend event for display state.** An ordered peer data channel
+  supplies it; no Gateway or Communications command is added.
+- **Recorded — ongoing renegotiation for camera and screen switches.** Reserved lanes
+  avoid a collision protocol; no ongoing renegotiation is supported.
+- **Recorded — toggling video by changing the microphone or stopping a transceiver.**
+  `replaceTrack` on the established video sender is used instead.
+- **Recorded — one video lane shared by camera and screen.** Camera and screen may
+  coexist, so each has its own lane.
+- **Recorded as out of scope — an SFU, system audio, recording or STUN/TURN settings.**
+  This contract adds none of them.

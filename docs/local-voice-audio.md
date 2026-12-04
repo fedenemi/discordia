@@ -1,5 +1,11 @@
 # Local participant audio
 
+> **Status note (2026-12-04).** The controls, controller methods and verification
+> described below belong to the interface that DIS-395 replaced. The current Web
+> and Android clients have no local participant mute and no per-participant
+> volume control; see the status note in
+> [ADR 0016](adr/0016-local-participant-audio.md). This page is kept as history.
+
 While joined, Web and Android offer **Silenciar para mí** beside each remote
 participant and **Volver a oír** after selection. Own microphone controls and
 server-declared microphone labels retain their separate meanings.

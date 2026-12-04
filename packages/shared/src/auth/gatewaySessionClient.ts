@@ -43,6 +43,7 @@ export type GatewaySessionErrorCode =
   | 'weak_password'
   | 'invalid_display_name'
   | 'registration_uncertain'
+  | 'too_many_attempts'
   | 'invalid_two_factor_challenge'
   | 'invalid_two_factor_code'
   | 'two_factor_attempts_exceeded'
@@ -218,6 +219,15 @@ async function readPasswordSession(
     throw new GatewaySessionError(
       'invalid_request',
       'Los datos enviados no son válidos.',
+    );
+  }
+  if (response.status === 429) {
+    // Gateway limits password logins per client address and answers without a
+    // Users error code. Naming the wait keeps a throttled user from reading the
+    // generic "unexpected response" as a broken login.
+    throw new GatewaySessionError(
+      'too_many_attempts',
+      'Hiciste demasiados intentos. Esperá un minuto y volvé a probar.',
     );
   }
   throw unexpectedResponse();

@@ -188,3 +188,32 @@ it('retires pending observations when the logical login changes', async () => {
   expect(h.hook.result.current.data).toBeUndefined();
   expect(h.signals[0].aborted).toBe(true);
 });
+
+it('re-reads once when the mute deadline passes, without polling a stale deadline', async () => {
+  const deadline = new Date(Date.now() + 60_000).toISOString();
+  const muted: ServerDetail = {
+    ...populated,
+    muteExpiresAt: deadline,
+    channels: [{ ...populated.channels[0], canSendMessages: false }],
+  };
+  const h = harness();
+  h.adapter.open.mockResolvedValue(muted);
+  await flush();
+  act(() => h.listeners[0].ready('1'));
+  await flush();
+  const count = h.adapter.open.mock.calls.length;
+  act(() => void vi.advanceTimersByTime(59_000));
+  await flush();
+  expect(h.adapter.open).toHaveBeenCalledTimes(count);
+  // Servers still reports the same deadline (its clock is behind): one read, no loop.
+  act(() => void vi.advanceTimersByTime(2_500));
+  await flush();
+  expect(h.adapter.open).toHaveBeenCalledTimes(count + 1);
+  act(() => void vi.advanceTimersByTime(120_000));
+  await flush();
+  expect(h.adapter.open).toHaveBeenCalledTimes(count + 1);
+  h.adapter.open.mockResolvedValue(populated);
+  act(() => h.listeners[0].invalidated('2'));
+  await flush();
+  expect(h.hook.result.current.data).toEqual(populated);
+});

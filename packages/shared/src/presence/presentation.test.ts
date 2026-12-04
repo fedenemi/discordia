@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ACTIVITY_PREFERENCE_OPTIONS,
   getActivityPreferenceLabel,
+  getOwnActivityLabel,
   getPresencePresentation,
 } from './presentation';
 
@@ -82,5 +83,26 @@ describe('ACTIVITY_PREFERENCE_OPTIONS', () => {
     expect(getActivityPreferenceLabel('do_not_disturb')).toBe('No molestar');
     expect(getActivityPreferenceLabel('invisible')).toBe('Invisible');
     expect(getActivityPreferenceLabel(null)).toBe('No disponible');
+  });
+});
+
+describe('getOwnActivityLabel', () => {
+  it('names a manual preference whatever others observe', () => {
+    expect(getOwnActivityLabel('invisible', 'offline')).toBe('Invisible');
+    expect(getOwnActivityLabel('do_not_disturb', undefined)).toBe(
+      'No molestar',
+    );
+  });
+
+  it('shows the effective presence for the automatic preference', () => {
+    expect(getOwnActivityLabel('automatic', 'online')).toBe('En línea');
+    expect(getOwnActivityLabel('automatic', 'idle')).toBe('Ausente');
+    expect(getOwnActivityLabel(undefined, 'online')).toBe('En línea');
+  });
+
+  it('does not invent a status while presence is unknown', () => {
+    expect(getOwnActivityLabel('automatic', undefined)).toBe(
+      'Estado no disponible',
+    );
   });
 });
