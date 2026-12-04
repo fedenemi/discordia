@@ -84,6 +84,18 @@ class NotificationHistoryServiceTests {
                     authenticated++
                 },
                 tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build(),
+                org.discordia.notifications.integration.ProviderCallGuard(
+                    org.discordia.notifications.integration.ProviderCircuitBreaker(
+                        "Servers",
+                        5,
+                        java.time.Duration.ofSeconds(10),
+                    ),
+                    org.discordia.notifications.integration.ProviderRetryPolicy(
+                        3,
+                        java.time.Duration.ofMillis(100),
+                        java.time.Duration.ofSeconds(1),
+                    ),
+                ),
                 16384,
             )
         assertFailsWith<DependencyUnavailableException> {

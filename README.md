@@ -7,6 +7,7 @@ password-recovery email delivery, FCM push notices for mentions, direct messages
 ringing private calls,
 and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
 before bounded cleanup and durable completion acknowledgements.
+The [architecture document](docs/architecture.md) maps the modules, owned data, events, endpoints, readiness and configuration.
 
 ## Requirements
 
@@ -47,6 +48,11 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `CHANNEL_READ_MAX_RESPONSE_BYTES` | `16384` | Maximum provider response body |
 | `CHANNEL_READ_SERVICE_AUTH_HEADER` | `X-Service-Authorization` | Configured internal auth header |
 | `CHANNEL_READ_SERVICE_CREDENTIAL` | empty | Runtime-only internal auth credential |
+| `CHANNEL_READ_RETRY_MAX_ATTEMPTS` | `3` | Attempts per provider read, counting the first (1–10); `1` turns retries off |
+| `CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS` | `100` | Upper bound of the wait before the first retry; doubles for each later retry |
+| `CHANNEL_READ_RETRY_MAX_BACKOFF_MS` | `1000` | Largest upper bound a retry wait can reach; not below the initial backoff |
+| `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive transient failures that open one provider's circuit breaker (1–1000) |
+| `CHANNEL_READ_BREAKER_OPEN_SECONDS` | `10` | Time an open breaker rejects calls before it lets one trial call through |
 | `RECOVERY_EMAIL_ENABLED` | `false` | Enables protected recovery consumption and SMTP delivery |
 | `RECOVERY_EMAIL_FROM` | empty | Sender mailbox required while recovery delivery is enabled |
 | `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | Client entry URL placed before the protected link fragment |
@@ -55,6 +61,12 @@ load `.env` files automatically. Start from [.env.example](.env.example).
 | `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for each recovery delivery attempt |
 | `PUSH_NOTIFICATIONS_ENABLED` | `false` | Enables push routes, push intake and the FCM delivery worker |
 | `FCM_SERVICE_ACCOUNT_BASE64` | empty | Runtime-only Base64 Firebase service-account JSON; required while push is enabled |
+| `LOG_LEVEL` | `INFO` | Root log level: `DEBUG`, `INFO`, `WARNING` or `ERROR`; any other value stops the startup |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base URL of an OTLP/HTTP collector; tracing is off while it is unset |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Runtime-only `key=value` pairs, comma-separated, sent with every export |
+| `OTEL_SERVICE_NAME` | `discordia-notifications` | `service.name` of the exported spans |
+| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Standard sampler name |
+| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | Share of new traces the ratio sampler keeps |
 
 All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
 when the migration profile is active; the API receives only the runtime database
@@ -225,7 +237,9 @@ sequence. The Servers access decision remains a provisional fixture contract for
 DIS-150; Communications implements the exact committed-sequence contract here.
 Outbound requests use only the configured service-authentication credential; no
 client bearer, session, security-version, or Gateway headers are forwarded. The
-external checks complete before the Notifications transaction.
+one exception is `X-Request-ID`, described under
+[Logs, request correlation and tracing](#logs-request-correlation-and-tracing).
+The external checks complete before the Notifications transaction.
 
 Read progress is scoped to exactly one active user/server membership ID; a newer
 membership incarnation cannot write through an older ID. Repeated, equal, or
@@ -411,6 +425,100 @@ remains committed for a safe retry. The route exists only when both
 provisional Servers visibility fixture and configured service credential. The
 real Servers provider and final Gateway identity contract remain pending under
 DIS-150 and DIS-99.
+
+## Provider calls: retry and circuit breaker
+
+The three request-time provider reads go through one guard per provider: the
+Servers channel-access decision, the paged Servers visibility decision, and the
+Communications committed-sequence validation. They are `POST` requests that only
+read, so sending one twice changes nothing in the provider.
+
+- **Retry.** An attempt is repeated only after a transient failure: a connection
+  or other I/O error, no complete response within the attempt's timeout, or
+  status 502, 503 or 504. Every other answer, including every 4xx and 500, is
+  final and handled as before. A read gets at most
+  `CHANNEL_READ_RETRY_MAX_ATTEMPTS` attempts. The wait before retry *n* is drawn
+  from the upper half of `min(CHANNEL_READ_RETRY_MAX_BACKOFF_MS,
+  CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS × 2^(n-1))`: 50–100 ms, then 100–200 ms
+  with the defaults.
+- **Time bound.** Retries do not extend any existing bound. For the access
+  decision and the sequence validation, all attempts and waits of one read share
+  `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`; a retry there can only follow a
+  failure that arrived early, such as a refused connection or a 503, because a
+  full timeout leaves no time. For the visibility read, all pages, attempts and
+  waits share `CHANNEL_UNREAD_DEADLINE_SECONDS` (or the history request's
+  four-second deadline) and each attempt is still limited to the response
+  timeout; with the defaults one timed-out page can be tried again. No attempt
+  and no wait starts when it would pass the deadline.
+- **Circuit breaker.** Servers and Communications each have one breaker, shared
+  by every adapter that calls that provider.
+  `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` transient failures in a row open it;
+  every attempt counts, and a readable answer with any other status resets the
+  count. While
+  open, calls are rejected without network I/O for
+  `CHANNEL_READ_BREAKER_OPEN_SECONDS`. Then one trial call is let through: an
+  answer closes the breaker, a transient failure opens it again for the same
+  time. The state is in memory and per process. Every state change is logged at
+  `WARN` with the provider name.
+
+A read stopped by the attempt limit, the deadline or an open breaker ends in the
+same sanitized `503` an unavailable provider produced before; clients see no new
+status, body or header, only a faster failure while a breaker is open. Breaker
+state is not part of `/readyz`. The FCM and SMTP senders are unchanged: their
+retries are the stored schedules described in their sections.
+
+## Logs, request correlation and tracing
+
+**Logs.** Every line on standard output is one JSON object, written by
+`JsonLogFormatter` for application and framework events alike. Its members are
+`timestamp` (UTC, ISO-8601, milliseconds), `level` (`DEBUG`, `INFO`, `WARNING`,
+`ERROR`), `logger`, `message` and `service` (`notifications`); then
+`request_id`, `trace_id` and `span_id` when they are bound, any structured
+fields of the event, and `exception` with the stack trace. `LOG_LEVEL` sets the
+root level. Logs carry identifiers and outcomes, never addresses, tokens,
+message text or request bodies.
+
+Each HTTP request ends with one `HTTP request completed` line with the fields
+`method`, `route` (the matched route template, not the raw path), `status` and
+`duration_ms`. It is `INFO`, `ERROR` for a 5xx answer and `DEBUG` for `/livez`
+and `/readyz`. Storing read progress, completing mark-all, changing the push
+switch or a device registration and accepting a recovery email are logged at
+`INFO`; a provider read that is abandoned is logged at `WARN` with its reason,
+and each retry and each handled event delivery at `DEBUG`.
+
+**Request correlation.** `RequestCorrelationFilter` takes `X-Request-ID` from
+the request when it matches `^[A-Za-z0-9._-]{8,128}$` and otherwise generates a
+UUID. The id is in every log line of that request as `request_id`, is returned
+in the `X-Request-ID` response header, and is sent as `X-Request-ID` on the
+Servers and Communications provider calls. A message published while an id is
+bound carries it as the AMQP `correlation_id` property; the JSON event envelope
+is unchanged. A consumed delivery whose `correlation_id` matches the same
+pattern binds it as `request_id` for the listener, including its retries.
+Events published from the unread outbox and by the background workers are sent
+outside the request and carry no id.
+
+**Tracing.** Tracing uses Micrometer Tracing with the OpenTelemetry SDK and
+exports spans with OTLP over HTTP. It is off unless
+`OTEL_EXPORTER_OTLP_ENDPOINT` (or the trace-specific
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set and `OTEL_SDK_DISABLED` is not
+`true`: without an endpoint there is no SDK, no exporter, no span, no
+`traceparent` header and no `trace_id` in the logs. Spring Boot maps the
+standard `OTEL_*` variables itself; spans are sent to `/v1/traces` under the
+base URL. Only traces are exported: logs stay on standard output and no metrics
+are sent.
+
+With tracing on, these are traced and joined into one trace per request:
+
+| Boundary | Instrumentation |
+| --- | --- |
+| Inbound HTTP | Spring MVC server observation |
+| Servers and Communications calls | `micrometer-java11` client for `java.net.http.HttpClient`; sends `traceparent` |
+| PostgreSQL | `datasource-micrometer` proxy: connection, query and result-set spans; SQL text without parameter values |
+| RabbitMQ | Spring AMQP observation of publishes and listener deliveries |
+
+The FCM client is not instrumented, so no trace header leaves Discordia. The
+default sampler keeps every trace and follows the caller's decision when the
+request already belongs to a trace.
 
 ## Background workers
 

@@ -8,6 +8,7 @@ import org.discordia.notifications.contract.DirectMessageCreatedPayload
 import org.discordia.notifications.contract.PrivateCallRingEndedPayload
 import org.discordia.notifications.contract.PrivateCallRingOutcome
 import org.discordia.notifications.contract.PrivateCallRingingPayload
+import org.slf4j.LoggerFactory
 import org.springframework.context.annotation.Profile
 import org.springframework.dao.DataAccessException
 import org.springframework.stereotype.Service
@@ -196,13 +197,27 @@ class PushPreferences(private val store: PushRegistrationStore) {
 
     fun setEnabled(userId: UUID, enabled: Boolean): Boolean = guarded {
         store.setEnabled(userId, enabled)
+        logger.info("Push switch stored: user_id={} enabled={}", userId, enabled)
         enabled
     }
 
-    fun register(registration: PushRegistration) = guarded { store.register(registration) }
+    fun register(registration: PushRegistration) = guarded {
+        store.register(registration)
+        logger.info(
+            "Push device registered: user_id={} installation_id={} platform={}",
+            registration.userId,
+            registration.installationId,
+            registration.platform.wire,
+        )
+    }
 
     fun unregister(userId: UUID, installationId: UUID) = guarded {
         store.unregister(userId, installationId)
+        logger.info(
+            "Push device unregistered: user_id={} installation_id={}",
+            userId,
+            installationId,
+        )
     }
 
     private fun <T> guarded(action: () -> T): T =
@@ -211,6 +226,10 @@ class PushPreferences(private val store: PushRegistrationStore) {
         } catch (failure: DataAccessException) {
             throw DependencyUnavailableException(failure)
         }
+
+    private companion object {
+        private val logger = LoggerFactory.getLogger(PushPreferences::class.java)
+    }
 }
 
 /**

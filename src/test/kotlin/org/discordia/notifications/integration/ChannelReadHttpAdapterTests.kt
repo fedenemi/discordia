@@ -455,6 +455,7 @@ class ChannelReadHttpAdapterTests {
             responseTimeout,
             requestAuthenticator,
             objectMapper(),
+            guard(),
         )
 
     private fun sequenceAdapter(responseTimeout: Duration = TIMEOUT) =
@@ -464,6 +465,14 @@ class ChannelReadHttpAdapterTests {
             responseTimeout,
             authenticator(),
             objectMapper(),
+            guard(),
+        )
+
+    /** A fresh breaker per adapter keeps one case's failures out of the next case. */
+    private fun guard() =
+        ProviderCallGuard(
+            ProviderCircuitBreaker("Fixture", 5, Duration.ofSeconds(10)),
+            ProviderRetryPolicy(3, Duration.ofMillis(10), Duration.ofMillis(40)),
         )
 
     private fun authenticator() = InternalRequestAuthenticator { request ->

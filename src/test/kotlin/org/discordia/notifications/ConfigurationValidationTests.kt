@@ -1,11 +1,15 @@
 package org.discordia.notifications
 
+import java.time.Duration
 import javax.sql.DataSource
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.discordia.notifications.application.MarkChannelReadHandler
+import org.discordia.notifications.application.NotificationHistoryStore
+import org.discordia.notifications.application.NotificationMuteStore
 import org.discordia.notifications.application.UnreadPublicationStore
 import org.discordia.notifications.config.ChannelReadConfiguration
 import org.discordia.notifications.config.ChannelReadProperties
@@ -13,8 +17,11 @@ import org.discordia.notifications.config.DatabaseProperties
 import org.discordia.notifications.config.HealthReadinessProperties
 import org.discordia.notifications.config.RabbitProbeProperties
 import org.discordia.notifications.config.RecoveryEmailProperties
+import org.discordia.notifications.config.ServerUnreadConfiguration
 import org.discordia.notifications.config.SmtpProbeProperties
 import org.discordia.notifications.controller.MarkChannelReadController
+import org.discordia.notifications.integration.ProviderCallGuard
+import org.discordia.notifications.observability.OutboundHttpTracing
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.springframework.boot.context.properties.ConfigurationPropertiesBindException
@@ -42,6 +49,7 @@ class ConfigurationValidationTests {
                 { mock(UnreadPublicationStore::class.java) },
             )
             .withBean(ObjectMapper::class.java, { JsonMapper.builder().build() })
+            .withBean(OutboundHttpTracing::class.java, { OutboundHttpTracing { it } })
 
     @Test
     fun rejectsZeroAndNegativeValuesForEveryTimeoutAndPoolSetting() {
@@ -153,6 +161,59 @@ class ConfigurationValidationTests {
             )
             .forEach { (property, values) ->
                 values.forEach { value -> assertBindingFailure("$property=$value") }
+            }
+    }
+
+    @Test
+    fun rejectsUnusableRetryAndCircuitBreakerSettings() {
+        listOf(
+                "discordia.channel-read.retry-max-attempts=0",
+                "discordia.channel-read.retry-max-attempts=11",
+                "discordia.channel-read.retry-initial-backoff=0ms",
+                "discordia.channel-read.retry-initial-backoff=-1ms",
+                // Below the default initial backoff of 100 ms.
+                "discordia.channel-read.retry-max-backoff=50ms",
+                "discordia.channel-read.breaker-failure-threshold=0",
+                "discordia.channel-read.breaker-open-duration=0s",
+                "discordia.channel-read.breaker-open-duration=-1s",
+            )
+            .forEach { setting -> assertBindingFailure(setting) }
+    }
+
+    @Test
+    fun retryAndCircuitBreakerSettingsHaveDocumentedDefaults() {
+        runner.run { context ->
+            val properties = context.getBean(ChannelReadProperties::class.java)
+            assertEquals(3, properties.retryMaxAttempts)
+            assertEquals(Duration.ofMillis(100), properties.retryInitialBackoff)
+            assertEquals(Duration.ofSeconds(1), properties.retryMaxBackoff)
+            assertEquals(5, properties.breakerFailureThreshold)
+            assertEquals(Duration.ofSeconds(10), properties.breakerOpenDuration)
+        }
+    }
+
+    @Test
+    fun bothWorkflowsShareOneServersGuardAndKeepCommunicationsSeparate() {
+        endpointRunner
+            .withUserConfiguration(ServerUnreadConfiguration::class.java)
+            .withBean(
+                NotificationHistoryStore::class.java,
+                { mock(NotificationHistoryStore::class.java) },
+            )
+            .withBean(
+                NotificationMuteStore::class.java,
+                { mock(NotificationMuteStore::class.java) },
+            )
+            .withPropertyValues(
+                *validEnabledChannelReadProperties(),
+                "discordia.channel-read.unread-enabled=true",
+            )
+            .run { context ->
+                assertNull(context.startupFailure)
+                assertEquals(
+                    setOf("serversProviderGuard", "communicationsProviderGuard"),
+                    context.getBeansOfType(ProviderCallGuard::class.java).keys,
+                )
             }
     }
 

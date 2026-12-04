@@ -54,6 +54,11 @@ class CommunicationsSequenceContractIntegrationTests {
                         request.header(authHeader, credential)
                     },
                 objectMapper = objectMapper(),
+                guard =
+                    ProviderCallGuard(
+                        ProviderCircuitBreaker("Communications", 5, Duration.ofSeconds(10)),
+                        ProviderRetryPolicy(3, Duration.ofMillis(100), Duration.ofSeconds(1)),
+                    ),
             )
 
         val firstSequence = adapter.confirm(CommittedChannelSequenceRequest(serverId, channelId, 1))
