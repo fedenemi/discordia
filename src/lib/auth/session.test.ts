@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { browserSessionSupport, deferred, json, sessionBody } from '../../test/session';
+import {
+  browserSessionSupport,
+  challengeBody,
+  deferred,
+  json,
+  sessionBody,
+} from '../../test/session';
 import { SessionStore } from './session';
 
 let store: SessionStore;
@@ -175,5 +181,157 @@ describe('staff browser sessions', () => {
       error: 'browser_unavailable',
     });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('two-factor staff login', () => {
+  async function challenged() {
+    fetchMock.mockResolvedValueOnce(json(challengeBody(), 202));
+    await store.signIn('staff@example.test', 'password');
+  }
+  function sentFactor(call: number) {
+    const [url, options] = fetchMock.mock.calls[call]!;
+    return { url, options, body: JSON.parse(options.body) };
+  }
+
+  it('waits for a code without a session and never persists the challenge', async () => {
+    await challenged();
+    expect(store.getSnapshot()).toEqual({
+      status: 'challenge',
+      session: null,
+      error: null,
+    });
+    expect(JSON.stringify(localStorage)).not.toContain('first-factor-proof');
+    expect(() => store.requireAccessToken()).toThrow('invalid_session');
+  });
+
+  it('completes the login with the challenge and a TOTP code over cookie delivery', async () => {
+    await challenged();
+    fetchMock.mockResolvedValueOnce(json(sessionBody(), 201));
+    await store.completeSecondFactor('totp', '123456');
+    expect(store.getSnapshot().status).toBe('authenticated');
+    const { url, options, body } = sentFactor(1);
+    expect(url).toMatch(/\/v1\/users\/sessions\/two-factor$/);
+    expect(options.method).toBe('POST');
+    expect(options.credentials).toBe('include');
+    expect(body).toEqual({ challenge: 'first-factor-proof', totp_code: '123456' });
+  });
+
+  it('sends a recovery code as the only factor', async () => {
+    await challenged();
+    fetchMock.mockResolvedValueOnce(json(sessionBody(), 201));
+    await store.completeSecondFactor('recovery', 'ABCD-EFGH');
+    expect(sentFactor(1).body).toEqual({
+      challenge: 'first-factor-proof',
+      recovery_code: 'ABCD-EFGH',
+    });
+    expect(store.getSnapshot().status).toBe('authenticated');
+  });
+
+  it.each([
+    [401, { code: 'invalid_two_factor_code' }, 'invalid_two_factor_code'],
+    [422, { code: 'invalid_request' }, 'invalid_two_factor_code'],
+    [429, { message: 'Too many two-factor authentication attempts.' }, 'rate_limited'],
+  ])('keeps the challenge for another code after %s %j', async (status, body, error) => {
+    await challenged();
+    fetchMock.mockResolvedValueOnce(json(body, status));
+    await store.completeSecondFactor('totp', '000000');
+    expect(store.getSnapshot()).toEqual({ status: 'challenge', session: null, error });
+    fetchMock.mockResolvedValueOnce(json(sessionBody(), 201));
+    await store.completeSecondFactor('totp', '123456');
+    expect(sentFactor(2).body.challenge).toBe('first-factor-proof');
+    expect(store.getSnapshot()).toMatchObject({ status: 'authenticated', error: null });
+  });
+
+  it.each([
+    [401, 'invalid_two_factor_challenge'],
+    [429, 'two_factor_attempts_exceeded'],
+    [503, 'two_factor_unavailable'],
+  ])('requires a new password login after %s %s', async (status, code) => {
+    await challenged();
+    fetchMock.mockResolvedValueOnce(json({ code }, status));
+    await store.completeSecondFactor('totp', '123456');
+    expect(store.getSnapshot()).toEqual({
+      status: 'anonymous',
+      session: null,
+      error: code,
+    });
+    await store.completeSecondFactor('totp', '123456');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not replay a verification whose answer was lost', async () => {
+    await challenged();
+    fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+    await store.completeSecondFactor('totp', '123456');
+    expect(store.getSnapshot()).toMatchObject({
+      status: 'anonymous',
+      error: 'connection_failed',
+    });
+    await store.completeSecondFactor('totp', '123456');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends a single verification when the code is submitted twice', async () => {
+    await challenged();
+    fetchMock.mockResolvedValueOnce(json(sessionBody(), 201));
+    await Promise.all([
+      store.completeSecondFactor('totp', '123456'),
+      store.completeSecondFactor('totp', '123456'),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().status).toBe('authenticated');
+  });
+
+  it('still denies and revokes a common account that passed both factors', async () => {
+    await challenged();
+    const body = sessionBody();
+    body.identity.is_staff = false;
+    fetchMock
+      .mockResolvedValueOnce(json(body, 201))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await store.completeSecondFactor('totp', '123456');
+    expect(store.getSnapshot()).toMatchObject({
+      status: 'denied',
+      session: null,
+      error: 'staff_required',
+    });
+    expect(fetchMock.mock.calls[2]![0]).toMatch(/sessions\/current$/);
+    expect(fetchMock.mock.calls[2]![1].method).toBe('DELETE');
+  });
+
+  it('goes back to the password step and ignores a late verification answer', async () => {
+    await challenged();
+    const pending = deferred<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const verification = store.completeSecondFactor('totp', '123456');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    store.cancelSecondFactor();
+    pending.resolve(json(sessionBody(), 201));
+    await verification;
+    expect(store.getSnapshot()).toEqual({
+      status: 'anonymous',
+      session: null,
+      error: null,
+    });
+    await store.completeSecondFactor('totp', '123456');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { challenge: '' },
+    { challenge: 'x'.repeat(129) },
+    { expires_at: 'soon' },
+    { two_factor_required: false },
+    { access_token: 'header.payload.signature' },
+    { refresh_token: 'must-not-be-readable' },
+  ])('rejects a malformed challenge: %j', async changes => {
+    fetchMock.mockResolvedValueOnce(json(challengeBody(changes), 202));
+    await store.signIn('staff@example.test', 'password');
+    expect(store.getSnapshot()).toEqual({
+      status: 'anonymous',
+      session: null,
+      error: 'invalid_response',
+    });
   });
 });

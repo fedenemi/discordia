@@ -1,12 +1,15 @@
 import { ApiError, gatewayRequest } from '../api/http';
 import { apiBaseUrl } from '../config/api';
-import { parseSession, type StaffSession } from './contract';
+import { parseSecondFactorChallenge, parseSession, type StaffSession } from './contract';
 
 type SessionState = {
-  status: 'loading' | 'anonymous' | 'authenticated' | 'denied' | 'unavailable';
+  status:
+    'loading' | 'anonymous' | 'challenge' | 'authenticated' | 'denied' | 'unavailable';
   session: StaffSession | null;
   error: string | null;
 };
+
+export type SecondFactorMethod = 'totp' | 'recovery';
 
 const markerKey = `discordia-session:${apiBaseUrl}`;
 const cookieOptions = { credentials: 'include' as const };
@@ -24,6 +27,12 @@ export class SessionStore {
   private generation = 0;
   private initialized = false;
   private observedMarker: string | null = null;
+  /**
+   * Users' proof that the password step passed, waiting for a second factor. It
+   * lives only in this field: never in the published state or in Web Storage.
+   * Status `challenge` with `null` here means a verification is in flight.
+   */
+  private challenge: string | null = null;
 
   getSnapshot = (): SessionState => this.state;
 
@@ -37,6 +46,8 @@ export class SessionStore {
   };
 
   private publish(state: SessionState) {
+    // Leaving the code step for any reason abandons its challenge.
+    if (state.status !== 'challenge') this.challenge = null;
     this.state = state;
     this.listeners.forEach(listener => listener());
   }
@@ -151,8 +162,15 @@ export class SessionStore {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password, refresh_token_delivery: 'cookie' }),
         });
-        if (generation === this.generation)
+        if (generation !== this.generation) return;
+        const challenge = parseSecondFactorChallenge(body);
+        if (challenge === null) {
           await this.acceptSession(parseSession(body), generation);
+          return;
+        }
+        // No session or cookie exists yet: Users creates them after the second factor.
+        this.challenge = challenge;
+        this.publish({ status: 'challenge', session: null, error: null });
       });
     } catch (error) {
       if (generation !== this.generation) return;
@@ -163,6 +181,58 @@ export class SessionStore {
         error: denied ? 'logout_failed' : failureCode(error),
       });
     }
+  };
+
+  /**
+   * Exchange the pending challenge and exactly one factor for the session. The
+   * challenge is taken before the request so two submissions cannot race for a
+   * single-use proof. Users counts failed codes per challenge: only a rejected
+   * code, or a Gateway rate limit Users never saw, gives the challenge back for
+   * another attempt. Any other failure is final or has an unknown outcome and
+   * requires a new password login; the request is never replayed because it may
+   * already have created the session. The staff check is the one every login uses.
+   */
+  completeSecondFactor = async (method: SecondFactorMethod, code: string) => {
+    const challenge = this.challenge;
+    if (challenge === null) return;
+    this.challenge = null;
+    const generation = ++this.generation;
+    this.publish({ status: 'challenge', session: null, error: null });
+    try {
+      await this.withCookieLock(async () => {
+        if (generation !== this.generation) return;
+        const factor = method === 'totp' ? { totp_code: code } : { recovery_code: code };
+        const body = await gatewayRequest('/v1/users/sessions/two-factor', {
+          ...cookieOptions,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challenge, ...factor }),
+        });
+        if (generation === this.generation)
+          await this.acceptSession(parseSession(body), generation);
+      });
+    } catch (error) {
+      if (generation !== this.generation) return;
+      if (this.state.status === 'denied') {
+        failureCode(error);
+        this.publish({ status: 'denied', session: null, error: 'logout_failed' });
+        return;
+      }
+      const failure = secondFactorFailure(error);
+      if (failure.retryable) this.challenge = challenge;
+      this.publish({
+        status: failure.retryable ? 'challenge' : 'anonymous',
+        session: null,
+        error: failure.code,
+      });
+    }
+  };
+
+  /** Go back to the password step; a verification answer that arrives later is ignored. */
+  cancelSecondFactor = () => {
+    if (this.state.status !== 'challenge') return;
+    this.generation += 1;
+    this.publish({ status: 'anonymous', session: null, error: null });
   };
 
   /** Keep the UI honest: a failed request does not prove server-side revocation. */
@@ -218,6 +288,26 @@ function failureCode(error: unknown): string {
   if (error instanceof ApiError) return error.code;
   if (error instanceof DOMException) return 'browser_unavailable';
   throw error;
+}
+
+/**
+ * Classify a rejected second factor. Users answers `401 invalid_two_factor_code`
+ * while the challenge still has attempts left, and `422` before it looks at the
+ * challenge at all. A `429` without Users' `two_factor_attempts_exceeded` code is
+ * the Gateway's per-address limit, which stops the request before Users counts it.
+ * In those three cases the same challenge can take another code. Everything else
+ * (expired or consumed challenge, attempts exhausted, unavailable service, lost
+ * response) ends the step with the stable code the login screen explains.
+ */
+function secondFactorFailure(error: unknown): { code: string; retryable: boolean } {
+  if (error instanceof ApiError) {
+    const rejectedCode = error.status === 401 && error.code === 'invalid_two_factor_code';
+    if (rejectedCode || error.status === 422)
+      return { code: 'invalid_two_factor_code', retryable: true };
+    if (error.status === 429 && error.code !== 'two_factor_attempts_exceeded')
+      return { code: 'rate_limited', retryable: true };
+  }
+  return { code: failureCode(error), retryable: false };
 }
 
 export const sessionStore = new SessionStore();
