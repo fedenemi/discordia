@@ -5,6 +5,7 @@ configuration. Unique object IDs keep concurrent uploads and failed database
 commits from overwriting the avatar currently referenced by a profile.
 """
 
+import logging
 from functools import partial
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -15,6 +16,8 @@ from cloudinary.exceptions import Error
 
 from app.core.config import CloudinarySettings
 from app.integrations.object_storage.ports import AvatarUploadError, UploadedAvatar
+
+logger = logging.getLogger(__name__)
 
 
 class CloudinaryAvatarStorage:
@@ -35,7 +38,9 @@ class CloudinaryAvatarStorage:
 
         Cancellation waits for the SDK worker to finish, retaining its capacity
         slot. A failed/ambiguous request can leave an orphan, but never overwrites
-        an existing image. Provider details are not included in the public error.
+        an existing image. Provider details are not included in the public error,
+        and the log records only the failure class: a Cloudinary error message can
+        repeat request parameters.
         """
         if not self._configured:
             raise AvatarUploadError("Avatar storage is unavailable.")
@@ -56,11 +61,20 @@ class CloudinaryAvatarStorage:
         )
         try:
             result = await anyio.to_thread.run_sync(upload, limiter=self._limiter)
-        except Error:
+        except Error as error:
+            logger.warning(
+                "Cloudinary avatar upload failed",
+                extra={"user_id": user_id, "failure_type": type(error).__name__},
+            )
             raise AvatarUploadError("Avatar storage failed.") from None
         url = result.get("secure_url") if isinstance(result, dict) else None
         if not isinstance(url, str) or not self._valid_url(url):
+            logger.warning(
+                "Cloudinary avatar upload failed",
+                extra={"user_id": user_id, "failure_type": "invalid_image_reference"},
+            )
             raise AvatarUploadError("Avatar storage returned an invalid image reference.")
+        logger.debug("Cloudinary avatar upload stored", extra={"user_id": user_id})
         return UploadedAvatar(url=url)
 
     def _valid_url(self, url: str) -> bool:

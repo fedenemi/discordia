@@ -152,6 +152,23 @@ does not rewrite existing account rows. It grants the runtime role only `SELECT`
 data-destructive. The contract and direction rationale are recorded in
 [ADR 0010](docs/adr/0010-directed-user-blocks.md).
 
+## Password-login lockout
+
+Users counts consecutive wrong passwords per account. The fifth one locks password
+login for that account for 15 minutes; during the lock even the correct password is
+rejected. A correct password outside a lock clears the count, and so does a password
+reset. Every rejection is the same non-cacheable `401 invalid_credentials`, so the
+response never says whether the account exists or is locked. Google and device PIN
+sign-in are not affected by this lock.
+
+This is the per-account half of login rate limiting; Gateway applies the per-IP half.
+Apply the one new migration `0012_password_login_lockout` before starting this
+version: readiness requires that revision. It adds two columns to `users`, rewrites
+no rows and needs no new grant, environment variable or dependency. Downgrading
+drops the columns and any active lock. The rule, its alternatives and the accepted
+cost (anyone who knows an email can keep its password login locked) are in
+[ADR 0015](docs/adr/0015-per-account-password-login-lockout.md).
+
 ## Device-bound PIN access
 
 An authenticated native client enrolls one installation with
@@ -372,6 +389,72 @@ Repeated or concurrent reactivation of an active account does not change its
 version, audit or sessions, including a new login created after reactivation.
 No migration, dependency or environment variable is added. Suspension itself
 and the Backoffice confirmation UI remain separate capabilities.
+
+## Granting platform staff
+
+Registration always creates non-staff accounts and every administrative route
+requires a staff caller, so the first Backoffice account cannot be created through
+the API. An operator promotes an **already registered** account with one command.
+For a local process it reads the migration settings from the `.env` created in
+[Setup](#setup):
+
+```bash
+uv run python -m app.modules.identity.administration.grant_staff learner@example.com
+```
+
+Local Compose stack (from `discordia-infra`, with the stack built from this version
+and running). The one-off migration job already carries the right settings:
+
+```bash
+docker compose run --rm --no-deps users-migrations \
+  python -m app.modules.identity.administration.grant_staff learner@example.com
+```
+
+Production is run the way production migrations are applied: from a trusted
+workstation with a checkout of the deployed Users revision. Export `DATABASE_HOST`,
+`DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_MIGRATION_USER`,
+`DATABASE_MIGRATION_PASSWORD` and `DATABASE_RUNTIME_ROLE` for the deployed database,
+exactly as for `uv run alembic upgrade head`, and run the first command. Export all
+six: exported variables override a local `.env`, and a missing one would silently
+fall back to its local value. Never write these values into a committed file, a
+ticket or a chat.
+
+The command connects with the migration identity, not the runtime one. The grants
+of the initial migration would also let the runtime role do these writes, so this
+is not a database-enforced boundary. The migration settings are used because they
+are what an operator already holds, and they are complete with those six variables;
+the runtime settings would additionally require the signing key and the other API
+secrets. The API never runs this code: it is not a route and not a startup step.
+
+What one successful grant does, in a single transaction that locks the account
+first (the same order as login, refresh, suspension and reactivation):
+
+- sets `users.is_staff`, advances the security version and updates the timestamp;
+- appends a `staff_granted` account action with origin `bootstrap` and no actor,
+  which the staff investigation dossier lists like any other action;
+- revokes the account's open sessions with reason `staff_change` and writes one
+  `users.session_revoked.v1` outbox row per revoked session.
+
+**The account must sign in again.** Session validation reads `is_staff` from the
+account on every request and no token carries it, but the grant deliberately ends
+the sessions opened before it, so earlier access and refresh credentials stop
+working. The next login returns `is_staff: true`.
+
+The command is idempotent: an account that is already staff is reported and left
+untouched (no new version, action, revocation or event), and two concurrent runs
+record one transition. A suspended account can be granted staff but still cannot
+sign in until it is reactivated; the output says so. Output names the account by
+UUID only and never prints the email, database address or credentials.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | Staff granted, or the account was already staff |
+| `1` | No account is registered with that email; nothing changed |
+| `2` | Missing email argument, or missing/invalid `DATABASE_*` settings (names are listed) |
+| `3` | The database was unreachable, rejected the login or timed out on the account lock; run it again |
+
+There is no command to revoke staff. No migration, dependency or environment
+variable is added.
 
 ## Public profiles (DIS-24)
 
@@ -631,3 +714,67 @@ function. No new environment variable or dependency is required.
 
 The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
 status precedence and coordinated rollout. No environment variables are added.
+
+## Observability
+
+### Logs
+
+The process writes one JSON object per line on standard output, including
+Uvicorn's server and access lines:
+
+```json
+{"timestamp": "2026-12-04T12:00:00.123Z", "level": "INFO", "logger": "app.modules.identity.sessions.router", "message": "Password login succeeded", "service": "users", "request_id": "6f1f6a0e-5f0b-4a53-9c57-0f0d2a8f6b11", "user_id": "0b0e3a4c-7f55-4c0e-9d41-2f6f6f0f8a10", "session_id": "c1b6a6f2-3f0a-4f3e-8a55-7d0f4b2e9a77"}
+```
+
+`timestamp` (UTC), `level`, `logger`, `message` and `service` (`users`) are always
+present. `request_id` appears while a request is handled, `trace_id` and `span_id`
+while a trace span is active, and `exception` holds a traceback. Other members are
+identifiers added by the log call.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LOG_LEVEL` | `INFO` | Lowest level written by Users' own code: `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any letter case. Any other value stops the process at start. |
+
+Levels mean: `ERROR` a failure that prevented the operation, `WARNING` an anomaly
+the service worked around (an unreachable provider, a lost listener connection),
+`INFO` an action a user or the system started (registration, login outcome,
+refresh, logout, recovery, second factor, suspension), and `DEBUG` technical
+context at the outbox listener, RabbitMQ, Google and avatar-storage boundaries.
+`LOG_LEVEL` governs `app.*` loggers only. Libraries stay at `WARNING` and Uvicorn
+at `INFO` even with `LOG_LEVEL=DEBUG`, because their debug output is not reviewed
+for personal data.
+
+Logs never contain email addresses, passwords, tokens, codes, recovery links,
+credential headers or request bodies: log calls pass identifiers (UUIDs) and
+outcomes only. Access lines are written without the query string and without the
+peer address.
+
+### Request correlation
+
+Users reads `X-Request-ID` (set by Kong's `correlation-id` plugin), binds it to
+every log line of that request and returns it in the `X-Request-ID` response
+header. A missing, repeated or malformed value (anything other than 8 to 128
+letters, digits, `.`, `_` or `-`) is replaced by a new UUID. Events are published
+later by background workers and do not carry the request identifier; the
+`event_id` logged by the request and by the publisher (at `DEBUG`) joins the two.
+
+### Tracing
+
+OpenTelemetry tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set in the
+process environment (not in `.env`). When off, no exporter, thread or library
+patch is created. When on, spans are exported with OTLP over HTTP for inbound
+requests (except `/livez` and `/readyz`), SQL statements (text with placeholders,
+never values), outbound HTTP through `httpx`, `urllib3` and `urllib`, and RabbitMQ
+publication. Request query strings are removed from spans. The names are the
+standard OpenTelemetry ones and the SDK reads them itself:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Base URL of an OTLP/HTTP collector. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Collector authentication headers. Secret. |
+| `OTEL_SERVICE_NAME` | `discordia-users` | Service name on exported spans. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | SDK default (`parentbased_always_on`) | Sampling. |
+
+The Datadog daily gauges described under [Global activity metrics](#global-activity-metrics)
+are separate and unchanged. See [Architecture](docs/architecture.md#observability)
+for the design and its limits.

@@ -215,11 +215,21 @@ class SqlAlchemyPasswordResetTransaction(PasswordResetTransaction):
         password_hash: str,
         updated_at: datetime,
     ) -> None:
-        """Write the new password hash and account timestamp."""
+        """Write the new password hash and account timestamp, and lift any login lockout.
+
+        The reset link proved control of the mailbox and the guessed password no
+        longer exists, so earlier failures say nothing about the new one. Clearing
+        them here also gives a locked-out owner a way back in without waiting.
+        """
         await self._session.execute(
             update(User)
             .where(User.id == user_id)
-            .values(password_hash=password_hash, updated_at=updated_at)
+            .values(
+                password_hash=password_hash,
+                updated_at=updated_at,
+                password_failed_attempts=0,
+                password_locked_until=None,
+            )
         )
 
     async def increment_security_version(self, user_id: UUID) -> None:

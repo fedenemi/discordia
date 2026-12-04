@@ -6,6 +6,7 @@ timeout and cached keys. No provider token is stored, logged, or sent downstream
 """
 
 import hmac
+import logging
 import re
 
 import jwt
@@ -18,6 +19,8 @@ from app.modules.identity.federation.service import (
     GoogleIdentity,
     InvalidFederatedProofError,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GoogleIdentityVerifier:
@@ -45,7 +48,11 @@ class GoogleIdentityVerifier:
         return await to_thread.run_sync(self._verify, proof, nonce, limiter=self._limiter)
 
     def _verify(self, proof: str, nonce: str) -> GoogleIdentity:
-        """Validate mandatory OIDC claims before exposing any provider identity."""
+        """Validate mandatory OIDC claims before exposing any provider identity.
+
+        Failures are logged by exception class only: PyJWT's messages can quote
+        claim values, and the proof itself is a bearer credential.
+        """
         try:
             key = self._keys.get_signing_key_from_jwt(proof)
             claims = jwt.decode(
@@ -61,9 +68,15 @@ class GoogleIdentityVerifier:
                 },
             )
         except PyJWKClientConnectionError as error:
+            logger.warning("Google signing keys unavailable")
             raise FederationUnavailableError from error
         except (jwt.InvalidTokenError, PyJWKClientError, ValueError) as error:
+            logger.debug(
+                "Google proof failed verification",
+                extra={"failure_type": type(error).__name__},
+            )
             raise InvalidFederatedProofError from error
+        logger.debug("Google proof signature and claims verified")
         return _identity_from_claims(claims, nonce)
 
 

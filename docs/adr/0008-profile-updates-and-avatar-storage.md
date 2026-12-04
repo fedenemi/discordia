@@ -59,3 +59,37 @@ failures, real SDK multipart HTTP to a local stub, immutable IDs, and PostgreSQL
 persistence, failed uploads, disjoint concurrent writes, and per-request snapshots.
 Live provider-account verification remains separate from isolated CI. Server icons
 and client edit-screen integration are not implemented by this Users capability.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — overwriting the avatar in place under a stable public ID.** A
+  later database rollback would still change the displayed avatar, and
+  simultaneous uploads could replace each other's content independently of the
+  database order ("Decision").
+- **Recorded — client-side optimistic version matching.** The repository locks
+  one profile row and writes only the supplied fields; this is serialized
+  partial writing, not version matching.
+- **Recorded — uploading inside the database transaction.** The upload comes
+  first, so a provider failure leaves the profile untouched and no database lock
+  is held during network I/O ("Failure and resource boundaries").
+- **Recorded — a distributed transaction or automatic cleanup of replaced and
+  orphaned assets.** None is claimed; retention and deletion policy is deferred.
+- **Recorded — automatic upload retries.** There are no implicit application
+  retries; the SDK call has a two-second socket timeout in a bounded worker pool.
+- **Recorded — mandatory provider credentials.** They are optional as a complete
+  group so unrelated Users capabilities and CI do not depend on a paid external
+  account.
+- **Recorded — trusting the declared MIME type.** MIME is checked against the
+  decoded JPEG, PNG or WebP data, with byte and pixel bounds.
+- **Comparable — direct client-to-provider uploads, with Users storing only the
+  returned URL.** The decision validates decoded image data and size bounds
+  inside Users before any provider work, uses provider credentials per request
+  on the server, and accepts only a delivery URL for the configured account. A
+  direct upload would move the bytes past those checks.

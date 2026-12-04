@@ -6,6 +6,7 @@ transport and SQL adapters cannot make those security decisions independently.
 """
 
 import hashlib
+import logging
 import secrets
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
@@ -21,6 +22,8 @@ from app.modules.identity.sessions.login import (
     PasswordVerifier,
     RefreshCredentialIssuer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidFederatedProofError(Exception):
@@ -222,6 +225,15 @@ class GoogleLoginService:
                 raise InvalidFederatedProofError
             new_session, result = self._prepare_session(account, now)
             transaction.add_session(new_session)
+        logger.info(
+            "Google login succeeded",
+            extra={
+                "user_id": account.user_id,
+                "session_id": new_session.session_id,
+                "account_created": candidate is None,
+                "identity_linked": candidate is not None and not candidate.linked,
+            },
+        )
         return result
 
     async def _authenticate_existing(

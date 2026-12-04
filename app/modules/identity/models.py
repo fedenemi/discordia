@@ -40,6 +40,12 @@ class User(Base):
     session validation. Advancing it invalidates all older access-token identity at
     once, while explicit session revocation independently blocks refresh credentials.
     Community membership and permissions do not belong to this table or service.
+
+    ``password_failed_attempts`` and ``password_locked_until`` hold the per-account
+    password-login lockout. They live on this row because the login transaction
+    already locks it, so concurrent guesses are counted one at a time. The checks
+    keep the pair consistent even for writes made outside the application: the
+    counter never exceeds the limit and a lock exists only at that limit.
     """
 
     __tablename__ = "users"
@@ -51,6 +57,14 @@ class User(Base):
         CheckConstraint("length(btrim(password_hash)) > 0", name="password_hash_nonempty"),
         CheckConstraint("status IN ('active', 'suspended')", name="status"),
         CheckConstraint("security_version > 0", name="security_version"),
+        CheckConstraint(
+            "password_failed_attempts >= 0 AND password_failed_attempts <= 5",
+            name="password_failed_attempts",
+        ),
+        CheckConstraint(
+            "password_locked_until IS NULL OR password_failed_attempts = 5",
+            name="password_lock_requires_limit",
+        ),
         Index("ix_users_created_at_id", "created_at", "id"),
         Index("ix_users_status_created_at_id", "status", "created_at", "id"),
         Index("ix_users_email_prefix", "email", postgresql_ops={"email": "text_pattern_ops"}),
@@ -62,6 +76,8 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(16), server_default="active")
     is_staff: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     security_version: Mapped[int] = mapped_column(BigInteger, server_default="1")
+    password_failed_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
+    password_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

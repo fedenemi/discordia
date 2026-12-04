@@ -5,6 +5,7 @@ an object and returns a browser URL after the local server confirms persistence;
 failed profile commits may therefore leave unreferenced objects, as with Cloudinary.
 """
 
+import logging
 from functools import partial
 from http.client import HTTPConnection, HTTPException
 from uuid import UUID, uuid4
@@ -13,6 +14,8 @@ import anyio
 
 from app.core.config import CloudinarySettings, LocalCdnSettings
 from app.integrations.object_storage.ports import AvatarUploadError, UploadedAvatar
+
+logger = logging.getLogger(__name__)
 
 
 class LocalCdnAvatarStorage:
@@ -37,8 +40,13 @@ class LocalCdnAvatarStorage:
         request = partial(self._post, name, content_type, file_bytes)
         try:
             await anyio.to_thread.run_sync(request, limiter=self._limiter)
-        except (OSError, HTTPException):
+        except (OSError, HTTPException) as error:
+            logger.warning(
+                "Local CDN avatar upload failed",
+                extra={"user_id": user_id, "failure_type": type(error).__name__},
+            )
             raise AvatarUploadError("Avatar storage failed.") from None
+        logger.debug("Local CDN avatar upload stored", extra={"user_id": user_id})
         return UploadedAvatar(url=f"{str(self._settings.public_url).rstrip('/')}/avatars/{name}")
 
     def _post(self, name: str, content_type: str, file_bytes: bytes) -> None:

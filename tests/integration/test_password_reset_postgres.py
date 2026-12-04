@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -127,6 +127,16 @@ async def test_valid_reset_commits_password_token_version_sessions_and_events(
 ) -> None:
     user_id, reset_id, session_ids = await create_reset_state(runtime_engine)
     try:
+        # A locked-out owner must be able to get back in by resetting the password.
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                update(User)
+                .where(User.id == user_id)
+                .values(
+                    password_failed_attempts=5,
+                    password_locked_until=NOW + timedelta(minutes=15),
+                )
+            )
         password_processor = Argon2PasswordProcessor(max_concurrency=1)
         reset_service = PasswordResetService(
             unit_of_work=SqlAlchemyPasswordResetUnitOfWork(create_session_factory(runtime_engine)),
@@ -170,6 +180,7 @@ async def test_valid_reset_commits_password_token_version_sessions_and_events(
         assert await password_processor.verify("CorrectPassword1", user.password_hash) is True
         assert user.security_version == 5
         assert user.updated_at == NOW
+        assert (user.password_failed_attempts, user.password_locked_until) == (0, None)
         assert token.consumed_at == NOW
         assert token.revoked_at is None
         assert {stored.id for stored in stored_sessions} == set(session_ids)

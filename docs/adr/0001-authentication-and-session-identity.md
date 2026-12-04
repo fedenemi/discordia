@@ -94,3 +94,46 @@ key for the access lifetime plus tolerance, then retires the old pair.
 Tests cover generic failures, dummy/bounded worker-thread Argon2id, released database
 resources, security races, RS256 claims, refresh hashing/delivery, PostgreSQL
 persistence, and HTTP behavior. Infra verifies keypair and Compose contracts.
+
+## Alternatives discarded
+
+_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+
+**Recorded** marks an option this record or a linked document already rejects;
+the reason is lifted from there. **Comparable** marks a technically comparable
+option ruled out by the cited constraint; the repository does not record that it
+was evaluated when the decision was made.
+
+- **Recorded — HS256 (a shared symmetric key).** Every verifier would also be
+  able to mint tokens ("Tokens").
+- **Recorded — Gateway or a downstream service minting identity.** Users alone
+  verifies credentials and signs access tokens ("Context").
+- **Recorded — a signed token as the only validity check.** It cannot provide
+  immediate revocation; logout and security changes would stay usable until
+  expiry ("Context" and
+  [ADR 0002](0002-session-validation-refresh-and-revocation.md#alternatives-rejected)).
+- **Recorded — caching the validation result at Gateway.** The design favors
+  immediate revocation over caching; ADR 0002 records that a cache improves
+  availability but opens a revocation window.
+- **Recorded — email, profile, status, staff, roles or permissions in the
+  claims.** Payloads are readable and those values become stale ("Tokens").
+- **Recorded — sliding seven-day sessions.** ADR 0002 rejects them because
+  ordinary activity would become indefinite login persistence.
+- **Comparable — a salted or slow hash for refresh tokens.** The token is 32
+  random bytes, and the record states that this entropy makes a deterministic
+  SHA-256 appropriate for indexed lookup and rotation; a per-row salt would
+  prevent that lookup.
+- **Comparable — a distinct error for unknown email, wrong password and
+  suspended account.** The context requires limiting credential enumeration, so
+  the three cases share `401 invalid_credentials` and an unknown email still
+  runs a dummy Argon2id check.
+- **Comparable — keeping the database connection during password hashing.** The
+  context names resource exhaustion; the login sequence releases the connection
+  before the Argon2id check and rechecks the account in a fresh transaction.
+
+Source has moved since this record was written, without changing the decision:
+"Consequences" lists MFA and federation as out of scope. Later records added
+Google login ([ADR 0011](0011-google-login-and-account-linking.md)),
+device-bound PIN authentication
+([ADR 0012](0012-device-bound-pin-authentication.md)) and TOTP
+([ADR 0013](0013-totp-challenges-and-recovery-codes.md)).

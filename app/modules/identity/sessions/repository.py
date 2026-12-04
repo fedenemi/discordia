@@ -3,11 +3,11 @@
 The application workflow asks for candidates and transactions through protocols
 defined in ``login.py``. This module supplies those operations and owns the
 actual SQLAlchemy sessions. Candidate lookup uses a short-lived session that closes
-before expensive password hashing begins; successful authentication then uses a new
-transaction to lock the user, recheck mutable security state, and insert either the
-login session or a 2FA challenge atomically. Session validation, refresh, and logout
-use the same module because they share account-first locking and the same mutable
-session-state boundary.
+before expensive password hashing begins; the attempt then uses a new transaction to
+lock the user, recheck mutable security state, and either insert the login session
+or 2FA challenge or store one more failed password attempt. Session validation,
+refresh, and logout use the same module because they share account-first locking
+and the same mutable session-state boundary.
 """
 
 from collections.abc import AsyncIterator
@@ -83,6 +83,31 @@ class SqlAlchemyLoginTransaction:
             )
         )
 
+    async def record_failed_password_attempt(
+        self,
+        user_id: UUID,
+        failed_attempts: int,
+        locked_until: datetime | None,
+    ) -> None:
+        """Write the lockout state on the account row this transaction already locked.
+
+        ``updated_at`` is left alone: it records changes to the account itself, and a
+        stranger's wrong guess is not one.
+        """
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(password_failed_attempts=failed_attempts, password_locked_until=locked_until)
+        )
+
+    async def reset_failed_password_attempts(self, user_id: UUID) -> None:
+        """Clear the count and lock in the same commit as the session or challenge."""
+        await self._session.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(password_failed_attempts=0, password_locked_until=None)
+        )
+
 
 class SqlAlchemyLoginUnitOfWork:
     """Separate the short snapshot read from the atomic login write.
@@ -129,6 +154,8 @@ def _candidate_query():
             User.status,
             User.security_version,
             User.is_staff,
+            User.password_failed_attempts,
+            User.password_locked_until,
             (TwoFactorConfiguration.status == "active").label("two_factor_enabled"),
         )
         .select_from(User)
@@ -151,6 +178,8 @@ def _to_candidate(row) -> AuthenticationCandidate | None:
         security_version=row.security_version,
         is_staff=row.is_staff,
         two_factor_enabled=bool(row.two_factor_enabled),
+        password_failed_attempts=row.password_failed_attempts,
+        password_locked_until=row.password_locked_until,
     )
 
 

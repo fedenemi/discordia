@@ -199,6 +199,8 @@ async def test_constraints_reject_invalid_identity_rows(
             blocker_user_id=user_id,
             blocked_user_id=user_id,
         ),
+        update(User).where(User.id == user_id).values(password_failed_attempts=6),
+        update(User).where(User.id == user_id).values(password_locked_until=now),
     ]
     for invalid_row in invalid_rows:
         await _assert_integrity_error(database_connection, invalid_row, "23514")
@@ -459,6 +461,75 @@ async def test_real_http_login_creates_a_session(
         assert response.headers["cache-control"] == "no-store"
         assert response.json()["identity"]["user_id"] == str(user_id)
         assert "refresh_token" in response.json()
+    finally:
+        async with runtime_engine.begin() as connection:
+            await connection.execute(delete(Session).where(Session.user_id == user_id))
+            await connection.execute(delete(User).where(User.id == user_id))
+
+
+@pytest.mark.integration
+async def test_five_concurrent_wrong_passwords_lock_login_until_the_lock_expires(
+    runtime_engine: AsyncEngine,
+    rsa_private_key_path: Path,
+) -> None:
+    user_id = uuid4()
+    email = f"{user_id}@example.test"
+    password = "CorrectPassword1"
+    async with runtime_engine.begin() as connection:
+        await connection.execute(
+            insert(User).values(
+                id=user_id,
+                email=email,
+                password_hash=PasswordHash.recommended().hash(password),
+            )
+        )
+
+    session_factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+    service = _login_service(rsa_private_key_path, session_factory)
+
+    async def lockout_state():
+        async with runtime_engine.connect() as connection:
+            return (
+                await connection.execute(
+                    select(User.password_failed_attempts, User.password_locked_until).where(
+                        User.id == user_id
+                    )
+                )
+            ).one()
+
+    try:
+        # Each attempt must count: an unserialized read-then-write would lose updates.
+        results = await asyncio.gather(
+            *(
+                service.establish(LoginCommand(email=email, password="WrongPassword1"))
+                for _ in range(5)
+            ),
+            return_exceptions=True,
+        )
+        assert all(isinstance(result, InvalidCredentialsError) for result in results)
+        failed_attempts, locked_until = await lockout_state()
+        assert failed_attempts == 5
+        assert locked_until > datetime.now(UTC) + timedelta(minutes=14)
+
+        with pytest.raises(InvalidCredentialsError):
+            await service.establish(LoginCommand(email=email, password=password))
+        async with runtime_engine.connect() as connection:
+            session_count = await connection.scalar(
+                select(func.count()).select_from(Session).where(Session.user_id == user_id)
+            )
+        assert session_count == 0
+        assert await lockout_state() == (5, locked_until)
+
+        async with runtime_engine.begin() as connection:
+            await connection.execute(
+                update(User)
+                .where(User.id == user_id)
+                .values(password_locked_until=datetime.now(UTC) - timedelta(seconds=1))
+            )
+        established = await service.establish(LoginCommand(email=email, password=password))
+
+        assert established.user_id == user_id
+        assert await lockout_state() == (0, None)
     finally:
         async with runtime_engine.begin() as connection:
             await connection.execute(delete(Session).where(Session.user_id == user_id))

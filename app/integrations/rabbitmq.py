@@ -9,6 +9,7 @@ calling the adapter.
 """
 
 import asyncio
+import logging
 from contextlib import suppress
 from datetime import datetime
 from typing import Protocol
@@ -18,6 +19,8 @@ import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractConnection, AbstractExchange
 
 from app.core.config import RabbitMqSettings
+
+logger = logging.getLogger(__name__)
 
 EVENTS_EXCHANGE = "discordia.events"
 
@@ -71,6 +74,10 @@ class RabbitMqIdentityEventPublisher:
         that RabbitMQ accepted and routed the event. They do not prove Notifications
         consumed it or SMTP delivered mail; the outbox worker records this narrower
         boundary and retries every non-confirmed outcome.
+
+        The Debug line names the event by ID and type only, never its body. The same
+        ``event_id`` appears on the Info line of the request that staged the event,
+        which is how a publication is traced back to its request.
         """
         async with self._publish_lock:
             try:
@@ -96,6 +103,10 @@ class RabbitMqIdentityEventPublisher:
             except Exception:
                 await self._reset()
                 raise
+        logger.debug(
+            "Identity event confirmed by RabbitMQ",
+            extra={"event_id": event.event_id, "event_type": event.event_type},
+        )
 
     async def close(self) -> None:
         """Release the shared publisher channel and connection at lifespan shutdown.
@@ -127,6 +138,7 @@ class RabbitMqIdentityEventPublisher:
                 self._events_exchange,
                 ensure=True,
             )
+            logger.debug("RabbitMQ publisher connected")
         if self._exchange is None:
             raise RuntimeError("RabbitMQ recovery exchange is unavailable")
         return self._exchange
