@@ -22,7 +22,7 @@ import {
   readMentionOptions,
   readProfileNames,
 } from '../../platform/services';
-import { composerField } from './messageModel';
+import { composerField, composerProblem } from './messageModel';
 
 export type Chat = ReturnType<typeof useChannelMessages>;
 type Attachments = ReturnType<typeof useAttachmentDraft>;
@@ -352,9 +352,7 @@ export function Composer(props: ComposerProps) {
   );
   const trigger = detectMentionTrigger(chat.draft, chat.mentionComposer.cursor);
   const suggestions = useMentionSuggestions(scope, trigger);
-  // The draft is hidden while writing is blocked, and so is its error: the
-  // notice already says why nothing can be sent.
-  const problem = (blocked ? '' : chat.draftError) || attachments.error;
+  const problem = composerProblem(chat, attachments.error, blocked);
   return (
     <View style={{ backgroundColor: colors.surface1, paddingVertical: spacing.xs }}>
       <Suggestions

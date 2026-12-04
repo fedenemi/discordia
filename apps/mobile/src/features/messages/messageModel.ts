@@ -1,6 +1,7 @@
 import {
   MAX_MESSAGE_ATTACHMENT_BYTES,
   MESSAGE_ATTACHMENT_TYPES,
+  type ChannelConnectionStatus,
   type ChannelMessage,
   type MessageAttachmentType,
 } from '@discordia/shared';
@@ -126,4 +127,28 @@ export function composerField(
   return sendNotice
     ? { editable: false, placeholder: sendNotice, value: '' }
     : { editable: true, placeholder, value: draft };
+}
+
+type ComposerChat = Readonly<{
+  draftError: string;
+  error: string;
+  status: ChannelConnectionStatus;
+}>;
+
+/**
+ * The one problem line above the message field. A send the channel rejects
+ * while it stays connected is reported nowhere else on the screen, so it
+ * belongs here. A lost or refused connection is already the status strip's
+ * text and is left to it. The draft's own error is dropped while writing is
+ * blocked, because the notice in the field already says why nothing is sent.
+ */
+export function composerProblem(
+  chat: ComposerChat,
+  attachmentError: string,
+  blocked: boolean,
+): string {
+  const terminal = chat.status === 'error' || chat.status === 'closed';
+  return (
+    (blocked ? '' : chat.draftError) || attachmentError || (terminal ? '' : chat.error)
+  );
 }
