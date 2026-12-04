@@ -93,6 +93,10 @@ Palabras prohibidas, Métricas and Zona de riesgo, offered according to the
 permissions Servers reports. Channel permissions open from the channel sheet
 ("Permisos del canal").
 
+Transferir propiedad (in Zona de riesgo) confirms the proposal in a second step
+and shows the proposer the pending request. The member who is offered a server
+sees a banner above every tab with Aceptar and Rechazar.
+
 ### Platform status (`features/status`)
 
 A banner while the platform reports an incident.
@@ -127,6 +131,11 @@ Limits that come from the backend contract:
   only from a profile.
 - A call needs an existing conversation id.
 - A proposed ownership transfer cannot be cancelled by the proposer.
+- Servers has no read of the ownership offers addressed to a user. The banner
+  asks each listed server for its pending request at sign-in and after a
+  reconnection; an offer for a server on a page of the list that was never
+  loaded appears only when its live event arrives. No push notification is sent
+  for an offer, so a closed app learns about it when it is opened.
 - "Quitar PIN" only forgets the local link.
 - No friends list, typing indicators, pins, replies or threads, embeds, read
   receipts, group DMs, server discovery, invitation preview, role or category

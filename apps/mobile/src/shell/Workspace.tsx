@@ -12,6 +12,7 @@ import { Icon } from '../design/icons';
 import { PressableScale } from '../design/primitives';
 import { Text } from '../design/text';
 import { useTheme } from '../design/theme';
+import { OwnershipOfferBanner } from '../features/admin/OwnershipOfferBanner';
 import type { PinSettingsProps } from '../features/auth/PinViews';
 import { CallLayer } from '../features/calls/CallLayer';
 import { DirectsTab } from '../features/directs/DirectsTab';
@@ -162,6 +163,7 @@ function Body({ onLogOut, readPlatformStatus, pin, invitationToken }: WorkspaceP
     <NavigationContext.Provider value={state.navigation}>
       <SafeAreaView style={{ flex: 1, backgroundColor: colors.surface0 }}>
         <StatusBanner reader={readPlatformStatus} />
+        <OwnershipOfferBanner />
         <View style={[styles.fill, tab === 'servers' ? null : styles.hidden]}>
           <ServersTab
             active={tab === 'servers'}

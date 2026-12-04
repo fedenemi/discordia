@@ -88,7 +88,9 @@ Sections are offered according to the permissions Servers reports
 - Invitaciones: create, list, revoke.
 - Emojis and Palabras prohibidas.
 - Métricas with 7, 30 and 90-day presets.
-- Transferir propiedad.
+- Transferir propiedad: the proposal is confirmed in a second step, and the
+  proposer sees the pending request there. The member who is offered a server
+  sees a banner above the workspace, on any screen, with Aceptar and Rechazar.
 - Eliminar servidor: name confirmation and outcome recovery.
 - Roles: create, permissions, order, delete, members of a role.
 - Miembros: assign roles, kick, ban, mute.
@@ -133,6 +135,10 @@ Limits that come from the backend contract:
 - A call can start only from a conversation that already has an id (at least one
   exchanged message).
 - A proposed ownership transfer cannot be cancelled by the proposer.
+- Servers has no read of the ownership offers addressed to a user. The banner
+  asks each listed server for its pending request at sign-in and after a
+  reconnection; an offer for a server on a page of the list that was never
+  loaded appears only when its live event arrives.
 - No friends list, typing indicators, pins, replies or threads, embeds, read
   receipts, group DMs, server discovery, invitation preview, role or category
   rename endpoint, or avatar removal.

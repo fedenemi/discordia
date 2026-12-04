@@ -174,11 +174,15 @@ icon URLs appear in server navigation and detail.
 
 Web and Android ownership-transfer panels consume the existing authenticated
 Servers contract through Gateway. They display the owner membership, select only
-current roster memberships, require confirmation before proposing or responding,
+current roster memberships, require a second confirming step before proposing,
 and keep uncertain mutations explicit rather than automatically resending them.
+A member who is offered a server sees it in a banner above the workspace, with
+Aceptar and Rechazar, without opening that server's settings: a session-wide
+shared owner reads the pending request of every listed server at sign-in and
+follows `server.ownership_transfer.changed` afterwards.
 Servers remains the authorization authority. See the [ownership-transfer guide](docs/ownership-transfers.md)
-for the paths, membership-incarnation rule, non-revealing pending read, and
-Verification handoff.
+for the paths, membership-incarnation rule, non-revealing pending read, offer
+discovery limits, and Verification handoff.
 
 Web and Android owner deletion uses the management danger section, current-owner
 and typed-name confirmation, UUID-only account recovery and scoped workspace

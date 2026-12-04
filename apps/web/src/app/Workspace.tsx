@@ -2,6 +2,7 @@ import {
   useAuthSession,
   useNotificationSession,
   useOwnProfile,
+  useOwnershipTransferOfferServers,
   useServerList,
   useServerUnreadSnapshots,
   useVoiceRoom,
@@ -13,6 +14,7 @@ import { AnimatePresence } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Menu, type MenuAnchor } from '../design/overlays';
+import { OwnershipOfferBanner } from '../features/admin/OwnershipOfferBanner';
 import { neighbour, railServers } from '../features/servers/navigation';
 import {
   QuickSwitcher,
@@ -331,6 +333,7 @@ function useWorkspaceState(invitationToken: string | undefined) {
   const list = useServerList(adapter);
   const ids = useMemo(() => list.data.map((server) => server.id), [list.data]);
   const { snapshots } = useServerUnreadSnapshots(ids);
+  useOwnershipTransferOfferServers(list.data);
   const { markAll } = useNotificationSession();
   const [selected, setSelected] = useState('home');
   const [source, setSource] = useState(NO_CHANNELS);
@@ -506,23 +509,28 @@ type MainProps = HomeProps & {
   focusChannelId: string | undefined;
 };
 
-/** The selected server, or Home. */
+/** The selected server, or Home, below any ownership offer made to the user. */
 function Main({ state, focusChannelId, ...frame }: MainProps) {
   const { server, list, select } = state;
-  return server ? (
-    <ServerWorkspace
-      key={server.id}
-      server={server}
-      rail={frame.rail}
-      dock={frame.dock}
-      focusChannelId={focusChannelId}
-      onChannels={state.reportChannels}
-      onLeft={(id) => {
-        list.remove(id);
-        select('home');
-      }}
-    />
-  ) : (
-    <Home {...frame} />
+  return (
+    <>
+      <OwnershipOfferBanner />
+      {server ? (
+        <ServerWorkspace
+          key={server.id}
+          server={server}
+          rail={frame.rail}
+          dock={frame.dock}
+          focusChannelId={focusChannelId}
+          onChannels={state.reportChannels}
+          onLeft={(id) => {
+            list.remove(id);
+            select('home');
+          }}
+        />
+      ) : (
+        <Home {...frame} />
+      )}
+    </>
   );
 }

@@ -36,6 +36,7 @@ export type { NavigationLiveOptions } from './servers/useServerNavigation';
 export * from './ownershipTransfers/ownershipTransfers';
 export * from './ownershipTransfers/gatewayOwnershipTransfersAdapter';
 export * from './ownershipTransfers/useOwnershipTransfer';
+export * from './ownershipTransfers/ownershipTransferOffers';
 export * from './profile/profile';
 export * from './profile/gatewayProfile';
 export * from './profile/editProfile';
