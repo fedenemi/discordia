@@ -1,6 +1,6 @@
 """Imitate the PayPal REST endpoints Discordia needs for USD payments, for Compose only.
 
-Discordia bills users outside Argentina in USD through PayPal (see ADR 0007). The real
+Discordia bills users outside Argentina in USD through PayPal (see ADR 0015). The real
 sandbox needs internet access, a developer account and a public HTTPS webhook URL, so
 this process stands in for it during local development:
 

@@ -1,6 +1,6 @@
 """Imitate the Mercado Pago endpoints Discordia needs for ARS payments, for Compose only.
 
-Discordia bills Argentine users through Mercado Pago (see ADR 0007). Testing against
+Discordia bills Argentine users through Mercado Pago (see ADR 0015). Testing against
 the real sandbox needs internet access, a developer account and a public HTTPS
 webhook URL, so this process stands in for the provider during local development:
 
