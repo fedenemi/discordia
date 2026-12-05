@@ -1,28 +1,47 @@
-# 0008: Fence and deliver terminal server deletion
+# 0008: Barrera y entrega de la eliminación terminal de servidores
 
-## Decision
+## Contexto
 
-The staff command, [owner API](#owner-api-v1), private recovery and durable purge
-flow below are implemented. Servers owns authorization and operation progress;
-shared client lifecycle decisions belong to the App contract.
+Eliminar un servidor afecta datos de los que son dueños tres servicios: Servers,
+Communications y Notifications. La eliminación debe tener efecto de inmediato y
+nunca debe dejar un servidor parcialmente eliminado con apariencia de activo; sin
+embargo, no puede depender de que los tres servicios estén disponibles en una
+sola solicitud. Los escritores de la comunidad siguen funcionando mientras se
+commitea la eliminación, así que no se debe colar la inserción de un canal o de
+una categoría después de la limpieza. La fila raíz del servidor también lleva la
+idempotencia de creación y la referencia la foreign key del outbox, así que
+simplemente borrarla no es gratis.
+Tanto el staff de la plataforma como los owners de comunidades necesitan la
+operación, con una confirmación explícita del nombre y una forma segura de
+recuperar una respuesta perdida.
 
-`DELETE /api/v1/servers/{server_id}` reuses the administrative actor validated for
-DIS-241. Servers authorizes global staff before persistence and requires the current,
-case-sensitive server name in `confirm_server_name`. Community ownership and role
-grants never authorize this operation.
+## Decisión
 
-The accepting PostgreSQL transaction locks the active server root, advances its
-`access_version`, records `deleted_at` and the staff actor, clears the icon reference
-and owner/default pointers, and removes every Servers-owned operational child:
-channels, categories, roles and permissions, memberships and assignments, mutes,
-bans, ownership transfers, invitations, older channel tombstones, and obsolete
-outbox rows. It retains only the non-restorable server audit root, a
-`server_deletions` operation, and one `servers.server_deleted.v1` outbox row. All
-supported community writers take the same active root lock, so a writer either
-commits before this transaction and is included in its cleanup, or resumes afterward
-and observes the terminal fence.
+El comando de staff, la [API de owner](#api-de-owner-v1), la recuperación privada
+y el flujo de purga durable que se describen abajo están implementados. Servers es
+dueño de la autorización y del progreso de la operación; las decisiones
+compartidas sobre el ciclo de vida del cliente pertenecen al contrato de App.
 
-The source envelope has one stable outbox UUID:
+`DELETE /api/v1/servers/{server_id}` reutiliza el actor administrativo validado
+para DIS-241. Servers autoriza al staff global antes de la persistencia y requiere
+el nombre actual del servidor, respetando mayúsculas y minúsculas, en
+`confirm_server_name`. La propiedad de la comunidad y las concesiones de roles
+nunca autorizan esta operación.
+
+La transacción PostgreSQL que acepta la operación toma el lock de la raíz activa
+del servidor, avanza su `access_version`, registra `deleted_at` y el actor de
+staff, limpia la referencia al ícono y los punteros de owner y de predeterminado,
+y quita todos los hijos operativos de los que es dueño Servers:
+canales, categorías, roles y permisos, membresías y asignaciones,
+silenciamientos, bans, transferencias de propiedad, invitaciones, tombstones de
+canales anteriores y filas obsoletas del outbox. Conserva solo la raíz de
+auditoría del servidor, que no se puede restaurar, una operación
+`server_deletions` y una fila `servers.server_deleted.v1` en el outbox. Todos
+los escritores de comunidad soportados toman el mismo lock de la raíz activa, así
+que un escritor o bien commitea antes de esta transacción y queda incluido en su
+limpieza, o bien continúa después y observa la barrera terminal.
+
+El envelope de origen tiene un UUID de outbox estable:
 
 ```json
 {
@@ -38,120 +57,143 @@ The source envelope has one stable outbox UUID:
 }
 ```
 
-Communications and Notifications delete only their owned data and publish these
-separate receipts through `discordia.events`:
+Communications y Notifications borran solo los datos de los que son dueños y
+publican estos receipts separados a través de `discordia.events`:
 
-- `communications.server_history_deleted.v1` carries `server_id`,
-  `deletion_event_id`, and `purged_at`.
-- `notifications.server_state_deleted.v1` carries `server_id`, `source_event_id`,
-  and `completed_at`.
+- `communications.server_history_deleted.v1` lleva `server_id`,
+  `deletion_event_id` y `purged_at`.
+- `notifications.server_state_deleted.v1` lleva `server_id`, `source_event_id`
+  y `completed_at`.
 
-Servers accepts a receipt only when its server and source event match the retained
-operation and outbox row. Duplicate delivery preserves the first owner timestamp.
-The operation receives `completed_at` only after both owners have acknowledged.
+Servers acepta un receipt solo cuando su servidor y su evento de origen coinciden
+con la operación y la fila del outbox conservadas. La entrega duplicada preserva
+el primer timestamp del servicio dueño. La operación recibe `completed_at` solo
+después de que ambos servicios dueños confirmaron.
 
-## Why
+## Por qué
 
-Calling foreign databases from the administrative request could expose a server as
-active after partial deletion and would make availability depend on three services.
-The local transaction is the immediate authority fence; the outbox and receipts make
-remote cleanup durable and independently retryable.
+Llamar a bases de datos ajenas desde la solicitud administrativa podría exponer un
+servidor como activo después de una eliminación parcial y haría que la
+disponibilidad dependiera de tres servicios.
+La transacción local es la barrera de autoridad inmediata; el outbox y los
+receipts hacen que la limpieza remota sea durable y reintentable de forma
+independiente.
 
-A retained active-looking root without a shared mutation lock would allow a channel
-or category insertion to commit after cleanup. Physically dropping the root would
-discard creation idempotency and require weakening the existing outbox foreign key.
-The terminal root plus one shared lock preserves both constraints while preventing
-new operational children. No code path clears `deleted_at` or recreates its graph.
+Una raíz conservada con apariencia de activa y sin un lock de mutación compartido
+permitiría que la inserción de un canal o de una categoría se commiteara después
+de la limpieza. Borrar físicamente la raíz descartaría la idempotencia de creación
+y obligaría a debilitar la foreign key existente del outbox.
+La raíz terminal más un único lock compartido preserva ambas restricciones y a la
+vez impide nuevos hijos operativos. Ningún camino de código limpia `deleted_at` ni
+recrea su grafo.
 
-## Failure and recovery
+## Falla y recuperación
 
-- Broker failure leaves the stable outbox row pending. The publisher retries with
-  bounded backoff and the same event UUID.
-- Invalid or incompatible receipts go to the existing Servers dead-letter queue.
-  Transient database failures requeue the message; Servers acknowledges only after
-  its receipt transaction commits.
-- An HTTP retry with the same name returns the retained operation and event UUID.
-  A mismatched confirmation remains `409`, including after deletion completed.
-- Staff discovery and every member/internal access path exclude terminal roots.
-  Retrying the original creation request returns `410`; it cannot restore the server.
-- The icon reference is removed, but this operation does not delete provider bytes.
-  Existing immutable-storage orphan handling remains a separate provider concern.
-- Deploy Communications and Notifications consumers and declare their queues before
-  enabling the Servers producer. Apply migration `0008_server_deletion` before the
-  new Servers image. Once any deletion is retained, downgrade is deliberately refused;
-  repair the new version forward rather than clearing fences, receipts, or history.
+- Una falla del broker deja pendiente la fila estable del outbox. El publisher
+  reintenta con backoff acotado y el mismo UUID de evento.
+- Los receipts inválidos o incompatibles van a la dead-letter queue existente de
+  Servers. Las fallas transitorias de la base de datos vuelven a encolar el
+  mensaje; Servers confirma (ack) solo después de que se commitea su transacción
+  de receipt.
+- Un reintento HTTP con el mismo nombre devuelve la operación conservada y el UUID
+  del evento. Una confirmación que no coincide sigue siendo `409`, incluso después
+  de que la eliminación se completó.
+- El descubrimiento de staff y todos los caminos de acceso de miembros e internos
+  excluyen las raíces terminales.
+  Reintentar la solicitud de creación original devuelve `410`; no puede restaurar
+  el servidor.
+- Se quita la referencia al ícono, pero esta operación no borra los bytes en el
+  proveedor. El manejo existente de huérfanos en el almacenamiento inmutable sigue
+  siendo un asunto separado del proveedor.
+- Deployá los consumers de Communications y Notifications y declará sus colas
+  antes de habilitar el productor de Servers. Aplicá la migración
+  `0008_server_deletion` antes de la nueva imagen de Servers. Una vez que se
+  conserva alguna eliminación, el downgrade se rechaza deliberadamente; reparalo
+  hacia adelante con la nueva versión en lugar de limpiar barreras, receipts o
+  historial.
 
 <a id="agreed-owner-api-v1--awaiting-dis-310"></a>
 
-## Owner API v1
+## API de owner v1
 
-### Transport and explicit confirmation
+### Transporte y confirmación explícita
 
-Clients call only Gateway. The new owner command is
-`POST /api/v1/servers/{server_id}/deletion`; recovery is bodyless
-`GET /api/v1/servers/{server_id}/deletion`. Both use the existing protected Servers
-prefix, so no Gateway routing change is required. The staff
-`DELETE /api/v1/servers/{server_id}` keeps its authorization, confirmation, `202`
-response, numeric `access_version`, and administrative replay behavior.
+Los clientes llaman solo a Gateway. El nuevo comando de owner es
+`POST /api/v1/servers/{server_id}/deletion`; la recuperación es un
+`GET /api/v1/servers/{server_id}/deletion` sin cuerpo. Ambos usan el prefijo
+protegido existente de Servers, así que no hace falta ningún cambio de ruteo en
+Gateway. El
+`DELETE /api/v1/servers/{server_id}` de staff mantiene su autorización, su
+confirmación, su respuesta `202`, su `access_version` numérico y su comportamiento
+de repetición administrativa.
 
-The owner POST accepts exactly one required JSON string:
+El POST de owner acepta exactamente un string JSON requerido:
 
 ```json
 {"confirm_server_name":"  Study group  "}
 ```
 
-Reuse `DeleteServerRequest` confirmation semantics: raw string length is 1–100
-characters before trimming; reject null bytes anywhere, then apply Python
-`str.strip()`, reject blank or remaining non-printable content, and preserve case,
-internal spaces, and Unicode code points. There is no case folding or Unicode
-normalization. Consequently outer whitespace accepted by `strip()` is ignored,
-while an internal tab or newline is invalid. Missing/null/non-string fields,
-extra fields, blank input and excessive raw length receive safe `422` responses.
-An empty request cannot accept a deletion. Cancelling before submission sends no
-command. Cancelling local I/O after submission cannot roll back a possible server
-commit; keep that outcome uncertain until read-only recovery establishes it.
+Reutilizar la semántica de confirmación de `DeleteServerRequest`: la longitud del
+string crudo es de 1 a 100 caracteres antes de recortar; rechazar bytes nulos en
+cualquier posición, después aplicar `str.strip()` de Python, rechazar contenido
+vacío o con caracteres no imprimibles restantes, y preservar mayúsculas y
+minúsculas, espacios internos y puntos de código Unicode. No hay case folding ni
+normalización Unicode. En consecuencia, el espacio en blanco exterior que acepta
+`strip()` se ignora, mientras que un tab o un salto de línea internos son
+inválidos. Los campos faltantes/null/que no son string, los campos extra, la
+entrada vacía y una longitud cruda excesiva reciben respuestas `422` seguras.
+Una solicitud vacía no puede aceptar una eliminación. Cancelar antes del envío no
+manda ningún comando. Cancelar la E/S local después del envío no puede revertir un
+posible commit en el servidor; mantené ese resultado como incierto hasta que la
+recuperación de solo lectura lo establezca.
 
-The normalized confirmation must equal the current stored server name after the
-mutation lock is acquired. A mismatch is:
+La confirmación normalizada debe ser igual al nombre del servidor guardado actual
+después de adquirir el lock de mutación. Una discrepancia es:
 
 ```json
 {"detail":"Server name confirmation does not match"}
 ```
 
-This is `409`, exposes no replacement name, and makes no change. Read the current
-server again and require another explicit confirmation; do not automatically
-replace the submitted name. Existing creation normalization and these confirmation
-rules are the baseline. A future settings/rename writer agreed in DIS-300 must
-take the same server lock; DIS-302 does not add a rename endpoint or name revision.
+Esto es `409`, no expone un nombre de reemplazo y no hace ningún cambio. Volvé a
+leer el servidor actual y pedí otra confirmación explícita; no reemplaces
+automáticamente el nombre enviado. La normalización de creación existente y estas
+reglas de confirmación son la base. Un futuro escritor de configuración/renombre
+acordado en DIS-300 debe tomar el mismo lock del servidor; DIS-302 no agrega un
+endpoint de renombre ni una revisión del nombre.
 
-### Authorization and ordering
+### Autorización y orden
 
-Gateway supplies the current authenticated user. Never accept actor IDs,
-membership IDs, staff flags or audit facts in the body. New owner commands require
-a current membership whose ID equals the active server's `owner_membership_id`.
-The owner may have zero role grants; `administrator`, `manage_roles`, role names
-and platform staff authority do not substitute for ownership on the owner route.
-An active server has neither suspension nor terminal deletion state.
+Gateway provee el usuario autenticado actual. Nunca aceptar IDs de actor, IDs de
+membresía, flags de staff ni datos de auditoría en el cuerpo. Los nuevos comandos
+de owner requieren una membresía actual cuyo ID sea igual al
+`owner_membership_id` del servidor activo.
+El owner puede tener cero concesiones de roles; `administrator`, `manage_roles`,
+los nombres de roles y la autoridad de staff de la plataforma no sustituyen a la
+propiedad en la ruta de owner.
+Un servidor activo no tiene ni suspensión ni estado de eliminación terminal.
 
-The following matrix describes a well-formed POST before terminal deletion:
+La siguiente matriz describe un POST bien formado antes de la eliminación
+terminal:
 
-| Actor / server state | Owner POST | Existing staff DELETE |
+| Actor / estado del servidor | POST de owner | DELETE de staff existente |
 | --- | --- | --- |
-| Current owner, active server, correct confirmation | `202`, one terminal operation | `403` unless also current staff |
-| Current non-owner administrator or role manager | `403 Current owner required` | `403` unless also current staff |
-| Ordinary current member | `403 Current owner required` | `403` unless also current staff |
-| Former owner who remains a member | `403 Current owner required` | `403` unless also current staff |
-| Former member, foreign user or nonmember | `404 Server not found` | Staff policy applies independently |
-| Current staff who is a non-owner member | `403 Current owner required` | Existing confirmed deletion is allowed |
-| Current staff who has no membership | `404 Server not found` | Existing confirmed deletion is allowed |
-| Suspended server, including its current owner | `404 Server not found` | Current staff can delete it |
-| Missing server | `404 Server not found` | Existing `404` after staff authorization |
+| Owner actual, servidor activo, confirmación correcta | `202`, una operación terminal | `403` salvo que también sea staff actual |
+| Administrador o gestor de roles actual que no es owner | `403 Current owner required` | `403` salvo que también sea staff actual |
+| Miembro común actual | `403 Current owner required` | `403` salvo que también sea staff actual |
+| Ex owner que sigue siendo miembro | `403 Current owner required` | `403` salvo que también sea staff actual |
+| Ex miembro, usuario ajeno o no miembro | `404 Server not found` | La política de staff se aplica de forma independiente |
+| Staff actual que es miembro pero no owner | `403 Current owner required` | Se permite la eliminación confirmada existente |
+| Staff actual sin membresía | `404 Server not found` | Se permite la eliminación confirmada existente |
+| Servidor suspendido, incluido su owner actual | `404 Server not found` | El staff actual puede eliminarlo |
+| Servidor faltante | `404 Server not found` | `404` existente después de la autorización de staff |
 
-Servers must resolve the current membership and owner again under the existing
-server-first mutation lock, after any wait and before name comparison or writes.
-Do not authorize from App hints or a pre-lock membership snapshot. Check active
-server/membership before reporting owner denial, and ownership before comparing
-the name. Expected owner POST errors use these exact safe bodies:
+Servers debe resolver de nuevo la membresía actual y el owner bajo el lock de
+mutación existente que empieza por el servidor, después de cualquier espera y
+antes de comparar el nombre o escribir.
+No autorizar a partir de indicios de App ni de un snapshot de membresía previo al
+lock. Verificar el servidor/la membresía activos antes de reportar la denegación
+de owner, y la propiedad antes de comparar el nombre. Los errores esperados del
+POST de owner usan exactamente estos cuerpos seguros:
 
 ```json
 {"detail":"Current owner required"}
@@ -161,30 +203,36 @@ the name. Expected owner POST errors use these exact safe bodies:
 {"detail":"Server not found"}
 ```
 
-The first is `403`; the second is `404` for missing, suspended or inaccessible
-servers and nonmembers. Malformed UUID/body inputs are `422`. Invalid trusted
-user identity uses the existing `401` contract. The recovery GET also validates
-the existing single canonical trusted staff header to decide current staff
-access; a malformed/missing/duplicate staff header is the existing `401`.
-Gateway session/ingress errors retain their existing meanings. All new successes
-and expected Servers validation, identity and domain errors are
-`Cache-Control: no-store`; error responses never echo submitted confirmation.
+El primero es `403`; el segundo es `404` para servidores faltantes, suspendidos o
+inaccesibles y para no miembros. Las entradas de UUID/cuerpo malformadas son
+`422`. Una identidad de usuario de confianza inválida usa el contrato `401`
+existente. El GET de recuperación también valida el único header de staff de
+confianza, canónico y existente, para decidir el acceso de staff actual; un header
+de staff malformado/faltante/duplicado es el `401` existente.
+Los errores de sesión/ingreso de Gateway conservan su significado existente.
+Todos los nuevos éxitos y los errores esperados de validación, identidad y dominio
+de Servers son `Cache-Control: no-store`; las respuestas de error nunca repiten la
+confirmación enviada.
 
-If an ownership-transfer acceptance commits first, its former owner can no longer
-start deletion: a retained membership receives `403`, an absent one receives
-`404`. If deletion acquires the lock first, its commit removes the pending
-transfer with the graph; transfer acceptance cannot resurrect the server. A
-rename committed first from `Study group` to `Study group II` makes the old
-confirmation return `409`. If deletion commits first, a later rename fails the
-terminal fence. The contract confirms the current name, not a reserved historical
-revision; renaming back to the identical name does not independently conflict.
+Si primero se commitea la aceptación de una transferencia de propiedad, su ex
+owner ya no puede iniciar la eliminación: una membresía conservada recibe `403` y
+una ausente recibe `404`. Si la eliminación adquiere primero el lock, su commit
+quita la transferencia pendiente junto con el grafo; la aceptación de la
+transferencia no puede resucitar el servidor. Un renombre commiteado primero de
+`Study group` a `Study group II` hace que la confirmación anterior devuelva `409`.
+Si la eliminación se commitea primero, un renombre posterior falla contra la
+barrera terminal. El contrato confirma el nombre actual, no una revisión
+histórica reservada; volver a renombrar al nombre idéntico no genera un conflicto
+por sí mismo.
 
-### Result and safe recovery
+### Resultado y recuperación segura
 
-A new owner POST returns `202` only after the terminal local transaction commits.
-An authorized exact terminal replay also returns `202`, even if purge has already
-completed. Recovery GET returns `200`. Both new routes return the same unwrapped
-six-field operation representation:
+Un nuevo POST de owner devuelve `202` solo después de que se commitea la
+transacción local terminal.
+Una repetición terminal exacta y autorizada también devuelve `202`, incluso si la
+purga ya se completó. El GET de recuperación devuelve `200`. Ambas rutas nuevas
+devuelven la misma representación de la operación, sin envoltorio y de seis
+campos:
 
 ```json
 {
@@ -197,18 +245,20 @@ six-field operation representation:
 }
 ```
 
-UUIDs are strings; timestamps are aware UTC instants. `access_version` is a
-canonical decimal string from `"1"` through `"9223372036854775807"`: no signs,
-leading zeros, whitespace, fractions or overflow. App must retain it as a string
-or lossless integer, never round it through JavaScript `Number`. This projection
-does not change the stored bigint, existing staff numeric response, or numeric
-event payload. `requested_at` is the recorded request instant, not an assertion
-that the transaction committed at that exact instant.
+Los UUID son strings; los timestamps son instantes UTC con zona horaria.
+`access_version` es un string decimal canónico de `"1"` a
+`"9223372036854775807"`: sin signos, ceros a la izquierda, espacios en blanco,
+fracciones ni desbordamiento. App debe conservarlo como string o entero sin
+pérdida, nunca redondearlo pasando por `Number` de JavaScript. Esta proyección no
+cambia el bigint guardado, la respuesta numérica existente de staff ni el payload
+numérico del evento. `requested_at` es el instante registrado de la solicitud, no
+una afirmación de que la transacción se commiteó exactamente en ese instante.
 
-`status` is exactly `pending` with `completed_at: null`, or `completed` with a
-non-null `completed_at` no earlier than `requested_at`. These are the only fields:
-no retained name, actor IDs, per-consumer timestamps or operational graph. After
-both correlated receipts commit the same operation may read:
+`status` es exactamente `pending` con `completed_at: null`, o `completed` con un
+`completed_at` no nulo que no es anterior a `requested_at`. Estos son los únicos
+campos: ningún nombre conservado, IDs de actor, timestamps por consumer ni grafo
+operativo. Después de que se commitean ambos receipts correlacionados, la misma
+operación puede verse así:
 
 ```json
 {
@@ -221,70 +271,85 @@ both correlated receipts commit the same operation may read:
 }
 ```
 
-The retained `ServerDeletion.requested_by_user_id`, not membership, authorizes
-the original requester after cleanup clears `owner_membership_id` and removes
-memberships. No historical-owner lookup or new audit field is required.
+El `ServerDeletion.requested_by_user_id` conservado, y no la membresía, autoriza
+al solicitante original después de que la limpieza borra `owner_membership_id` y
+quita las membresías. No hace falta ninguna búsqueda del owner histórico ni un
+nuevo campo de auditoría.
 
-| Actor after terminal deletion | Recovery GET | Owner POST replay with retained matching name |
+| Actor después de la eliminación terminal | GET de recuperación | Repetición del POST de owner con el nombre conservado coincidente |
 | --- | --- | --- |
-| Retained requester with a valid current session | `200`, stable operation | `202`, stable operation, no writes |
-| Current staff who is not the requester | `200`, stable operation | `404`; use the existing staff DELETE for administrative replay |
-| Former owner/member, neither requester nor current staff | Non-disclosing `404` | Non-disclosing `404` |
-| Other user who knows the server or event UUID | Non-disclosing `404` | Non-disclosing `404` |
-| No retained operation | Non-disclosing `404` | Evaluate the fresh active-owner command rules |
+| Solicitante conservado con una sesión actual válida | `200`, operación estable | `202`, operación estable, sin escrituras |
+| Staff actual que no es el solicitante | `200`, operación estable | `404`; usar el DELETE de staff existente para la repetición administrativa |
+| Ex owner/miembro que no es ni el solicitante ni staff actual | `404` que no revela información | `404` que no revela información |
+| Otro usuario que conoce el UUID del servidor o del evento | `404` que no revela información | `404` que no revela información |
+| Sin operación conservada | `404` que no revela información | Evaluar las reglas del comando nuevo para un owner activo |
 
-GET has no request body, name confirmation, event ID parameter or side effects.
-The server UUID is sufficient for lost-response recovery; the event UUID is an
-operation identity, never a bearer credential. GET returns the same
-`404 {"detail":"Server deletion not found"}` for no operation and unauthorized
-access. It does not fall back to server, membership or staff-list discovery.
+El GET no tiene cuerpo de solicitud, confirmación de nombre, parámetro de ID de
+evento ni efectos secundarios.
+El UUID del servidor alcanza para recuperar una respuesta perdida; el UUID del
+evento es una identidad de la operación, nunca una credencial bearer. El GET
+devuelve el mismo `404 {"detail":"Server deletion not found"}` cuando no hay
+operación y ante un acceso no autorizado. No recurre al descubrimiento de
+servidores, de membresías ni de listas de staff.
 
-Terminal owner POST first checks the retained requester identity. Other actors
-receive that same non-disclosing deletion `404` before any retained-name
-comparison; knowing the name does not confer access. Only the requester may
-compare confirmation with `server_name` and receive the existing mismatch `409`.
-This also permits the recorded requester of a staff-initiated deletion to replay
-the already terminal operation; it grants no authority to start owner deletion.
-Existing staff DELETE continues to allow any currently authorized staff actor
-to replay with the retained name. Current staff authority is checked on each
-request; losing staff status removes GET access unless that user is the requester.
+El POST de owner terminal primero verifica la identidad del solicitante
+conservado. Los demás actores reciben ese mismo `404` de eliminación que no revela
+información antes de cualquier comparación con el nombre conservado; conocer el
+nombre no da acceso. Solo el solicitante puede comparar la confirmación con
+`server_name` y recibir el `409` de discrepancia existente.
+Esto también permite que el solicitante registrado de una eliminación iniciada
+por staff repita la operación ya terminal; no otorga autoridad para iniciar una
+eliminación de owner.
+El DELETE de staff existente sigue permitiendo que cualquier actor de staff
+autorizado actualmente repita con el nombre conservado. La autoridad de staff
+actual se verifica en cada solicitud; perder el estado de staff quita el acceso al
+GET salvo que ese usuario sea el solicitante.
 
-Concurrent owner requests serialize on the existing server fence. After a failed
-active lock, re-read the retained operation so a same-requester confirmed duplicate
-returns the winner's UUID. Owner/staff races retain one operation for the server;
-the winner becomes `requested_by_user_id`. A losing owner who is not that requester
-cannot discover a staff-initiated operation. GET can briefly return `404` while an
-accepting transaction is uncommitted; this does not prove the command failed.
+Las solicitudes concurrentes de owner se serializan en la barrera existente del
+servidor. Después de no poder tomar el lock activo, volver a leer la operación
+conservada para que un duplicado confirmado del mismo solicitante devuelva el UUID
+del ganador. Las carreras entre owner y staff conservan una sola operación para el
+servidor; el ganador pasa a ser `requested_by_user_id`. Un owner perdedor que no
+es ese solicitante no puede descubrir una operación iniciada por staff. El GET
+puede devolver brevemente `404` mientras una transacción de aceptación no se
+commiteó; esto no prueba que el comando haya fallado.
 
-For example, Alice confirms deletion, the commit succeeds, and the HTTP response
-is lost. After signing in again as the same user she may explicitly GET using the
-server UUID, despite having no membership. It returns the pending or completed
-operation without sending another destructive command. Bob, a non-staff former member,
-receives only `404` from both terminal recovery and replay, even with the old
-name. If no response, malformed success data or `404` leaves Alice uncertain,
-the client must not claim success or automatically resend POST. A separate new
-attempt requires fresh authoritative owner/server data and explicit confirmation.
-DIS-303 owns the detailed state, callback retirement and platform cleanup rules.
+Por ejemplo, Alice confirma la eliminación, el commit tiene éxito y la respuesta
+HTTP se pierde. Después de volver a iniciar sesión como el mismo usuario, puede
+hacer explícitamente un GET usando el UUID del servidor, aunque no tenga
+membresía. Devuelve la operación pendiente o completada sin enviar otro comando
+destructivo. Bob, un ex miembro que no es staff,
+recibe solo `404` tanto de la recuperación terminal como de la repetición, incluso
+con el nombre anterior. Si la falta de respuesta, datos de éxito malformados o un
+`404` dejan a Alice en la duda, el cliente no debe afirmar el éxito ni reenviar el
+POST automáticamente. Un nuevo intento separado requiere datos autoritativos
+nuevos de owner/servidor y una confirmación explícita.
+DIS-303 es dueño del estado detallado, el retiro de callbacks y las reglas de
+limpieza de la plataforma.
 
-### Durable cleanup, compatibility and rollback
+### Limpieza durable, compatibilidad y rollback
 
-Reuse `server_deletion.py`, `server_deletion_repository.py`, the retained server
-root and `ServerDeletion` row. One accepting transaction advances the access
-version once, removes the Servers-owned graph, records the requester and retained
-name, and stages one outbox event whose UUID equals `deletion_event_id`. There is
-no new request-ID namespace, second purge workflow, direct foreign-database
-deletion, or restoration path.
+Reutilizar `server_deletion.py`, `server_deletion_repository.py`, la raíz del
+servidor conservada y la fila `ServerDeletion`. Una única transacción de
+aceptación avanza la versión de acceso una vez, quita el grafo del que es dueño
+Servers, registra al solicitante y el nombre conservado, y prepara un evento en el
+outbox cuyo UUID es igual a `deletion_event_id`. No hay un nuevo espacio de
+nombres de IDs de solicitud, un segundo flujo de purga, un borrado directo en
+bases de datos ajenas ni un camino de restauración.
 
-The existing event/receipt wire shapes and queues above remain unchanged.
-`requested_by_user_id` means the authenticated initiating user, now potentially
-an owner as well as staff. Communications validates it as UUID; Notifications
-validates it as UUID and retains it in its fence. Neither consumer queries staff
-authority or makes this field an authorization decision. Servers is the source
-of command authorization. Consumer comments describing this as a staff user do
-not create a runtime staff requirement. Event versions do not change.
+Las formas de transmisión de los eventos/receipts y las colas existentes
+descriptas arriba no cambian.
+`requested_by_user_id` significa el usuario autenticado que inició la operación,
+que ahora puede ser un owner además de staff. Communications lo valida como UUID;
+Notifications lo valida como UUID y lo conserva en su barrera. Ningún consumer
+consulta la autoridad de staff ni convierte este campo en una decisión de
+autorización. Servers es la fuente de la autorización de comandos. Los
+comentarios de los consumers que lo describen como un usuario de staff no crean un
+requisito de staff en tiempo de ejecución. Las versiones de los eventos no
+cambian.
 
-For the same operation, the unchanged source event carries a numeric revision
-and the owner's user UUID as the requester:
+Para la misma operación, el evento de origen sin cambios lleva una revisión
+numérica y el UUID de usuario del owner como solicitante:
 
 ```json
 {
@@ -300,7 +365,7 @@ and the owner's user UUID as the requester:
 }
 ```
 
-For the example operation, the existing Communications receipt is:
+Para la operación de ejemplo, el receipt existente de Communications es:
 
 ```json
 {
@@ -315,7 +380,8 @@ For the example operation, the existing Communications receipt is:
 }
 ```
 
-The existing Notifications receipt uses its different correlation key:
+El receipt existente de Notifications usa su propia clave de correlación, que es
+distinta:
 
 ```json
 {
@@ -330,76 +396,105 @@ The existing Notifications receipt uses its different correlation key:
 }
 ```
 
-Either receipt may arrive first; the operation remains `pending`. Duplicate
-delivery preserves the first recorded acknowledgement for that owner, and a
-duplicate after completion preserves `completed_at`. Only both matching
-`server_id` and source-event UUID receipts can complete the operation. An
-unknown/wrong-source receipt is rejected through the existing dead-letter path,
-not treated as progress for another server. Servers records local acknowledgement
-times at receipt handling; it does not copy the payload times into its audit.
+Cualquiera de los dos receipts puede llegar primero; la operación sigue en
+`pending`. La entrega duplicada preserva la primera confirmación registrada para
+ese servicio dueño, y un duplicado después de completar preserva `completed_at`.
+Solo los dos receipts que coinciden en `server_id` y en el UUID del evento de
+origen pueden completar la operación. Un receipt desconocido o de un origen
+equivocado se rechaza por el camino de dead-letter existente; no se trata como
+progreso de otro servidor. Servers registra horarios locales de confirmación al
+procesar el receipt; no copia los horarios del payload a su auditoría.
 
-For example, RabbitMQ is unavailable after the local commit. POST still returns
-`202 pending`, the community is terminal, and the stable outbox row remains
-retryable. The publisher later delivers that same UUID. Notifications can finish
-first while Communications retries; GET stays pending until both receipt
-transactions commit. Publisher confirms and WebSocket `server_deleted` signals
-are not evidence of full purge. An acknowledged POST or authorized operation GET
-establishes local terminal absence and permits retiring that workspace; only a
-validated `completed` operation permits displaying completed remote purge.
+Por ejemplo, RabbitMQ no está disponible después del commit local. El POST igual
+devuelve `202 pending`, la comunidad queda terminal y la fila estable del outbox
+sigue siendo reintentable. Más tarde el publisher entrega ese mismo UUID.
+Notifications puede terminar primero mientras Communications reintenta; el GET
+sigue en pending hasta que se commitean ambas transacciones de receipt. Las
+confirmaciones del publisher y las señales WebSocket `server_deleted` no son
+evidencia de una purga completa. Un POST confirmado o un GET autorizado de la
+operación establece la ausencia terminal local y permite retirar ese espacio de
+trabajo; solo una operación `completed` validada permite mostrar la purga remota
+completada.
 
-No environment variable, dependency, schema/index migration or new realtime
-notification is required by this contract. Existing audit fields also support
-recovery of old staff operations without backfill. Deploy the new routes before
-clients use them; preserve the current consumer-before-producer deployment
-requirement. Rolling back endpoint code removes owner/status availability without
-undoing terminal roots, purges, audit, receipts or pending outbox work. Never
-clear them to restore availability: recovery after deletion is forward-only.
+Este contrato no requiere ninguna variable de entorno, dependencia, migración de
+esquema/índices ni nueva notificación en tiempo real. Los campos de auditoría
+existentes también permiten recuperar operaciones de staff antiguas sin backfill.
+Deployá las nuevas rutas antes de que los clientes las usen; preservá el requisito
+actual de deployar los consumers antes que el productor. Hacer rollback del código
+del endpoint quita la disponibilidad de owner/estado sin deshacer raíces
+terminales, purgas, auditoría, receipts ni trabajo pendiente del outbox. Nunca los
+limpies para restaurar la disponibilidad: la recuperación después de una
+eliminación es solo hacia adelante.
 
-### Verification
+### Verificación
 
-The deletion policy, HTTP and PostgreSQL tests cover strict response projection,
-staff regressions, private retained recovery, receipt correlation and server-lock
-races. `bash scripts/validate.sh` runs the complete Servers checks against an
-isolated test database. The disposable
-`scripts/assert-owner-server-deletion-contract.sh ENV_FILE COMPOSE_FILE` runner
-uses real Users sessions, Gateway, RabbitMQ and both consumers to prove local
-acceptance during a broker outage, eventual purge, correlated completion and
-preservation of a neighboring community. It records the source revisions used.
-The canonical sequence is maintained in
-[Servers architecture](../architecture.md#administrative-and-owner-server-deletion).
+Los tests de política de eliminación, HTTP y PostgreSQL cubren la proyección
+estricta de respuestas, las regresiones de staff, la recuperación privada
+conservada, la correlación de receipts y las carreras por el lock del servidor.
+`bash scripts/validate.sh` ejecuta todas las verificaciones de Servers contra una
+base de datos de test aislada. El runner descartable
+`scripts/assert-owner-server-deletion-contract.sh ENV_FILE COMPOSE_FILE`
+usa sesiones reales de Users, Gateway, RabbitMQ y ambos consumers para probar la
+aceptación local durante una caída del broker, la purga eventual, la finalización
+correlacionada y la preservación de una comunidad vecina. Registra las revisiones
+del código fuente usadas.
+La secuencia canónica se mantiene en la
+[arquitectura de Servers](../architecture.md#eliminación-de-servidores-por-parte-del-staff-y-del-owner).
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. No comparable option outside the record is
-added here.
+**Registrada** marca una opción que este registro o un documento enlazado ya
+rechaza; el motivo se toma de ahí. No se agrega acá ninguna opción comparable que
+esté fuera del registro.
 
-- **Recorded — deleting the other services' data from the administrative
-  request.** Calling foreign databases could expose a server as active after a
-  partial deletion and would make availability depend on three services
-  ("Why").
-- **Recorded — keeping an active-looking root without a shared mutation lock.**
-  A channel or category insertion could commit after the cleanup ("Why").
-- **Recorded — physically dropping the server root row.** It would discard
-  creation idempotency and require weakening the outbox foreign key ("Why").
-- **Recorded — a new request-ID namespace, a second purge workflow, direct
-  foreign-database deletion or a restoration path for the owner API.** The owner
-  route reuses the existing deletion service, retained root, operation row and
-  event ("Durable cleanup, compatibility and rollback").
-- **Recorded — resending the destructive POST automatically after a lost
-  response.** Recovery is a read-only GET by server UUID; the client must not
-  claim success or resend without fresh data and explicit confirmation ("Result
-  and safe recovery").
-- **Recorded — the deletion event UUID as a bearer credential for recovery.** It
-  is an operation identity; recovery is authorized by the retained requester or
-  current staff authority.
-- **Recorded — a historical-owner lookup or a new audit field to authorize
-  recovery.** The retained `ServerDeletion.requested_by_user_id` is enough after
-  memberships are removed.
-- **Recorded — publisher confirmation or the WebSocket `server_deleted` signal
-  as proof of purge.** Only both correlated receipts complete the operation.
-- **Recorded — downgrade or restoration as rollback.** Once a deletion is
-  retained, downgrade is refused and recovery is forward-only ("Failure and
-  recovery").
+- **Registrada — borrar los datos de los otros servicios desde la solicitud
+  administrativa.** Llamar a bases de datos ajenas podría exponer un servidor como
+  activo después de una eliminación parcial y haría que la disponibilidad
+  dependiera de tres servicios ("Por qué").
+- **Registrada — mantener una raíz con apariencia de activa sin un lock de
+  mutación compartido.** La inserción de un canal o de una categoría podría
+  commitearse después de la limpieza ("Por qué").
+- **Registrada — borrar físicamente la fila raíz del servidor.** Descartaría la
+  idempotencia de creación y obligaría a debilitar la foreign key del outbox
+  ("Por qué").
+- **Registrada — un nuevo espacio de nombres de IDs de solicitud, un segundo flujo
+  de purga, un borrado directo en bases de datos ajenas o un camino de
+  restauración para la API de owner.** La ruta de owner reutiliza el servicio de
+  eliminación existente, la raíz conservada, la fila de la operación y el evento
+  ("Limpieza durable, compatibilidad y rollback").
+- **Registrada — reenviar automáticamente el POST destructivo después de una
+  respuesta perdida.** La recuperación es un GET de solo lectura por UUID del
+  servidor; el cliente no debe afirmar el éxito ni reenviar sin datos nuevos y una
+  confirmación explícita ("Resultado y recuperación segura").
+- **Registrada — el UUID del evento de eliminación como credencial bearer para la
+  recuperación.** Es una identidad de la operación; la recuperación la autoriza el
+  solicitante conservado o la autoridad de staff actual.
+- **Registrada — una búsqueda del owner histórico o un nuevo campo de auditoría
+  para autorizar la recuperación.** El `ServerDeletion.requested_by_user_id`
+  conservado alcanza una vez que se quitan las membresías.
+- **Registrada — la confirmación del publisher o la señal WebSocket
+  `server_deleted` como prueba de la purga.** Solo los dos receipts
+  correlacionados completan la operación.
+- **Registrada — el downgrade o la restauración como rollback.** Una vez que se
+  conserva una eliminación, el downgrade se rechaza y la recuperación es solo
+  hacia adelante ("Falla y recuperación").
+
+## Consecuencias
+
+- La eliminación es terminal. La raíz conservada bloquea todos los caminos de
+  acceso de miembros, de descubrimiento de staff e internos, y ningún camino de
+  código restaura el servidor; reintentar la solicitud de creación original
+  devuelve `410`.
+- La aceptación solo prueba la barrera local. La operación sigue en `pending`
+  hasta que se commitean los dos receipts coincidentes de los servicios dueños; la
+  confirmación del publisher y la señal WebSocket `server_deleted` no son
+  evidencia de purga.
+- La limpieza remota es al menos una vez. Una caída del broker deja pendiente la
+  fila estable del outbox, y el mismo UUID de evento puede entregarse otra vez.
+- Se limpia la referencia al ícono, pero esta operación no borra los bytes en el
+  proveedor.
+- El orden de deploy es fijo: los consumers y sus colas antes que el productor, y
+  la migración antes de la nueva imagen de Servers. Una vez que se conserva una
+  eliminación, el downgrade se rechaza y la recuperación es solo hacia adelante.

@@ -1,83 +1,83 @@
-# Optional server icons during creation
+# Íconos de servidor opcionales durante la creación
 
-Status: accepted. Servers owns icon validation, storage selection, and the
-persisted server icon reference.
+Estado: aceptada. Servers es dueño de la validación del ícono, la elección del almacenamiento y la
+referencia persistida al ícono del servidor.
 
-Editing existing server imagery is specified separately by the
-[server settings media contract v1](../contracts/server-settings-media-v1.md).
-That approved contract defines future banner/revision fields and atomic
-keep/replace/remove behavior; it does not change the implemented creation flow
-or mean the dependent settings implementations are available.
+La edición de las imágenes de un servidor existente se especifica por separado en el
+[contrato de medios de la configuración del servidor v1](../contracts/server-settings-media-v1.md).
+Ese contrato aprobado define futuros campos de banner/revisión y el comportamiento atómico
+de mantener/reemplazar/quitar; no cambia el flujo de creación implementado
+ni significa que las implementaciones de configuración que dependen de él estén disponibles.
 
-## Context
+## Contexto
 
-Server creation already writes a nullable `icon_url` with the server bootstrap.
-Web and Android need to send an optional file while preserving iconless creation
-and the existing JSON API. Gateway already routes the creation endpoint and
-supplies the authenticated identity; clients must continue to use that boundary.
+La creación de servidores ya escribe un `icon_url` que puede ser null junto con el bootstrap del servidor.
+Web y Android necesitan enviar un archivo opcional preservando la creación sin ícono
+y la API JSON existente. Gateway ya rutea el endpoint de creación y
+aporta la identidad autenticada; los clientes tienen que seguir usando ese límite.
 
-The bootstrap transaction creates the server, owner membership, default role,
-default channels, and membership outbox event together. Image storage is an
-external side effect and cannot join that PostgreSQL transaction. The flow must
-reject invalid input and resolve a prior idempotent result before creating a
-new object, while avoiding a partially created server if storage is unavailable.
+La transacción de bootstrap crea juntos el servidor, la membresía del owner, el rol predeterminado,
+los canales predeterminados y el evento de outbox de membresía. El almacenamiento de imágenes es un
+efecto secundario externo y no puede sumarse a esa transacción de PostgreSQL. El flujo tiene que
+rechazar las entradas inválidas y resolver un resultado idempotente previo antes de crear un
+objeto nuevo, evitando a la vez un servidor creado a medias si el almacenamiento no está disponible.
 
-## Decision
+## Decisión
 
-Keep one `POST /api/v1/servers` endpoint. Continue accepting the existing JSON
-contract unchanged. When a client has selected a file, accept
-`multipart/form-data` containing `name`, `request_id`, and optional `icon`;
-the multipart form does not accept a client-supplied `icon_url`. OpenAPI
-describes both forms. Creation still returns 201 and an idempotent replay
-returns 200 with the stored icon URL.
+Mantener un único endpoint `POST /api/v1/servers`. Seguir aceptando el contrato JSON
+existente sin cambios. Cuando un cliente seleccionó un archivo, aceptar
+`multipart/form-data` con `name`, `request_id` e `icon` opcional;
+el formulario multipart no acepta un `icon_url` provisto por el cliente. OpenAPI
+describe ambas formas. La creación sigue devolviendo 201 y una repetición idempotente
+devuelve 200 con la URL del ícono almacenado.
 
-Servers validates the uploaded JPEG, PNG, or WebP bytes against the declared
-MIME type, fully decodes the image, and limits it to 5 MiB and 16 megapixels.
-It validates the name and image before storage. For an icon request it checks
-for an existing result for the same user and request ID, then ends the read
-transaction before external I/O. After a successful upload, the existing
-community service creates the bootstrap in a new transaction. A simultaneous
-request that loses the named owner/request uniqueness race rolls back and reads
-the winner's committed result; other integrity errors still surface as errors.
+Servers valida los bytes JPEG, PNG o WebP subidos contra el tipo MIME
+declarado, decodifica la imagen por completo y la limita a 5 MiB y 16 megapíxeles.
+Valida el nombre y la imagen antes del almacenamiento. Para un request con ícono, verifica
+si existe un resultado para el mismo usuario e ID de request, y después termina la transacción
+de lectura antes de la E/S externa. Después de una subida exitosa, el servicio de
+comunidad existente crea el bootstrap en una transacción nueva. Un request
+simultáneo que pierde la carrera de unicidad nombrada de owner/request hace rollback y lee
+el resultado commiteado del ganador; los demás errores de integridad siguen apareciendo como errores.
 
-Servers owns a small `ServerIconStorage` contract and its provider adapters.
-Complete Cloudinary credentials select Cloudinary; otherwise a fully configured
-local CDN can be used outside production. Non-loopback HTTP public delivery must
-match the exact optional `CDN_ALLOWED_LAN_IPV4` host selected by Infra; the opt-in
-defaults to blank and is rejected in production. Private upload DNS is unchanged.
-The provider uses unique create-only
-objects, bounded per-process concurrency, a two-second network timeout, and no
-implicit retry. Provider URLs are validated before persistence. Upload failures
-produce a safe error and do not start server creation. Iconless JSON or
-multipart requests do not require a provider.
+Servers es dueño de un contrato chico `ServerIconStorage` y de sus adaptadores de proveedores.
+Si las credenciales de Cloudinary están completas, se elige Cloudinary; si no, fuera de producción se puede usar
+un CDN local completamente configurado. La entrega pública por HTTP fuera de loopback tiene que
+coincidir con el host exacto opcional `CDN_ALLOWED_LAN_IPV4` que elige Infra; el opt-in
+está vacío por defecto y se rechaza en producción. El DNS privado de subida no cambia.
+El proveedor usa objetos únicos de solo
+creación, concurrencia acotada por proceso, un timeout de red de dos segundos y ningún
+reintento implícito. Las URLs del proveedor se validan antes de persistirlas. Las fallas de subida
+producen un error seguro y no inician la creación del servidor. Los requests JSON o
+multipart sin ícono no requieren un proveedor.
 
-## Consequences
+## Consecuencias
 
-- The existing server row and nullable `icon_url` field are reused; no
-  migration or Gateway route change is required.
-- Clients use multipart only when they have a file, so older JSON clients and
-  iconless creation continue to work.
-- Servers remains the owner of the data row and of image validation; Users'
-  storage modules are not imported or shared as service code.
-- A provider failure happens before the bootstrap transaction and cannot create
-  a server. A successful upload followed by a database failure can leave an
-  unreferenced object. Storage is immutable, and this decision adds no orphan
-  cleanup or upload retries.
-- Concurrent retries of one user/request pair return the same server, while
-  separately generated object names ensure uploads never overwrite an existing
-  icon. A losing concurrent upload may therefore also leave an unreferenced
-  object.
-- When no provider is configured, icon uploads return 503 while requests
-  without an icon continue to create servers.
+- Se reutilizan la fila de servidor existente y el campo `icon_url` que puede ser null; no hace falta
+  ninguna migración ni cambio de rutas en Gateway.
+- Los clientes usan multipart solo cuando tienen un archivo, así que los clientes JSON más viejos y
+  la creación sin ícono siguen funcionando.
+- Servers sigue siendo dueño de la fila de datos y de la validación de imágenes; los módulos de
+  almacenamiento de Users no se importan ni se comparten como código de servicio.
+- Una falla del proveedor ocurre antes de la transacción de bootstrap y no puede crear
+  un servidor. Una subida exitosa seguida de una falla de la base de datos puede dejar un
+  objeto sin referencia. El almacenamiento es inmutable, y esta decisión no agrega limpieza de huérfanos
+  ni reintentos de subida.
+- Los reintentos concurrentes de un mismo par usuario/request devuelven el mismo servidor, mientras que
+  los nombres de objeto generados por separado garantizan que las subidas nunca sobrescriban un
+  ícono existente. Por lo tanto, una subida concurrente perdedora también puede dejar un objeto
+  sin referencia.
+- Cuando no hay ningún proveedor configurado, las subidas de íconos devuelven 503, mientras que los requests
+  sin ícono siguen creando servidores.
 
-## Alternatives considered
+## Alternativas consideradas
 
-- **Separate upload endpoint:** rejected because it would create an unattached
-  object before server creation and require a second public operation and
-  lifetime/cleanup rules. One multipart request keeps selection and persistence
-  under the existing creation request ID.
-- **Replace the JSON contract:** rejected because existing clients already use
-  it and iconless creation needs no file handling.
-- **Store provider credentials or file bytes in client metadata:** rejected
-  because storage credentials are server-only and Servers owns the persisted
-  reference.
+- **Endpoint de subida separado:** rechazado porque crearía un objeto
+  sin asociar antes de la creación del servidor y requeriría una segunda operación pública y
+  reglas de vida útil/limpieza. Un único request multipart mantiene la selección y la persistencia
+  bajo el ID de request de creación existente.
+- **Reemplazar el contrato JSON:** rechazado porque los clientes existentes ya lo usan
+  y la creación sin ícono no necesita manejar archivos.
+- **Guardar credenciales del proveedor o bytes del archivo en metadatos del cliente:** rechazado
+  porque las credenciales de almacenamiento son solo del servidor y Servers es dueño de la
+  referencia persistida.

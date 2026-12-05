@@ -1,66 +1,76 @@
-# ADR 0009: Leave an exact membership incarnation
+# ADR 0009: Salir de una encarnación exacta de la membresía
 
-Status: accepted.
+Estado: aceptada.
 
-## Decision
+## Contexto
 
-`GET /api/v1/servers/{server_id}/membership` returns only the authenticated user's
-`server_id`, `membership_id` and `is_owner`. Missing membership and a terminal or
-unknown server share `404 Membership not found`. This minimal self-read remains
-available during suspension; it grants no channel access.
+Un miembro tiene que poder salir de un servidor por su cuenta. Un usuario puede salir y
+volver a unirse después, y cada join crea una nueva encarnación de la membresía, así que un request
+de salida demorado o reintentado no debe quitar la posterior. El owner actual primero tiene que
+transferir la propiedad o eliminar el servidor. Los joins, bans, transferencias,
+suspensiones y eliminaciones pueden ejecutarse concurrentemente en otros procesos. Después de la
+salida, Communications y Notifications también tienen que dejar de atender la membresía
+quitada, sin leer la base de datos de Servers.
 
-`DELETE /api/v1/servers/{server_id}/membership/{membership_id}` can remove only
-that user's exact current incarnation. Gateway supplies the user; no body or
-client identity claim is accepted as authority. Unknown, foreign, already removed,
-and terminal targets return the same empty `204` without mutation. The current
-owner's own target returns `409 Transfer ownership or delete the server before
-leaving`. Ownership must have changed, not merely have a pending proposal.
-The command grants no new transfer or server-deletion capability. Success and
-expected identity, validation and policy errors use `Cache-Control: no-store`.
+## Decisión
 
-Take the server row lock before reading current membership and ownership. In
-one transaction, cancel a pending transfer targeting that incarnation using the
-existing ownership helper, delete membership, increment `Server.access_version`
-once, and stage one `servers.membership_changed.v1` outbox row with `present:
-false`. Role assignments and mutes cascade. The event retains the removed
-membership ID, actor/user ID and UTC change time. Checked no-ops change neither
-version nor outbox. Commit precedes HTTP success; session cleanup rolls back
-failures. Suspension does not prevent departure. Terminal servers cannot change.
+`GET /api/v1/servers/{server_id}/membership` devuelve solo `server_id`, `membership_id`
+e `is_owner` del usuario autenticado. La membresía inexistente y un servidor terminal o
+desconocido comparten `404 Membership not found`. Esta lectura mínima de uno mismo sigue
+disponible durante la suspensión; no otorga acceso a canales.
 
-## Alternatives and consequences
+`DELETE /api/v1/servers/{server_id}/membership/{membership_id}` puede quitar solo
+la encarnación actual exacta de ese usuario. Gateway aporta el usuario; no se acepta ningún body ni
+afirmación de identidad del cliente como autoridad. Los objetivos desconocidos, ajenos, ya quitados
+y terminales devuelven el mismo `204` vacío sin mutación. El objetivo propio del owner
+actual devuelve `409 Transfer ownership or delete the server before
+leaving`. La propiedad tiene que haber cambiado, no alcanza con que haya una propuesta pendiente.
+El comando no otorga ninguna capacidad nueva de transferencia ni de eliminación del servidor. El éxito y los
+errores esperados de identidad, validación y política usan `Cache-Control: no-store`.
 
-- **Exact ID rather than a user-only command:** a delayed retry cannot remove a
-  later rejoin. The client needs the minimal self-read first; existing navigation
-  contracts and their consumers need no changes. A new join receives a new ID and
-  does not inherit the removed incarnation's roles, mutes, reads or transfer.
-- **Shared database lock rather than a process lock:** joins, bans, transfers,
-  suspension and deletion may run in other processes. The existing server-first
-  order serializes their mutations. If transfer acceptance wins, departure sees
-  the new owner and fails. If departure wins, the proposal is cancelled. If a join
-  follows departure, it creates a new incarnation; if it precedes departure, the
-  old target can still be removed. Reads already in progress are not leases.
-- **Existing outbox rather than synchronous downstream calls:** authoritative
-  access and notification intent commit together. Publication may fail or repeat;
-  it reuses the current publisher and stable event ID. No distributed transaction,
-  receipt protocol, dependency, schema migration or new setting is introduced.
-  Invitations and message history retain their independent lifecycles; leaving
-  does not revoke previously issued invitations or create a ban.
-- **Reuse current eviction rather than add selective socket cleanup:** each
-  Communications instance already consumes a durable copy of membership loss.
-  Its handler closes every socket for the user, including other communities,
-  without revoking the Users login session. The user can reconnect wherever still
-  authorized. Notifications consumes its own durable queue, deactivates the old
-  scope, removes its reads and ignores duplicate/stale versions. Neither consumer
-  owns the membership decision or reads the Servers database.
+Tomar el lock de la fila del servidor antes de leer la membresía y la propiedad actuales. En
+una sola transacción, cancelar una transferencia pendiente dirigida a esa encarnación usando el
+helper de propiedad existente, eliminar la membresía, incrementar `Server.access_version`
+una vez y preparar una fila de outbox `servers.membership_changed.v1` con `present:
+false`. Las asignaciones de roles y los silenciamientos se eliminan en cascada. El evento conserva el ID de la
+membresía quitada, el ID del actor/usuario y la hora UTC del cambio. Los no-ops verificados no cambian ni la
+versión ni el outbox. El commit precede al éxito HTTP; la limpieza de la sesión hace rollback de las
+fallas. La suspensión no impide la salida. Los servidores terminales no pueden cambiar.
 
-Fresh Servers decisions deny access after the departure commit. Existing socket
-eviction is asynchronous: HTTP `204` does not prove event delivery or cleanup.
-Current chat fan-out does not recheck membership on every outgoing event, so
-delivery can continue while the removal event is delayed. A delayed removal can
-also close a socket opened after a valid rejoin; it cannot revoke that new
-membership. Immediate or server-selective eviction would require a separate
-Communications change. Existing consumers must be deployed before using this API.
-Rolling back the Servers image removes these additive endpoints without restoring
-departed memberships; pending events remain compatible with the existing publisher.
+## Alternativas y consecuencias
 
-The service flow is maintained in [Architecture](../architecture.md#voluntary-membership-departure).
+- **ID exacto en lugar de un comando solo por usuario:** un reintento demorado no puede quitar una
+  reincorporación posterior. El cliente primero necesita la lectura mínima de uno mismo; los contratos
+  de navegación existentes y sus consumidores no necesitan cambios. Un join nuevo recibe un ID nuevo y
+  no hereda los roles, silenciamientos, lecturas ni transferencia de la encarnación quitada.
+- **Lock compartido en la base de datos en lugar de un lock de proceso:** los joins, bans, transferencias,
+  suspensiones y eliminaciones pueden ejecutarse en otros procesos. El orden existente que empieza por el servidor
+  serializa sus mutaciones. Si gana la aceptación de la transferencia, la salida ve
+  al nuevo owner y falla. Si gana la salida, la propuesta se cancela. Si un join
+  viene después de la salida, crea una nueva encarnación; si viene antes de la salida, el
+  objetivo viejo igual puede quitarse. Las lecturas que ya están en curso no son leases.
+- **Outbox existente en lugar de llamadas sincrónicas aguas abajo:** el acceso autoritativo
+  y la intención de notificación se commitean juntos. La publicación puede fallar o repetirse;
+  reutiliza el publisher actual y el ID de evento estable. No se introduce ninguna transacción distribuida,
+  protocolo de receipts, dependencia, migración de esquema ni configuración nueva.
+  Las invitaciones y el historial de mensajes conservan sus ciclos de vida independientes; salir
+  no revoca invitaciones emitidas antes ni crea un ban.
+- **Reutilizar el desalojo actual en lugar de agregar una limpieza selectiva de sockets:** cada
+  instancia de Communications ya consume una copia durable de la pérdida de membresía.
+  Su handler cierra todos los sockets del usuario, incluidos los de otras comunidades,
+  sin revocar la sesión de login de Users. El usuario puede reconectarse donde todavía esté
+  autorizado. Notifications consume su propia cola durable, desactiva el alcance
+  viejo, quita sus lecturas e ignora versiones duplicadas o viejas. Ningún consumer
+  es dueño de la decisión de membresía ni lee la base de datos de Servers.
+
+Las decisiones nuevas de Servers deniegan el acceso después del commit de la salida. El desalojo
+de sockets existente es asincrónico: el HTTP `204` no prueba la entrega del evento ni la limpieza.
+El fan-out actual del chat no vuelve a verificar la membresía en cada evento saliente, así que la
+entrega puede continuar mientras el evento de remoción está demorado. Una remoción demorada también
+puede cerrar un socket abierto después de una reincorporación válida; no puede revocar esa nueva
+membresía. Un desalojo inmediato o selectivo por servidor requeriría un cambio aparte en
+Communications. Los consumers existentes tienen que estar deployados antes de usar esta API.
+Hacer rollback de la imagen de Servers quita estos endpoints aditivos sin restaurar las
+membresías de quienes salieron; los eventos pendientes siguen siendo compatibles con el publisher existente.
+
+El flujo del servicio se mantiene en [Arquitectura](../architecture.md#salida-voluntaria-de-la-membresía).
