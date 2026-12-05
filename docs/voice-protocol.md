@@ -63,8 +63,8 @@ The event is an invalidation hint, never an authorization lease: duplicate, dela
 or out-of-order messages cannot make a member admitted or muted locally. Natural
 expiry sends no permission event; Servers announces it with the scheduled
 `server.member.mute_updated` live event, and the session-socket relay rechecks that
-member's voice authority when it arrives. The next join or signal rechecks Servers
-as well.
+member's voice authority when it arrives. The next join rechecks Servers as well,
+and so does the next signal once its signal grant (below) has expired.
 
 If the current participation check denies access, Communications removes the matching local voice
 participant and sends `voice_left` with `reason: "access_revoked"`; its peers receive
@@ -154,10 +154,23 @@ Signals and presence use non-persistent messages and auto-delete queues. They ar
 not an outbox or a MongoDB history. Session/membership revocation retains the
 existing separate durable event path. Role, assignment, override and ownership
 changes and manual mutes arrive as `servers.permissions_changed.v1`, which rechecks
-the affected participants; every join and signal also checks current access, so a
-missed event cannot grant anything. If Servers is unavailable,
-voice also fails closed: a current grant cannot be established. This withdraws voice
-admission, not the login session.
+the affected participants. Every join checks current access. Signals reuse a signal
+grant: for 30 seconds after a full `voice_participation` and `speak` decision, a
+participant's offers, answers and ICE candidates are checked only against local
+fences (socket identity, session revocation, server suspension). One negotiation
+sends dozens of ICE candidates, and a Servers decision per frame, on both the
+sending and receiving instance, overloaded Servers until its timeouts evicted whole
+calls. The accepted cost is that a missed permission event can leave a revoked
+participant signaling for at most that window; a received permission event always
+rechecks at once. A signal from a participant on another instance is still checked
+against Servers every time.
+
+If Servers is unavailable, voice never grants: a join fails with `voice_unavailable`
+and an expired grant cannot be renewed. An outage is not a revocation, though. A
+participant already in a room is neither evicted nor force-muted; the affected
+signal is rejected with `voice_unavailable` (or dropped on the receiving side), and
+a permission event that arrives during the outage clears the participant's grant so
+its next signal needs a current decision. This never ends the login session.
 
 There is no new environment setting or migration. Servers must implement the
 `connect_voice` and `speak` decisions before voice can be admitted; standalone mode
