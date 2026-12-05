@@ -1,13 +1,13 @@
-# Gateway architecture
+# Arquitectura del Gateway
 
-Kong is the only public network entry point to Discordia backend APIs. Clients
-use stable paths under `/api/v1` plus `/ws` for realtime connections. Kong
-preserves those paths when proxying so each backend owns its complete public API
-contract.
+Kong es el único punto de entrada de red público a las APIs backend de Discordia. Los clientes
+usan rutas estables bajo `/api/v1` más `/ws` para las conexiones en tiempo real. Kong
+preserva esas rutas al hacer de proxy, de modo que cada backend es dueño de su contrato completo de
+API pública.
 
-The gateway owns routing, session-token validation, rate limiting, CORS,
-security headers, and request IDs. It does not implement business rules, query a
-business database, or aggregate domain responses.
+El gateway es dueño del enrutamiento, la validación de tokens de sesión, el rate limiting, CORS,
+los headers de seguridad y los IDs de solicitud. No implementa reglas de negocio, no consulta una
+base de datos de negocio ni agrega respuestas de dominio.
 
 ```text
 Mobile / web / backoffice
@@ -22,84 +22,84 @@ Mobile / web / backoffice
     SQL     SQL       MongoDB          SQL
 ```
 
-## Security boundary
+## Frontera de seguridad
 
-Authentication and authorization are different responsibilities.
+La autenticación y la autorización son responsabilidades distintas.
 
-- Kong validates the access token's RS256 signature, configured `kid`, issuer,
-  audience, timestamps, maximum lifetime, and identity-claim shapes.
-- After local verification, Kong calls Users for current account and session
-  state on every protected HTTP request and WebSocket handshake. Successful
-  decisions are not cached, so logout and suspension affect the next operation.
-- The backend that owns a resource authorizes the requested operation against
-  current domain state.
-- Kong removes the client `Authorization` header and all reserved identity
-  headers before proxying. It injects only `X-Discordia-User-Id`,
-  `X-Discordia-Session-Id`, `X-Discordia-Security-Version`, and
-  `X-Discordia-Is-Staff` from the exact Users response.
-- Browser `/ws` handshakes offer a fixed `discordia.auth.v1` subprotocol plus
-  `discordia.jwt.<access-token>`. Kong rejects ambiguous credential sources,
-  removes the client subprotocol header before proxying, and returns only the
-  fixed protocol after a successful upgrade. Native Bearer handshakes remain
-  supported. See [ADR 0004](adr/0004-browser-websocket-authentication.md).
-- Users owns account and profile policy; Servers owns membership, roles, and
-  channel permissions; Communications enforces approved access when admitting
-  realtime connections.
+- Kong valida la firma RS256 del access token, el `kid` configurado, el issuer,
+  la audience, los timestamps, la vida máxima y la forma de los claims de identidad.
+- Después de la verificación local, Kong llama a Users para obtener el estado actual de la cuenta y de la sesión
+  en cada solicitud HTTP protegida y en cada handshake de WebSocket. Las decisiones exitosas
+  no se cachean, así que el logout y la suspensión afectan a la siguiente operación.
+- El backend dueño de un recurso autoriza la operación solicitada contra el
+  estado actual del dominio.
+- Kong quita el header `Authorization` del cliente y todos los headers de identidad
+  reservados antes de hacer de proxy. Inyecta solo `X-Discordia-User-Id`,
+  `X-Discordia-Session-Id`, `X-Discordia-Security-Version` y
+  `X-Discordia-Is-Staff` a partir de la respuesta exacta de Users.
+- Los handshakes de `/ws` del navegador ofrecen un subprotocolo fijo `discordia.auth.v1` más
+  `discordia.jwt.<access-token>`. Kong rechaza las fuentes de credenciales ambiguas,
+  quita el header de subprotocolo del cliente antes de hacer de proxy y devuelve solo el
+  protocolo fijo después de un upgrade exitoso. Los handshakes Bearer nativos siguen
+  soportados. Consultá el [ADR 0004](adr/0004-browser-websocket-authentication.md).
+- Users es dueño de la política de cuentas y perfiles; Servers es dueño de la membresía, los roles y los
+  permisos de canal; Communications aplica el acceso aprobado al admitir
+  conexiones en tiempo real.
 
-Malformed, forged, expired, or Users-rejected sessions receive the same generic
-`401 invalid_session`. A missing public key, unavailable Users service, timeout,
-or invalid Users response receives `503 session_validation_unavailable`. This
-keeps invalid credentials indistinguishable while not telling clients to log in
-again during an infrastructure failure.
+Las sesiones mal formadas, falsificadas, vencidas o rechazadas por Users reciben el mismo
+`401 invalid_session` genérico. Una clave pública faltante, un servicio Users no disponible, un timeout
+o una respuesta inválida de Users reciben `503 session_validation_unavailable`. Esto
+mantiene indistinguibles las credenciales inválidas sin indicarles a los clientes que vuelvan a hacer login
+durante una falla de infraestructura.
 
-The public-key ring supports overlapping keys selected by `kid`. Users alone
-receives the private signing key. Rotation adds the new public key, switches
-Users to the matching private key and `kid`, retains the old public key for the
-access-token lifetime plus clock tolerance, then removes it.
+El anillo de claves públicas soporta claves superpuestas seleccionadas por `kid`. Solo Users
+recibe la clave privada de firma. La rotación agrega la nueva clave pública, cambia
+Users a la clave privada y el `kid` correspondientes, retiene la clave pública vieja durante la
+vida del access token más la tolerancia de reloj, y luego la elimina.
 
-See [ADR 0002](adr/0002-session-enforcement.md) for alternatives and the
-[session walkthrough](session-authentication-walkthrough.md) for the complete
-request path. Password-recovery edge policy is recorded in
+Consultá el [ADR 0002](adr/0002-session-enforcement.md) para las alternativas y el
+[recorrido de la sesión](session-authentication-walkthrough.md) para el camino completo de la
+solicitud. La política de borde de la recuperación de contraseña está registrada en el
 [ADR 0003](adr/0003-password-recovery-edge-policy.md).
 
-## Public bootstrap routes
+## Rutas públicas de arranque
 
-"Public" means the route does not require an access token. Users still validates the
-route's own credential or recovery proof, request shape, origin policy, and current
-account state where applicable.
+"Pública" significa que la ruta no requiere un access token. Users igual valida la
+credencial o prueba de recuperación propia de la ruta, la forma de la solicitud, la política de origen y el estado
+actual de la cuenta cuando corresponde.
 
-| Method and path | Why public |
+| Método y ruta | Por qué es pública |
 | --- | --- |
-| `POST /api/v1/users` | Creates an account and its initial session before the client can hold an access token |
-| `POST /api/v1/users/sessions` | Exchanges email/password for a session or 2FA challenge; limited to 10 attempts/minute/IP, 8 KiB, and never retried by Gateway |
-| `POST /api/v1/users/sessions/two-factor` | Consumes one Users-owned 2FA challenge with a TOTP or recovery code; limited to 10 attempts/minute/IP, 8 KiB, and never retried by Gateway |
-| `POST /api/v1/users/sessions/federated/google/challenges` | Creates a five-minute Google login attempt |
-| `POST /api/v1/users/sessions/federated/google` | Users verifies Google proof and any required first-link password |
+| `POST /api/v1/users` | Crea una cuenta y su sesión inicial antes de que el cliente pueda tener un access token |
+| `POST /api/v1/users/sessions` | Intercambia email/contraseña por una sesión o un challenge 2FA; limitada a 10 intentos/minuto/IP, 8 KiB, y el Gateway nunca la reintenta |
+| `POST /api/v1/users/sessions/two-factor` | Consume un challenge 2FA propiedad de Users con un código TOTP o de recuperación; limitada a 10 intentos/minuto/IP, 8 KiB, y el Gateway nunca la reintenta |
+| `POST /api/v1/users/sessions/federated/google/challenges` | Crea un intento de login con Google de cinco minutos |
+| `POST /api/v1/users/sessions/federated/google` | Users verifica la prueba de Google y la contraseña de primera vinculación, si se requiere |
 
-| `POST /api/v1/users/sessions/pin` | Exchanges one device credential and PIN for a native session; limited to 10 attempts/minute/IP and never retried by Gateway |
-| `POST /api/v1/users/sessions/refresh` | Uses exactly one refresh credential source to rotate the session credential |
-| `DELETE /api/v1/users/sessions/current` | Uses the refresh credential and stays idempotent even when it is missing or invalid |
-| `POST /api/v1/users/password-recovery-requests` | Accepts a bounded recovery request without revealing account state; limited to 5 requests/minute/IP |
-| `POST /api/v1/users/password-resets` | Authenticates the recovery link in Users and replaces the password without creating a session |
-| `GET /livez`, `GET /readyz` | Gateway orchestration probes |
+| `POST /api/v1/users/sessions/pin` | Intercambia una credencial de dispositivo y un PIN por una sesión nativa; limitada a 10 intentos/minuto/IP, y el Gateway nunca la reintenta |
+| `POST /api/v1/users/sessions/refresh` | Usa exactamente una fuente de credencial de refresh para rotar la credencial de sesión |
+| `DELETE /api/v1/users/sessions/current` | Usa la credencial de refresh y sigue siendo idempotente incluso cuando falta o es inválida |
+| `POST /api/v1/users/password-recovery-requests` | Acepta una solicitud de recuperación acotada sin revelar el estado de la cuenta; limitada a 5 solicitudes/minuto/IP |
+| `POST /api/v1/users/password-resets` | Autentica el link de recuperación en Users y reemplaza la contraseña sin crear una sesión |
+| `GET /livez`, `GET /readyz` | Sondas de orquestación del Gateway |
 
-All `OPTIONS` requests bypass session authentication so the CORS plugin can
-answer browser preflights. Public routes still pass through trusted-header
-replacement: public means no access JWT is required, not that clients may bypass
-Gateway or provide identity themselves.
+Todas las solicitudes `OPTIONS` saltean la autenticación de sesión para que el plugin de CORS pueda
+responder los preflights del navegador. Las rutas públicas igual pasan por el reemplazo de headers
+de confianza: pública significa que no se requiere un access JWT, no que los clientes puedan saltear el
+Gateway ni proveer la identidad ellos mismos.
 
-## Registration outcome recovery
+## Recuperación del resultado del registro
 
-`POST /api/v1/users` has its own `users-registration` service. Its connection and
-write timeouts remain five seconds, its read timeout is fifteen seconds, and its
-retry count is zero. The exact `POST` route retains the existing ten-per-minute,
-per-IP limit, public-route handling, and Users request/response contract.
+`POST /api/v1/users` tiene su propio servicio `users-registration`. Sus timeouts de conexión y
+escritura siguen siendo de cinco segundos, su timeout de lectura es de quince segundos y su
+cantidad de reintentos es cero. La ruta `POST` exacta conserva el límite existente de diez por minuto
+por IP, el manejo de ruta pública y el contrato de solicitud/respuesta de Users.
 
-Registration is a mutation. If Users commits the account, profile, and initial
-session but its `201` reaches Kong after the read deadline, Gateway returns `504`
-without knowing whether the transaction committed. Kong must not replay that request:
-a second registration would make a delivery failure look like a duplicate-account
-result or, in a weaker downstream implementation, risk another mutation.
+El registro es una mutación. Si Users hace commit de la cuenta, el perfil y la sesión
+inicial pero su `201` llega a Kong después del plazo de lectura, el Gateway devuelve `504`
+sin saber si la transacción hizo commit. Kong no debe repetir esa solicitud:
+un segundo registro haría que una falla de entrega pareciera un resultado de cuenta duplicada
+o, en una implementación aguas abajo más débil, arriesgaría otra mutación.
 
 ```mermaid
 sequenceDiagram
@@ -118,102 +118,102 @@ sequenceDiagram
     Gateway-->>Client: Usable session
 ```
 
-The client-owned recovery is deliberately narrow. The shared Web/Mobile client makes
-one login only after the exact registration `504`, validates the complete session
-using its requested cookie or response-body delivery, and never submits another
-registration request. A failed or malformed recovery login becomes
-`registration_uncertain`; it does not activate a local session. Other `5xx` results
-do not trigger login, while `409 email_in_use` and the established `422` results keep
-their existing meanings.
+La recuperación a cargo del cliente es deliberadamente acotada. El cliente compartido entre Web y Mobile hace
+un único login solo después del `504` exacto del registro, valida la sesión completa
+usando la entrega por cookie o en el cuerpo de la respuesta que solicitó, y nunca envía otra
+solicitud de registro. Un login de recuperación fallido o mal formado se convierte en
+`registration_uncertain`; no activa una sesión local. Los otros resultados `5xx`
+no disparan el login, mientras que `409 email_in_use` y los resultados `422` establecidos conservan
+sus significados existentes.
 
-Users stores only a hash of the initial refresh credential, so neither Gateway nor a
-client can reconstruct the session whose response was lost. A successful recovery
-creates a distinct normal login session; the inaccessible initial session follows its
-ordinary lifetime. No endpoint, payload, or status code changes. The durable
-alternative analysis is in [ADR 0005](adr/0005-registration-outcome-recovery.md).
+Users guarda solo un hash de la credencial de refresh inicial, así que ni el Gateway ni un
+cliente pueden reconstruir la sesión cuya respuesta se perdió. Una recuperación exitosa
+crea una sesión de login normal distinta; la sesión inicial inaccesible sigue su
+vida normal. No cambia ningún endpoint, payload ni código de status. El análisis duradero de
+alternativas está en el [ADR 0005](adr/0005-registration-outcome-recovery.md).
 
-## Routing boundary
+## Frontera de enrutamiento
 
-| Public path | Owner | Notes |
+| Ruta pública | Dueño | Notas |
 | --- | --- | --- |
-| `/api/v1/users` | Users | Accounts, authentication, sessions, and recovery; only exact bootstrap routes are public |
-| `/api/v1/profiles` | Users | Public and private profile data |
-| `/api/v1/servers` | Servers | Servers, membership, channels, roles, and permissions |
-| `/api/v1/messages` | Communications | Durable messaging operations |
-| `/api/v1/voice` | Communications | Voice-session coordination |
-| `/ws` | Communications | Messaging events and WebRTC signaling |
-| `/api/v1/notifications` | Notifications | Notification state and preferences |
+| `/api/v1/users` | Users | Cuentas, autenticación, sesiones y recuperación; solo las rutas exactas de arranque son públicas |
+| `/api/v1/profiles` | Users | Datos de perfil públicos y privados |
+| `/api/v1/servers` | Servers | Servidores, membresía, canales, roles y permisos |
+| `/api/v1/messages` | Communications | Operaciones de mensajería duraderas |
+| `/api/v1/voice` | Communications | Coordinación de sesiones de voz |
+| `/ws` | Communications | Eventos de mensajería y señalización WebRTC |
+| `/api/v1/notifications` | Notifications | Estado y preferencias de notificaciones |
 
-WebRTC media does not pass through Kong or Communications. Only signaling uses
-the proxied WebSocket connection.
+El tráfico de medios de WebRTC no pasa por Kong ni por Communications. Solo la señalización usa
+la conexión WebSocket reenviada por el proxy.
 
-The local declarative configuration sends Communications HTTP requests and
-WebSocket handshakes through an explicit round-robin upstream with two targets.
-Kong chooses the process only when opening the connection; it does not migrate an
-established WebSocket. Communications therefore uses its RabbitMQ fan-out boundary
-to copy persisted live events to subscribers attached to either process, while
-MongoDB remains the durable recovery source.
+La configuración declarativa local envía las solicitudes HTTP y los
+handshakes de WebSocket de Communications a través de un upstream round-robin explícito con dos destinos.
+Kong elige el proceso solo al abrir la conexión; no migra un
+WebSocket ya establecido. Por lo tanto, Communications usa su frontera de fan-out de RabbitMQ
+para copiar los eventos en vivo persistidos a los suscriptores conectados a cualquiera de los procesos, mientras
+MongoDB sigue siendo la fuente duradera de recuperación.
 
 ## Rate limiting
 
-Kong uses the `local` policy with counters in node-local memory. The general
-limit remains 120 requests per minute per client IP and backend service. Registration
-has a narrower 10 requests per minute per-IP limit. Password login and 2FA challenge
-completion each use a dedicated no-retry service, a 10-per-minute/IP edge bound, and
-an 8 KiB body cap. Users independently persists 2FA challenge attempts and consumes
-the challenge and factor with final session creation. PIN login uses the same edge
-bound and body cap; Users independently persists per-device failures and lock time.
-Recovery requests
-use 5 requests per minute per IP plus Users' separate one-accepted-issuance-per-minute
-account rule. An account-keyed edge limiter was not added: Kong has no trusted account
-identity before credential verification, and parsing an email into a rate-limit key
-would add sensitive body handling at the edge. Both recovery request bodies are capped
-at 8 KiB before Users applies its field-level schemas.
+Kong usa la política `local` con contadores en la memoria local del nodo. El límite
+general sigue siendo de 120 solicitudes por minuto por IP de cliente y servicio backend. El registro
+tiene un límite más estricto de 10 solicitudes por minuto por IP. El login con contraseña y la finalización del challenge 2FA
+usan cada uno un servicio dedicado sin reintentos, un límite de borde de 10 por minuto/IP y
+un tope de 8 KiB para el cuerpo. Users persiste de forma independiente los intentos de challenge 2FA y consume
+el challenge y el factor junto con la creación final de la sesión. El login con PIN usa el mismo límite de borde
+y el mismo tope de cuerpo; Users persiste de forma independiente las fallas por dispositivo y el tiempo de bloqueo.
+Las solicitudes de recuperación
+usan 5 solicitudes por minuto por IP más la regla aparte de Users de una emisión aceptada por minuto
+por cuenta. No se agregó un limitador de borde por cuenta: Kong no tiene una identidad de cuenta
+confiable antes de la verificación de credenciales, y parsear un email para usarlo como clave de rate limit
+agregaría manejo de cuerpos sensibles en el borde. Los cuerpos de ambas solicitudes de recuperación tienen un tope
+de 8 KiB antes de que Users aplique sus esquemas a nivel de campos.
 
-"Per IP" means the client address Kong resolves, not always the TCP peer. Behind
-Render the peer is a Render proxy, so the entrypoint trusts Render's hops there and
-takes the first address they did not add from the right of `X-Forwarded-For`; a
-gateway with no proxy in front ignores that header. Without this every client shares
-one bucket. See [ADR 0008](adr/0008-client-address-behind-render.md).
+"Por IP" significa la dirección de cliente que resuelve Kong, no siempre el peer TCP. Detrás de
+Render el peer es un proxy de Render, así que el entrypoint confía ahí en los saltos de Render y
+toma desde la derecha de `X-Forwarded-For` la primera dirección que ellos no agregaron; un
+gateway sin un proxy delante ignora ese header. Sin esto, todos los clientes comparten
+un único bucket. Consultá el [ADR 0008](adr/0008-client-address-behind-render.md).
 
-Users adds the per-account half of login limiting: five consecutive wrong passwords
-lock password login for that account for 15 minutes, whatever addresses the attempts
-came from. Gateway only sees Users' unchanged `401`.
+Users agrega la mitad por cuenta de la limitación del login: cinco contraseñas incorrectas consecutivas
+bloquean el login con contraseña de esa cuenta durante 15 minutos, sin importar desde qué direcciones
+vinieron los intentos. El Gateway solo ve el `401` sin cambios de Users.
 
-The local deployment uses one gateway instance. Counters reset when that
-instance restarts and are not shared between replicas. Revisit counter
-coordination before scaling the gateway horizontally. See the
-[local rate-limit policy](https://developer.konghq.com/plugins/rate-limiting/examples/rate-limit-with-local-policy/).
+El despliegue local usa una única instancia del gateway. Los contadores se reinician cuando esa
+instancia se reinicia y no se comparten entre réplicas. Revisá la coordinación
+de contadores antes de escalar el gateway horizontalmente. Consultá la
+[política local de rate limit](https://developer.konghq.com/plugins/rate-limiting/examples/rate-limit-with-local-policy/).
 
-## Health
+## Salud
 
-`/livez` maps to Kong process status. `/readyz` confirms that Kong loaded its
-declarative configuration and plugins. It deliberately does not query every
-backend: failure of one service must not remove unrelated APIs from rotation.
+`/livez` se corresponde con el estado del proceso de Kong. `/readyz` confirma que Kong cargó su
+configuración declarativa y sus plugins. Deliberadamente no consulta cada
+backend: la falla de un servicio no debe sacar de rotación APIs no relacionadas.
 
-Google challenge/exchange routes share a 10/minute/IP node-local limit and a
-16 KiB body cap. Only those exact POST paths bypass access-token authentication.
-Users still verifies proof, browser Origin and account state; see the
-[Google contract](../../discordia-users/docs/google-login.md).
+Las rutas de challenge/intercambio de Google comparten un límite local del nodo de 10/minuto/IP y un
+tope de cuerpo de 16 KiB. Solo esas rutas POST exactas saltean la autenticación por access token.
+Users igual verifica la prueba, el Origin del navegador y el estado de la cuenta; consultá el
+[contrato de Google](../../discordia-users/docs/google-login.md).
 
-## Declared platform status
+## Estado declarado de la plataforma
 
-`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
-It is not a public bootstrap route. Users owns staff authorization, incident data
-and aggregation; Gateway adds no status business logic or cache.
+`/api/v1/platform-status` enruta a Users a través del plugin existente de autenticación de sesión.
+No es una ruta pública de arranque. Users es dueño de la autorización de staff, de los datos de incidentes
+y de la agregación; el Gateway no agrega lógica de negocio de estado ni cache.
 
-The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
-status precedence and coordinated rollout. No environment variables are added.
+El [contrato compartido](../../discordia-infra/docs/contracts/platform-status-v1.md) registra el flujo, la semántica de reintentos,
+la precedencia de estados y el despliegue coordinado. No se agregan variables de entorno.
 
 
-### Private message attachments
+### Adjuntos privados de mensajes
 
-The specific `/api/v1/messages/attachments` prefix selects
-`communications-attachments`, ahead of general messaging. It shares the existing
-local two-target upstream, authentication, CORS and identity replacement; the only
-new edge policies are a 10 MiB request cap, 60-second read/write timeouts and zero
-upstream retries. A lost response must be recovered with Communications' attempt
-contract. Production rendering replaces both Communications service URLs and removes
-all Compose-only targets. Communications owns content validation, authorization,
-noncacheable proxied downloads and durable cleanup; see its
-[contract](../../discordia-communications/docs/message-attachments.md).
+El prefijo específico `/api/v1/messages/attachments` selecciona
+`communications-attachments`, antes que la mensajería general. Comparte el upstream local
+existente de dos destinos, la autenticación, CORS y el reemplazo de identidad; las únicas
+políticas de borde nuevas son un tope de 10 MiB por solicitud, timeouts de lectura/escritura de 60 segundos y cero
+reintentos hacia el upstream. Una respuesta perdida se tiene que recuperar con el contrato de intentos de
+Communications. El renderizado de producción reemplaza ambas URLs de servicio de Communications y elimina
+todos los destinos exclusivos de Compose. Communications es dueño de la validación de contenido, la autorización,
+las descargas reenviadas no cacheables y la limpieza duradera; consultá su
+[contrato](../../discordia-communications/docs/message-attachments.md).

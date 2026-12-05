@@ -1,76 +1,76 @@
-# ADR 0007: Expose TOTP challenge completion with bounded edge policy
+# ADR 0007: Exponer la finalización del challenge TOTP con una política de borde acotada
 
-- Status: Accepted
-- Date: 2026-10-22
+- Estado: aceptada
+- Fecha: 2026-10-22
 - Issue: DIS-330
-- Depends on: Users [ADR 0013](../../../discordia-users/docs/adr/0013-totp-challenges-and-recovery-codes.md)
+- Depende de: Users [ADR 0013](../../../discordia-users/docs/adr/0013-totp-challenges-and-recovery-codes.md)
 
-## Context
+## Contexto
 
-Users owns TOTP enrollment, recovery codes, password-login challenges, persistent
-attempt limits, and final session creation. Clients reach those operations through
-Gateway. Account management already has a valid session, while challenge completion
-happens before Users has created the new session.
+Users es dueño del enrolamiento TOTP, los códigos de recuperación, los challenges del login con contraseña, los límites
+persistentes de intentos y la creación final de la sesión. Los clientes llegan a esas operaciones a través
+del Gateway. La administración de la cuenta ya tiene una sesión válida, mientras que la finalización del challenge
+ocurre antes de que Users haya creado la nueva sesión.
 
-The public exception must not expose neighboring management routes. Password login may
-now return either an ordinary session or a first-factor challenge, and challenge
-completion consumes one-time state before creating a session. Both mutations therefore
-need explicit body, abuse, credential, and retry behavior at the edge.
+La excepción pública no debe exponer rutas de administración vecinas. El login con contraseña ahora
+puede devolver una sesión común o un challenge de primer factor, y la finalización del challenge
+consume estado de un solo uso antes de crear una sesión. Por lo tanto, ambas mutaciones
+necesitan un comportamiento explícito de cuerpo, abuso, credenciales y reintentos en el borde.
 
-## Decision
+## Decisión
 
-Gateway keeps every method under `/api/v1/users/me/two-factor` protected by normal
-access-token and current-session validation. It makes only the exact method/path pair
-`POST /api/v1/users/sessions/two-factor` public. Other methods, extra path segments,
-and nearby Users routes remain protected; `OPTIONS` retains the existing global CORS
-behavior.
+El Gateway mantiene todos los métodos bajo `/api/v1/users/me/two-factor` protegidos por la validación normal
+de access token y de sesión actual. Hace público solo el par exacto de método/ruta
+`POST /api/v1/users/sessions/two-factor`. Los otros métodos, los segmentos de ruta extra
+y las rutas cercanas de Users siguen protegidos; `OPTIONS` conserva el comportamiento global de CORS
+existente.
 
-The existing `POST /api/v1/users/sessions` password login remains public and Gateway
-proxies either its `201` session or `202` challenge response without interpretation.
-Password login and challenge completion share a dedicated Users service with
-`retries: 0`: either operation may commit one-time authentication state before its
-response is lost.
+El login con contraseña existente `POST /api/v1/users/sessions` sigue siendo público y el Gateway
+reenvía su respuesta de sesión `201` o de challenge `202` sin interpretarla.
+El login con contraseña y la finalización del challenge comparten un servicio dedicado de Users con
+`retries: 0`: cualquiera de las dos operaciones puede hacer commit de estado de autenticación de un solo uso antes de que su
+respuesta se pierda.
 
-Each route retains the normal 120-request service limit and adds a 10-request-per-
-minute, per-IP limit plus an 8 KiB body limit. Gateway strips client `Authorization`,
-reserved identity headers, and a client-provided backend credential before injecting
-its runtime-only Users credential. It does not parse, validate, transform, or log the
-password, challenge, TOTP code, recovery code, provisioning secret, or returned
-session credentials.
+Cada ruta conserva el límite normal de 120 solicitudes del servicio y agrega un límite de 10 solicitudes por
+minuto por IP más un límite de 8 KiB para el cuerpo. El Gateway quita el `Authorization` del cliente,
+los headers de identidad reservados y una credencial de backend provista por el cliente antes de inyectar
+su credencial de Users solo de runtime. No parsea, valida, transforma ni loguea la
+contraseña, el challenge, el código TOTP, el código de recuperación, el secreto de aprovisionamiento ni las
+credenciales de sesión devueltas.
 
-Users remains authoritative for challenge shape, expiry, security-version binding,
-failed attempts, TOTP replay, atomic recovery-code consumption, and session creation.
-An unavailable Users service produces an upstream failure; Gateway neither converts
-it into a credential rejection nor retries the request.
+Users sigue siendo la autoridad sobre la forma del challenge, el vencimiento, la vinculación con la versión de seguridad,
+los intentos fallidos, la repetición de TOTP, el consumo atómico de códigos de recuperación y la creación de sesiones.
+Un servicio Users no disponible produce una falla de upstream; el Gateway no la convierte
+en un rechazo de credencial ni reintenta la solicitud.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Expose a path prefix:** a future management or session route could become public
-  without explicit review.
-- **Keep password login on the retrying generic Users service:** it can create either
-  a session or a one-time challenge, so a lost response makes replay unsafe.
-- **Validate second-factor payloads at Gateway:** this duplicates Users policy and
-  makes another component handle authentication secrets.
-- **Use only Kong's local counter:** it resets on restart, is not shared by replicas,
-  and cannot replace Users' persistent per-challenge attempt limit.
-- **Return a credential error when Users is unavailable:** the edge cannot know
-  whether the code was wrong or the committed response was lost.
+- **Exponer un prefijo de ruta:** una ruta futura de administración o de sesión podría volverse pública
+  sin una revisión explícita.
+- **Mantener el login con contraseña en el servicio genérico de Users con reintentos:** puede crear
+  una sesión o un challenge de un solo uso, así que una respuesta perdida hace insegura la repetición.
+- **Validar los payloads del segundo factor en el Gateway:** duplica la política de Users y
+  hace que otro componente maneje secretos de autenticación.
+- **Usar solo el contador local de Kong:** se reinicia al reiniciar, no se comparte entre réplicas
+  y no puede reemplazar el límite persistente de intentos por challenge de Users.
+- **Devolver un error de credencial cuando Users no está disponible:** el borde no puede saber
+  si el código era incorrecto o si se perdió la respuesta commiteada.
 
-## Consequences
+## Consecuencias
 
-- Shared-IP clients share each route's allowance, and local counters reset when Kong
-  restarts.
-- Bodies that exceed 8 KiB fail before Users performs field-level validation.
-- A transport failure can leave the client uncertain, but Gateway cannot create a
-  duplicate session by automatically replaying the request.
-- No environment variable, dependency, database migration, or additional service is
-  introduced.
+- Los clientes que comparten IP comparten la cuota de cada ruta, y los contadores locales se reinician cuando Kong
+  se reinicia.
+- Los cuerpos de más de 8 KiB fallan antes de que Users haga la validación a nivel de campos.
+- Una falla de transporte puede dejar al cliente en la incertidumbre, pero el Gateway no puede crear una
+  sesión duplicada repitiendo automáticamente la solicitud.
+- No se introduce ninguna variable de entorno, dependencia, migración de base de datos ni servicio
+  adicional.
 
-## Verification
+## Verificación
 
-Lua policy tests cover exact public-route matching, protected management routes,
-trusted-header replacement, and neighboring paths. The Gateway contract runner builds
-the real DIS-329 Users contract and Gateway, then covers enrollment, password challenge
-preservation, TOTP and recovery-code completion, replay, one-session creation,
-request-size and IP limits, Users unavailability, and absence of sensitive values in
-service logs.
+Los tests de política en Lua cubren la coincidencia exacta de la ruta pública, las rutas de administración protegidas,
+el reemplazo de headers de confianza y las rutas vecinas. El ejecutor de contratos del Gateway construye
+el contrato real de Users de DIS-329 y el Gateway, y luego cubre el enrolamiento, la preservación del challenge
+de contraseña, la finalización con TOTP y con código de recuperación, la repetición, la creación de una sola sesión,
+los límites de tamaño de solicitud y por IP, la indisponibilidad de Users y la ausencia de valores sensibles en los
+logs de los servicios.
