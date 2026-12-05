@@ -1,105 +1,105 @@
-# ADR 0008: Payload dispatch for live updates
+# ADR 0008: Despacho de payloads para actualizaciones en vivo
 
-- Status: Accepted
-- Date: 2026-11-16
-- Issue: DIS-386 (parent DIS-385)
+- Estado: aceptada
+- Fecha: 2026-11-16
+- Issue: DIS-386 (padre DIS-385)
 
-## Context
+## Contexto
 
-Users expect what concerns them to change on screen as it happens. Discordia
-reached that only for chat, calls, voice and presence. Everything else relied on
-substitutes for polling: re-reads on window focus, visibility, foreground and
-route focus; manual refresh controls on most screens; a 30-second platform-status
-poll ([ADR 0007](0007-platform-status-ownership-and-polling.md)); and timed
-re-checks inside Communications for voice permission, presence and unread
-visibility. About twenty resources had no push at all.
+Los usuarios esperan que lo que les concierne cambie en pantalla en el momento en que pasa. Discordia
+lograba eso solo para el chat, las llamadas, la voz y la presencia. Todo lo demás dependía de
+sustitutos del polling: relecturas al enfocar la ventana, al cambiar la visibilidad, al volver al primer plano y
+al enfocar una ruta; controles de actualización manual en la mayoría de las pantallas; un polling del estado
+de la plataforma cada 30 segundos ([ADR 0007](0007-platform-status-ownership-and-polling.md)); y
+reverificaciones temporizadas dentro de Communications para el permiso de voz, la presencia y la visibilidad
+de no leídos. Unos veinte recursos no tenían ningún push.
 
-The push that did exist for navigation, settings and unread
+El push que sí existía para la navegación, la configuración y los no leídos
 ([ADR 0006](0006-live-unread-notifications.md),
-[navigation v1](../contracts/server-navigation-v1.md)) sends a content-free hint
-and the client re-reads over HTTP. That keeps authorization trivially with the
-owner, but it costs one protocol, one socket and one recovery state machine per
-feature, and every change still costs a read per connected client.
+[navegación v1](../contracts/server-navigation-v1.md)) envía una pista sin contenido
+y el cliente vuelve a leer por HTTP. Eso mantiene la autorización trivialmente en el
+dueño, pero cuesta un protocolo, un socket y una máquina de estados de recuperación por
+funcionalidad, y cada cambio sigue costando una lectura por cliente conectado.
 
-## Decision
+## Decisión
 
-Deliver changes as **payload-carrying dispatch events on one session socket**,
-the model Discord's gateway uses. The owning service builds the client payload
-and names the audience in the mutation transaction; Communications relays it
-over the existing Gateway `/ws` route to the sockets in that audience; the client
-patches its local state without an HTTP read. The wire contract is
+Entregar los cambios como **eventos de despacho que transportan payload sobre un único socket de sesión**,
+el modelo que usa el gateway de Discord. El servicio dueño arma el payload para el cliente
+y nombra la audiencia en la transacción de la mutación; Communications lo retransmite
+por la ruta `/ws` existente del Gateway a los sockets de esa audiencia; el cliente
+parchea su estado local sin una lectura HTTP. El contrato del protocolo es
 [realtime gateway v1](../contracts/realtime-gateway-v1.md).
 
-Supporting decisions:
+Decisiones de soporte:
 
-- **The owner builds the payload; Communications is a generic relay.** The
-  payload is opaque to Communications, so no domain rule or data shape leaves its
-  owner and a new event needs no Communications change.
-- **Audience is resolved at delivery time.** Membership comes from a local
-  registry; permission and channel audiences are decided by Servers for the
-  locally connected members, in one batched call per event, failing closed to a
-  content-free resync.
-- **No resume and no replay buffer.** Every break (lost queue, failed write,
-  poison event, sequence regression, offline client) ends in reconnect, ready and
-  one HTTP re-read of what is mounted. HTTP stays the first load and the repair;
-  it is never driven by a clock, focus or a button.
-- **One new session socket; existing payload protocols keep their sockets.**
-  Channel messages, direct messages, calls and voice already carry payloads and
-  have their own acknowledgement rules. They gain automatic reconnect only.
-- **Live events ride the existing `discordia.events` exchange** on an exclusive
-  queue per Communications process, separate from the durable revocation queue.
+- **El dueño arma el payload; Communications es un relay genérico.** El
+  payload es opaco para Communications, así que ninguna regla de dominio ni forma de datos sale de su
+  dueño, y un evento nuevo no necesita cambios en Communications.
+- **La audiencia se resuelve en el momento de la entrega.** La membresía sale de un registro
+  local; las audiencias de permisos y de canales las decide Servers para los
+  miembros conectados localmente, en una llamada agrupada por evento, y ante una falla se cierra hacia un
+  resync sin contenido.
+- **Sin resume y sin buffer de replay.** Toda ruptura (cola perdida, escritura fallida,
+  evento envenenado, regresión de secuencia, cliente offline) termina en reconexión, ready y
+  una relectura HTTP de lo que está montado. HTTP sigue siendo la primera carga y la reparación;
+  nunca lo dispara un reloj, el foco ni un botón.
+- **Un socket de sesión nuevo; los protocolos de payload existentes conservan sus sockets.**
+  Los mensajes de canal, los mensajes directos, las llamadas y la voz ya transportan payloads y
+  tienen sus propias reglas de confirmación. Solo ganan reconexión automática.
+- **Los eventos en vivo viajan por el exchange existente `discordia.events`** sobre una cola
+  exclusiva por proceso de Communications, separada de la cola de revocación durable.
 
-## Alternatives considered
+## Alternativas consideradas
 
-- **Keep hints and re-read automatically.** Smallest change and no payload
-  authorization, and it would also remove the buttons. Rejected because the
-  product decision is the Discord model: no read per change per client, one
-  protocol instead of one per feature, and updates that do not depend on a
-  second request succeeding.
-- **Resume with a per-session replay buffer (Discord's `RESUME`).** Avoids the
-  re-read after a short disconnect. It needs a buffer shared by two
-  Communications processes or sticky reconnects, retention rules and a
-  per-recipient contiguous sequence. Re-reading the mounted screen is bounded and
-  already exists, so the buffer is not justified for this project.
-- **Per-recipient fan-out in the owner.** Servers would publish one event per
-  authorized user. It keeps authorization entirely in one place but multiplies
-  outbox rows by membership size and makes the owner track who is connected.
-- **A dedicated exchange, as unread v1 did.** Isolation is obtained here with a
-  separate exclusive queue and exact bindings; a fourth exchange adds broker
-  permissions without removing a failure mode.
-- **Communications enriches hints by calling the owner.** Recreates a chatty
-  synchronous chain and moves response shaping out of the owner.
-- **Consolidating every protocol onto one socket.** Would rewrite four working
-  protocols whose error frames have no correlation IDs, for no visible gain.
+- **Mantener las pistas y releer automáticamente.** Es el cambio más chico, sin autorización
+  de payloads, y además eliminaría los botones. Se rechazó porque la
+  decisión de producto es el modelo de Discord: ninguna lectura por cambio por cliente, un
+  protocolo en lugar de uno por funcionalidad, y actualizaciones que no dependen de que una
+  segunda solicitud tenga éxito.
+- **Resume con un buffer de replay por sesión (el `RESUME` de Discord).** Evita la
+  relectura después de una desconexión corta. Necesita un buffer compartido por los dos
+  procesos de Communications o reconexiones sticky, reglas de retención y una
+  secuencia contigua por destinatario. Releer la pantalla montada es acotado y
+  ya existe, así que el buffer no se justifica para este proyecto.
+- **Fan-out por destinatario en el dueño.** Servers publicaría un evento por cada
+  usuario autorizado. Mantiene toda la autorización en un solo lugar, pero multiplica
+  las filas del outbox por el tamaño de la membresía y obliga al dueño a seguir quién está conectado.
+- **Un exchange dedicado, como hizo unread v1.** Acá el aislamiento se obtiene con una
+  cola exclusiva separada y bindings exactos; un cuarto exchange agrega permisos
+  del broker sin eliminar ningún modo de falla.
+- **Communications enriquece las pistas llamando al dueño.** Recrea una cadena sincrónica
+  conversadora y saca la forma de la respuesta fuera del dueño.
+- **Consolidar todos los protocolos en un único socket.** Reescribiría cuatro protocolos
+  que funcionan, cuyos frames de error no tienen IDs de correlación, sin ninguna ganancia visible.
 
-## Consequences
+## Consecuencias
 
-- This ADR supersedes the *hint plus HTTP re-read* delivery choice of ADR 0006
-  and of navigation v1, and the *polling* choice of ADR 0007 (platform status).
-  Their ownership decisions stand. Each remains in force until the issue that
-  replaces it ships (DIS-388 navigation and settings, DIS-391 unread and
-  platform status).
-- A member whose permission was just revoked can receive one administrative
-  payload if the revocation commits after the audience check for an event
-  already in flight. The window is one outbox latency; the revocation's own
-  events then correct the client. Data that cannot tolerate this window must not
-  be sent as payload and uses a resync event instead.
-- Event names and payload shapes become a public contract across seven
-  repositories. Payloads reuse the owner's HTTP representation; owners and
-  clients share fixtures; changes require a new event version.
-- A per-server `live_seq` is added to Servers. It is not contiguous per client
-  and is not an authorization lease.
-- Clients hold more state logic (one patch handler per event) and lose every
-  refresh control and focus-driven read.
-- A broker outage delays events and closes session sockets; clients show
-  "Reconectando…" and converge when it returns. Authoritative HTTP and channel
-  admission still enforce current access throughout.
-- Operating-system push for backgrounded devices is unaffected and remains
-  defined by [push notifications v1](../contracts/push-notifications-v1.md).
+- Este ADR reemplaza la elección de entrega *pista más relectura HTTP* del ADR 0006
+  y de navegación v1, y la elección de *polling* del ADR 0007 (estado de la plataforma).
+  Sus decisiones de ownership se mantienen. Cada una sigue vigente hasta que se publique el issue que
+  la reemplaza (DIS-388 navegación y configuración, DIS-391 no leídos y
+  estado de la plataforma).
+- Un miembro cuyo permiso acaba de ser revocado puede recibir un payload
+  administrativo si la revocación se commitea después de la verificación de audiencia de un evento
+  que ya está en vuelo. La ventana es una latencia de outbox; los eventos propios de la revocación
+  luego corrigen al cliente. Los datos que no pueden tolerar esta ventana no deben
+  enviarse como payload y usan, en cambio, un evento de resync.
+- Los nombres de eventos y las formas de los payloads pasan a ser un contrato público entre siete
+  repositorios. Los payloads reutilizan la representación HTTP del dueño; los dueños y los
+  clientes comparten fixtures; los cambios requieren una nueva versión del evento.
+- Se agrega a Servers un `live_seq` por servidor. No es contiguo por cliente
+  y no es un lease de autorización.
+- Los clientes tienen más lógica de estado (un handler de parche por evento) y pierden todos los
+  controles de actualización y las lecturas disparadas por el foco.
+- Una caída del broker demora los eventos y cierra los sockets de sesión; los clientes muestran
+  "Reconectando…" y convergen cuando vuelve. El HTTP autoritativo y la admisión a canales
+  siguen aplicando el acceso actual en todo momento.
+- El push del sistema operativo para dispositivos en segundo plano no se ve afectado y sigue
+  definido por [push notifications v1](../contracts/push-notifications-v1.md).
 
-## Verification
+## Verificación
 
-DIS-386 changes documentation only. Two-process fan-out, queue loss, audience
-denial, sequence regression, reconnect convergence, Web and Android behavior and
-the absence of refresh controls are evidence owed by DIS-387 to DIS-394 as listed
-in the contract. This ADR does not claim those behaviors are implemented.
+DIS-386 cambia solo documentación. El fan-out entre dos procesos, la pérdida de colas, la denegación
+de audiencia, la regresión de secuencia, la convergencia al reconectar, el comportamiento de Web y Android y
+la ausencia de controles de actualización son evidencia que deben DIS-387 a DIS-394, según se enumera
+en el contrato. Este ADR no afirma que esos comportamientos estén implementados.

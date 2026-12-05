@@ -1,39 +1,39 @@
-# ADR 0006: Live unread notification delivery
+# ADR 0006: Entrega en vivo de notificaciones de no leídos
 
-- Status: Accepted; delivery model superseded in part by [ADR 0008](0008-payload-dispatch-live-updates.md). Notifications ownership stands. The invalidation-only delivery described here remains in force until DIS-391 ships.
-- Date: 2026-10-01
+- Estado: aceptada; el modelo de entrega fue reemplazado en parte por el [ADR 0008](0008-payload-dispatch-live-updates.md). El ownership de Notifications se mantiene. La entrega solo por invalidación descripta acá sigue vigente hasta que se publique DIS-391.
+- Fecha: 2026-10-01
 - Issue: DIS-272
 
-## Context
+## Contexto
 
-Notifications owns unread state and an authoritative server-scoped HTTP snapshot. That response has no cursor. Communications already owns authenticated WebSockets and process fan-out behind Gateway, while Servers owns current channel access. A transient event alone cannot repair a committed change that missed publication or a frame that an open client did not process. A second push transport would duplicate authentication and recovery lifecycle work across Web and Android.
+Notifications es dueño del estado de no leídos y de un snapshot HTTP autoritativo con alcance de servidor. Esa respuesta no tiene cursor. Communications ya es dueño de los WebSockets autenticados y del fan-out entre procesos detrás del Gateway, mientras que Servers es dueño del acceso actual a los canales. Un evento transitorio por sí solo no puede reparar un cambio commiteado que se perdió la publicación ni un frame que un cliente abierto no procesó. Un segundo transporte push duplicaría el trabajo de autenticación y del ciclo de vida de recuperación en Web y Android.
 
-## Decision
+## Decisión
 
-Use Notifications → RabbitMQ → Communications → the existing Gateway `/ws` route → Web and Android. Keep Notifications authoritative. Notifications emits only versioned invalidations; clients refetch the existing snapshot. Communications checks current Servers access for each affected channel and uses only Gateway-trusted user/session identity. Gateway stays a routing and session-enforcement boundary.
+Usar Notifications → RabbitMQ → Communications → la ruta `/ws` existente del Gateway → Web y Android. Mantener a Notifications como autoridad. Notifications emite solo invalidaciones versionadas; los clientes vuelven a pedir el snapshot existente. Communications verifica el acceso actual en Servers para cada canal afectado y usa solo la identidad de usuario/sesión en la que confía el Gateway. El Gateway sigue siendo un límite de ruteo y de aplicación de sesiones.
 
-Notifications writes a coalescing, metadata-only publication record atomically with each unread-affecting transaction. A single active publisher retries until RabbitMQ confirms the current scope revision and emits a two-second source checkpoint only after checking pending work. Communications binds an exclusive queue per process; a shared competing queue would send an event to only one process even though either process can own the affected socket. Per-socket receipt acknowledgements, source checkpoints, bounded queues, and snapshot recovery detect missing delivery. If a source checkpoint becomes false, clients run one initial bounded reconciliation; the first later caught-up checkpoint triggers a final all-scope reconciliation before the feed can become healthy. That final barrier covers deliberately dead-lettered poison revisions and commits that arrived during the first sweep. The exact envelope, controls, bounds, failure behavior, migration and rollout are normative in the [v1 contract](../contracts/unread-notifications-v1.md).
+Notifications escribe un registro de publicación que se coalesce y contiene solo metadatos, de forma atómica con cada transacción que afecta los no leídos. Un único publisher activo reintenta hasta que RabbitMQ confirma la revisión actual del alcance y emite un checkpoint de origen cada dos segundos solo después de verificar el trabajo pendiente. Communications vincula una cola exclusiva por proceso; una cola compartida en competencia enviaría un evento a un solo proceso, aunque cualquiera de los procesos puede ser dueño del socket afectado. Las confirmaciones de receipt por socket, los checkpoints de origen, las colas acotadas y la recuperación por snapshot detectan entregas faltantes. Si un checkpoint de origen pasa a falso, los clientes ejecutan una reconciliación inicial acotada; el primer checkpoint posterior que indique que está al día dispara una reconciliación final de todos los alcances antes de que el feed pueda volver a estar sano. Esa barrera final cubre las revisiones envenenadas enviadas deliberadamente a dead letter y los commits que llegaron durante el primer barrido. El envelope exacto, los controles, los límites, el comportamiento ante fallas, la migración y el rollout son normativos en el [contrato v1](../contracts/unread-notifications-v1.md).
 
-Communications handles its own five-attempt consumer poison locally. It retains only event metadata, registers a scoped recovery control for currently authorized recipients (or a generic all-scope control when the event cannot be safely attributed), and ACKs/skips the queue delivery once each control is registered or its socket is closed. It does not ask Notifications for a false checkpoint: those checkpoints report producer outbox state, so a broker-confirmed publication can correctly remain caught up even when one process cannot deliver it. The bounded marker, per-socket receipt deadline, and authoritative snapshot recover the local delivery gap while that process continues consuming later events.
+Communications maneja localmente su propio veneno de consumer de cinco intentos. Conserva solo los metadatos del evento, registra un control de recuperación con alcance para los destinatarios actualmente autorizados (o un control genérico de todos los alcances cuando el evento no se puede atribuir de forma segura), y hace ACK/descarta la entrega de la cola una vez que cada control está registrado o su socket está cerrado. No le pide a Notifications un checkpoint falso: esos checkpoints informan el estado del outbox del productor, así que una publicación confirmada por el broker puede seguir correctamente al día aun cuando un proceso no puede entregarla. El marcador acotado, el plazo de receipt por socket y el snapshot autoritativo recuperan el hueco de entrega local mientras ese proceso sigue consumiendo eventos posteriores.
 
-## Alternatives considered
+## Alternativas consideradas
 
-- **SSE alongside the socket:** adds a Gateway route, browser reconnect path, Android transport, and separate authorization/recovery lifecycle while duplicating existing socket delivery.
-- **Routing through the general `discordia.events` exchange:** couples new process fan-out bindings and broker permissions to unrelated business-event consumers; the dedicated exchange reuses RabbitMQ while isolating unread control traffic.
-- **Transient publish after commit:** a crash between commit and publish permanently loses the only signal while the snapshot response has no revision for detecting the gap.
-- **Durable event replay to clients:** requires a public cursor, retention semantics, and an additive snapshot API; invalidation plus a bounded source checkpoint and authoritative GET repairs the actual requirement with less protocol surface.
-- **Communications-computed unread state or message-body delivery:** duplicates Notifications arithmetic or exposes content and read state outside their owner.
-- **A shared competing Communications queue:** load-balances each event to one process, so sockets on other processes miss it.
-- **Gateway authorization or aggregation:** Gateway cannot inspect established WebSocket commands and does not own channel permissions or unread state.
+- **SSE junto al socket:** agrega una ruta en el Gateway, un camino de reconexión en el navegador, un transporte en Android y un ciclo de vida separado de autorización/recuperación, mientras duplica la entrega por socket existente.
+- **Rutear a través del exchange general `discordia.events`:** acopla nuevos bindings de fan-out por proceso y permisos del broker a consumers de eventos de negocio no relacionados; el exchange dedicado reutiliza RabbitMQ mientras aísla el tráfico de control de no leídos.
+- **Publicación transitoria después del commit:** una caída entre el commit y la publicación pierde para siempre la única señal, mientras que la respuesta del snapshot no tiene una revisión para detectar el hueco.
+- **Replay durable de eventos hacia los clientes:** requiere un cursor público, semántica de retención y una API de snapshot aditiva; la invalidación más un checkpoint de origen acotado y un GET autoritativo resuelven el requisito real con menos superficie de protocolo.
+- **Estado de no leídos calculado por Communications o entrega del cuerpo de los mensajes:** duplica la aritmética de Notifications o expone contenido y estado de lectura fuera de su dueño.
+- **Una cola de Communications compartida en competencia:** balancea cada evento hacia un solo proceso, así que los sockets de los otros procesos se lo pierden.
+- **Autorización o agregación en el Gateway:** el Gateway no puede inspeccionar los comandos de WebSockets establecidos y no es dueño de los permisos de canal ni del estado de no leídos.
 
-## Consequences
+## Consecuencias
 
-- DIS-272 changes documentation only: no environment values, migrations, application code, deployment, or issue state change.
-- Future implementation requires one additive Notifications migration. The live feature has one optional Notifications gate, default false; HTTP snapshots remain available when the gate is off.
-- Local and production operation must account for one publisher per Notifications database and one process-specific Communications queue per active process. Offline clients recover with a fresh snapshot rather than replay.
-- The healthy parent target is at most five seconds from committed state to the badge; DIS-273 must measure the full Web and Android paths. The contract bounds failure detection and keeps the feed visibly degraded until the final recovery barrier completes.
-- The outbox and queue bounds create backpressure rather than silently committing an unread change without a recoverable invalidation.
+- DIS-272 cambia solo documentación: no hay cambios en valores de entorno, migraciones, código de aplicación, deploy ni estado de issues.
+- La implementación futura requiere una migración aditiva de Notifications. La funcionalidad en vivo tiene un gate opcional en Notifications, falso por defecto; los snapshots HTTP siguen disponibles cuando el gate está apagado.
+- La operación local y en producción debe contemplar un publisher por base de datos de Notifications y una cola de Communications específica por cada proceso activo. Los clientes offline se recuperan con un snapshot nuevo en lugar de un replay.
+- El objetivo sano del issue padre es como máximo cinco segundos desde el estado commiteado hasta el badge; DIS-273 debe medir los caminos completos de Web y Android. El contrato acota la detección de fallas y mantiene el feed visiblemente degradado hasta que se completa la barrera de recuperación final.
+- Los límites del outbox y de las colas generan backpressure en lugar de commitear silenciosamente un cambio de no leídos sin una invalidación recuperable.
 
-## Verification
+## Verificación
 
-The DIS-272 contract fixture manifest and timelines define the shared review surface. Real database migration/readiness, two-process fan-out, broker interruption, permission denial, Web lifecycle, Android foreground/reconnect, and latency evidence are future DIS-269/270/271/273 work. This ADR does not claim those behaviors are implemented or deployed.
+El manifiesto de fixtures del contrato de DIS-272 y las líneas de tiempo definen la superficie de revisión compartida. La migración/readiness real de la base de datos, el fan-out entre dos procesos, la interrupción del broker, la denegación de permisos, el ciclo de vida de Web, el primer plano/reconexión de Android y la evidencia de latencia son trabajo futuro de DIS-269/270/271/273. Este ADR no afirma que esos comportamientos estén implementados ni deployados.

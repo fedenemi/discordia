@@ -1,105 +1,105 @@
-# ADR 0015: Mercado Pago and PayPal as payment providers
+# ADR 0015: Mercado Pago y PayPal como proveedores de pago
 
-- Status: Accepted
-- Date: 2026-11-11
+- Estado: aceptada
+- Fecha: 2026-11-11
 - Issue: DIS-379
-- Related: DIS-16, DIS-93, DIS-94, DIS-95
-- Renumbered: 2026-12-04, from 0007 to 0015. Two records carried the number 0007;
-  [platform status](0007-platform-status-ownership-and-polling.md) was committed first
-  and keeps it. The decision below is unchanged.
+- Relacionadas: DIS-16, DIS-93, DIS-94, DIS-95
+- Renumerada: 2026-12-04, de 0007 a 0015. Dos registros tenían el número 0007;
+  [estado de la plataforma](0007-platform-status-ownership-and-polling.md) se commiteó primero
+  y lo conserva. La decisión de abajo no cambia.
 
-## Context
+## Contexto
 
-The Monetization epic needs two real-money flows: one-time purchases of point packs
-(DIS-95) and a recurring Premium subscription that users can cancel (DIS-94, DIS-93).
-Discordia is a university project run from Argentina, and users outside Argentina
-must be billable in USD. The providers must:
+La épica de Monetization necesita dos flujos con dinero real: compras únicas de paquetes de puntos
+(DIS-95) y una suscripción Premium recurrente que los usuarios pueden cancelar (DIS-94, DIS-93).
+Discordia es un proyecto universitario llevado adelante desde Argentina, y a los usuarios de fuera de Argentina
+se les debe poder cobrar en USD. Los proveedores deben:
 
-- add no monetary cost to integrate and test, with fees only on real sales;
-- accept developer accounts created from Argentina without misrepresenting the
-  team's country;
-- support one-time checkout and recurring billing with webhooks;
-- be possible to imitate locally so services can be developed and tested offline.
+- no agregar ningún costo monetario para integrar y testear, con comisiones solo sobre ventas reales;
+- aceptar cuentas de desarrollador creadas desde Argentina sin falsear el
+  país del equipo;
+- soportar checkout único y cobro recurrente con webhooks;
+- poder imitarse localmente para que los servicios se puedan desarrollar y testear offline.
 
-The free options compared on 2026-11-11 were:
+Las opciones gratuitas comparadas el 2026-11-11 fueron:
 
-| Option | Argentina sign-up | Currencies for this team | One-time and recurring | Local double |
+| Opción | Alta desde Argentina | Monedas para este equipo | Único y recurrente | Doble local |
 | --- | --- | --- | --- | --- |
-| Mercado Pago (Checkout Pro, Subscriptions) | Native; local cards | ARS only for an Argentine account; USD only through a cross-border program not documented for Argentina | Yes | None official |
-| PayPal REST (Orders v2, Subscriptions v1) | Yes; Argentine accounts receive USD from abroad | USD and other PayPal currencies; no ARS | Yes | None official |
-| Stripe (test mode, sandboxes) | Not offered: the sign-up country list excludes Argentina | — | Yes | Official stateless `stripe-mock` |
-| Polar.sh, Lemon Squeezy, Paddle (merchants of record) | Sandboxes yes; Argentine payouts unconfirmed (Polar pays out through Stripe) | USD | Yes | None |
+| Mercado Pago (Checkout Pro, Subscriptions) | Nativa; tarjetas locales | Solo ARS para una cuenta argentina; USD solo mediante un programa transfronterizo no documentado para Argentina | Sí | Ninguno oficial |
+| PayPal REST (Orders v2, Subscriptions v1) | Sí; las cuentas argentinas reciben USD desde el exterior | USD y otras monedas de PayPal; no ARS | Sí | Ninguno oficial |
+| Stripe (modo test, sandboxes) | No se ofrece: la lista de países de alta excluye a Argentina | — | Sí | `stripe-mock` oficial sin estado |
+| Polar.sh, Lemon Squeezy, Paddle (merchants of record) | Sandboxes sí; pagos a Argentina sin confirmar (Polar paga a través de Stripe) | USD | Sí | Ninguno |
 
-Stripe has the best local tooling, but registering under another country would break
-its terms, so it is excluded rather than ranked. Merchants of record charge about
-5% + 50¢ per sale and could not be confirmed to pay out to Argentina.
+Stripe tiene las mejores herramientas locales, pero registrarse bajo otro país violaría
+sus términos, así que se excluye en lugar de clasificarse. Los merchants of record cobran alrededor de
+5% + 50¢ por venta y no se pudo confirmar que paguen a Argentina.
 
-## Decision
+## Decisión
 
-Use two providers, selected per purchase:
+Usar dos proveedores, elegidos por compra:
 
-- **Mercado Pago** for users billed in Argentina, in ARS: Checkout Pro through the
-  Orders API (`POST /v1/orders` with `X-Idempotency-Key`, `GET /v1/orders/{id}`) for
-  points and subscriptions without a plan (`POST /preapproval`,
-  `GET`/`PUT /preapproval/{id}`) for Premium. Mercado Pago marks the older Checkout Pro
-  Preferences API as soon to be discontinued, so it is not used. Webhooks carry an
-  HMAC-SHA256 `x-signature` over `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`.
-- **PayPal** for users billed outside Argentina, in USD: Orders v2 with `CAPTURE`
-  intent for points and Subscriptions v1 (product, plan, subscription, cancel) for
-  Premium. Webhooks are verified through `POST /v1/notifications/verify-webhook-signature`
-  or PayPal's certificate signature.
+- **Mercado Pago** para los usuarios a los que se les cobra en Argentina, en ARS: Checkout Pro mediante la
+  Orders API (`POST /v1/orders` con `X-Idempotency-Key`, `GET /v1/orders/{id}`) para
+  los puntos, y suscripciones sin plan (`POST /preapproval`,
+  `GET`/`PUT /preapproval/{id}`) para Premium. Mercado Pago marca la Preferences API anterior de Checkout Pro
+  como próxima a discontinuarse, así que no se usa. Los webhooks llevan un
+  `x-signature` HMAC-SHA256 sobre `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`.
+- **PayPal** para los usuarios a los que se les cobra fuera de Argentina, en USD: Orders v2 con intent `CAPTURE`
+  para los puntos y Subscriptions v1 (product, plan, subscription, cancel) para
+  Premium. Los webhooks se verifican mediante `POST /v1/notifications/verify-webhook-signature`
+  o con la firma por certificado de PayPal.
 
-With both providers, a webhook only triggers a read of the payment, order or
-subscription; its body is never trusted as the payment state. How a purchase is
-assigned to a provider (for example a billing country chosen at checkout) belongs to
-the owning service.
+Con ambos proveedores, un webhook solo dispara una lectura del pago, la orden o la
+suscripción; nunca se confía en su cuerpo como el estado del pago. Cómo se le
+asigna un proveedor a una compra (por ejemplo, un país de facturación elegido en el checkout) le corresponde
+al servicio dueño.
 
-Infra provides two opt-in Compose services behind the `payments` profile, built from
-one `local-payments/` image: `mercadopago-mock` and `paypal-mock`. They imitate only
-the endpoints above, render local buyer pages for each test outcome and deliver signed
-webhooks. Setup and the exact mock contracts are in the [payments guide](../payments.md).
+Infra provee dos servicios de Compose opcionales detrás del perfil `payments`, buildeados a partir de
+una única imagen `local-payments/`: `mercadopago-mock` y `paypal-mock`. Imitan solo
+los endpoints de arriba, renderizan páginas locales del comprador para cada resultado de test y entregan webhooks
+firmados. La configuración inicial y los contratos exactos de los mocks están en la [guía de pagos](../payments.md).
 
-The owning business service is not decided here. DIS-93, DIS-94 and DIS-95 currently
-carry the Users label; the owner records its own payment, entitlement, currency and
-idempotency decisions when that work starts.
+Acá no se decide cuál es el servicio de negocio dueño. DIS-93, DIS-94 y DIS-95 actualmente
+tienen la etiqueta de Users; el dueño registra sus propias decisiones de pagos, beneficios, moneda e
+idempotencia cuando empiece ese trabajo.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-This section was added on 2026-12-04. It restates, as a list, the options the Context
-table and the Decision above already compare; it adds no new evaluation.
+Esta sección se agregó el 2026-12-04. Reformula, como lista, las opciones que la tabla del Contexto
+y la Decisión de arriba ya comparan; no agrega ninguna evaluación nueva.
 
-- **Stripe.** Its sign-up country list does not include Argentina, and registering
-  under another country would break its terms. It is excluded for that reason, even
-  though its official `stripe-mock` is the best local tooling of the options compared.
-- **A merchant of record (Polar.sh, Lemon Squeezy, Paddle).** Each charges about
-  5% + 50¢ per sale, bills in USD only, and could not be confirmed to pay out to
-  Argentina (Polar pays out through Stripe).
-- **Mercado Pago as the only provider.** An Argentine account bills in ARS; USD is
-  available only through a cross-border program that is not documented for Argentina,
-  so users outside Argentina could not be billed in USD.
-- **PayPal as the only provider.** PayPal does not bill in ARS, so users in Argentina
-  could not be billed in their own currency.
-- **Mercado Pago's Checkout Pro Preferences API.** Mercado Pago marks it as soon to be
-  discontinued, so point purchases use the Orders API instead.
+- **Stripe.** Su lista de países de alta no incluye a Argentina, y registrarse
+  bajo otro país violaría sus términos. Se excluye por ese motivo, aunque
+  su `stripe-mock` oficial es la mejor herramienta local de las opciones comparadas.
+- **Un merchant of record (Polar.sh, Lemon Squeezy, Paddle).** Cada uno cobra alrededor de
+  5% + 50¢ por venta, factura solo en USD, y no se pudo confirmar que pague a
+  Argentina (Polar paga a través de Stripe).
+- **Mercado Pago como único proveedor.** Una cuenta argentina cobra en ARS; USD está
+  disponible solo mediante un programa transfronterizo que no está documentado para Argentina,
+  así que a los usuarios de fuera de Argentina no se les podría cobrar en USD.
+- **PayPal como único proveedor.** PayPal no cobra en ARS, así que a los usuarios en Argentina
+  no se les podría cobrar en su propia moneda.
+- **La Preferences API de Checkout Pro de Mercado Pago.** Mercado Pago la marca como próxima a
+  discontinuarse, así que las compras de puntos usan la Orders API en su lugar.
 
-## Consequences
+## Consecuencias
 
-- No new monetary cost: both developer accounts, sandboxes and test users are free,
-  neither provider charges a monthly fee, and both charge per real sale. PayPal adds a
-  currency-conversion fee when USD is converted to ARS, and withdrawing USD to an
-  Argentine bank has historically been restricted.
-- The team needs one Mercado Pago application and one PayPal REST app. Access tokens,
-  client secrets, webhook secrets and test-account passwords stay in ignored files or
-  deployment secrets, never in Git or Linear.
-- The owner implements two adapters with different authentication, idempotency and
-  webhook verification, and must grant each order or Premium period at most once even
-  if both providers or repeated webhooks report it.
-- Real webhooks require public HTTPS URLs. Local development uses the mocks over the
-  private Compose network; deployed testing needs Gateway routes the owner will add.
-- The mocks are not proof of provider behavior: they keep state in memory, approximate
-  billing periods, and do not simulate renewal charges, refunds, disputes, trials or
-  card tokenization. The PayPal mock signs webhooks with an internal HMAC key, so only
-  the verification postback works locally, not certificate verification. Integration
-  must still be checked once against each real sandbox.
-- If the team later replaces a provider, this ADR is superseded and the matching mock
-  module is replaced, without changing any service contract today.
+- Ningún costo monetario nuevo: las cuentas de desarrollador, los sandboxes y los usuarios de prueba de ambos son gratuitos,
+  ninguno de los proveedores cobra una tarifa mensual, y ambos cobran por venta real. PayPal agrega una
+  comisión de conversión de moneda cuando se convierten USD a ARS, y retirar USD a un
+  banco argentino históricamente ha estado restringido.
+- El equipo necesita una aplicación de Mercado Pago y una app REST de PayPal. Los access tokens,
+  los client secrets, los secrets de webhooks y las contraseñas de las cuentas de prueba quedan en archivos ignorados o
+  en secrets del deploy, nunca en Git ni en Linear.
+- El dueño implementa dos adaptadores con autenticación, idempotencia y
+  verificación de webhooks distintas, y debe otorgar cada orden o período Premium como máximo una vez, aun
+  si ambos proveedores o webhooks repetidos lo informan.
+- Los webhooks reales requieren URLs HTTPS públicas. El desarrollo local usa los mocks sobre la
+  red privada de Compose; el testing deployado necesita rutas en el Gateway que el dueño va a agregar.
+- Los mocks no son prueba del comportamiento de los proveedores: guardan el estado en memoria, aproximan
+  los períodos de facturación y no simulan cobros de renovación, reembolsos, disputas, períodos de prueba ni
+  tokenización de tarjetas. El mock de PayPal firma los webhooks con una clave HMAC interna, así que solo
+  el postback de verificación funciona localmente, no la verificación por certificado. La integración
+  igual debe verificarse una vez contra cada sandbox real.
+- Si más adelante el equipo reemplaza un proveedor, este ADR queda reemplazado y el módulo de mock
+  correspondiente se reemplaza, sin cambiar hoy ningún contrato de servicio.

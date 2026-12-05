@@ -323,7 +323,7 @@ database row counts unchanged. Verification 8's wrapper exit was unavailable
 because of an interruption during cleanup. Verification 10 reran the flow and
 the wrapper exited 0 after the cleanup hold was released; all assertions passed.
 The temporary project containers were removed and its CDN volume was preserved.
-See the [verification notes](../README.md#integration-tests).
+See the [verification notes](../README.md#tests-de-integración).
 
 ### Live unread assertion
 
@@ -386,5 +386,5 @@ Compose wires Servers to the local origin with its internal upload URL, public
 Servers runtime uses unprefixed `CLOUDINARY_*` settings for Cloudinary or the
 complete non-production `CDN_UPLOAD_URL`, `CDN_PUBLIC_URL`, and
 `CDN_UPLOAD_CREDENTIAL` group for the local origin. See the
-[image storage setup and rollback](../README.md#image-storage) and the
-[Servers creation guide](../../discordia-servers/README.md#server-creation-and-optional-icons).
+[image storage setup and rollback](../README.md#almacenamiento-de-imágenes) and the
+[Servers creation guide](../../discordia-servers/README.md#creación-de-servidores-e-íconos-opcionales).
