@@ -665,6 +665,8 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
 
     Session identity comes from the registered socket. The room service owns current
     channel permission, peer targeting, switching and transient broker behavior.
+    An unavailable Servers rejects only the command as ``voice_unavailable``; it is
+    never reported as a denial, and the room service has already kept the caller.
     """
     request_id = None
     try:
@@ -684,8 +686,14 @@ async def _handle_voice(websocket: WebSocket, data: dict[str, Any], manager: Con
             await manager.voice.unwatch(websocket, command)
         else:
             await manager.voice.signal(websocket, command)
-    except (ValidationError, VoiceError) as exc:
-        code = exc.code if isinstance(exc, VoiceError) else "invalid_voice_command"
+    except (ValidationError, VoiceError, ChannelAccessUnavailable) as exc:
+        code = (
+            exc.code
+            if isinstance(exc, VoiceError)
+            else "voice_unavailable"
+            if isinstance(exc, ChannelAccessUnavailable)
+            else "invalid_voice_command"
+        )
         await manager.send_json(
             websocket,
             {

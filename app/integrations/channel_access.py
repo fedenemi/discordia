@@ -96,7 +96,7 @@ class ChannelAccessVerifier(Protocol):
         ...
 
     async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
-        """Return current microphone capability, independently of participation."""
+        """Return microphone capability, or raise ChannelAccessUnavailable on outage."""
         ...
 
     async def resolve_reaction_admission(
@@ -132,7 +132,7 @@ class ChannelAccessVerifier(Protocol):
     async def resolve_voice_admission(
         self, user_id: UUID, channel_id: UUID, server_id: UUID
     ) -> ChannelAccessAdmission | None:
-        """Return a granted voice admission with Servers scope, or None when denied."""
+        """Return a voice admission, None when denied, or raise ChannelAccessUnavailable."""
         if await self.can_connect_voice(user_id, channel_id, server_id):
             return ChannelAccessAdmission(server_id=server_id, access_version=None)
         return None
@@ -692,21 +692,44 @@ class HttpServersChannelAccessVerifier:
             user_id, channel_id, server_id=server_id, permission="connect_voice"
         )
 
+    async def _voice_decision(
+        self, user_id: UUID, channel_id: UUID, server_id: UUID, permission: str
+    ) -> ChannelAccessDecisionResponse | None:
+        """Return a granted voice-scoped decision, None on denial, or raise on outage.
+
+        Voice rechecks participants who are already inside a live room, so the
+        boolean fail-closed contract used by text is unsafe here: reading a slow
+        or overloaded Servers as a denial evicts and force-mutes everyone in the
+        call. A timeout, an open circuit, an unexpected status or a malformed body
+        therefore raises ``ChannelAccessUnavailable``. Only 403/404, an explicit
+        denial, another server's decision or a text channel return None. Callers
+        still never grant anything on outage; they only avoid treating it as loss.
+        """
+        request = ChannelAccessDecisionRequest(
+            user_id=user_id, channel_id=channel_id, server_id=server_id, permission=permission
+        )
+        response = await self._post_access(request.model_dump(mode="json", exclude_none=True))
+        body = self._allowed_body(response)
+        if body is None:
+            return None
+        try:
+            decision = ChannelAccessDecisionResponse.model_validate(body)
+        except ValidationError as exc:
+            raise ChannelAccessUnavailable("Servers access decision is invalid") from exc
+        if decision.server_id != server_id or decision.text_channel:
+            return None
+        return decision
+
     async def can_speak(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Return microphone capability without deciding listen-only admission.
 
         Role denial and moderation both deny speak. Participation uses its own
         provider decision so a listener is retained while a moderation mute is
-        evicted. Scope and voice kind must still match; provider failure disables
-        speech rather than manufacturing a grant.
+        evicted. Scope and voice kind must still match. Provider failure raises
+        ``ChannelAccessUnavailable`` instead of answering False: a False here
+        force-mutes a live participant, which an outage must not do.
         """
-        return await self._check_access(
-            user_id,
-            channel_id,
-            server_id=server_id,
-            permission="speak",
-            require_voice=True,
-        )
+        return await self._voice_decision(user_id, channel_id, server_id, "speak") is not None
 
     async def resolve_reaction_admission(
         self, user_id: UUID, channel_id: UUID, *, adding: bool
@@ -792,12 +815,11 @@ class HttpServersChannelAccessVerifier:
 
         Older Servers reject this internal-only permission, failing closed until
         the provider is upgraded. Missing resources and restrictions stay opaque.
+        Provider failure raises ``ChannelAccessUnavailable`` (see ``_voice_decision``).
         """
-        decision = await self._decision(user_id, channel_id, server_id, "voice_participation")
+        decision = await self._voice_decision(user_id, channel_id, server_id, "voice_participation")
         if (
             decision is None
-            or not decision.allowed
-            or decision.server_id != server_id
             or decision.access_version is None
             or decision.access_version <= 0
             or decision.text_channel
