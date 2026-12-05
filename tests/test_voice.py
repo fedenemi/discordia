@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.integrations.channel_access import ChannelAccessAdmission
+from app.integrations.channel_access import ChannelAccessAdmission, ChannelAccessUnavailable
 from app.modules.realtime.adapter import FanoutPublishError, MemoryFanoutAdapter
 from app.modules.realtime.manager import ConnectionManager
 from app.modules.realtime.voice import PRESENCE_TTL_SECONDS, VoiceError, VoiceRooms
@@ -39,11 +39,19 @@ class Access:
         self.denied = set()
         self.moderation_denied = set()
         self.speak_denied = set()
+        self.outage = False
+        self.calls = 0
 
     async def can_connect_voice(self, user_id, channel_id, server_id):
+        self.calls += 1
+        if self.outage:
+            raise ChannelAccessUnavailable("Servers is unavailable")
         return (user_id, channel_id) not in self.denied
 
     async def can_speak(self, user_id, channel_id, server_id):
+        self.calls += 1
+        if self.outage:
+            raise ChannelAccessUnavailable("Servers is unavailable")
         return (user_id, channel_id) not in self.moderation_denied | self.speak_denied
 
     async def resolve_voice_admission(self, user_id, channel_id, server_id):
@@ -86,6 +94,13 @@ def signal(sender, target):
         target_id=target.public.participant_id,
         signal=DescriptionSignal(type="offer", sdp="v=0\r\n"),
     )
+
+
+def expire_grants(*rooms):
+    """Simulate the signal grant window passing, so the next signal asks Servers."""
+    for room in rooms:
+        for participant in room.participants.values():
+            participant.signal_grant_until = 0.0
 
 
 async def eventually(predicate):
@@ -158,6 +173,7 @@ async def test_moderation_denial_blocks_join_and_signal_without_closing_socket(s
     access.moderation_denied.clear()
     sender, target = await enter_pair(setup)
     access.moderation_denied.add((user, channel))
+    expire_grants(a)
     with pytest.raises(VoiceError, match="voice_forbidden"):
         await a.signal(alice, signal(sender, target))
 
@@ -267,10 +283,12 @@ async def test_role_loss_stops_sender_and_receiver(setup):
     _, a, _, b, access, alice, user, _, bob, bob_id, _, channel = setup
     sender, target = await enter_pair(setup)
     access.moderation_denied.add((bob_id, channel))
+    expire_grants(b)
     await a.signal(alice, signal(sender, target))
     await eventually(lambda: bob not in b.participants)
     assert not any(e["type"] == "voice_signal" for e in bob.events)
     access.moderation_denied.add((user, channel))
+    expire_grants(a)
     with pytest.raises(VoiceError, match="voice_forbidden"):
         await a.signal(alice, signal(sender, target))
     assert alice not in a.participants
@@ -436,6 +454,7 @@ async def test_server_suspension_wins_an_inflight_voice_signal(setup):
         return True
 
     access.can_connect_voice = delayed_permission
+    expire_grants(a)
     signaling = asyncio.create_task(a.signal(alice, signal(sender, target)))
     await entered.wait()
     suspending = asyncio.create_task(
@@ -641,3 +660,128 @@ async def test_server_rule_notice_withdraws_voice_without_ending_login(setup):
     access.denied.clear()
     await first.handle_navigation_changed(server, 1)
     assert alice not in a.participants  # A delayed hint never automatically rejoins.
+
+
+async def test_signals_within_the_grant_do_not_ask_servers(setup):
+    """An ICE burst reuses the join decision instead of querying Servers per frame."""
+    _, a, _, b, access, alice, _, _, bob, _, _, _ = setup
+    sender, target = await enter_pair(setup)
+    access.calls = 0
+    for _ in range(20):
+        await a.signal(alice, signal(sender, target))
+    await eventually(lambda: sum(e["type"] == "voice_signal" for e in bob.events) == 20)
+    # The receiving process has no local grant for a remote sender: one check per signal.
+    assert access.calls == 20
+    assert alice in a.participants and bob in b.participants
+
+
+async def test_local_fences_still_stop_signals_inside_the_grant(setup):
+    first, a, _, _, access, alice, _, _, _, _, server, _ = setup
+    sender, target = await enter_pair(setup)
+    await first.handle_server_access_changed(server, suspended=True, access_version=1)
+    assert alice not in a.participants
+    with pytest.raises(VoiceError, match="voice_stale_participant"):
+        await a.signal(alice, signal(sender, target))
+
+
+async def test_servers_outage_rejects_the_signal_but_keeps_the_sender(setup):
+    """An outage is not a revocation: no eviction and no forced mute."""
+    _, a, _, b, access, alice, _, _, bob, _, _, channel = setup
+    sender, target = await enter_pair(setup)
+    expire_grants(a, b)
+    access.outage = True
+    with pytest.raises(ChannelAccessUnavailable):
+        await a.signal(alice, signal(sender, target))
+    assert alice in a.participants and bob in b.participants
+    assert sender.public.can_speak and not sender.public.muted
+    assert not any(e["type"] == "voice_left" for e in alice.events + bob.events)
+    access.outage = False
+    await a.signal(alice, signal(sender, target))
+    await eventually(lambda: any(e["type"] == "voice_signal" for e in bob.events))
+    assert len(b._roster(channel)) == 2
+
+
+async def test_servers_outage_on_the_receiver_drops_only_the_signal(setup):
+    _, a, _, b, access, alice, _, _, bob, _, _, _ = setup
+    sender, target = await enter_pair(setup)
+    expire_grants(b)
+
+    async def flaky_receiver(user_id, channel_id, server_id):
+        if user_id == target.public.user_id:
+            raise ChannelAccessUnavailable("Servers is unavailable")
+        return True
+
+    access.can_connect_voice = flaky_receiver
+    await a.signal(alice, signal(sender, target))
+    await asyncio.sleep(0.05)
+    assert bob in b.participants and target.public.can_speak
+    assert not any(e["type"] in ("voice_signal", "voice_left") for e in bob.events)
+
+
+async def test_permission_event_during_outage_keeps_participant_until_a_decision(setup):
+    _, a, _, _, access, alice, user, _, _, _, server, channel = setup
+    await a.join(alice, join_command(server, channel))
+    access.outage = True
+    await a.revalidate_user(user, server)
+    assert alice in a.participants
+    assert a.participants[alice].signal_grant_until == 0.0
+    access.outage = False
+    access.moderation_denied.add((user, channel))
+    await a.revalidate_user(user, server)
+    assert alice not in a.participants
+
+
+async def test_join_during_outage_is_unavailable_and_leaves_no_room(setup):
+    _, a, _, _, access, alice, _, _, _, _, server, channel = setup
+    access.outage = True
+    with pytest.raises(ChannelAccessUnavailable):
+        await a.join(alice, join_command(server, channel))
+    assert not a.rooms and not a.participants
+
+
+async def test_speak_outage_while_entering_releases_the_room(setup):
+    _, a, _, _, access, alice, _, _, _, _, server, channel = setup
+
+    async def unavailable(*_args):
+        raise ChannelAccessUnavailable("Servers is unavailable")
+
+    access.can_speak = unavailable
+    with pytest.raises(VoiceError, match="voice_unavailable"):
+        await a.join(alice, join_command(server, channel))
+    assert not a.rooms and not a.participants
+
+
+async def test_router_reports_outage_as_voice_unavailable(setup):
+    from app.modules.realtime.router import _handle_voice
+
+    first, a, _, _, access, alice, _, _, _, _, _, _ = setup
+    sender, target = await enter_pair(setup)
+    expire_grants(a)
+    access.outage = True
+    command = signal(sender, target)
+    await _handle_voice(alice, command.model_dump(mode="json"), first)
+    assert alice.events[-1] == {
+        "type": "error",
+        "code": "voice_unavailable",
+        "message": "Voice command rejected",
+        "request_id": str(command.request_id),
+    }
+    assert alice in a.participants
+
+
+async def test_single_process_signal_burst_never_asks_servers(setup):
+    """With both peers on one instance, as on Render, a negotiation costs no Servers calls."""
+    first, a, _, _, access, alice, _, _, _, _, server, channel = setup
+    carol, _, _ = connect(first)
+    await a.join(alice, join_command(server, channel))
+    await a.join(carol, join_command(server, channel))
+    sender, target = a.participants[alice], a.participants[carol]
+    access.calls = 0
+    for _ in range(20):
+        await a.signal(alice, signal(sender, target))
+    await eventually(lambda: sum(e["type"] == "voice_signal" for e in carol.events) == 20)
+    assert access.calls == 0
+    expire_grants(a)
+    await a.signal(alice, signal(sender, target))
+    await eventually(lambda: sum(e["type"] == "voice_signal" for e in carol.events) == 21)
+    assert access.calls > 0 and sender.signal_grant_until > 0
