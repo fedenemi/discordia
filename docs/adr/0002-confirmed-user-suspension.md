@@ -1,37 +1,37 @@
-# ADR 0002: Explicit account selection and confirmed suspension
+# ADR 0002: Selección explícita de la cuenta y suspensión confirmada
 
-- Status: Accepted
-- Date: 2026-10-19
+- Estado: aceptada
+- Fecha: 2026-10-19
 
-## Context
+## Contexto
 
-Staff needs to suspend accounts before the separate paginated user directory is
-available. The session, Gateway client and Users suspension contract already exist.
+El staff necesita suspender cuentas antes de que esté disponible el directorio paginado de usuarios,
+que es un trabajo aparte. La sesión, el cliente del Gateway y el contrato de suspensión de Users ya existen.
 
-## Decision
+## Decisión
 
-- Accept a complete UUID, normalize it, and show that exact ID in a separate
-  confirmation step. Cancel sends nothing; submission locks the target and controls.
-  Keep this action in `features/users` so the user directory can later supply selection.
-- Use the shared authenticated client for a bodyless
-  `POST /api/v1/users/admin/{id}/suspensions`. Users authorizes staff and owns the
-  atomic status, audit and credential transition. No privileged client credentials.
-- Show confirmed suspension only after the empty success response. This also covers
-  an already-suspended account. It is a command result, not a continuously live view.
-- Preserve the shared client's single renewal/replay after `401 invalid_session`:
-  Gateway rejected that request before the operation. A 403 does not renew or log out.
-- Never replay an uncertain network outcome automatically. Keep the reviewed ID,
-  explain that the command may have succeeded, and require another explicit
-  confirmation. Aborting client work cannot undo a server commit.
+- Aceptar un UUID completo, normalizarlo y mostrar ese ID exacto en un paso de
+  confirmación aparte. Cancel no envía nada; el envío bloquea el objetivo y los controles.
+  Mantener esta acción en `features/users` para que el directorio de usuarios pueda proveer la selección más adelante.
+- Usar el cliente autenticado compartido para un
+  `POST /api/v1/users/admin/{id}/suspensions` sin cuerpo. Users autoriza al staff y es dueño de la
+  transición atómica de estado, auditoría y credenciales. Sin credenciales privilegiadas en el cliente.
+- Mostrar la suspensión confirmada solo después de la respuesta de éxito vacía. Esto también cubre
+  una cuenta ya suspendida. Es el resultado de un comando, no una vista continuamente en vivo.
+- Preservar la única renovación/repetición del cliente compartido después de `401 invalid_session`:
+  el Gateway rechazó esa solicitud antes de la operación. Un 403 no renueva ni hace logout.
+- Nunca repetir automáticamente un resultado de red incierto. Conservar el ID revisado,
+  explicar que el comando pudo haber tenido éxito y exigir otra confirmación
+  explícita. Abortar el trabajo del cliente no puede deshacer un commit en el servidor.
 
-## Alternatives and consequences
+## Alternativas y consecuencias
 
-Implementing a searchable directory here would duplicate its separately owned work.
-UUID selection keeps this action independent, but staff must obtain and verify the
-ID elsewhere; it does not confirm a person's name or email. An optimistic status
-would look faster but could falsely announce suspension after a rejected request.
+Implementar acá un directorio con búsqueda duplicaría trabajo que tiene su propio dueño.
+La selección por UUID mantiene esta acción independiente, pero el staff tiene que obtener y verificar el
+ID en otro lado; no confirma el nombre ni el email de una persona. Un estado optimista
+parecería más rápido pero podría anunciar falsamente una suspensión después de una solicitud rechazada.
 
-The interface confirms account suspension and session revocation, not instantaneous
-closure of every WebSocket. Existing backend decisions remain in the Users
-[session ADR](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
-and Backoffice [session ADR](0001-browser-staff-session.md).
+La interfaz confirma la suspensión de la cuenta y la revocación de las sesiones, no el cierre
+instantáneo de cada WebSocket. Las decisiones existentes del backend siguen en el
+[ADR de sesión](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md) de Users
+y en el [ADR de sesión](0001-browser-staff-session.md) del Backoffice.
