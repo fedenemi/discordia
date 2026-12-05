@@ -1,113 +1,124 @@
-# Role access versioning and invalidation contract
+# Contrato de versionado e invalidación del acceso por roles
 
-Status: accepted Servers-owned contract for role access versioning. DIS-216
-implements permission-event publication for member mutes; DIS-178 implements
-the role-permission replacement producer; and DIS-190 persists role-deletion
-intents with the state and access-version updates. The existing publisher maps
-and selects this event type and calls the configured transport when the
-RabbitMQ worker starts. Focused publisher tests use a mock and do not establish
-RabbitMQ delivery. DIS-277 adds read-only member and assignment snapshots; it
-does not change mutation acknowledgements, event payloads, or add a consumer.
-DIS-210 adds ownership-transfer acceptance as another server-scoped producer
-with the same four-field invalidation payload. No permission-change consumer is
-implemented.
+Estado: contrato aceptado, propiedad de Servers, para el versionado del acceso por
+roles. DIS-216 implementa la publicación de eventos de permisos para los
+silenciamientos de miembros; DIS-178 implementa el productor de reemplazo de
+permisos de rol; y DIS-190 persiste las intenciones de eliminación de roles junto
+con las actualizaciones de estado y de versión de acceso. El publisher existente
+mapea y selecciona este tipo de evento y llama al transporte configurado cuando
+arranca el worker de RabbitMQ. Los tests focalizados del publisher usan un mock y
+no demuestran la entrega en RabbitMQ. DIS-277 agrega snapshots de solo lectura de
+miembros y asignaciones; no cambia los acuses de las mutaciones ni los payloads de
+eventos, ni agrega un consumer. DIS-210 agrega la aceptación de transferencias de
+propiedad como otro productor con alcance de servidor, con el mismo payload de
+invalidación de cuatro campos. No hay ningún consumer de cambios de permisos
+implementado.
 
-The deletion route and its server-first persistence flow are described in the
-[role administration architecture](../architecture.md#role-administration)
-and [role administration contract](0007-role-administration-contract.md).
+La ruta de eliminación y su flujo de persistencia que empieza por el servidor se
+describen en la
+[arquitectura de administración de roles](../architecture.md#administración-de-roles)
+y en el [contrato de administración de roles](0007-role-administration-contract.md).
 
-## Context and current behavior
+## Contexto y comportamiento actual
 
-Servers owns the current membership, role assignments, permission grants, and
-channel access decisions. `Server.access_version` is a positive, server-wide
-counter already shared by access-sensitive workflows. Role rows also have an
-optimistic `version`; that version protects role edits and deletion and is not
-a member access version or a replacement for the server counter.
+Servers es dueño de la membresía actual, las asignaciones de roles, las concesiones
+de permisos y las decisiones de acceso a canales. `Server.access_version` es un
+contador positivo de alcance de servidor que ya comparten los flujos sensibles al
+acceso. Las filas de roles también tienen una `version` optimista; esa versión
+protege las ediciones y la eliminación de roles y no es una versión de acceso del
+miembro ni un reemplazo del contador del servidor.
 
-Current access queries use the union of allowlisted permissions on explicit
-roles assigned to the current membership. Missing grants mean no grant; the
-model has no deny rows or channel overrides, and access queries do not synthesize
-an implicit base-role grant. The current owner membership and a current
-`administrator` grant bypass permission-specific grants. They do not bypass
-current membership, server scope, channel-kind restrictions, or suspension.
-For ordinary members, send, voice-connect, and message-moderation decisions
-require `view_channels` plus the requested grant; those grants may come from
-different roles. Message moderation does not require `send_messages`.
+Las consultas de acceso actuales usan la unión de los permisos de la allowlist en
+los roles explícitos asignados a la membresía actual. La ausencia de concesiones
+significa que no hay concesión; el modelo no tiene filas de denegación ni overrides
+de canal, y las consultas de acceso no sintetizan una concesión implícita del rol
+base. La membresía del owner actual y una concesión actual de `administrator`
+saltean las concesiones específicas de cada permiso. No saltean la membresía
+actual, el alcance del servidor, las restricciones por tipo de canal ni la
+suspensión. Para los miembros comunes, las decisiones de enviar, conectarse a voz
+y moderar mensajes requieren `view_channels` más la concesión pedida; esas
+concesiones pueden venir de roles distintos. La moderación de mensajes no requiere
+`send_messages`.
 
-A role assignment is tied to a membership ID, which identifies one membership
-incarnation. Leaving and rejoining creates a new ID and does not restore old role
-assignments. The internal single-channel and visibility-page providers return
-the current membership ID and server `access_version` with their query result.
-These are snapshots, not permission leases; later requests read current state.
-Suspension filters access decisions while retaining the server's memberships
-and role state.
+Una asignación de rol está atada a un ID de membresía, que identifica una
+encarnación de la membresía. Salir y volver a unirse crea un ID nuevo y no
+restaura las asignaciones de roles anteriores. Los proveedores internos de canal
+único y de páginas de visibilidad devuelven el ID de membresía actual y el
+`access_version` del servidor junto con el resultado de la consulta. Son
+snapshots, no leases de permisos; las solicitudes posteriores leen el estado
+actual. La suspensión filtra las decisiones de acceso y conserva las membresías y
+el estado de roles del servidor.
 
-The outbox schema allows `servers.permissions_changed.v1`. DIS-216 enabled the
-existing publisher to select this type and canonicalize its `changed_at`
-timestamp for member-mute events. DIS-178 reuses that publisher for role
-permission replacement, and DIS-190 stores the same event intent for committed
-role deletion. The publisher maps the event timestamp and selects due rows when
-the RabbitMQ worker is configured and started. A pending permission-change row
-can mean the worker is not configured or started, the broker is absent or
-unavailable, or retry, routing, confirmation, or database progress is
-outstanding; it does not mean the event type lacks a timestamp mapping or
-selector entry. Notifications and Communications do not gain a
-permission-change consumer from this work.
+El esquema del outbox admite `servers.permissions_changed.v1`. DIS-216 habilitó
+al publisher existente para seleccionar este tipo y canonicalizar su timestamp
+`changed_at` para los eventos de silenciamiento de miembros. DIS-178 reutiliza ese
+publisher para el reemplazo de permisos de rol, y DIS-190 guarda la misma
+intención de evento para la eliminación de roles commiteada. El publisher mapea el
+timestamp del evento y selecciona las filas que corresponde enviar cuando el
+worker de RabbitMQ está configurado y arrancado. Una fila de cambio de permisos
+pendiente puede significar que el worker no está configurado o arrancado, que el
+broker no existe o no está disponible, o que quedan pendientes un reintento, el
+ruteo, la confirmación o el avance en la base de datos; no significa que al tipo
+de evento le falte un mapeo de timestamp o una entrada en el selector.
+Notifications y Communications no obtienen un consumer de cambios de permisos a
+partir de este trabajo.
 
-## Decision
+## Decisión
 
-For DIS-178 (permission replacement), DIS-182 (role grant or removal),
-DIS-190 (permitted role deletion), DIS-64 (role hierarchy reordering), and
-DIS-210 (accepted ownership transfer),
-advance the shared `Server.access_version` once for each committed, real
-access-bearing mutation and persist exactly one `servers.permissions_changed.v1`
-outbox row in the same transaction.
-The counter is a conservative server-wide invalidation fence. It orders
-authorization state; it does not claim that every member's effective permission
-set changed.
-The DIS-178 permission-replacement producer, DIS-182 assignment/removal
-producers, and DIS-190 permitted non-default deletion producer are implemented
-on this integration. Permission-change consumers remain unimplemented.
+Para DIS-178 (reemplazo de permisos), DIS-182 (otorgamiento o quita de roles),
+DIS-190 (eliminación permitida de roles), DIS-64 (reordenamiento de la jerarquía
+de roles) y DIS-210 (transferencia de propiedad aceptada),
+avanzar el `Server.access_version` compartido una vez por cada mutación real,
+commiteada y que afecte el acceso, y persistir exactamente una fila
+`servers.permissions_changed.v1` en el outbox dentro de la misma transacción.
+El contador es una barrera conservadora de invalidación de alcance de servidor.
+Ordena el estado de autorización; no afirma que haya cambiado el conjunto de
+permisos efectivos de cada miembro.
+El productor de reemplazo de permisos de DIS-178, los productores de asignación y
+quita de DIS-182 y el productor de eliminación permitida de roles no
+predeterminados de DIS-190 están implementados en esta integración. Los consumers
+de cambios de permisos siguen sin implementarse.
 
-### Mutation-to-version matrix
+### Matriz de mutación a versión
 
-| Mutation | Real change | `access_version` | Outbox intent |
+| Mutación | Cambio real | `access_version` | Intención en el outbox |
 | --- | --- | --- | --- |
-| Replace a role's permissions (DIS-178) | The stored permission set differs from the validated desired set; set equality ignores input order. | Advance once. | Exactly one row. |
-| Replay an identical permission set | The stored and desired mathematical sets are equal. | Unchanged. | None. |
-| Grant a role (DIS-182) | Insert a previously absent same-server membership-incarnation/role pair. | Advance once. | Exactly one row. |
-| Grant an already assigned role | The pair exists after the locked checks. | Unchanged. | None. |
-| Remove a role (DIS-182) | Delete an existing same-server assignment. | Advance once. | Exactly one row. |
-| Remove an absent assignment | The pair is absent after the locked checks. | Unchanged. | None. |
-| Delete a permitted non-default role (DIS-190) | The role exists and passes that issue's authorization and default-role checks; remove its assignments, permission rows, and role together. | Advance once for the entire deletion, regardless of the number of assignments or permission rows removed. | Exactly one row. |
-| Repeat a deletion | No role remains; DIS-190 owns the absent-resource outcome. | Unchanged. | None. |
-| Reorder the positive role hierarchy (DIS-64) | One role changes relative position and every crossed role receives the corresponding persisted slot. | Advance once for the entire move. | Exactly one row. |
-| Replay an already-satisfied relative order | The target is already immediately before the reference, or already last for a null reference, after all current checks. | Unchanged. | None. |
-| Accept an ownership transfer (DIS-210) | The exact current target membership accepts a valid pending proposal. Change the owner pointer and reduce the outgoing owner to the base-role assignment in one transaction. | Advance once. | Exactly one row. |
-| Reject, cancel, or replay an ownership transfer | The proposal reaches a non-ownership terminal state, or the client repeats its already-applied terminal decision. | Unchanged. | None. |
-| Rejected or rolled-back command | Authorization, validation, server scope, protected default-role, concurrency, or transaction checks fail before commit. | Unchanged. | None. |
+| Reemplazar los permisos de un rol (DIS-178) | El conjunto de permisos guardado difiere del conjunto deseado validado; la igualdad de conjuntos ignora el orden de entrada. | Avanza una vez. | Exactamente una fila. |
+| Repetir un conjunto de permisos idéntico | Los conjuntos matemáticos guardado y deseado son iguales. | Sin cambios. | Ninguna. |
+| Otorgar un rol (DIS-182) | Insertar un par encarnación de membresía/rol del mismo servidor que antes no existía. | Avanza una vez. | Exactamente una fila. |
+| Otorgar un rol ya asignado | El par existe después de las verificaciones bajo lock. | Sin cambios. | Ninguna. |
+| Quitar un rol (DIS-182) | Borrar una asignación existente del mismo servidor. | Avanza una vez. | Exactamente una fila. |
+| Quitar una asignación ausente | El par no existe después de las verificaciones bajo lock. | Sin cambios. | Ninguna. |
+| Eliminar un rol no predeterminado permitido (DIS-190) | El rol existe y pasa las verificaciones de autorización y de rol predeterminado de ese issue; se quitan juntos sus asignaciones, sus filas de permisos y el rol. | Avanza una vez para toda la eliminación, sin importar cuántas asignaciones o filas de permisos se quiten. | Exactamente una fila. |
+| Repetir una eliminación | No queda ningún rol; DIS-190 es dueño del resultado de recurso ausente. | Sin cambios. | Ninguna. |
+| Reordenar la jerarquía positiva de roles (DIS-64) | Un rol cambia de posición relativa y cada rol cruzado recibe el slot persistido correspondiente. | Avanza una vez para todo el movimiento. | Exactamente una fila. |
+| Repetir un orden relativo ya cumplido | El destino ya está inmediatamente antes de la referencia, o ya es el último para una referencia nula, después de todas las verificaciones actuales. | Sin cambios. | Ninguna. |
+| Aceptar una transferencia de propiedad (DIS-210) | La membresía destino actual exacta acepta una propuesta pendiente válida. Cambiar el puntero de owner y reducir al owner saliente a la asignación del rol base en una sola transacción. | Avanza una vez. | Exactamente una fila. |
+| Rechazar, cancelar o repetir una transferencia de propiedad | La propuesta llega a un estado terminal que no transfiere la propiedad, o el cliente repite su decisión terminal ya aplicada. | Sin cambios. | Ninguna. |
+| Comando rechazado o revertido | Fallan las verificaciones de autorización, validación, alcance de servidor, rol predeterminado protegido, concurrencia o transacción antes del commit. | Sin cambios. | Ninguna. |
 
-Permission replacement or deletion is a real change even for an unassigned
-role. Adding or removing an assignment is a real change even when the role is
-empty or its grants are redundant with another role. These cases deliberately
-allow harmless extra invalidation instead of requiring an effective-permission
-comparison or a member-by-member fan-out. A multi-assignment role deletion
-therefore produces one counter increment and one event, not one per removed
-assignment.
+El reemplazo de permisos o la eliminación del rol es un cambio real incluso para
+un rol sin asignar. Agregar o quitar una asignación es un cambio real incluso
+cuando el rol está vacío o sus concesiones son redundantes con otro rol. Estos
+casos permiten deliberadamente una invalidación extra inofensiva en lugar de
+exigir una comparación de permisos efectivos o un fan-out miembro por miembro. Por
+lo tanto, la eliminación de un rol con varias asignaciones produce un incremento
+del contador y un evento, no uno por cada asignación quitada.
 
-Changing the selected default role remains future-join policy under DIS-186. It
-does not rewrite current assignments or emit a synthetic permission-change
-event. A later join still assigns the selected default role as part of the
-`servers.membership_changed.v1` join transaction under DIS-127; that bootstrap
-assignment does not produce an additional permission-change row. DIS-245 and
-the mutation issues own role-administration policy, request and response
-shapes, status codes, optimistic preconditions, hierarchy, self-demotion, and
-`Role.version` behavior.
+Cambiar el rol predeterminado seleccionado sigue siendo una política para futuras
+uniones bajo DIS-186. No reescribe las asignaciones actuales ni emite un evento
+sintético de cambio de permisos. Una unión posterior sigue asignando el rol
+predeterminado seleccionado como parte de la transacción de unión de
+`servers.membership_changed.v1` bajo DIS-127; esa asignación de arranque no
+produce una fila adicional de cambio de permisos. DIS-245 y los issues de mutación
+son dueños de la política de administración de roles, las formas de solicitud y
+respuesta, los códigos de estado, las precondiciones optimistas, la jerarquía, la
+autodegradación y el comportamiento de `Role.version`.
 
-### Wire contract and scope
+### Contrato de transmisión y alcance
 
-For role permission replacement, the existing publisher emits this envelope
-with event type `servers.permissions_changed.v1`:
+Para el reemplazo de permisos de rol, el publisher existente emite este envelope
+con el tipo de evento `servers.permissions_changed.v1`:
 
 ```json
 {
@@ -123,316 +134,355 @@ with event type `servers.permissions_changed.v1`:
 }
 ```
 
-Required field types and validation:
+Tipos de campo requeridos y validación:
 
-| Field | Required value |
+| Campo | Valor requerido |
 | --- | --- |
-| `id` | Canonical UUID string; stable `CommunityOutbox.id`. |
-| `type` | Exact string `servers.permissions_changed.v1`. |
-| `occurred_at` | UTC ISO-8601 timestamp with a trailing `Z`; mapped from the outbox row's `created_at`. |
-| `payload.server_id` | Canonical UUID string equal to the outbox `server_id`. |
-| `payload.access_version` | Positive JSON integer in the signed 64-bit range; equal to the outbox column and committed `Server.access_version`. Booleans, strings, and fractional values are invalid. |
-| `payload.actor_id` | Canonical UUID string for the authenticated actor who committed the mutation. |
-| `payload.changed_at` | UTC ISO-8601 timestamp with a trailing `Z`, recording the mutation audit instant. |
+| `id` | String UUID canónico; `CommunityOutbox.id` estable. |
+| `type` | String exacto `servers.permissions_changed.v1`. |
+| `occurred_at` | Timestamp UTC ISO-8601 con una `Z` final; se mapea desde el `created_at` de la fila del outbox. |
+| `payload.server_id` | String UUID canónico igual al `server_id` del outbox. |
+| `payload.access_version` | Entero JSON positivo en el rango de 64 bits con signo; igual a la columna del outbox y al `Server.access_version` commiteado. Los booleanos, los strings y los valores fraccionarios son inválidos. |
+| `payload.actor_id` | String UUID canónico del actor autenticado que commiteó la mutación. |
+| `payload.changed_at` | Timestamp UTC ISO-8601 con una `Z` final, que registra el instante de auditoría de la mutación. |
 
-These four fields are the complete payload persisted by role replacement.
-Member-mute producers use the same event type and retain their additional
-recipient, permission, restriction, and optional expiry fields as described in
-[ADR 0014](0014-temporary-member-mutes.md). Those fields are not copied into a
-role-replacement row.
+Estos cuatro campos son el payload completo que persiste el reemplazo de roles.
+Los productores de silenciamiento de miembros usan el mismo tipo de evento y
+conservan sus campos adicionales de destinatario, permiso, restricción y
+vencimiento opcional, como se describe en
+[ADR 0014](0014-temporary-member-mutes.md). Esos campos no se copian a una fila
+de reemplazo de roles.
 
-A consumer implementing this role-invalidation contract must reject missing
-required fields, duplicate JSON keys, trailing JSON tokens, wrong field types,
-invalid UUIDs or timestamps, and a body type that does not match the broker
-routing key. It may ignore additive unknown fields within v1, consistently
-with the existing event contracts. The timestamp and ID checks apply to the
-parsed values, not just to JSON syntax.
+Un consumer que implemente este contrato de invalidación de roles debe rechazar
+campos requeridos faltantes, claves JSON duplicadas, tokens JSON sobrantes al
+final, tipos de campo incorrectos, UUID o timestamps inválidos, y un tipo en el
+cuerpo que no coincida con la routing key del broker. Puede ignorar campos
+desconocidos agregados dentro de v1, en forma coherente con los contratos de
+eventos existentes. Las verificaciones de timestamp e ID se aplican a los valores
+parseados, no solo a la sintaxis JSON.
 
-Role-deletion and accepted ownership-transfer events contain exactly the four
-payload fields above. The ownership-transfer actor is the authenticated target
-who accepted the proposal; the payload does not identify either ownership
-participant or describe role cleanup. Receivers must requery Servers for the
-current owner and access state. The
-member-mute producer adds separate member-scoped fields under
-[ADR 0014](0014-temporary-member-mutes.md); its `effective_until` field is
-optional, normalized to UTC when present, and an explicit null remains null.
-That mute-specific field is not part of a role-deletion or ownership-transfer
-payload.
+Los eventos de eliminación de roles y de transferencia de propiedad aceptada
+contienen exactamente los cuatro campos de payload anteriores. El actor de la
+transferencia de propiedad es el destinatario autenticado que aceptó la
+propuesta; el payload no identifica a ninguno de los participantes de la
+transferencia ni describe la limpieza de roles. Los receptores deben volver a
+consultar a Servers para conocer el owner actual y el estado de acceso. El
+productor de silenciamiento de miembros agrega campos separados con alcance de
+miembro bajo [ADR 0014](0014-temporary-member-mutes.md); su campo
+`effective_until` es opcional, se normaliza a UTC cuando está presente, y un null
+explícito sigue siendo null. Ese campo específico del silenciamiento no forma
+parte del payload de eliminación de roles ni de transferencia de propiedad.
 
-The envelope maps to the existing `CommunityOutbox` row: `id` is the stable row
-ID, `type` is `event_type`, `occurred_at` is `created_at`, and the payload's
-`server_id` and `access_version` match the row columns and committed server
-counter. The row's payload stores the actor and mutation audit time. The event
-uses `servers.permissions_changed.v1` as its routing key on the existing
-configured topic exchange (local default `discordia.events`). The existing
-publisher sends persistent messages with broker confirms and mandatory
-routing. Keep the event ID and persisted data unchanged across retries.
+El envelope se mapea a la fila existente de `CommunityOutbox`: `id` es el ID
+estable de la fila, `type` es `event_type`, `occurred_at` es `created_at`, y los
+campos `server_id` y `access_version` del payload coinciden con las columnas de la
+fila y con el contador del servidor commiteado. El payload de la fila guarda el
+actor y el instante de auditoría de la mutación. El evento usa
+`servers.permissions_changed.v1` como routing key en el topic exchange
+configurado existente (por defecto, en local, `discordia.events`). El publisher
+existente envía mensajes persistentes con confirmaciones del broker y ruteo
+obligatorio (mandatory). Mantené sin cambios el ID del evento y los datos
+persistidos entre reintentos.
 
-For role permission replacement, the affected scope is the entire server. The
-role payload is an invalidation signal; it contains no effective-permission
-snapshot, recipient list, role or member enumeration, membership-presence
-state, client capability, or per-member access result. A receiver must
-invalidate and revalidate authority through Servers. It cannot infer from this
-payload alone that a particular user gained or lost access, or that anyone
-joined or left. A narrower invalidation scope requires a separately agreed
-contract.
+Para el reemplazo de permisos de rol, el alcance afectado es el servidor
+completo. El payload del rol es una señal de invalidación; no contiene un snapshot
+de permisos efectivos, una lista de destinatarios, una enumeración de roles o
+miembros, estado de presencia de membresía, capacidades del cliente ni un
+resultado de acceso por miembro. Un receptor debe invalidar y revalidar la
+autoridad a través de Servers. No puede inferir solo a partir de este payload que
+un usuario en particular ganó o perdió acceso, ni que alguien se unió o se fue. Un
+alcance de invalidación más acotado requiere un contrato acordado por separado.
 
-The server-wide fence is chosen over computing before-and-after effective
-permissions or publishing affected-member lists. Effective access can combine
-overlapping roles and owner or administrator bypass, so a per-member result
-would require enumerating members and calculating their effective permissions.
-The role invalidation output is one server-scoped event per real replacement
-with fixed required metadata and no member list; its required payload and
-event count do not grow with server membership. This does not bound all
-mutation work:
-permitted role deletion still processes every assignment and permission row for
-that role in the same transaction, so its work and the time holding the server
-lock can grow with the affected assignment count. The tradeoff remains harmless
-extra invalidation and no claim that every member's effective access changed.
+Se eligió la barrera de alcance de servidor en lugar de calcular los permisos
+efectivos antes y después o de publicar listas de miembros afectados. El acceso
+efectivo puede combinar roles superpuestos y el salteo de owner o administrador,
+así que un resultado por miembro requeriría enumerar miembros y calcular sus
+permisos efectivos. La salida de invalidación de roles es un evento con alcance de
+servidor por cada reemplazo real, con metadatos requeridos fijos y sin lista de
+miembros; su payload requerido y la cantidad de eventos no crecen con la
+membresía del servidor. Esto no acota todo el trabajo de la
+mutación:
+la eliminación permitida de un rol sigue procesando cada asignación y fila de
+permisos de ese rol en la misma transacción, así que su trabajo y el tiempo
+durante el que retiene el lock del servidor pueden crecer con la cantidad de
+asignaciones afectadas. El compromiso sigue siendo una invalidación extra
+inofensiva y ninguna afirmación de que haya cambiado el acceso efectivo de cada
+miembro.
 
-### Transactions, concurrency, and publication
+### Transacciones, concurrencia y publicación
 
-Role mutations use the shared lock order: lock the `Server` row first, then
-lock the scoped target and any child rows that require explicit locking in
-stable ID order. While holding that fence, recheck actor authority,
-same-server membership-incarnation and role identity, no-op state, and
-applicable optimistic conflicts. DIS-178 commits replacement grants, the role
-revision, server counter, and one permission-change outbox row together.
-DIS-190 uses set-based deletes for assignments and grants before deleting the
-role row, then commits one server-version increment and one event intent for
-the whole deletion. Assignment, default-selection, and join writers must use
-the same fence. A rollback leaves neither role changes, version advancement,
-nor event intent committed. A successful HTTP mutation means the Servers
-transaction committed; it does not mean the event was published or consumed.
+Las mutaciones de roles usan el orden de locks compartido: primero se toma el lock
+de la fila `Server`, después el del objetivo con alcance y el de cualquier fila
+hija que requiera lock explícito, en orden estable de ID. Mientras se mantiene esa
+barrera, se vuelven a verificar la autoridad del actor, la identidad de la
+encarnación de membresía y del rol en el mismo servidor, el estado de no-op y los
+conflictos optimistas aplicables. DIS-178 commitea juntas las concesiones de
+reemplazo, la revisión del rol, el contador del servidor y una fila de cambio de
+permisos en el outbox.
+DIS-190 usa borrados basados en conjuntos para las asignaciones y concesiones
+antes de borrar la fila del rol, y después commitea un incremento de la versión
+del servidor y una intención de evento para toda la eliminación. Los escritores de
+asignaciones, de selección del predeterminado y de uniones deben usar la misma
+barrera. Un rollback no deja commiteados cambios de roles, avance de versión ni
+intención de evento. Una mutación HTTP exitosa significa que la transacción de
+Servers se commiteó; no significa que el evento se haya publicado o consumido.
 
-Reuse `Server`, `RolePermission`, `MembershipRole`, `CommunityOutbox`, the
-operation-scoped session, and existing outbox and transport boundaries. Do not
-add a permission-diff service, injection seam, generic event framework, or new
-persistence module for these mutations.
+Reutilizar `Server`, `RolePermission`, `MembershipRole`, `CommunityOutbox`, la
+sesión con alcance de operación y los límites existentes de outbox y transporte.
+No agregar un servicio de diff de permisos, un punto de inyección, un framework de
+eventos genérico ni un nuevo módulo de persistencia para estas mutaciones.
 
-Publication is at least once after commit. A broker outage leaves the outbox
-intent pending. Broker confirmation can precede the database commit that marks
-the row published, so a crash can publish the same stable event ID again.
-`SKIP LOCKED` and retries do not guarantee per-server delivery order,
-contiguous versions, exactly-once effects, or completed downstream handling.
-The existing publisher selects `permissions_changed` rows and maps
-`changed_at`; focused tests cover mute and role payload construction, canonical
-timestamps, and stable retry content. The publisher test uses a mock, so it
-does not demonstrate that RabbitMQ received the event. The schema allowlist
-alone did not enable delivery. Required consumer bindings
-must exist before relying on mandatory publication.
+La publicación es al menos una vez después del commit. Una caída del broker deja
+pendiente la intención en el outbox. La confirmación del broker puede ocurrir
+antes del commit en la base de datos que marca la fila como publicada, así que una
+caída del proceso puede volver a publicar el mismo ID de evento estable.
+`SKIP LOCKED` y los reintentos no garantizan orden de entrega por servidor,
+versiones contiguas, efectos exactamente una vez ni que el procesamiento
+downstream haya terminado.
+El publisher existente selecciona las filas `permissions_changed` y mapea
+`changed_at`; los tests focalizados cubren la construcción de payloads de
+silenciamiento y de rol, los timestamps canónicos y el contenido estable entre
+reintentos. El test del publisher usa un mock, así que no demuestra que RabbitMQ
+haya recibido el evento. La allowlist del esquema por sí sola no habilitaba la
+entrega. Los bindings de consumer requeridos
+deben existir antes de depender de la publicación obligatoria (mandatory).
 
-### Read snapshots and continuation
+### Snapshots de lectura y continuación
 
-DIS-277 exposes the same server revision through
-`GET /api/v1/servers/{server_id}/members` and
-`GET /api/v1/servers/{server_id}/members/{membership_id}/roles`. These routes
-do not mutate assignments or create version or outbox state. Each request uses
-one operation-scoped PostgreSQL `REPEATABLE READ READ ONLY` transaction.
-`SET TRANSACTION` configures the isolation and read-only mode before any data
-query. PostgreSQL establishes the repeatable-read snapshot at the first
-non-transaction-control statement, the actor-data query here; actor membership
-and authority, target and cursor resolution, identity, revision, assignments,
-ownership, grant union, and mute row state then share that snapshot. The service
-rolls back and releases that transaction on success, error, or cancellation; it
-does not take the role-mutation fence or change engine-wide isolation. The
-[role administration architecture](../architecture.md#current-member-and-role-reads)
-records the page query and existing-index bounds.
+DIS-277 expone la misma revisión del servidor a través de
+`GET /api/v1/servers/{server_id}/members` y
+`GET /api/v1/servers/{server_id}/members/{membership_id}/roles`. Estas rutas
+no mutan asignaciones ni crean estado de versión o de outbox. Cada solicitud usa
+una transacción PostgreSQL `REPEATABLE READ READ ONLY` con alcance de operación.
+`SET TRANSACTION` configura el aislamiento y el modo de solo lectura antes de
+cualquier consulta de datos. PostgreSQL establece el snapshot de repeatable read
+en la primera sentencia que no es de control de transacción, que acá es la
+consulta de datos del actor; a partir de ahí, la membresía y la autoridad del
+actor, la resolución del objetivo y del cursor, la identidad, la revisión, las
+asignaciones, la propiedad, la unión de concesiones y el estado de las filas de
+silenciamiento comparten ese snapshot. El servicio hace rollback y libera esa
+transacción ante éxito, error o cancelación; no toma la barrera de mutación de
+roles ni cambia el aislamiento de todo el engine. La
+[arquitectura de administración de roles](../architecture.md#lecturas-actuales-de-miembros-y-roles)
+registra la consulta de páginas y los límites de los índices existentes.
 
-New read responses and their cursors serialize `access_version` as a canonical
-decimal string from `"1"` through `"9223372036854775807"`. Cursor revisions
-reject zero, signs, leading zeroes, whitespace, fractions, and overflow.
-Existing assignment acknowledgements and event payloads retain their current
-numeric JSON representation; role-object `version` also remains numeric and
-continues to represent the role-row revision. A read revision is a snapshot
-compatibility marker, not a mutation precondition or a time-independent
-authorization lease.
+Las nuevas respuestas de lectura y sus cursores serializan `access_version` como
+un string decimal canónico de `"1"` a `"9223372036854775807"`. Las revisiones del
+cursor rechazan cero, signos, ceros a la izquierda, espacios en blanco, fracciones
+y desbordamiento.
+Los acuses de asignación y los payloads de eventos existentes conservan su
+representación JSON numérica actual; la `version` del objeto rol también sigue
+siendo numérica y sigue representando la revisión de la fila del rol. Una revisión
+de lectura es un marcador de compatibilidad del snapshot, no una precondición de
+mutación ni un lease de autorización independiente del tiempo.
 
-The bounded opaque cursor records endpoint kind, server, actor membership
-incarnation, observed revision string, and the page anchor; selected-member
-cursors also bind the selected membership ID. It is a position, not an
-authorization credential or signed token. Every continuation first checks the
-actor's current membership in an active server and current role-read authority.
-It then resolves the selected membership where applicable, checks cursor scope
-and revision, and resolves the anchor only inside that scope. A scoped revision
-mismatch returns
-`409 {"detail":"Member read version conflict"}`; discard accumulated
-assignment IDs and restart from page one. A malformed or foreign cursor or a
-missing scoped anchor returns
-`422 {"detail":"Invalid member read cursor"}`. A missing or departed selected
-membership returns the non-disclosing member 404 after actor authorization.
+El cursor opaco y acotado registra el tipo de endpoint, el servidor, la
+encarnación de membresía del actor, el string de la revisión observada y el ancla
+de la página; los cursores de miembro seleccionado también fijan el ID de la
+membresía seleccionada. Es una posición, no una credencial de autorización ni un
+token firmado. Cada continuación primero verifica la membresía actual del actor en
+un servidor activo y su autoridad actual para leer roles.
+Después resuelve la membresía seleccionada cuando corresponde, verifica el alcance
+y la revisión del cursor y resuelve el ancla solo dentro de ese alcance. Una
+discrepancia de revisión dentro del alcance devuelve
+`409 {"detail":"Member read version conflict"}`; descartá los IDs de asignaciones
+acumulados y reiniciá desde la página uno. Un cursor malformado o ajeno, o un
+ancla faltante dentro del alcance, devuelve
+`422 {"detail":"Invalid member read cursor"}`. Una membresía seleccionada faltante
+o que se fue devuelve el 404 de miembro que no revela información, después de la
+autorización del actor.
 
-Member discovery is a current keyset enumeration, not a roster snapshot held
-across requests. No roster lock survives between pages; access-version checks
-detect versioned changes, and a disappeared anchor requires restart. A selected
-member's role IDs are a partial ascending UUID page. Consumers have the
-complete assignment set only after receiving every compatible page through
-`next_cursor: null`; the terminal page does not include earlier IDs. In
-contrast, the permission presentation is the full current grant union on every
-page and does not depend on the role-ID limit.
+El descubrimiento de miembros es una enumeración keyset actual, no un snapshot
+del roster que se mantiene entre solicitudes. Ningún lock del roster sobrevive
+entre páginas; las verificaciones de versión de acceso detectan los cambios
+versionados, y un ancla que desapareció obliga a reiniciar. Los IDs de roles de un
+miembro seleccionado son una página parcial de UUID en orden ascendente. Los
+consumers tienen el conjunto completo de asignaciones solo después de recibir
+todas las páginas compatibles hasta `next_cursor: null`; la página final no
+incluye los IDs anteriores. En cambio, la presentación de permisos es la unión
+completa actual de concesiones en cada página y no depende del límite de IDs de
+roles.
 
-Mute expiry is time-dependent even inside a repeatable-read row snapshot.
-Servers captures one PostgreSQL wall-clock instant and uses it for the
-exclusive expiry test and `evaluated_at`. When a mute naturally expires,
-`send_messages` and `speak` eligibility can change while
-`Server.access_version` remains equal. A client uses the latest successful
-presentation and must not treat a matching revision as a permission lease.
-The [member read and refresh sequence](../architecture.md#member-read-and-refresh-flow)
-shows the separate fresh read after a committed assignment mutation. A failed
-or cancelled refresh does not undo that commit and does not authorize an
-automatic mutation retry.
+El vencimiento de un silenciamiento depende del tiempo incluso dentro de un
+snapshot de filas de repeatable read.
+Servers captura un único instante de reloj de pared de PostgreSQL y lo usa para la
+prueba exclusiva de vencimiento y para `evaluated_at`. Cuando un silenciamiento
+vence naturalmente, la habilitación para `send_messages` y `speak` puede cambiar
+mientras `Server.access_version` sigue igual. Un cliente usa la última
+presentación exitosa y no debe tratar una revisión coincidente como un lease de
+permisos.
+La [secuencia de lectura y refresco de miembros](../architecture.md#flujo-de-lectura-y-actualización-de-miembros)
+muestra la lectura nueva y separada después de una mutación de asignación
+commiteada. Un refresco fallido o cancelado no deshace ese commit y no autoriza un
+reintento automático de la mutación.
 
-### Future invalidation and membership ordering
+### Invalidación futura y orden de membresía
 
-A future invalidation consumer retains the highest permission-invalidation
-version per server and applies invalidation before recording or acknowledging an
-event:
+Un futuro consumer de invalidación conserva la versión de invalidación de permisos
+más alta por servidor y aplica la invalidación antes de registrar o confirmar
+(ack) un evento:
 
-- An exact duplicate ID with identical content is harmless.
-- A lower version is stale and must not restore older state.
-- An equivalent invalidation at the same version is harmless. Reusing an ID
-  with different content or reusing a version for conflicting content is a
-  permanent contract failure, not a grant.
-- A higher version invalidates the complete server scope. Gaps are allowed;
-  receivers do not need deltas for skipped versions.
-- Versioning cannot repair missed delivery. Every new access decision still
-  requires a fresh authoritative check through Servers.
+- Un ID exactamente duplicado con contenido idéntico es inofensivo.
+- Una versión menor está desactualizada y no debe restaurar un estado anterior.
+- Una invalidación equivalente con la misma versión es inofensiva. Reutilizar un
+  ID con contenido distinto o reutilizar una versión para contenido en conflicto
+  es una falla permanente del contrato, no una concesión.
+- Una versión mayor invalida el alcance completo del servidor. Se permiten huecos;
+  los receptores no necesitan deltas para las versiones salteadas.
+- El versionado no puede reparar una entrega perdida. Cada nueva decisión de
+  acceso sigue requiriendo una verificación autoritativa nueva a través de
+  Servers.
 
-Membership projection keeps its separate server/user ordering and membership
-incarnation. A higher permission, suspension, or deletion version must never
-suppress a delayed membership event merely because its server-wide version is
-lower. For example, if member-present `servers.membership_changed.v1` version
-11 is followed by permission invalidation version 12, but version 12 arrives
-first, the permission consumer invalidates server state and the membership
-projection may still apply version 11 to establish that member's still-current
-incarnation. It must not lower the permission consumer's version 12 high-water
-mark. Permission invalidation is not `present=false`: it does not change the
-membership ID or overwrite the last membership-event version.
+La proyección de membresía mantiene su orden separado por servidor/usuario y su
+encarnación de membresía. Una versión mayor de permisos, suspensión o eliminación
+nunca debe suprimir un evento de membresía demorado solo porque su versión de
+alcance de servidor es menor. Por ejemplo, si a `servers.membership_changed.v1`
+con miembro presente versión 11 le sigue la invalidación de permisos versión 12,
+pero la versión 12 llega primero, el consumer de permisos invalida el estado del
+servidor y la proyección de membresía todavía puede aplicar la versión 11 para
+establecer la encarnación aún vigente de ese miembro. No debe bajar la marca
+máxima (high-water mark) de versión 12 del consumer de permisos. La invalidación
+de permisos no es `present=false`: no cambia el ID de membresía ni sobrescribe la
+última versión de evento de membresía.
 
-No durable permission receiver, recovery mechanism, dead-letter queue, or new
-broker queue is introduced by this contract.
+Este contrato no introduce ningún receptor durable de permisos, mecanismo de
+recuperación, dead-letter queue ni nueva cola del broker.
 
-### Consumer compatibility and limits
+### Compatibilidad de consumers y límites
 
-Notifications' existing fresh single-channel and text-visibility calls
-continue to enforce current Servers access for new requests. Its page adapter
-requires one membership ID and `access_version` across a visibility lookup; a
-version change between pages fails the lookup rather than combining mixed
-snapshots. A role removing `view_channels` does not itself remove active
-membership or read history: inaccessible channels are filtered by the fresh
-visibility decision.
+Las llamadas existentes de Notifications que consultan en el momento el canal
+único y la visibilidad de texto siguen aplicando el acceso actual de Servers para
+las nuevas solicitudes. Su adaptador de páginas requiere un único ID de membresía
+y `access_version` a lo largo de una consulta de visibilidad; un cambio de versión
+entre páginas hace fallar la consulta en lugar de combinar snapshots mezclados. Un
+rol que quita `view_channels` no quita por sí mismo la membresía activa ni el
+historial de lectura: los canales inaccesibles se filtran mediante la decisión de
+visibilidad nueva.
 
-Notifications currently consumes `servers.membership_changed.v1`, not
-`servers.permissions_changed.v1`. Separate consumer work is required if the
-product expects role changes to proactively refresh live unread state without
-waiting for a new snapshot request. That work must define the permission
-listener, projection and invalidation policy, ordering and durability, live
-unread publication, broker topology, and tests. DIS-155 does not provide this
-capability. This contract does not create or refine that follow-up work.
+Notifications actualmente consume `servers.membership_changed.v1`, no
+`servers.permissions_changed.v1`. Hace falta trabajo de consumer separado si el
+producto espera que los cambios de roles refresquen proactivamente el estado de no
+leídos en vivo sin esperar una nueva solicitud de snapshot. Ese trabajo debe
+definir el listener de permisos, la política de proyección e invalidación, el
+orden y la durabilidad, la publicación de no leídos en vivo, la topología del
+broker y los tests. DIS-155 no provee esta capacidad. Este contrato no crea ni
+refina ese trabajo de seguimiento.
 
-Communications can continue making fresh access requests. Proactive invalidation
-of an already-open session for role changes requires separately scoped consumer
-work; this contract does not promise immediate session eviction or client
-refresh. An in-flight request can reflect a previously committed snapshot. No
-cross-service atomic permission lease is introduced. App consumers of the new
-read routes keep revision strings or use lossless integers, never JavaScript
-`Number`; an existing numeric mutation acknowledgement must be parsed
-losslessly or rejected if unsafe before comparison with a read revision. This
-issue changes no App parser.
+Communications puede seguir haciendo solicitudes de acceso nuevas. La
+invalidación proactiva de una sesión ya abierta por cambios de roles requiere
+trabajo de consumer con alcance separado; este contrato no promete el desalojo
+inmediato de la sesión ni el refresco del cliente. Una solicitud en curso puede
+reflejar un snapshot commiteado anteriormente. No se introduce ningún lease de
+permisos atómico entre servicios. Los consumers de App de las nuevas rutas de
+lectura conservan los strings de revisión o usan enteros sin pérdida, nunca
+`Number` de JavaScript; un acuse numérico existente de una mutación debe
+parsearse sin pérdida, o rechazarse si no es seguro, antes de compararlo con una
+revisión de lectura. Este
+issue no cambia ningún parser de App.
 
-## Contract examples and focused checks
+## Ejemplos del contrato y verificaciones focalizadas
 
-The examples in this ADR are illustrative fixtures, not executable validation.
-Focused checks substantiate current access and persistence behavior, DIS-178
-role replacement, and DIS-190 role deletion. Their links identify authored
-coverage sources; they are not a claim that validation passed. No check here
-proves permission-event delivery to RabbitMQ or downstream consumer handling.
+Los ejemplos de este ADR son fixtures ilustrativos, no validación ejecutable.
+Las verificaciones focalizadas respaldan el comportamiento actual de acceso y
+persistencia, el reemplazo de roles de DIS-178 y la eliminación de roles de
+DIS-190. Sus links identifican las fuentes de cobertura escritas; no afirman que
+la validación haya pasado. Ninguna verificación de acá prueba la entrega de
+eventos de permisos a RabbitMQ ni el procesamiento de consumers downstream.
 
-| Case | Existing evidence | Required follow-up evidence |
+| Caso | Evidencia existente | Evidencia de seguimiento requerida |
 | --- | --- | --- |
-| Current owner/admin decisions, explicit grants, cross-server and denied access, role-grant union, channel visibility, membership loss, current version reads, moderation without send, and channel-kind constraints | [Internal access provider tests](../../tests/integration/test_internal_access_provider.py). | No new behavior is claimed by this ADR. |
-| Same-server references, restricted role deletion, positive versions, scoped persistence, and rollback invariants | [Community schema tests](../../tests/integration/test_community_schema.py) and [model tests](../../tests/test_models.py). | These are schema/model evidence, not role mutation or outbox-atomicity evidence. |
-| Permission-event publisher payload mapping and stable retry | [Community event tests](../../tests/modules/community/test_community_events.py) cover the stable event ID, envelope, role payload, UTC timestamp normalization, mute expiry, and retry content using a mocked publisher. | This proves payload construction and the mocked publisher call only; it does not connect to RabbitMQ or exercise a consumer. |
-| Permission replacement, including no-op, stale input, rollback, and edits to unassigned or grant-redundant roles | [Role replacement integration tests](../../tests/integration/test_role_permissions.py) and [role replacement concurrency tests](../../tests/integration/test_role_permission_concurrency.py). | These sources cover checked no-ops, stale-before-no-op conflicts, rollback, server-fenced updates, and one version/event per real edit; they do not establish that validation passed. |
-| Role deletion, including absent targets, cleanup, and repeated requests | [Role-deletion service tests](../../tests/modules/community/test_role_deletion_service.py), [role-deletion integration tests](../../tests/integration/test_role_deletion.py), [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py), and the [Gateway role contract runner](../../scripts/assert-role-catalog-contract.sh) with its [probe](../../scripts/support/role-catalog-probe.py). | DIS-190 covers scoped outcomes, explicit child cleanup, and one access-version increment and event for the committed deletion. Repeating an authorized request returns the absent-role result without another increment or intent. |
-| Deleting multiple assignments and grants advances once and stores one version-13 event | [Role-deletion integration tests](../../tests/integration/test_role_deletion.py) and [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py) cover scoped cleanup and serialization; the exact example remains illustrative. | The integration assertion checks the deletion payload keys and normalized `changed_at`. The stored row does not prove broker delivery. |
-| Concurrent role mutations receive distinct increments; rollback leaves no version or intent | [Role replacement concurrency tests](../../tests/integration/test_role_permission_concurrency.py) and [role-deletion concurrency tests](../../tests/integration/test_role_deletion_concurrency.py). | These sources cover each operation's server-first fence and transaction behavior; they do not establish consumer ordering or delivery completion. |
-| Default-role assignment on a join remains inside its membership event, without a synthetic permission event | Existing join/bootstrap behavior remains owned by DIS-127; default-role selection remains owned by DIS-186. | Permission replacement and deletion do not add per-join events; default selection changes future-join policy and creates no permission event. |
-| Duplicate or reversed delivery, lower/higher versions, gaps, malformed fields, conflicting ID/version, and permission version 12 before membership version 11 | No permission-change consumer is implemented. | Broker delivery, consumer parsing, ordering, and recovery remain separately scoped work. |
+| Decisiones actuales de owner/admin, concesiones explícitas, acceso entre servidores y denegado, unión de concesiones de roles, visibilidad de canales, pérdida de membresía, lecturas de la versión actual, moderación sin envío y restricciones por tipo de canal | [Tests del proveedor interno de acceso](../../tests/integration/test_internal_access_provider.py). | Este ADR no afirma ningún comportamiento nuevo. |
+| Referencias del mismo servidor, eliminación restringida de roles, versiones positivas, persistencia con alcance e invariantes de rollback | [Tests del esquema de comunidad](../../tests/integration/test_community_schema.py) y [tests de modelos](../../tests/test_models.py). | Son evidencia de esquema/modelo, no evidencia de mutación de roles ni de atomicidad del outbox. |
+| Mapeo del payload del publisher de eventos de permisos y reintento estable | Los [tests de eventos de comunidad](../../tests/modules/community/test_community_events.py) cubren el ID de evento estable, el envelope, el payload de rol, la normalización de timestamps UTC, el vencimiento de silenciamientos y el contenido de los reintentos usando un publisher con mock. | Esto prueba solo la construcción del payload y la llamada al publisher con mock; no se conecta a RabbitMQ ni ejercita un consumer. |
+| Reemplazo de permisos, incluidos no-op, entrada desactualizada, rollback y ediciones de roles sin asignar o con concesiones redundantes | [Tests de integración del reemplazo de roles](../../tests/integration/test_role_permissions.py) y [tests de concurrencia del reemplazo de roles](../../tests/integration/test_role_permission_concurrency.py). | Estas fuentes cubren no-ops verificados, conflictos por desactualización antes del no-op, rollback, actualizaciones con barrera de servidor y una versión/evento por cada edición real; no establecen que la validación haya pasado. |
+| Eliminación de roles, incluidos objetivos ausentes, limpieza y solicitudes repetidas | [Tests del servicio de eliminación de roles](../../tests/modules/community/test_role_deletion_service.py), [tests de integración de eliminación de roles](../../tests/integration/test_role_deletion.py), [tests de concurrencia de eliminación de roles](../../tests/integration/test_role_deletion_concurrency.py) y el [runner del contrato de roles de Gateway](../../scripts/assert-role-catalog-contract.sh) con su [sonda](../../scripts/support/role-catalog-probe.py). | DIS-190 cubre resultados con alcance, limpieza explícita de hijos y un incremento de versión de acceso y un evento para la eliminación commiteada. Repetir una solicitud autorizada devuelve el resultado de rol ausente sin otro incremento ni intención. |
+| Eliminar varias asignaciones y concesiones avanza una vez y guarda un evento de versión 13 | Los [tests de integración de eliminación de roles](../../tests/integration/test_role_deletion.py) y los [tests de concurrencia de eliminación de roles](../../tests/integration/test_role_deletion_concurrency.py) cubren la limpieza con alcance y la serialización; el ejemplo exacto sigue siendo ilustrativo. | La aserción de integración verifica las claves del payload de eliminación y el `changed_at` normalizado. La fila guardada no prueba la entrega en el broker. |
+| Las mutaciones de roles concurrentes reciben incrementos distintos; el rollback no deja versión ni intención | [Tests de concurrencia del reemplazo de roles](../../tests/integration/test_role_permission_concurrency.py) y [tests de concurrencia de eliminación de roles](../../tests/integration/test_role_deletion_concurrency.py). | Estas fuentes cubren la barrera que empieza por el servidor y el comportamiento transaccional de cada operación; no establecen el orden en los consumers ni que la entrega se haya completado. |
+| La asignación del rol predeterminado en una unión sigue dentro de su evento de membresía, sin un evento sintético de permisos | El comportamiento existente de unión/arranque sigue siendo responsabilidad de DIS-127; la selección del rol predeterminado sigue siendo responsabilidad de DIS-186. | El reemplazo de permisos y la eliminación no agregan eventos por unión; la selección del predeterminado cambia la política de futuras uniones y no crea ningún evento de permisos. |
+| Entrega duplicada o invertida, versiones menores/mayores, huecos, campos malformados, ID/versión en conflicto, y versión de permisos 12 antes de la versión de membresía 11 | No hay ningún consumer de cambios de permisos implementado. | La entrega en el broker, el parseo en el consumer, el orden y la recuperación siguen siendo trabajo con alcance separado. |
 
-DIS-178 and DIS-190 integration tests cover their scoped producers,
-transactions, and server-fence behavior. The focused event tests cover
-canonical envelope construction and mocked publisher calls. Neither proves
-RabbitMQ delivery, and no downstream consumer test proves access invalidation;
-those capabilities remain outside this service contract.
+Los tests de integración de DIS-178 y DIS-190 cubren sus productores con alcance,
+las transacciones y el comportamiento de la barrera de servidor. Los tests
+focalizados de eventos cubren la construcción del envelope canónico y las llamadas
+al publisher con mock. Ninguno prueba la entrega en RabbitMQ, y ningún test de
+consumer downstream prueba la invalidación de acceso; esas capacidades quedan
+fuera de este contrato de servicio.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. No comparable option outside the record is
-added here.
+**Registrada** marca una opción que este registro o un documento enlazado ya
+rechaza; el motivo se toma de ahí. No se agrega acá ninguna opción comparable que
+esté fuera del registro.
 
-- **Recorded — computing before-and-after effective permissions, or publishing
-  affected-member lists.** Effective access combines overlapping roles with
-  owner and administrator bypass, so a per-member result means enumerating
-  members and computing each one's permissions. The server-wide fence keeps one
-  event with a fixed payload per real change, at the price of harmless extra
-  invalidation ("Wire contract and scope").
-- **Recorded — one version increment and one event per removed assignment when
-  a role is deleted.** A deletion advances `access_version` once and stores one
-  event, however many assignments or grants it removes ("Mutation-to-version
-  matrix").
-- **Recorded — using `Role.version` as the access revision.** It protects
-  optimistic edits and deletion of one role row; it is not a member access
-  version and does not replace the server counter ("Context and current
-  behavior").
-- **Recorded — a permission-diff service, injection seam, generic event
-  framework or new persistence module.** The mutations reuse the existing
-  models, operation-scoped session, outbox and transport ("Transactions,
-  concurrency, and publication").
-- **Recorded — a synthetic permission event when the default role changes, or
-  on every join.** Default selection is future-join policy and rewrites no
-  current assignment; a join already carries its bootstrap assignment inside
+- **Registrada — calcular los permisos efectivos antes y después, o publicar
+  listas de miembros afectados.** El acceso efectivo combina roles superpuestos
+  con el salteo de owner y administrador, así que un resultado por miembro implica
+  enumerar miembros y calcular los permisos de cada uno. La barrera de alcance de
+  servidor mantiene un evento con payload fijo por cada cambio real, a cambio de
+  una invalidación extra inofensiva ("Contrato de transmisión y alcance").
+- **Registrada — un incremento de versión y un evento por cada asignación quitada
+  cuando se elimina un rol.** Una eliminación avanza `access_version` una vez y
+  guarda un evento, sin importar cuántas asignaciones o concesiones quite ("Matriz
+  de mutación a versión").
+- **Registrada — usar `Role.version` como revisión de acceso.** Protege las
+  ediciones optimistas y la eliminación de una fila de rol; no es una versión de
+  acceso del miembro y no reemplaza el contador del servidor ("Contexto y
+  comportamiento actual").
+- **Registrada — un servicio de diff de permisos, un punto de inyección, un
+  framework de eventos genérico o un nuevo módulo de persistencia.** Las
+  mutaciones reutilizan los modelos existentes, la sesión con alcance de
+  operación, el outbox y el transporte ("Transacciones, concurrencia y
+  publicación").
+- **Registrada — un evento sintético de permisos cuando cambia el rol
+  predeterminado, o en cada unión.** La selección del predeterminado es una
+  política para futuras uniones y no reescribe ninguna asignación actual; una
+  unión ya lleva su asignación de arranque dentro de
   `servers.membership_changed.v1`.
-- **Recorded — a signed cursor, or a cursor used as a credential.** The cursor
-  is a position; every continuation rechecks the actor's current membership and
-  read authority ("Read snapshots and continuation").
-- **Recorded — numeric JSON for read revisions.** Read responses and cursors use
-  canonical decimal strings because a signed 64-bit revision must not pass
-  through JavaScript `Number`.
-- **Recorded — a cross-service permission lease or promised session eviction.**
-  No lease is introduced; every new access decision needs a fresh authoritative
-  check through Servers ("Consumer compatibility and limits").
+- **Registrada — un cursor firmado, o un cursor usado como credencial.** El cursor
+  es una posición; cada continuación vuelve a verificar la membresía actual del
+  actor y su autoridad de lectura ("Snapshots de lectura y continuación").
+- **Registrada — JSON numérico para las revisiones de lectura.** Las respuestas de
+  lectura y los cursores usan strings decimales canónicos porque una revisión de
+  64 bits con signo no debe pasar por `Number` de JavaScript.
+- **Registrada — un lease de permisos entre servicios o un desalojo de sesión
+  prometido.** No se introduce ningún lease; cada nueva decisión de acceso
+  necesita una verificación autoritativa nueva a través de Servers
+  ("Compatibilidad de consumers y límites").
 
-Source has moved since this record was written, without changing the decision:
+El código fuente cambió desde que se escribió este registro, sin cambiar la
+decisión:
 
-- Channel role overrides with deny rules now exist
-  ([ADR 0011](0011-channel-role-overrides.md), `ChannelRoleOverride` in
-  [`models.py`](../../app/modules/community/models.py)). The statement that the
-  model has no deny rows or channel overrides describes the earlier model.
-- Communications now binds `servers.permissions_changed.v1` on each instance's
-  revocation queue (`app/integrations/rabbitmq.py` in `discordia-communications`),
-  so "No permission-change consumer is implemented" no longer holds for
-  Communications. Notifications' main source still has no consumer for this
-  event.
+- Ahora existen los overrides de roles por canal con reglas de denegación
+  ([ADR 0011](0011-channel-role-overrides.md), `ChannelRoleOverride` en
+  [`models.py`](../../app/modules/community/models.py)). La afirmación de que el
+  modelo no tiene filas de denegación ni overrides de canal describe el modelo
+  anterior.
+- Communications ahora hace binding de `servers.permissions_changed.v1` en la cola
+  de revocación de cada instancia (`app/integrations/rabbitmq.py` en
+  `discordia-communications`), así que "No hay ningún consumer de cambios de
+  permisos implementado" ya no es cierto para Communications. El código principal
+  de Notifications todavía no tiene un consumer para este evento.
 
-## Consequences
+## Consecuencias
 
-- Each committed real access-bearing mutation advances `Server.access_version`
-  once and stores exactly one `servers.permissions_changed.v1` intent; checked
-  no-ops and rolled-back commands change neither.
-- The server-wide fence is conservative. Edits to unassigned or grant-redundant
-  roles still invalidate, in exchange for no effective-permission comparison or
-  member-by-member fan-out.
-- A successful HTTP mutation proves only the Servers commit. Publication is at
-  least once, may repeat the same event ID, and guarantees neither per-server
-  order, contiguous versions, nor completed downstream handling.
-- Revisions are snapshot markers, not leases. Natural mute expiry can change
-  `send_messages` and `speak` eligibility at an unchanged `access_version`, and
-  every new access decision still needs a fresh check through Servers.
-- Proactive refresh of Notifications' live unread state and immediate eviction
-  of already-open sessions need separately scoped consumer work.
-- Clients must keep read revisions as strings or lossless integers, never
-  JavaScript `Number`.
+- Cada mutación real, commiteada y que afecta el acceso avanza
+  `Server.access_version` una vez y guarda exactamente una intención
+  `servers.permissions_changed.v1`; los no-ops verificados y los comandos
+  revertidos no cambian ninguna de las dos cosas.
+- La barrera de alcance de servidor es conservadora. Las ediciones de roles sin
+  asignar o con concesiones redundantes igual invalidan, a cambio de no tener una
+  comparación de permisos efectivos ni un fan-out miembro por miembro.
+- Una mutación HTTP exitosa solo prueba el commit de Servers. La publicación es al
+  menos una vez, puede repetir el mismo ID de evento y no garantiza ni orden por
+  servidor, ni versiones contiguas, ni procesamiento downstream completo.
+- Las revisiones son marcadores de snapshot, no leases. El vencimiento natural de
+  un silenciamiento puede cambiar la habilitación para `send_messages` y `speak`
+  con un `access_version` sin cambios, y cada nueva decisión de acceso sigue
+  necesitando una verificación nueva a través de Servers.
+- El refresco proactivo del estado de no leídos en vivo de Notifications y el
+  desalojo inmediato de sesiones ya abiertas necesitan trabajo de consumer con
+  alcance separado.
+- Los clientes deben conservar las revisiones de lectura como strings o enteros
+  sin pérdida, nunca como `Number` de JavaScript.

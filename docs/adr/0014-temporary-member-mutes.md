@@ -1,109 +1,109 @@
-# ADR 0014: Model temporary member mutes as current access restrictions
+# ADR 0014: Modelar los silenciamientos temporales de miembros como restricciones de acceso actuales
 
-_Numbering note: this record was `0005-temporary-member-mutes.md` until 2026-12-04. It was renumbered because `0005-server-icon-creation.md` already used 0005; the content is unchanged._
+_Nota de numeración: este registro era `0005-temporary-member-mutes.md` hasta el 2026-12-04. Se renumeró porque `0005-server-icon-creation.md` ya usaba el 0005; el contenido no cambia._
 
-## Context
+## Contexto
 
-Roles describe a member's durable community capabilities, but a temporary mute
-must suppress message sending and voice transmission without rewriting those
-grants. The restriction must expire even if no scheduler runs, survive broker
-outages, remain retry-safe under concurrent moderator commands, and never follow
-a user into a later membership incarnation.
+Los roles describen las capacidades duraderas de un miembro en la comunidad, pero un silenciamiento temporal
+tiene que suprimir el envío de mensajes y la transmisión de voz sin reescribir esos
+grants. La restricción tiene que vencer aunque no se ejecute ningún scheduler, sobrevivir a caídas
+del broker, seguir siendo segura ante reintentos con comandos de moderadores concurrentes y nunca seguir
+a un usuario a una encarnación posterior de la membresía.
 
-Communications needs an invalidation signal for active connections, while Servers
-must remain the permission authority. Admission to a voice channel and permission
-to transmit audio are distinct decisions: listening can remain allowed while
-speaking is temporarily restricted.
+Communications necesita una señal de invalidación para las conexiones activas, mientras que Servers
+tiene que seguir siendo la autoridad de permisos. La admisión a un canal de voz y el permiso
+para transmitir audio son decisiones distintas: escuchar puede seguir permitido mientras
+hablar está restringido temporalmente.
 
-## Decision
+## Decisión
 
-Store each mute in `member_mutes` and attach it to the target's composite
-`(server_id, membership_id)` identity. Membership deletion cascades the mute, so
-a later rejoin receives a new identity and cannot inherit the restriction. Keep
-the actor, request identity, optional reason, expiry, and revocation fields; do
-not edit any role or role grant.
+Guardar cada silenciamiento en `member_mutes` y asociarlo a la identidad compuesta
+`(server_id, membership_id)` del objetivo. La eliminación de la membresía elimina en cascada el silenciamiento, así que
+una reincorporación posterior recibe una identidad nueva y no puede heredar la restricción. Conservar
+los campos de actor, identidad del request, motivo opcional, vencimiento y revocación; no
+editar ningún rol ni grant de rol.
 
-Serialize mute mutations with the existing server-first lock order. An exact
-`(server, actor, request_id)` retry returns the retained result. While another
-row is effective, a different creation conflicts. Revocation addresses one mute
-ID and is idempotent for that retained row, so it cannot revoke a newer mute by
-accident.
+Serializar las mutaciones de silenciamientos con el orden de locks existente que empieza por el servidor. Un reintento exacto
+de `(server, actor, request_id)` devuelve el resultado conservado. Mientras otra
+fila está vigente, una creación distinta entra en conflicto. La revocación apunta al ID de un
+silenciamiento y es idempotente para esa fila conservada, así que no puede revocar por
+accidente un silenciamiento más nuevo.
 
-Resolve the restriction in the same PostgreSQL statement as current membership,
-role grants, and channel kind. An unrevoked mute is effective only while
-`expires_at > clock_timestamp()`. It denies `send_messages` on text channels and
-`speak` on voice channels, including owner and administrator grant shortcuts.
-It does not deny `view_channels`, `connect_voice`, or `add_reactions`.
-A muted member may react when the independent reaction grant and visibility
-requirements hold; reaction permission does not imply message-sending permission. Expiry therefore needs no
-punctual cleanup job.
+Resolver la restricción en la misma sentencia de PostgreSQL que la membresía actual,
+los grants de roles y el tipo de canal. Un silenciamiento no revocado está vigente solo mientras
+`expires_at > clock_timestamp()`. Deniega `send_messages` en canales de texto y
+`speak` en canales de voz, incluidos los atajos de grants de owner y administrador.
+No deniega `view_channels`, `connect_voice` ni `add_reactions`.
+Un miembro silenciado puede reaccionar cuando se cumplen el grant de reacción independiente y los requisitos
+de visibilidad; el permiso de reacción no implica permiso para enviar mensajes. Por lo tanto, el vencimiento no necesita
+ningún job de limpieza puntual.
 
-Applying and manually revoking a mute increment `Server.access_version` and add
-`servers.permissions_changed.v1` to the outbox in the same transaction. The
-event includes the target user and membership, `send_messages` and `speak`, the
-restriction state, `effective_until`, actor, change time, and access version.
-It is an invalidation notice: consumers tolerate duplicate stable event IDs and
-requery Servers. `effective_until` lets a consumer schedule a fresh decision,
-because natural expiry emits no punctual event. `access_version` describes a
-committed change; it is not a permanent authorization lease.
+Aplicar y revocar manualmente un silenciamiento incrementan `Server.access_version` y agregan
+`servers.permissions_changed.v1` al outbox en la misma transacción. El
+evento incluye el usuario y la membresía objetivo, `send_messages` y `speak`, el
+estado de la restricción, `effective_until`, el actor, la hora del cambio y la versión de acceso.
+Es un aviso de invalidación: los consumidores toleran IDs de evento estables duplicados y
+vuelven a consultar a Servers. `effective_until` le permite a un consumidor programar una decisión nueva,
+porque el vencimiento natural no emite ningún evento puntual. `access_version` describe un
+cambio commiteado; no es un lease de autorización permanente.
 
-## Consequences
+## Consecuencias
 
-- Current access decisions restore the underlying grants at the exact expiry
-  boundary without a worker deleting or updating the row.
-- Retained rows support retry and revocation audit until their membership is
-  deleted. The partial lookup index covers unrevoked rows without embedding
-  wall-clock time in an unsafe uniqueness predicate.
-- Broker failure does not roll back accepted moderation. Delivery is at least
-  once, and publication success does not prove that an active connection was
-  revalidated.
-- Servers can ship before DIS-217: older Communications versions ignore the new
-  routing key. Active socket revalidation belongs to DIS-217, and client controls
-  belong to DIS-218.
-- Migration `0007_member_mutes` is additive and adds no dependency or environment
-  variable. Deploy the migration and matching Servers image together because
-  readiness requires the exact head, table, and index. Downgrade deletes mute
-  history; after real use, prefer a forward fix.
+- Las decisiones de acceso actuales restauran los grants subyacentes en el límite exacto del
+  vencimiento sin que un worker elimine o actualice la fila.
+- Las filas conservadas soportan reintentos y la auditoría de revocaciones hasta que se elimina su membresía.
+  El índice parcial de búsqueda cubre las filas no revocadas sin incluir
+  la hora de reloj en un predicado de unicidad inseguro.
+- Una falla del broker no hace rollback de la moderación aceptada. La entrega es al menos
+  una vez, y que la publicación tenga éxito no prueba que una conexión activa se haya
+  revalidado.
+- Servers puede publicarse antes de DIS-217: las versiones anteriores de Communications ignoran la nueva
+  routing key. La revalidación de sockets activos corresponde a DIS-217, y los controles del cliente
+  corresponden a DIS-218.
+- La migración `0007_member_mutes` es aditiva y no agrega ninguna dependencia ni variable de
+  entorno. Deployá la migración y la imagen de Servers correspondiente juntas, porque
+  la readiness requiere el head, la tabla y el índice exactos. El downgrade elimina el historial
+  de silenciamientos; después de un uso real, preferí un arreglo hacia adelante.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento enlazado ya rechaza;
+el motivo se toma de ahí. **Comparable** marca una opción técnicamente comparable
+descartada por la restricción citada; el repositorio no registra que se haya
+evaluado cuando se tomó la decisión.
 
-- **Recorded — muting by editing or removing the member's roles or grants.** The
-  restriction must suppress sending and speaking without rewriting durable
-  grants ("Context"), so no role or role grant is edited and expiry restores the
-  underlying grants without a write.
-- **Recorded — a scheduler or cleanup job that ends mutes.** The restriction
-  must expire even if no scheduler runs. The access query compares `expires_at`
-  with `clock_timestamp()`, so expiry needs no punctual job.
-- **Recorded — attaching the mute to the user ID.** A mute must never follow a
-  user into a later membership incarnation. It is bound to
-  `(server_id, membership_id)` and is deleted with that membership.
-- **Recorded — a uniqueness rule that embeds the current time.** The partial
-  index covers unrevoked rows without wall-clock time in a uniqueness predicate
-  ("Consequences"); the single effective mute is decided under the server lock.
-- **Recorded — a `servers.permissions_changed.v1` event at natural expiry.**
-  Natural expiry emits no such event. `effective_until` lets a consumer schedule
-  its own fresh decision, and `access_version` is not an authorization lease.
-- **Comparable — keeping the mute state in Communications, which owns the
-  sockets.** Servers must remain the permission authority and Communications
-  receives only an invalidation signal ("Context"). The
-  [engineering standards](../../../discordia-infra/docs/engineering-standards.md#security-and-errors)
-  keep authorization in the service that owns the resource.
+- **Registrada — silenciar editando o quitando los roles o grants del miembro.** La
+  restricción tiene que suprimir el envío y el habla sin reescribir grants
+  duraderos ("Contexto"), así que no se edita ningún rol ni grant de rol y el vencimiento restaura los
+  grants subyacentes sin una escritura.
+- **Registrada — un scheduler o un job de limpieza que termine los silenciamientos.** La restricción
+  tiene que vencer aunque no se ejecute ningún scheduler. La consulta de acceso compara `expires_at`
+  con `clock_timestamp()`, así que el vencimiento no necesita ningún job puntual.
+- **Registrada — asociar el silenciamiento al ID de usuario.** Un silenciamiento nunca debe seguir a un
+  usuario a una encarnación posterior de la membresía. Está ligado a
+  `(server_id, membership_id)` y se elimina con esa membresía.
+- **Registrada — una regla de unicidad que incluya la hora actual.** El índice
+  parcial cubre las filas no revocadas sin la hora de reloj en un predicado de unicidad
+  ("Consecuencias"); el único silenciamiento vigente se decide bajo el lock del servidor.
+- **Registrada — un evento `servers.permissions_changed.v1` en el vencimiento natural.**
+  El vencimiento natural no emite ese evento. `effective_until` le permite a un consumidor programar
+  su propia decisión nueva, y `access_version` no es un lease de autorización.
+- **Comparable — mantener el estado del silenciamiento en Communications, que es dueño de los
+  sockets.** Servers tiene que seguir siendo la autoridad de permisos y Communications
+  recibe solo una señal de invalidación ("Contexto"). Los
+  [estándares de ingeniería](../../../discordia-infra/docs/engineering-standards.md#security-and-errors)
+  mantienen la autorización en el servicio que es dueño del recurso.
 
-Source has moved since this record was written, without changing the decision:
+El código fuente cambió desde que se escribió este registro, sin cambiar la decisión:
 
-- Servers now also writes a `server.member.mute_updated` live event for natural
-  expiry when the mute is created, scheduled for the deadline and published by
-  the existing outbox worker
-  ([`live_events.py`](../../app/modules/community/live_events.py)). It is a
-  client cue; access is still restored by the query above, and no
-  `servers.permissions_changed.v1` event is emitted at expiry.
-- Communications now binds `servers.permissions_changed.v1` on each instance's
-  revocation queue (`app/integrations/rabbitmq.py` in `discordia-communications`),
-  so the DIS-217 revalidation named in "Consequences" exists.
+- Servers ahora también escribe un evento en vivo `server.member.mute_updated` para el vencimiento
+  natural cuando se crea el silenciamiento, programado para el vencimiento y publicado por
+  el worker de outbox existente
+  ([`live_events.py`](../../app/modules/community/live_events.py)). Es una
+  señal para el cliente; el acceso se sigue restaurando mediante la consulta anterior, y no se emite ningún
+  evento `servers.permissions_changed.v1` en el vencimiento.
+- Communications ahora vincula `servers.permissions_changed.v1` en la cola de
+  revocación de cada instancia (`app/integrations/rabbitmq.py` en `discordia-communications`),
+  así que la revalidación de DIS-217 mencionada en "Consecuencias" existe.
