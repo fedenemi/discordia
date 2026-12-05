@@ -1,35 +1,35 @@
-# ADR 0002: Durable notification purge for terminal server deletion
+# ADR 0002: Purga duradera de notificaciones ante la eliminación terminal de un servidor
 
-- Status: Accepted
-- Date: 2026-10-13
+- Estado: aceptada
+- Fecha: 2026-10-13
 - Issue: DIS-227
-- Related: DIS-225, DIS-226, DIS-40
+- Relacionadas: DIS-225, DIS-226, DIS-40
 
-## Context
+## Contexto
 
-Servers owns the server lifecycle, channels, roles, memberships, and invitations.
-Notifications owns only derived activity, read, membership-scope, channel-deletion,
-and unread-publication state. When staff confirms irreversible deletion in Servers,
-Notifications must remove all of those projections without deleting from Servers or
-Communications databases. RabbitMQ delivery is at least once, instances may restart,
-and older activity or membership events may arrive after the deletion event.
+Servers es dueño del ciclo de vida de los servidores, los canales, los roles, las membresías y las invitaciones.
+Notifications es dueño solo del estado derivado de actividad, lectura, alcance de membresía, eliminación de canales
+y publicación de no leídos. Cuando el staff confirma una eliminación irreversible en Servers,
+Notifications tiene que borrar todas esas proyecciones sin eliminar nada de las bases de datos de Servers ni de
+Communications. La entrega de RabbitMQ es at-least-once, las instancias se pueden reiniciar,
+y eventos de actividad o de membresía más viejos pueden llegar después del evento de eliminación.
 
-A bulk `DELETE WHERE server_id = ?` is therefore insufficient: without a durable
-terminal fence, a late event can recreate state after cleanup and after Servers has
-accepted an acknowledgement.
+Por lo tanto, un `DELETE WHERE server_id = ?` masivo no alcanza: sin una barrera terminal
+duradero, un evento tardío puede recrear estado después de la limpieza y después de que Servers
+aceptó una confirmación.
 
-## Decision
+## Decisión
 
-Notifications consumes the DIS-225 canonical `servers.server_deleted.v1` envelope.
-The payload contains `server_id`, positive `access_version`, `requested_by_user_id`,
-and `requested_at`. The envelope ID is the idempotency and correlation key. Before
-the listener acknowledges RabbitMQ, one PostgreSQL transaction inserts a permanent
-`server_deletions` row with a preallocated stable acknowledgement ID. Exact replay
-is accepted; changed immutable data for an existing server or source ID is rejected
-to the server-deletion DLQ.
+Notifications consume el sobre canónico `servers.server_deleted.v1` de DIS-225.
+El payload contiene `server_id`, un `access_version` positivo, `requested_by_user_id`
+y `requested_at`. El ID del sobre es la clave de idempotencia y de correlación. Antes de que
+el listener confirme a RabbitMQ, una transacción de PostgreSQL inserta una fila permanente en
+`server_deletions` con un ID de confirmación estable preasignado. Un replay exacto
+se acepta; los datos inmutables cambiados para un servidor o ID de origen existente se rechazan
+hacia la DLQ de eliminación de servidores.
 
-The tombstone is both recovery state and the local terminal fence. It is never
-removed and no restore transition exists.
+El tombstone es a la vez estado de recuperación y la barrera terminal local. Nunca se
+elimina y no existe ninguna transición de restauración.
 
 ```mermaid
 sequenceDiagram
@@ -51,31 +51,31 @@ sequenceDiagram
     N->>D: mark stable ack published
 ```
 
-## Concurrency and lock order
+## Concurrencia y orden de locks
 
-Every state-creating or state-advancing path acquires
-`pg_advisory_xact_lock(hashtextextended(server_id::text, 2))` before its existing
-membership, channel, row, or unread-admission locks. Server-deletion intake and
-cleanup use the same lock. The global order is therefore:
+Todo camino que crea o avanza estado adquiere
+`pg_advisory_xact_lock(hashtextextended(server_id::text, 2))` antes de sus locks existentes
+de membresía, canal, fila o admisión de no leídos. La ingesta y la limpieza de la eliminación de servidores
+usan el mismo lock. Por lo tanto, el orden global es:
 
-1. server deletion lock;
-2. membership identity/incarnation locks when applicable;
-3. channel activity lock or projection rows;
-4. unread outbox admission lock when a mutation emits an invalidation.
+1. lock de eliminación de servidor;
+2. locks de identidad/encarnación de membresía, cuando corresponde;
+3. lock de actividad de canal o filas de proyección;
+4. lock de admisión al outbox de no leídos, cuando una mutación emite una invalidación.
 
-If a writer wins first, its row commits before the fence and remains eligible for
-the purge. If deletion wins first, the writer observes the tombstone and performs
-no mutation (or returns the existing missing/deleted classification for request-time
-read progress). This prevents a late message, membership, channel deletion, channel
-read, or mark-all batch from resurrecting state. Read-only unread snapshots also
-take the server lock and reject a fenced projection. New unread-publication scans
-exclude fenced servers.
+Si un escritor gana primero, su fila hace commit antes de la barrera y queda habilitada para
+la purga. Si la eliminación gana primero, el escritor observa el tombstone y no realiza
+ninguna mutación (o devuelve la clasificación existente de inexistente/eliminado para el progreso de lectura
+en tiempo de solicitud). Esto evita que un mensaje tardío, una membresía, una eliminación de canal, una lectura de canal
+o un lote de marcado de todo como leído resuciten estado. Los snapshots de no leídos de solo lectura también
+toman el lock del servidor y rechazan una proyección bloqueada. Los nuevos recorridos de publicación de no leídos
+excluyen los servidores bloqueados.
 
-## Bounded cleanup and acknowledgement
+## Limpieza acotada y confirmación
 
-The worker scans durable `cleaning` rows in bounded keyset pages. Each selected
-server runs in its own transaction and deletes no more than 100 rows from one stage
-before checking whether that stage is empty. Foreign-key-safe stage order is:
+El worker recorre las filas duraderas en estado `cleaning` en páginas keyset acotadas. Cada servidor
+seleccionado corre en su propia transacción y elimina como máximo 100 filas de una etapa
+antes de verificar si esa etapa está vacía. El orden de etapas seguro respecto de las claves foráneas es:
 
 1. `channel_reads`;
 2. `channel_deletion_acks`;
@@ -83,53 +83,68 @@ before checking whether that stage is empty. Foreign-key-safe stage order is:
 4. `membership_read_scopes`;
 5. `unread_publication_outbox`.
 
-Locked rows are skipped and remain visible to a later retry. One failing server is
-logged and does not prevent another from advancing. Once all five tables contain no
-rows for the server, the fence transaction records `completed_at` and changes its
-status from `cleaning` to `pending`.
+Las filas bloqueadas se saltean y siguen visibles para un reintento posterior. Un servidor que falla se
+loguea y no impide que otro avance. Una vez que ninguna de las cinco tablas contiene
+filas para el servidor, la transacción de la barrera registra `completed_at` y cambia su
+estado de `cleaning` a `pending`.
 
-The worker publishes `notifications.server_state_deleted.v1` only from completed
-rows. Its payload is `server_id`, `source_event_id`, and `completed_at`; its event ID
-was allocated at initial intake. A broker ACK plus no unroutable return changes the
-row to `published`. Nacks, returns, timeouts, and transport errors keep it pending.
-A crash after broker confirmation but before the database update can republish the
-same event ID, which is the intended at-least-once contract expected by Servers.
+El worker publica `notifications.server_state_deleted.v1` solo a partir de filas
+completadas. Su payload es `server_id`, `source_event_id` y `completed_at`; su ID de evento
+se asignó en la ingesta inicial. Un ACK del broker sin retorno por no enrutable cambia la
+fila a `published`. Los nacks, los retornos, los timeouts y los errores de transporte la mantienen pendiente.
+Un crash después de la confirmación del broker pero antes de la actualización de la base de datos puede volver a publicar el
+mismo ID de evento, que es el contrato at-least-once previsto que espera Servers.
 
-## Recovery and deployment
+## Recuperación y despliegue
 
-PostgreSQL owns every recovery decision. After restart, `cleaning` rows resume at
-the first nonempty stage and `pending` rows republish the same acknowledgement.
-No in-memory cursor is authoritative; it only provides scan fairness.
+PostgreSQL es dueño de cada decisión de recuperación. Después de un reinicio, las filas `cleaning` retoman en
+la primera etapa no vacía y las filas `pending` vuelven a publicar la misma confirmación.
+Ningún cursor en memoria es autoritativo; solo aporta equidad en el recorrido.
 
-Deploy the additive V3 migration before the Notifications runtime. The runtime role
-receives only SELECT/INSERT/UPDATE/DELETE on `server_deletions`; the migration role
-retains schema ownership. The new listener is readiness-critical, so an instance is
-not ready until V3, both server-deletion indexes, and an active consumer are present.
-There are no new environment variables or feature flags. Because deletion is
-irreversible, rollback means restoring the previous binary while retaining V3 and
-the durable tombstones; it never means deleting fences or reconstructing projections.
+Deployá la migración aditiva V3 antes del runtime de Notifications. El rol de runtime
+recibe solo SELECT/INSERT/UPDATE/DELETE sobre `server_deletions`; el rol de migración
+conserva la propiedad del esquema. El nuevo listener es crítico para la readiness, así que una instancia
+no está lista hasta que estén presentes V3, ambos índices de eliminación de servidores y un consumer activo.
+No hay nuevas variables de entorno ni feature flags. Como la eliminación es
+irreversible, un rollback significa restaurar el binario anterior conservando V3 y
+los tombstones duraderos; nunca significa eliminar barreras ni reconstruir proyecciones.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- One channel-deletion event per channel: scales with channel count, duplicates
-  orchestration in Servers, and can expose partial completion.
-- Direct deletion from Servers into the Notifications database: violates service
-  ownership and couples credentials and schemas across repositories.
-- Delete without a tombstone: late at-least-once events can recreate activity,
-  membership scopes, reads, or outbox work.
-- One unbounded transaction: holds locks for server size and makes retries expensive.
-- Remove the fence after acknowledgement: silently introduces a restore path and
-  makes delayed events unsafe again.
-- Generate a new acknowledgement ID on every retry: prevents deterministic
-  deduplication by Servers.
+- Un evento de eliminación de canal por cada canal: escala con la cantidad de canales, duplica
+  la orquestación en Servers y puede exponer una finalización parcial.
+- Eliminación directa desde Servers en la base de datos de Notifications: viola la propiedad
+  de los servicios y acopla credenciales y esquemas entre repositorios.
+- Eliminar sin tombstone: eventos at-least-once tardíos pueden recrear actividad,
+  alcances de membresía, lecturas o trabajo del outbox.
+- Una única transacción sin límites: retiene locks en proporción al tamaño del servidor y encarece los reintentos.
+- Quitar la barrera después de la confirmación: introduce silenciosamente un camino de restauración y
+  vuelve a hacer inseguros los eventos demorados.
+- Generar un ID de confirmación nuevo en cada reintento: impide la deduplicación
+  determinística por parte de Servers.
 
-## Verification
+## Consecuencias
 
-- Contract tests parse and reserialize the shared DIS-225 fixtures and reject wrong
-  versions, malformed IDs/timestamps, scalar coercion, and duplicate keys.
-- Workflow integration uses real PostgreSQL and RabbitMQ to prove exact replay,
-  conflict dead-lettering, target-only cleanup, late-event fencing, and correlated ack.
-- Restart integration proves a pending acknowledgement keeps its event ID and source
-  correlation across process contexts.
-- Migration, runtime-role, and readiness suites verify V3 constraints, least
-  privilege, required indexes, and the active listener.
+- Un servidor eliminado nunca puede recuperar estado en Notifications: los eventos tardíos o repetidos
+  se encuentran con la barrera permanente y no cambian nada.
+- `server_deletions` crece en una fila por servidor eliminado y nunca se poda.
+  Un rollback conserva la migración V3 y sus tombstones.
+- Todo camino que crea estado toma primero el advisory lock por servidor, así que la eliminación
+  se serializa brevemente con los escritores del mismo servidor.
+- La limpieza es eventual: las filas desaparecen en lotes de como máximo 100 por etapa. Servers
+  recibe la confirmación solo después de que las cinco tablas están vacías.
+- La confirmación es at-least-once con un ID de evento estable, así que Servers tiene que
+  deduplicar por ese ID.
+- El listener de eliminación de servidores es crítico para la readiness: una instancia sin V3, los
+  índices o un consumer activo no está lista.
+
+## Verificación
+
+- Los tests de contrato parsean y vuelven a serializar los fixtures compartidos de DIS-225 y rechazan
+  versiones incorrectas, IDs/timestamps mal formados, la coerción de escalares y las claves duplicadas.
+- La integración del flujo usa PostgreSQL y RabbitMQ reales para probar el replay exacto,
+  el envío a dead-letter de conflictos, la limpieza solo del objetivo, la barrera de eventos tardíos y la confirmación correlacionada.
+- La integración de reinicio prueba que una confirmación pendiente conserva su ID de evento y la correlación
+  con el origen entre contextos de proceso.
+- Las suites de migración, rol de runtime y readiness verifican las restricciones de V3, el mínimo
+  privilegio, los índices requeridos y el listener activo.
