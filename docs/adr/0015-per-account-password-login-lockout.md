@@ -1,83 +1,83 @@
-# ADR 0015: Per-account password-login lockout
+# ADR 0015: Bloqueo del login con contraseña por cuenta
 
-- Status: Accepted
-- Date: 2026-12-03
+- Estado: aceptada
+- Fecha: 2026-12-03
 
-## Context
+## Contexto
 
-The authentication guidelines require login rate limiting per IP and per account.
-Gateway limits `POST /api/v1/users/sessions` to 10 requests per minute per client
-IP, but it cannot limit per account: it has no trusted account identity before the
-password is verified, and reading the email at the edge would add sensitive body
-handling there (see Gateway architecture, "Rate limiting"). An attacker who spreads
-guesses for one account over many addresses was therefore bounded only by Argon2id
-cost. Recovery requests, device PINs and 2FA challenges already had their own
-Users-owned limits; password login had none.
+Las pautas de autenticación exigen rate limiting del login por IP y por cuenta.
+Gateway limita `POST /api/v1/users/sessions` a 10 requests por minuto por IP de
+cliente, pero no puede limitar por cuenta: no tiene una identidad de cuenta confiable antes de que
+se verifique la contraseña, y leer el email en el borde agregaría allí manejo de cuerpos
+sensibles (ver la arquitectura de Gateway, "Rate limiting"). Por lo tanto, un atacante que reparte
+intentos para una cuenta entre muchas direcciones estaba acotado solo por el costo de
+Argon2id. Las solicitudes de recuperación, los PIN de dispositivo y los challenges de 2FA ya tenían sus propios
+límites a cargo de Users; el login con contraseña no tenía ninguno.
 
-## Decision
+## Decisión
 
-Users counts consecutive wrong passwords per account in two columns on `users`
-(`password_failed_attempts`, `password_locked_until`), added by migration
+Users cuenta las contraseñas incorrectas consecutivas por cuenta en dos columnas de `users`
+(`password_failed_attempts`, `password_locked_until`), agregadas por la migración
 `0012_password_login_lockout`.
 
-- Attempts one to four store the new count. The fifth also stores
+- Los intentos uno a cuatro guardan el nuevo conteo. El quinto además guarda
   `password_locked_until = now + 15 minutes`.
-- While the lock runs, every password login for that account is rejected, including
-  one with the correct password, and the stored state is not changed.
-- After the lock expires, the next wrong password starts again at one.
-- A correct password outside a lock clears both fields in the same transaction that
-  inserts the session or the 2FA challenge. A password reset clears them too.
+- Mientras dura el bloqueo, se rechaza todo login con contraseña para esa cuenta, incluido
+  uno con la contraseña correcta, y el estado guardado no cambia.
+- Después de que vence el bloqueo, la siguiente contraseña incorrecta vuelve a empezar en uno.
+- Una contraseña correcta fuera de un bloqueo borra ambos campos en la misma transacción que
+  inserta la sesión o el challenge de 2FA. Un restablecimiento de contraseña también los borra.
 
-The count is read and written inside the existing login transaction, after the
-account row is locked `FOR UPDATE`. Concurrent attempts are therefore counted one
-at a time. The failure is committed first and the error is raised afterwards,
-because raising inside the transaction would roll the count back.
+El conteo se lee y se escribe dentro de la transacción de login existente, después de que la
+fila de la cuenta se bloquea `FOR UPDATE`. Por lo tanto, los intentos concurrentes se cuentan de a
+uno. La falla se confirma primero y el error se lanza después,
+porque lanzarlo dentro de la transacción haría rollback del conteo.
 
-Every rejection keeps the public `401 invalid_credentials`. Argon2id verification
-still runs for a locked account, so a locked account does not answer faster than a
-wrong password. The limit and duration are the same as the device PIN lockout
-(ADR 0012) and are module constants, not configuration.
+Todo rechazo mantiene el `401 invalid_credentials` público. La verificación Argon2id
+igual se ejecuta para una cuenta bloqueada, así que una cuenta bloqueada no responde más rápido que una
+contraseña incorrecta. El límite y la duración son los mismos que los del bloqueo del PIN de dispositivo
+(ADR 0012) y son constantes del módulo, no configuración.
 
-## Alternatives
+## Alternativas
 
-- **Limit per account at Gateway.** Rejected for the reasons in the context: no
-  trusted identity at the edge, and the email would have to be parsed there.
-- **Counters in application memory.** No migration, but the count is lost on every
-  restart and differs between replicas. The deployed service sleeps when idle, so
-  an attacker could reset the count by waiting.
-- **Return `423` with `retry_at`, as the PIN flow does.** Friendlier to the owner,
-  but it tells anyone who submits an email that the account exists and is locked.
-  A device credential is secret; an email is not.
-- **Progressive delay instead of a lock.** Holding requests open ties up workers,
-  and a delay stored per account needs the same columns as a lock.
-- **CAPTCHA after some failures.** Needs an external provider and client work on
-  Web and Android.
-- **A separate attempts table.** Supports sliding windows, but needs cleanup and a
-  second lock. One row that login already locks is enough for this rule.
+- **Limitar por cuenta en Gateway.** Rechazada por los motivos del contexto: no hay
+  identidad confiable en el borde, y el email tendría que parsearse allí.
+- **Contadores en la memoria de la aplicación.** Sin migración, pero el conteo se pierde en cada
+  reinicio y difiere entre réplicas. El servicio deployado se duerme cuando está inactivo, así que
+  un atacante podría reiniciar el conteo esperando.
+- **Devolver `423` con `retry_at`, como hace el flujo de PIN.** Más amigable para el dueño,
+  pero le dice a cualquiera que envíe un email que la cuenta existe y está bloqueada.
+  Una credencial de dispositivo es secreta; un email no.
+- **Demora progresiva en lugar de un bloqueo.** Mantener los requests abiertos ocupa workers,
+  y una demora guardada por cuenta necesita las mismas columnas que un bloqueo.
+- **CAPTCHA después de algunas fallas.** Necesita un proveedor externo y trabajo en los clientes de
+  Web y Android.
+- **Una tabla de intentos separada.** Soporta ventanas deslizantes, pero necesita limpieza y un
+  segundo bloqueo. Una fila que el login ya bloquea es suficiente para esta regla.
 
-## Consequences
+## Consecuencias
 
-- Anyone who knows an email can keep that account's password login locked by
-  sending five wrong passwords every 15 minutes. The owner can still sign in with
-  Google or a device PIN, and a password reset lifts the lock. This is the accepted
-  cost of not revealing the lock.
-- The owner is not told to wait: a locked account looks like a wrong password.
-- A wrong password for a known account now commits a small write that an unknown
-  email does not. Argon2id dominates the response time; this is not a
-  constant-time guarantee.
-- The lock covers `POST /api/v1/users/sessions` only. The first Google link to an
-  existing account also checks the Discordia password and is bounded only by
-  Gateway's per-IP limit.
-- Migration `0012_password_login_lockout` adds two columns with constant defaults
-  and two check constraints to `users`; it does not rewrite rows and needs no new
-  grant. Readiness requires the new revision. Downgrade drops the columns, so
-  active locks are lost.
+- Cualquiera que conozca un email puede mantener bloqueado el login con contraseña de esa cuenta
+  enviando cinco contraseñas incorrectas cada 15 minutos. El dueño igual puede iniciar sesión con
+  Google o con un PIN de dispositivo, y un restablecimiento de contraseña levanta el bloqueo. Este es el costo
+  aceptado de no revelar el bloqueo.
+- Al dueño no se le dice que espere: una cuenta bloqueada se ve como una contraseña incorrecta.
+- Una contraseña incorrecta para una cuenta conocida ahora confirma una pequeña escritura que un email
+  desconocido no. Argon2id domina el tiempo de respuesta; esto no es una
+  garantía de tiempo constante.
+- El bloqueo cubre solo `POST /api/v1/users/sessions`. La primera vinculación con Google a una
+  cuenta existente también verifica la contraseña de Discordia y está acotada solo por el
+  límite por IP de Gateway.
+- La migración `0012_password_login_lockout` agrega dos columnas con valores por defecto constantes
+  y dos restricciones check a `users`; no reescribe filas y no necesita ningún permiso
+  nuevo. La readiness requiere la nueva revisión. El downgrade elimina las columnas, así que
+  se pierden los bloqueos activos.
 
-## Verification
+## Verificación
 
-Unit tests cover counting, the lock at the fifth failure, rejection of a correct
-password during a lock without extending it, restart after expiry, and the reset on
-success with and without 2FA. PostgreSQL integration tests run five concurrent wrong
-passwords against real Argon2id material, check the stored lock, the rejected
-correct password, recovery after expiry, the check constraints and the reset by
-password recovery.
+Los tests unitarios cubren el conteo, el bloqueo en la quinta falla, el rechazo de una contraseña
+correcta durante un bloqueo sin extenderlo, el reinicio después del vencimiento y el reinicio ante
+un éxito con y sin 2FA. Los tests de integración con PostgreSQL ejecutan cinco contraseñas incorrectas
+concurrentes contra material Argon2id real, verifican el bloqueo guardado, la contraseña
+correcta rechazada, la recuperación después del vencimiento, las restricciones check y el reinicio por
+la recuperación de contraseña.

@@ -1,121 +1,121 @@
-# ADR 0008: Partial profile updates and immutable avatar uploads
+# ADR 0008: Actualizaciones parciales de perfil y subidas inmutables de avatar
 
-- Status: Proposed with the reviewed profile implementation
-- Issue: DIS-109; local configuration: DIS-105
+- Estado: propuesta junto con la implementación de perfil revisada
+- Issue: DIS-109; configuración local: DIS-105
 
-## Context
+## Contexto
 
-People edit their own profile text and avatar image through one request
-(`PATCH /api/v1/users/me/profile` in `app/modules/profile/router.py`). Avatar
-files live with an external image provider, Cloudinary, which is reached over
-the network and cannot take part in a database transaction. Uploaded bytes are
-untrusted, so their declared type and size cannot be relied on, and two edits of
-the same profile can arrive at the same time. The caller's identity must come
-from the Gateway-validated session, and CI and local development must work
-without a paid provider account.
+Las personas editan el texto de su propio perfil y su imagen de avatar a través de un único request
+(`PATCH /api/v1/users/me/profile` en `app/modules/profile/router.py`). Los archivos de
+avatar viven en un proveedor externo de imágenes, Cloudinary, al que se accede por
+la red y que no puede participar en una transacción de base de datos. Los bytes subidos no son
+confiables, así que no se puede confiar en su tipo y tamaño declarados, y dos ediciones del
+mismo perfil pueden llegar al mismo tiempo. La identidad del llamador debe provenir
+de la sesión validada por Gateway, y CI y el desarrollo local deben funcionar
+sin una cuenta paga del proveedor.
 
-## Decision
+## Decisión
 
-Users owns profile data and avatar uploads. Clients send multipart PATCH requests
-through Gateway using the current session. Gateway strips bearer and spoofed
-identity headers, validates current session state, and supplies the confirmed user
-ID. The existing Users ingress credential protects that header on public production
-backends; a local diagnostic port remains a trusted-network boundary.
+Users es dueño de los datos de perfil y de las subidas de avatar. Los clientes envían requests PATCH multipart
+a través de Gateway usando la sesión actual. Gateway quita el bearer y los encabezados de identidad
+falsificados, valida el estado actual de la sesión y provee el ID de usuario
+confirmado. La credencial de ingreso existente de Users protege ese encabezado en los
+backends públicos de producción; un puerto local de diagnóstico sigue siendo un límite de red confiable.
 
-Text is validated before provider work. MIME is checked against decoded JPEG,
-PNG, or WebP data; byte and pixel bounds control compressed and decoded sizes.
-Empty form values retain their meaning: a blank bio clears it, a blank name fails,
-and absence leaves the field unchanged. No fields means no write or version bump.
+El texto se valida antes del trabajo con el proveedor. El MIME se verifica contra los datos JPEG,
+PNG o WebP decodificados; los límites de bytes y píxeles controlan los tamaños comprimidos y decodificados.
+Los valores vacíos del formulario conservan su significado: una bio vacía la borra, un nombre vacío falla,
+y la ausencia deja el campo sin cambios. Sin campos no hay escritura ni incremento de versión.
 
-Cloudinary uploads use unique, immutable public IDs and per-request credentials.
-Overwrite-in-place was rejected because a later database rollback would still
-change the currently displayed avatar, and simultaneous uploads could replace
-each other's content independently of the database order. The repository locks
-one profile row, changes only supplied fields, increments its version, and returns
-a snapshot constructed before releasing the lock. This is serialized partial
-writing, not client-side optimistic version matching.
+Las subidas a Cloudinary usan public IDs únicos e inmutables y credenciales por request.
+Se rechazó sobrescribir en el lugar porque un rollback posterior de la base de datos igual
+cambiaría el avatar que se muestra actualmente, y las subidas simultáneas podrían reemplazar
+el contenido de las otras de forma independiente del orden de la base de datos. El repositorio bloquea
+una fila de perfil, cambia solo los campos provistos, incrementa su versión y devuelve
+un snapshot construido antes de liberar el bloqueo. Esto es escritura parcial
+serializada, no coincidencia optimista de versiones del lado del cliente.
 
-## Failure and resource boundaries
+## Límites de fallas y recursos
 
-Provider upload precedes the database transaction, so provider failures leave the
-profile untouched and no database lock is held during network I/O. Missing profiles
-are rejected before uploading and rechecked during persistence. A failed database
-commit preserves the previous reference and image, but can leave an unreferenced
-new asset. Replaced assets and orphans are retained; safe retention/deletion policy
-is deferred and no distributed transaction is claimed.
+La subida al proveedor precede a la transacción de base de datos, así que las fallas del proveedor dejan el
+perfil intacto y no se mantiene ningún bloqueo de base de datos durante la E/S de red. Los perfiles inexistentes
+se rechazan antes de subir y se vuelven a verificar durante la persistencia. Un commit de base de datos
+fallido preserva la referencia y la imagen anteriores, pero puede dejar un nuevo asset
+sin referencia. Los assets reemplazados y huérfanos se conservan; la política segura de retención/borrado
+se posterga y no se pretende ninguna transacción distribuida.
 
-The synchronous SDK runs in a bounded worker pool with a two-second socket timeout;
-cancellation does not release its capacity until that worker finishes. This is a
-socket deadline, not an exact end-to-end latency guarantee. There are no implicit
-application upload retries. Provider replies must contain an HTTPS delivery URL
-for the configured account; exceptions and credential-bearing details do not
-reach the caller. Credentials are optional as a complete group, so unrelated Users
-capabilities and CI do not depend on a paid external account.
+El SDK sincrónico se ejecuta en un pool de workers acotado con un timeout de socket de dos segundos;
+la cancelación no libera su capacidad hasta que ese worker termina. Esto es un
+plazo de socket, no una garantía exacta de latencia de punta a punta. No hay reintentos implícitos de subida
+en la aplicación. Las respuestas del proveedor deben contener una URL de entrega HTTPS
+para la cuenta configurada; las excepciones y los detalles que llevan credenciales no
+llegan al llamador. Las credenciales son opcionales como grupo completo, así que las capacidades
+no relacionadas de Users y CI no dependen de una cuenta externa paga.
 
-Local Infra Compose can select a small HTTP image origin when Cloudinary
-credentials are absent. It implements the same create-only avatar-storage
-contract and keeps files in a persistent development volume. Users authenticates
-uploads over the Compose network and persists a separate loopback browser URL,
-or an exact `CDN_ALLOWED_LAN_IPV4` origin for opted-in local device testing.
-Infra discovers that address and refreshes it before startup; Users validates
-the exact host and URL shape. The opt-in is forbidden in production.
-The local origin deliberately has no image transformation, edge cache, or cleanup
-policy, and production configuration rejects it. Complete Cloudinary credentials
-select the real provider when both are configured for local development.
+El Compose local de Infra puede seleccionar un pequeño origen HTTP de imágenes cuando faltan las credenciales
+de Cloudinary. Implementa el mismo contrato de almacenamiento de avatares solo de creación
+y guarda los archivos en un volumen de desarrollo persistente. Users autentica
+las subidas sobre la red de Compose y persiste una URL de navegador de loopback separada,
+o un origen exacto `CDN_ALLOWED_LAN_IPV4` para pruebas opcionales en dispositivos locales.
+Infra descubre esa dirección y la actualiza antes del arranque; Users valida
+el host exacto y la forma de la URL. La opción está prohibida en producción.
+El origen local deliberadamente no tiene transformación de imágenes, cache en el borde ni política
+de limpieza, y la configuración de producción lo rechaza. Las credenciales completas de Cloudinary
+seleccionan el proveedor real cuando ambos están configurados para el desarrollo local.
 
-## Verification
+## Verificación
 
-Tests cover actual image decoding, field presence, trusted identity, safe provider
-failures, real SDK multipart HTTP to a local stub, immutable IDs, and PostgreSQL
-persistence, failed uploads, disjoint concurrent writes, and per-request snapshots.
-Live provider-account verification remains separate from isolated CI. Server icons
-and client edit-screen integration are not implemented by this Users capability.
+Los tests cubren la decodificación real de imágenes, la presencia de campos, la identidad confiable, las fallas seguras
+del proveedor, HTTP multipart real del SDK contra un stub local, los ID inmutables y la persistencia en
+PostgreSQL, las subidas fallidas, las escrituras concurrentes disjuntas y los snapshots por request.
+La verificación con la cuenta real del proveedor sigue separada del CI aislado. Los íconos de servidor
+y la integración con la pantalla de edición del cliente no están implementados por esta capacidad de Users.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento vinculado ya rechaza;
+el motivo se toma de allí. **Comparable** marca una opción técnicamente comparable
+descartada por la restricción citada; el repositorio no registra que se haya
+evaluado cuando se tomó la decisión.
 
-- **Recorded — overwriting the avatar in place under a stable public ID.** A
-  later database rollback would still change the displayed avatar, and
-  simultaneous uploads could replace each other's content independently of the
-  database order ("Decision").
-- **Recorded — client-side optimistic version matching.** The repository locks
-  one profile row and writes only the supplied fields; this is serialized
-  partial writing, not version matching.
-- **Recorded — uploading inside the database transaction.** The upload comes
-  first, so a provider failure leaves the profile untouched and no database lock
-  is held during network I/O ("Failure and resource boundaries").
-- **Recorded — a distributed transaction or automatic cleanup of replaced and
-  orphaned assets.** None is claimed; retention and deletion policy is deferred.
-- **Recorded — automatic upload retries.** There are no implicit application
-  retries; the SDK call has a two-second socket timeout in a bounded worker pool.
-- **Recorded — mandatory provider credentials.** They are optional as a complete
-  group so unrelated Users capabilities and CI do not depend on a paid external
-  account.
-- **Recorded — trusting the declared MIME type.** MIME is checked against the
-  decoded JPEG, PNG or WebP data, with byte and pixel bounds.
-- **Comparable — direct client-to-provider uploads, with Users storing only the
-  returned URL.** The decision validates decoded image data and size bounds
-  inside Users before any provider work, uses provider credentials per request
-  on the server, and accepts only a delivery URL for the configured account. A
-  direct upload would move the bytes past those checks.
+- **Registrada — sobrescribir el avatar en el lugar bajo un public ID estable.** Un
+  rollback posterior de la base de datos igual cambiaría el avatar mostrado, y
+  las subidas simultáneas podrían reemplazar el contenido de las otras de forma independiente del
+  orden de la base de datos ("Decisión").
+- **Registrada — coincidencia optimista de versiones del lado del cliente.** El repositorio bloquea
+  una fila de perfil y escribe solo los campos provistos; esto es escritura parcial
+  serializada, no coincidencia de versiones.
+- **Registrada — subir dentro de la transacción de base de datos.** La subida va
+  primero, así que una falla del proveedor deja el perfil intacto y no se mantiene ningún bloqueo de base de datos
+  durante la E/S de red ("Límites de fallas y recursos").
+- **Registrada — una transacción distribuida o la limpieza automática de assets reemplazados y
+  huérfanos.** No se pretende ninguna; la política de retención y borrado se posterga.
+- **Registrada — reintentos automáticos de subida.** No hay reintentos implícitos
+  en la aplicación; la llamada al SDK tiene un timeout de socket de dos segundos en un pool de workers acotado.
+- **Registrada — credenciales del proveedor obligatorias.** Son opcionales como grupo
+  completo para que las capacidades no relacionadas de Users y CI no dependan de una cuenta
+  externa paga.
+- **Registrada — confiar en el tipo MIME declarado.** El MIME se verifica contra los
+  datos JPEG, PNG o WebP decodificados, con límites de bytes y píxeles.
+- **Comparable — subidas directas del cliente al proveedor, con Users guardando solo la
+  URL devuelta.** La decisión valida los datos de imagen decodificados y los límites de tamaño
+  dentro de Users antes de cualquier trabajo con el proveedor, usa credenciales del proveedor por request
+  en el servidor y acepta solo una URL de entrega para la cuenta configurada. Una
+  subida directa haría que los bytes pasaran por fuera de esas verificaciones.
 
-## Consequences
+## Consecuencias
 
-- Each edit changes only the supplied fields under one profile-row lock and
-  increments the version; a request without fields writes nothing.
-- Every new avatar is a new immutable asset. Replaced assets and orphans from
-  failed commits accumulate until a retention and deletion policy exists.
-- A provider failure leaves the profile untouched and is reported without
-  credential details (`502` from `avatar_upload_error_handler` in
-  `app/modules/profile/router.py`); there are no automatic retries.
-- Upload time is bounded by a two-second socket deadline, not end to end, and a
-  cancelled request keeps its worker slot until the SDK call finishes.
-- The local Compose image origin has no transformation, edge cache or cleanup,
-  and production configuration rejects it; live Cloudinary behavior is verified
-  separately from CI.
+- Cada edición cambia solo los campos provistos bajo un bloqueo de una fila de perfil e
+  incrementa la versión; un request sin campos no escribe nada.
+- Cada nuevo avatar es un nuevo asset inmutable. Los assets reemplazados y los huérfanos de
+  commits fallidos se acumulan hasta que exista una política de retención y borrado.
+- Una falla del proveedor deja el perfil intacto y se informa sin
+  detalles de credenciales (`502` desde `avatar_upload_error_handler` en
+  `app/modules/profile/router.py`); no hay reintentos automáticos.
+- El tiempo de subida está acotado por un plazo de socket de dos segundos, no de punta a punta, y un
+  request cancelado conserva su lugar de worker hasta que termina la llamada al SDK.
+- El origen local de imágenes de Compose no tiene transformación, cache en el borde ni limpieza,
+  y la configuración de producción lo rechaza; el comportamiento real de Cloudinary se verifica
+  por separado del CI.

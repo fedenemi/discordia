@@ -1,94 +1,94 @@
-# ADR 0013: TOTP challenges and recovery codes
+# ADR 0013: Challenges TOTP y códigos de recuperación
 
-- Status: Accepted
-- Date: 2026-10-22
+- Estado: aceptada
+- Fecha: 2026-10-22
 - Issue: DIS-329
 
-## Context
+## Contexto
 
-Password login currently creates a session in the same transaction that rechecks the
-password snapshot. With account-level 2FA, a correct password must prove only the first
-factor: no access token, refresh token, or session may exist until TOTP or a recovery
-code also succeeds. TOTP seeds must remain recoverable for verification, while recovery
-codes and challenges should not be usable after a database disclosure.
+Actualmente el login con contraseña crea una sesión en la misma transacción que vuelve a verificar el
+snapshot de la contraseña. Con 2FA a nivel de cuenta, una contraseña correcta debe probar solo el primer
+factor: no puede existir ningún access token, refresh token ni sesión hasta que TOTP o un código de
+recuperación también tengan éxito. Las semillas TOTP deben seguir siendo recuperables para la verificación, mientras que los códigos
+de recuperación y los challenges no deberían ser utilizables después de una filtración de la base de datos.
 
-The design must preserve cookie/body refresh delivery, bound repeated guesses across
-processes and restarts, prevent concurrent reuse, leave Google and PIN login unchanged,
-and avoid revoking existing sessions on activation or disable.
+El diseño debe preservar la entrega del refresh por cookie/cuerpo, acotar los intentos repetidos entre
+procesos y reinicios, evitar la reutilización concurrente, dejar sin cambios el login con Google y con PIN,
+y evitar revocar las sesiones existentes al activar o desactivar.
 
-## Decision
+## Decisión
 
-### Protected enrollment
+### Enrolamiento protegido
 
-Users keeps one configuration per account. Starting setup stores a ten-minute pending
-seed encrypted with AES-256-GCM under a dedicated runtime key. Ciphertext is bound to
-the account UUID as authenticated data. The response contains a standard `otpauth://`
-URI; clients render QR images because Users does not own presentation.
+Users mantiene una configuración por cuenta. Iniciar la configuración guarda una semilla pendiente de diez minutos
+cifrada con AES-256-GCM bajo una clave de ejecución dedicada. El texto cifrado se vincula al
+UUID de la cuenta como dato autenticado. La respuesta contiene una URI estándar `otpauth://`;
+los clientes generan las imágenes QR porque Users no es dueño de la presentación.
 
-A valid six-digit SHA-1 TOTP within one 30-second clock step activates the row. The
-accepted counter becomes the initial replay boundary. The same transaction inserts ten
-recovery-code digests, while plaintext codes are returned once after commit. Each code
-contains 128 random bits, so SHA-256 lookup is appropriate without password hashing.
+Un TOTP SHA-1 válido de seis dígitos dentro de un paso de reloj de 30 segundos activa la fila. El
+contador aceptado se convierte en el límite inicial contra replay. La misma transacción inserta diez
+digests de códigos de recuperación, mientras que los códigos en texto plano se devuelven una sola vez después del commit. Cada código
+contiene 128 bits aleatorios, así que la búsqueda por SHA-256 es apropiada sin hash de contraseñas.
 
-### First-factor challenge
+### Challenge del primer factor
 
-The password-login snapshot includes whether the configuration is active and the locked
-recheck must observe the same value. For an active account, login inserts a five-minute
-challenge instead of a session. The client holds 256 random bits; persistence retains
-only SHA-256, the account, proven security version, expiry, failure count, and requested
-refresh delivery. A later password reset, suspension, or other version change makes
-that first-factor proof stale. Pending setup does not change login.
+El snapshot del login con contraseña incluye si la configuración está activa, y la reverificación
+bajo bloqueo debe observar el mismo valor. Para una cuenta activa, el login inserta un challenge de cinco minutos
+en lugar de una sesión. El cliente guarda 256 bits aleatorios; la persistencia conserva
+solo el SHA-256, la cuenta, la versión de seguridad probada, el vencimiento, el conteo de fallas y la entrega
+del refresh solicitada. Un restablecimiento de contraseña posterior, una suspensión u otro cambio de versión vuelve
+desactualizada esa prueba del primer factor. Una configuración pendiente no cambia el login.
 
-### Atomic completion
+### Finalización atómica
 
-Second-factor verification derives the challenge digest, resolves its owner, and locks
-account, challenge, configuration, then recovery code. A valid TOTP advances the last
-accepted counter; a valid recovery code marks that row consumed. That write, challenge
-consumption, and ordinary session insertion share one transaction. Concurrent attempts
-therefore have one winner, and signing or persistence failure rolls every effect back.
+La verificación del segundo factor deriva el digest del challenge, resuelve su dueño y bloquea
+la cuenta, el challenge, la configuración y luego el código de recuperación. Un TOTP válido avanza el último
+contador aceptado; un código de recuperación válido marca esa fila como consumida. Esa escritura, el consumo
+del challenge y la inserción común de la sesión comparten una transacción. Por lo tanto, los intentos concurrentes
+tienen un único ganador, y una falla de firma o de persistencia hace rollback de todos los efectos.
 
-Wrong factors increment a durable per-challenge counter. The fifth failure consumes
-the challenge. Invalid, expired, consumed, exhausted, inactive, and cryptographically
-unavailable state always fails without a session. TOTP decryption failures return a
-neutral unavailable error and never fall back to password-only login.
+Los factores incorrectos incrementan un contador durable por challenge. La quinta falla consume
+el challenge. Un estado inválido, vencido, consumido, agotado, inactivo o criptográficamente
+no disponible siempre falla sin sesión. Las fallas de descifrado de TOTP devuelven un
+error neutral de no disponible y nunca recurren a un login solo con contraseña.
 
-### Disable
+### Desactivación
 
-Disable verifies the current password after a detached account read, then locks and
-rechecks that password/security snapshot before deleting configuration, recovery codes,
-and outstanding challenges. It does not increment the security version or revoke
-existing sessions because DIS-329 explicitly excludes that behavior.
+La desactivación verifica la contraseña actual después de una lectura desacoplada de la cuenta, luego bloquea y
+vuelve a verificar ese snapshot de contraseña/seguridad antes de borrar la configuración, los códigos de recuperación
+y los challenges pendientes. No incrementa la versión de seguridad ni revoca
+las sesiones existentes porque DIS-329 excluye explícitamente ese comportamiento.
 
-## Rejected alternatives
+## Alternativas rechazadas
 
-- Storing a TOTP seed hash cannot work because verification requires the seed.
-- Plaintext seeds make a database disclosure immediately usable in authenticator apps.
-- Storing plaintext challenges or recovery codes unnecessarily retains live bearers.
-- Encoding first-factor proof in a self-contained signed token cannot persist attempts
-  or guarantee one-time use without another authoritative state store.
-- Creating a temporary session after password verification risks treating incomplete
-  authentication as identity and complicates every session consumer.
-- In-memory attempt counters diverge across replicas and disappear on restart.
-- Consuming a recovery code before or after session creation in separate transactions
-  permits loss or concurrent reuse.
+- Guardar un hash de la semilla TOTP no puede funcionar porque la verificación requiere la semilla.
+- Las semillas en texto plano hacen que una filtración de la base de datos sea utilizable de inmediato en apps autenticadoras.
+- Guardar challenges o códigos de recuperación en texto plano conserva innecesariamente bearers vigentes.
+- Codificar la prueba del primer factor en un token firmado autocontenido no puede persistir los intentos
+  ni garantizar un único uso sin otro almacén de estado autoritativo.
+- Crear una sesión temporal después de verificar la contraseña arriesga tratar una autenticación
+  incompleta como identidad y complica a cada consumidor de sesiones.
+- Los contadores de intentos en memoria divergen entre réplicas y desaparecen al reiniciar.
+- Consumir un código de recuperación antes o después de crear la sesión en transacciones separadas
+  permite pérdidas o reutilización concurrente.
 
-## Consequences
+## Consecuencias
 
-- Deployments must provide and rotate dedicated encryption material deliberately;
-  removing it fails active 2FA closed.
-- Recovery codes cannot be displayed again. Regeneration is a separate future contract.
-- One authenticator code cannot complete two challenges, even inside the accepted
-  clock window.
-- A losing concurrent recovery attempt records a failure on its own challenge but does
-  not affect the winner's session.
-- Migration `0005_two_factor_authentication` creates three empty tables and indexes,
-  with no existing-row rewrite. Downgrade permanently removes all 2FA state.
+- Los deploys deben proveer y rotar deliberadamente material de cifrado dedicado;
+  quitarlo hace que el 2FA activo falle cerrado.
+- Los códigos de recuperación no pueden volver a mostrarse. La regeneración es un contrato futuro separado.
+- Un mismo código del autenticador no puede completar dos challenges, ni siquiera dentro de la ventana
+  de reloj aceptada.
+- Un intento de recuperación concurrente perdedor registra una falla en su propio challenge pero no
+  afecta la sesión del ganador.
+- La migración `0005_two_factor_authentication` crea tres tablas vacías e índices,
+  sin reescribir filas existentes. El downgrade elimina de forma permanente todo el estado de 2FA.
 
-## Verification
+## Verificación
 
-Unit tests cover RFC-compatible TOTP, encryption binding/tamper detection, secret-safe
-bearers, enrollment lifecycle, password recheck, replay, persistent attempt exhaustion,
-HTTP contracts, validation, and non-cacheable errors. PostgreSQL integration applies
-the real migration, verifies encrypted/digest-only storage, asserts no password session
-is created prematurely, races one recovery code across two challenges, disables 2FA,
-and confirms later password login no longer requests a second factor.
+Los tests unitarios cubren TOTP compatible con el RFC, la vinculación del cifrado y la detección de manipulaciones, bearers
+seguros respecto de secretos, el ciclo de vida del enrolamiento, la reverificación de la contraseña, el replay, el agotamiento persistente de intentos,
+los contratos HTTP, la validación y los errores no cacheables. La integración con PostgreSQL aplica
+la migración real, verifica el almacenamiento solo cifrado/de digests, comprueba que no se cree ninguna sesión por contraseña
+de forma prematura, hace competir un código de recuperación entre dos challenges, desactiva el 2FA
+y confirma que un login posterior con contraseña ya no pide un segundo factor.
