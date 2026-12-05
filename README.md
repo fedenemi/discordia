@@ -1,556 +1,556 @@
 # discordia-users
 
-Owns Discordia accounts, authentication, sessions, and user profiles.
+Es dueño de las cuentas, la autenticación, las sesiones y los perfiles de usuario de Discordia.
 
-Account and profile data share one service and one PostgreSQL database because
-they form a single identity boundary and are read or changed together in common
-flows. Profile capabilities belong in a dedicated module inside this service;
-they are not a separate deployment or database.
+Los datos de cuenta y de perfil comparten un servicio y una base de datos PostgreSQL porque
+forman un único límite de identidad y se leen o modifican juntos en los flujos
+comunes. Las capacidades de perfil pertenecen a un módulo dedicado dentro de este servicio;
+no son un deploy ni una base de datos separados.
 
-See [Architecture](docs/architecture.md) before adding modules or cross-service
-contracts.
+Revisá la [Arquitectura](docs/architecture.md) antes de agregar módulos o contratos
+entre servicios.
 
-## Requirements
+## Requisitos
 
 - Python 3.13
-- `uv` 0.12.5 or compatible
+- `uv` 0.12.5 o compatible
 - PostgreSQL 17
-- RabbitMQ 4 when recovery or session-revocation publication is enabled
+- RabbitMQ 4 cuando está habilitada la publicación de recuperación o de revocación de sesiones
 
-## Setup
+## Configuración inicial
 
 ```bash
 cp .env.example .env
 uv sync --locked --all-groups
 ```
 
-Before running locally, replace both password placeholders in `.env` with the
-matching Users runtime and migration credentials provisioned through
-[Infra setup](../discordia-infra/README.md#configuration). Keep `.env` ignored;
-use separate credentials for integration tests.
+Antes de ejecutar localmente, reemplazá los dos placeholders de contraseña en `.env` por las
+credenciales de ejecución y de migración de Users correspondientes, provistas a través de la
+[configuración de Infra](../discordia-infra/README.md#configuración). Mantené `.env` ignorado;
+usá credenciales separadas para los tests de integración.
 
-Generate the local RS256 keypair once from Infra before starting Users:
+Generá una vez el par de claves RS256 local desde Infra antes de iniciar Users:
 
 ```bash
 (cd ../discordia-infra && bash scripts/prepare-users-auth-keypair.sh generate .secrets/auth/users)
 ```
 
-The ignored private key is loaded only by Users. Its public half is reserved for
-Gateway verification. See the [authentication decision record](docs/adr/0001-authentication-and-session-identity.md)
-for token, session, rotation, and client-storage rationale.
+La clave privada ignorada la carga solo Users. Su mitad pública está reservada para
+la verificación en Gateway. Ver el [registro de decisión de autenticación](docs/adr/0001-authentication-and-session-identity.md)
+para el fundamento de los tokens, las sesiones, la rotación y el almacenamiento en el cliente.
 
-Users performs Argon2id password hashes and checks in worker threads without holding
-database resources. `AUTH_PASSWORD_VERIFY_CONCURRENCY` bounds their combined
-memory-hard work per process; it protects local resources but does not replace Gateway
-account/IP limits. The established variable name is retained for deployment compatibility.
+Users realiza los hashes y las verificaciones de contraseñas con Argon2id en hilos worker sin mantener
+recursos de base de datos. `AUTH_PASSWORD_VERIFY_CONCURRENCY` acota su trabajo combinado
+intensivo en memoria por proceso; protege los recursos locales pero no reemplaza los límites
+por cuenta/IP de Gateway. El nombre de variable establecido se conserva por compatibilidad con los deploys.
 
-Password-recovery request handling is disabled by default. Enabling
-`RECOVERY_ENABLED` requires `RECOVERY_ENVELOPE_KEY_ID` and an unpadded-Base64URL
-`RECOVERY_ENVELOPE_KEY` that decodes to exactly 32 bytes. Infra must provide the same
-dedicated key to Notifications; never commit it or reuse an access-token signing key.
-Enabled requests are limited to one accepted issuance per account per minute, create a
-one-hour token, and return the same generic response for known, unknown, suspended, and
-throttled accounts. Gateway/IP recovery rate limiting remains a separate edge policy.
-See the [recovery request decision record](docs/adr/0004-password-recovery-request-acceptance.md)
-for the token, concurrency, transaction, and cross-service rationale.
+El manejo de solicitudes de recuperación de contraseña está desactivado por defecto. Habilitar
+`RECOVERY_ENABLED` requiere `RECOVERY_ENVELOPE_KEY_ID` y una `RECOVERY_ENVELOPE_KEY`
+en Base64URL sin padding que se decodifique en exactamente 32 bytes. Infra debe proveer la misma
+clave dedicada a Notifications; nunca la commitees ni reutilices una clave de firma de access tokens.
+Las solicitudes habilitadas se limitan a una emisión aceptada por cuenta por minuto, crean un
+token de una hora y devuelven la misma respuesta genérica para cuentas conocidas, desconocidas, suspendidas y
+en throttle. El rate limiting de recuperación por Gateway/IP sigue siendo una política de borde separada.
+Ver el [registro de decisión de solicitudes de recuperación](docs/adr/0004-password-recovery-request-acceptance.md)
+para el fundamento del token, la concurrencia, la transacción y el aspecto entre servicios.
 
-The application and readiness probe use the runtime identity configured through
-`DATABASE_USER` and `DATABASE_PASSWORD`. Alembic uses the separate
-`DATABASE_MIGRATION_USER` and `DATABASE_MIGRATION_PASSWORD` identity. Both share
-`DATABASE_HOST`, `DATABASE_PORT`, and `DATABASE_NAME`. The example targets the
-database port published by `discordia-infra`; Compose injects its internal address.
-`HEALTH_READINESS_TIMEOUT_SECONDS` only controls the dependency probe deadline.
+La aplicación y la sonda de readiness usan la identidad de ejecución configurada mediante
+`DATABASE_USER` y `DATABASE_PASSWORD`. Alembic usa la identidad separada
+`DATABASE_MIGRATION_USER` y `DATABASE_MIGRATION_PASSWORD`. Ambas comparten
+`DATABASE_HOST`, `DATABASE_PORT` y `DATABASE_NAME`. El ejemplo apunta al
+puerto de base de datos publicado por `discordia-infra`; Compose inyecta su dirección interna.
+`HEALTH_READINESS_TIMEOUT_SECONDS` controla solo el plazo de la sonda de dependencias.
 
-## Migrations
+## Migraciones
 
-Apply migrations before starting the service:
+Aplicá las migraciones antes de iniciar el servicio:
 
 ```bash
 uv run alembic upgrade head
 uv run alembic check
 ```
 
-Generate a revision after adding or changing models:
+Generá una revisión después de agregar o cambiar modelos:
 
 ```bash
 uv run alembic revision --autogenerate -m "change description"
 ```
 
-## Run
+## Ejecución
 
 ```bash
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The Docker environment is managed by the `discordia-infra` repository.
-The direct URLs below are for local diagnostics and development; they bypass Kong.
-Application clients must use the gateway.
+El entorno Docker lo gestiona el repositorio `discordia-infra`.
+Las URL directas de abajo son para diagnóstico y desarrollo local; evitan pasar por Kong.
+Los clientes de la aplicación deben usar el gateway.
 
-| Endpoint | Local process | Docker Compose |
+| Endpoint | Proceso local | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18000/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18000/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18000/docs` |
-| Registration | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
-| Recovery request | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
-| Password reset | `http://127.0.0.1:8000/api/v1/users/password-resets` | `http://127.0.0.1:18000/api/v1/users/password-resets` |
+| Registro | `http://127.0.0.1:8000/api/v1/users` | `http://127.0.0.1:18000/api/v1/users` |
+| Solicitud de recuperación | `http://127.0.0.1:8000/api/v1/users/password-recovery-requests` | `http://127.0.0.1:18000/api/v1/users/password-recovery-requests` |
+| Restablecimiento de contraseña | `http://127.0.0.1:8000/api/v1/users/password-resets` | `http://127.0.0.1:18000/api/v1/users/password-resets` |
 | Login | `http://127.0.0.1:8000/api/v1/users/sessions` | `http://127.0.0.1:18000/api/v1/users/sessions` |
-| PIN enrollment | `http://127.0.0.1:8000/api/v1/users/me/pin-credentials` | `http://127.0.0.1:18000/api/v1/users/me/pin-credentials` |
-| PIN login | `http://127.0.0.1:8000/api/v1/users/sessions/pin` | `http://127.0.0.1:18000/api/v1/users/sessions/pin` |
-| 2FA state | `http://127.0.0.1:8000/api/v1/users/me/two-factor` | `http://127.0.0.1:18000/api/v1/users/me/two-factor` |
-| TOTP setup | `http://127.0.0.1:8000/api/v1/users/me/two-factor/totp` | `http://127.0.0.1:18000/api/v1/users/me/two-factor/totp` |
-| 2FA login | `http://127.0.0.1:8000/api/v1/users/sessions/two-factor` | `http://127.0.0.1:18000/api/v1/users/sessions/two-factor` |
+| Enrolamiento de PIN | `http://127.0.0.1:8000/api/v1/users/me/pin-credentials` | `http://127.0.0.1:18000/api/v1/users/me/pin-credentials` |
+| Login con PIN | `http://127.0.0.1:8000/api/v1/users/sessions/pin` | `http://127.0.0.1:18000/api/v1/users/sessions/pin` |
+| Estado de 2FA | `http://127.0.0.1:8000/api/v1/users/me/two-factor` | `http://127.0.0.1:18000/api/v1/users/me/two-factor` |
+| Configuración de TOTP | `http://127.0.0.1:8000/api/v1/users/me/two-factor/totp` | `http://127.0.0.1:18000/api/v1/users/me/two-factor/totp` |
+| Login con 2FA | `http://127.0.0.1:8000/api/v1/users/sessions/two-factor` | `http://127.0.0.1:18000/api/v1/users/sessions/two-factor` |
 | Refresh | `http://127.0.0.1:8000/api/v1/users/sessions/refresh` | `http://127.0.0.1:18000/api/v1/users/sessions/refresh` |
 | Logout | `http://127.0.0.1:8000/api/v1/users/sessions/current` | `http://127.0.0.1:18000/api/v1/users/sessions/current` |
-| User blocks | `http://127.0.0.1:8000/api/v1/users/me/blocks` | `http://127.0.0.1:18000/api/v1/users/me/blocks` |
-| Account suspension | `http://127.0.0.1:8000/api/v1/users/admin/{user_id}/suspensions` | `http://127.0.0.1:18000/api/v1/users/admin/{user_id}/suspensions` |
+| Bloqueos de usuarios | `http://127.0.0.1:8000/api/v1/users/me/blocks` | `http://127.0.0.1:18000/api/v1/users/me/blocks` |
+| Suspensión de cuentas | `http://127.0.0.1:8000/api/v1/users/admin/{user_id}/suspensions` | `http://127.0.0.1:18000/api/v1/users/admin/{user_id}/suspensions` |
 
-`POST /internal/v1/session-validations` is the internal Gateway contract and must not
-be published as a client route. Cookie refresh/logout requires
+`POST /internal/v1/session-validations` es el contrato interno de Gateway y no debe
+publicarse como ruta para clientes. El refresh/logout por cookie requiere
 `AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`;
-native body-token operations do not use browser ambient authority.
-HTTPS browser cookies are Secure, SameSite=None, and Partitioned so Web and Gateway
-may use distinct Render hosts; local HTTP retains SameSite=Lax. Keep the exact
-browser origin in the allowlist for the HTTPS deployment.
-Render production requires the runtime-only `GATEWAY_SERVICE_CREDENTIAL` on both
-client and session-validation routes. Kong injects it after stripping any
-client-supplied value; liveness and readiness remain public.
+las operaciones nativas con token en el cuerpo no usan la autoridad ambiental del navegador.
+Las cookies de navegador por HTTPS son Secure, SameSite=None y Partitioned para que Web y Gateway
+puedan usar hosts de Render distintos; HTTP local mantiene SameSite=Lax. Mantené el origen
+exacto del navegador en la allowlist para el deploy HTTPS.
+La producción en Render requiere el `GATEWAY_SERVICE_CREDENTIAL`, solo de ejecución, tanto en
+las rutas de clientes como en las de validación de sesiones. Kong lo inyecta después de quitar cualquier
+valor provisto por el cliente; liveness y readiness siguen siendo públicas.
 
-## User blocks and private contact policy
+## Bloqueos de usuarios y política de contacto privado
 
-Authenticated users manage only their own directed blocks through Gateway:
+Los usuarios autenticados gestionan solo sus propios bloqueos dirigidos a través de Gateway:
 
-- `PUT /api/v1/users/me/blocks/{target_user_id}` creates a block and returns an
-  empty `204`. Repeated and concurrent requests are successful no-ops. An unknown
-  target returns `404`; blocking yourself returns `422`.
-- `DELETE /api/v1/users/me/blocks/{target_user_id}` removes a block and returns
-  `204`, including when the relation is already absent.
-- `GET /api/v1/users/me/blocks/{target_user_id}` returns `{"blocked": true|false}`.
-- `GET /api/v1/users/me/blocks` returns a newest-first page as
+- `PUT /api/v1/users/me/blocks/{target_user_id}` crea un bloqueo y devuelve un
+  `204` vacío. Los requests repetidos y concurrentes son no-ops exitosos. Un destino
+  desconocido devuelve `404`; bloquearte a vos mismo devuelve `422`.
+- `DELETE /api/v1/users/me/blocks/{target_user_id}` elimina un bloqueo y devuelve
+  `204`, incluso cuando la relación ya no existe.
+- `GET /api/v1/users/me/blocks/{target_user_id}` devuelve `{"blocked": true|false}`.
+- `GET /api/v1/users/me/blocks` devuelve una página, de más nuevo a más viejo, como
   `{"blocks": [{"user_id": "...", "blocked_at": "..."}], "next_cursor": "..."}`.
-  `limit` defaults to 50 and is bounded to 1–100. A removed or foreign cursor
-  returns `422`; clients restart from the first page.
+  `limit` es 50 por defecto y está acotado entre 1 y 100. Un cursor eliminado o ajeno
+  devuelve `422`; los clientes reinician desde la primera página.
 
-The stored direction matters: if A blocks B, B may not initiate private contact
-with A. The reverse direction is unchanged. Existing conversations are not deleted,
-and this capability does not end calls or modify profiles. All public results are
-non-cacheable and derive the relation owner from Gateway's canonical user header;
-callers cannot supply another blocker ID.
+La dirección guardada importa: si A bloquea a B, B no puede iniciar un contacto privado
+con A. La dirección inversa no cambia. Las conversaciones existentes no se borran,
+y esta capacidad no termina llamadas ni modifica perfiles. Todos los resultados públicos son
+no cacheables y derivan al dueño de la relación del encabezado de usuario canónico de Gateway;
+los llamadores no pueden proveer otro ID de quien bloquea.
 
-Communications consumes `POST /internal/v1/contact-decisions` with
-`{"initiator_user_id": "...", "recipient_user_id": "..."}` and receives only
-`{"allowed": true|false}`. It is denied exactly when the recipient has blocked the
-initiator. Account existence, conversation admission, message history and call state
-remain with their owning services. This route is not a client API and uses the
-separate `INTERNAL_SERVICE_CREDENTIAL` in `INTERNAL_SERVICE_AUTH_HEADER`, defaulting
-to `X-Service-Authorization`. Production startup requires that credential; local
-empty configuration relies on network isolation.
+Communications consume `POST /internal/v1/contact-decisions` con
+`{"initiator_user_id": "...", "recipient_user_id": "..."}` y recibe solo
+`{"allowed": true|false}`. Se rechaza exactamente cuando el destinatario bloqueó al
+iniciador. La existencia de la cuenta, la admisión a conversaciones, el historial de mensajes y el estado de las llamadas
+siguen en sus servicios dueños. Esta ruta no es una API para clientes y usa la
+credencial separada `INTERNAL_SERVICE_CREDENTIAL` en `INTERNAL_SERVICE_AUTH_HEADER`, que por defecto
+es `X-Service-Authorization`. El arranque en producción requiere esa credencial; la configuración
+local vacía depende del aislamiento de red.
 
-Migration `0002_user_blocks` adds an empty table, so it needs no data backfill and
-does not rewrite existing account rows. It grants the runtime role only `SELECT`,
-`INSERT`, and `DELETE`. Downgrading drops all block relations and is therefore
-data-destructive. The contract and direction rationale are recorded in
+La migración `0002_user_blocks` agrega una tabla vacía, así que no necesita backfill de datos y
+no reescribe las filas de cuentas existentes. Le otorga al rol de ejecución solo `SELECT`,
+`INSERT` y `DELETE`. El downgrade elimina todas las relaciones de bloqueo y, por lo tanto, es
+destructivo de datos. El contrato y el fundamento de la dirección están registrados en el
 [ADR 0010](docs/adr/0010-directed-user-blocks.md).
 
-## Password-login lockout
+## Bloqueo del login con contraseña
 
-Users counts consecutive wrong passwords per account. The fifth one locks password
-login for that account for 15 minutes; during the lock even the correct password is
-rejected. A correct password outside a lock clears the count, and so does a password
-reset. Every rejection is the same non-cacheable `401 invalid_credentials`, so the
-response never says whether the account exists or is locked. Google and device PIN
-sign-in are not affected by this lock.
+Users cuenta las contraseñas incorrectas consecutivas por cuenta. La quinta bloquea el login
+con contraseña de esa cuenta por 15 minutos; durante el bloqueo se rechaza incluso la contraseña
+correcta. Una contraseña correcta fuera de un bloqueo borra el conteo, y también lo hace un
+restablecimiento de contraseña. Todo rechazo es el mismo `401 invalid_credentials` no cacheable, así que la
+respuesta nunca dice si la cuenta existe o está bloqueada. El inicio de sesión con Google y con PIN de dispositivo
+no se ve afectado por este bloqueo.
 
-This is the per-account half of login rate limiting; Gateway applies the per-IP half.
-Apply the one new migration `0012_password_login_lockout` before starting this
-version: readiness requires that revision. It adds two columns to `users`, rewrites
-no rows and needs no new grant, environment variable or dependency. Downgrading
-drops the columns and any active lock. The rule, its alternatives and the accepted
-cost (anyone who knows an email can keep its password login locked) are in
+Esta es la mitad por cuenta del rate limiting del login; Gateway aplica la mitad por IP.
+Aplicá la única migración nueva `0012_password_login_lockout` antes de iniciar esta
+versión: la readiness requiere esa revisión. Agrega dos columnas a `users`, no reescribe
+filas y no necesita ningún permiso, variable de entorno ni dependencia nuevos. El downgrade
+elimina las columnas y cualquier bloqueo activo. La regla, sus alternativas y el costo
+aceptado (cualquiera que conozca un email puede mantener bloqueado su login con contraseña) están en el
 [ADR 0015](docs/adr/0015-per-account-password-login-lockout.md).
 
-## Device-bound PIN access
+## Acceso con PIN ligado al dispositivo
 
-An authenticated native client enrolls one installation with
-`POST /api/v1/users/me/pin-credentials` and `{"pin":"123456"}`. PINs contain only
-6–64 ASCII digits. Users rechecks that the account is active, stores protected
-verifier material, and returns a 43-character `device_credential` once. The client
-must keep that credential in platform secure storage; it is not a public device ID
-and must not be logged, synchronized, or placed in ordinary application storage.
-Calling enrollment again creates another independent installation credential; device
-listing and remote removal are outside DIS-323.
+Un cliente nativo autenticado enrola una instalación con
+`POST /api/v1/users/me/pin-credentials` y `{"pin":"123456"}`. Los PIN contienen solo
+de 6 a 64 dígitos ASCII. Users vuelve a verificar que la cuenta esté activa, guarda material
+verificador protegido y devuelve una única vez un `device_credential` de 43 caracteres. El cliente
+debe guardar esa credencial en el almacenamiento seguro de la plataforma; no es un ID público del dispositivo
+y no debe registrarse en logs, sincronizarse ni ubicarse en el almacenamiento común de la aplicación.
+Volver a llamar al enrolamiento crea otra credencial de instalación independiente; el listado de
+dispositivos y la eliminación remota quedan fuera de DIS-323.
 
-`POST /api/v1/users/sessions/pin` accepts the device credential and PIN and returns
-the existing native session response, including a response-body refresh token. It
-does not accept email or password. A different installation has no credential and
-therefore cannot use the PIN. This is possession-based device binding, not hardware
-attestation: a platform compromise that copies both values can impersonate that device.
+`POST /api/v1/users/sessions/pin` acepta la credencial del dispositivo y el PIN y devuelve
+la respuesta de sesión nativa existente, incluido un refresh token en el cuerpo de la respuesta. No
+acepta email ni contraseña. Una instalación distinta no tiene credencial y,
+por lo tanto, no puede usar el PIN. Esto es una vinculación con el dispositivo basada en la posesión, no una
+atestación de hardware: un compromiso de la plataforma que copie ambos valores puede hacerse pasar por ese dispositivo.
 
-Users stores only SHA-256 of the random device credential and Argon2id of an
-unambiguous combination of credential and PIN. Five consecutive wrong attempts lock
-that credential for 15 minutes. The fifth and later attempts return non-cacheable
-`423 pin_temporarily_locked` with `retry_at`, directing the client to full
-email/password authentication. Earlier failures, unknown credentials, changed account
-security state, and suspended accounts return the same `401 invalid_pin_credentials`.
-A successful attempt clears prior failures. Password reset or another account-wide
-security-version change invalidates credentials enrolled under the old version.
+Users guarda solo el SHA-256 de la credencial aleatoria del dispositivo y el Argon2id de una
+combinación inequívoca de credencial y PIN. Cinco intentos incorrectos consecutivos bloquean
+esa credencial por 15 minutos. El quinto intento y los posteriores devuelven el no cacheable
+`423 pin_temporarily_locked` con `retry_at`, dirigiendo al cliente a la autenticación completa
+con email/contraseña. Las fallas anteriores, las credenciales desconocidas, el estado de seguridad
+de la cuenta modificado y las cuentas suspendidas devuelven el mismo `401 invalid_pin_credentials`.
+Un intento exitoso borra las fallas previas. Un restablecimiento de contraseña u otro cambio de versión
+de seguridad a nivel de cuenta invalida las credenciales enroladas bajo la versión anterior.
 
-These routes are Users contracts. Gateway exposure/rate limits and Android secure
-storage/UI belong to later DIS-19 subissues; until those are integrated, the direct
-URLs are for diagnostics and service tests only. No new environment variable or
-dependency is required. The security and concurrency rationale is in
+Estas rutas son contratos de Users. La exposición y los rate limits en Gateway y el almacenamiento seguro
+y la UI de Android pertenecen a subissues posteriores de DIS-19; hasta que se integren, las URL
+directas son solo para diagnóstico y tests del servicio. No se requiere ninguna variable de entorno ni
+dependencia nueva. El fundamento de seguridad y concurrencia está en el
 [ADR 0012](docs/adr/0012-device-bound-pin-authentication.md).
 
-## TOTP two-factor authentication
+## Autenticación de dos factores con TOTP
 
-An authenticated user starts a ten-minute pending enrollment with
-`POST /api/v1/users/me/two-factor/totp`. Users returns an `otpauth://` provisioning
-URI; Web or Android renders the QR image. The seed remains encrypted in PostgreSQL
-and does not affect login until `POST /api/v1/users/me/two-factor/totp/confirmation`
-accepts a current six-digit code. Confirmation activates TOTP and returns ten random
-recovery codes exactly once. Only their SHA-256 digests remain in the database.
+Un usuario autenticado inicia un enrolamiento pendiente de diez minutos con
+`POST /api/v1/users/me/two-factor/totp`. Users devuelve una URI de aprovisionamiento `otpauth://`;
+Web o Android generan la imagen QR. La semilla sigue cifrada en PostgreSQL
+y no afecta el login hasta que `POST /api/v1/users/me/two-factor/totp/confirmation`
+acepta un código actual de seis dígitos. La confirmación activa TOTP y devuelve diez
+códigos de recuperación aleatorios exactamente una vez. En la base de datos quedan solo sus digests SHA-256.
 
-When 2FA is active, a valid email/password request to `POST /api/v1/users/sessions`
-returns `202` with a five-minute opaque challenge and no access or refresh credential.
-`POST /api/v1/users/sessions/two-factor` accepts that challenge with exactly one TOTP
-or recovery code. Success consumes the challenge and creates the ordinary session in
-one transaction. Recovery-code consumption is part of that transaction, and the last
-accepted TOTP counter prevents replay. Five wrong codes consume the challenge and
-require a fresh password login. Existing sessions are not revoked when 2FA is enabled
-or disabled.
+Cuando el 2FA está activo, un request válido de email/contraseña a `POST /api/v1/users/sessions`
+devuelve `202` con un challenge opaco de cinco minutos y ninguna credencial de acceso ni de refresh.
+`POST /api/v1/users/sessions/two-factor` acepta ese challenge con exactamente un código TOTP
+o de recuperación. El éxito consume el challenge y crea la sesión común en
+una transacción. El consumo del código de recuperación es parte de esa transacción, y el último
+contador TOTP aceptado impide el replay. Cinco códigos incorrectos consumen el challenge y
+requieren un nuevo login con contraseña. Las sesiones existentes no se revocan cuando se habilita
+o deshabilita el 2FA.
 
-`DELETE /api/v1/users/me/two-factor` requires the current password and removes the
-configuration, remaining recovery codes, and outstanding challenges. Configure
-`TWO_FACTOR_ENABLED`, `TWO_FACTOR_ENCRYPTION_KEY_ID`, and a dedicated 32-byte
-Base64URL `TWO_FACTOR_ENCRYPTION_KEY` before exposing these routes. Never reuse the
-recovery envelope or JWT key. Apply migration `0005_two_factor_authentication`; its
-downgrade destroys every 2FA configuration and recovery code. The complete request,
-response, and error contract is in [Two-factor authentication](docs/two-factor-authentication.md),
-with security rationale in [ADR 0013](docs/adr/0013-totp-challenges-and-recovery-codes.md).
+`DELETE /api/v1/users/me/two-factor` requiere la contraseña actual y elimina la
+configuración, los códigos de recuperación restantes y los challenges pendientes. Configurá
+`TWO_FACTOR_ENABLED`, `TWO_FACTOR_ENCRYPTION_KEY_ID` y una `TWO_FACTOR_ENCRYPTION_KEY`
+dedicada de 32 bytes en Base64URL antes de exponer estas rutas. Nunca reutilices la clave del
+sobre de recuperación ni la del JWT. Aplicá la migración `0005_two_factor_authentication`; su
+downgrade destruye toda configuración de 2FA y todo código de recuperación. El contrato completo de requests,
+respuestas y errores está en [Autenticación de dos factores](docs/two-factor-authentication.md),
+con el fundamento de seguridad en el [ADR 0013](docs/adr/0013-totp-challenges-and-recovery-codes.md).
 
-## Administrative account suspension
+## Suspensión administrativa de cuentas
 
-`POST /api/v1/users/admin/{user_id}/suspensions` suspends one existing account.
-It has no request body and returns an empty `204` when the account was suspended or
-was already suspended. Application clients, including Backoffice, must call this
-route through Gateway; the direct Users URLs above are for local diagnostics and
-development only, and the private Users port is not a client API.
+`POST /api/v1/users/admin/{user_id}/suspensions` suspende una cuenta existente.
+No tiene cuerpo de request y devuelve un `204` vacío cuando la cuenta fue suspendida o
+ya estaba suspendida. Los clientes de la aplicación, incluido Backoffice, deben llamar a esta
+ruta a través de Gateway; las URL directas de Users de arriba son solo para diagnóstico y
+desarrollo local, y el puerto privado de Users no es una API para clientes.
 
-Gateway validates the caller's current session, removes client-supplied identity
-headers, and supplies the canonical identity and staff context to Users. Users still
-authorizes the staff flag before looking up the target, so an authenticated non-staff
-caller receives `403 staff_required` without learning whether that account exists.
-Missing, ambiguous, or non-canonical Gateway identity context receives `401`;
-an authorized staff caller receives `404 account_not_found` for an unknown target;
-and an invalid target UUID receives the standard safe `422 invalid_request` response.
-Every response is `Cache-Control: no-store`.
+Gateway valida la sesión actual del llamador, elimina los encabezados de identidad provistos por el cliente
+y le provee a Users la identidad canónica y el contexto de staff. Users igualmente
+autoriza el flag de staff antes de buscar el destino, así que un llamador autenticado que no es staff
+recibe `403 staff_required` sin enterarse de si esa cuenta existe.
+Un contexto de identidad de Gateway ausente, ambiguo o no canónico recibe `401`;
+un llamador de staff autorizado recibe `404 account_not_found` para un destino desconocido;
+y un UUID de destino inválido recibe la respuesta segura estándar `422 invalid_request`.
+Toda respuesta es `Cache-Control: no-store`.
 
-The first successful transition sets the target status to `suspended`, advances its
-security version once, records a staff-attributed audit action, revokes every active
-session with reason `suspension`, and creates one existing-format
-`users.session_revoked.v1` outbox row for each session that changed. These writes
-commit together. Repeated and concurrent suspension requests are idempotent: they
-return `204` without another version advance, audit action, revocation, or event.
-The synchronous Gateway session check rejects old credentials after the commit; the
-outbox publisher later asks Communications to evict already-open sockets and may be
-delayed while RabbitMQ is unavailable.
+La primera transición exitosa establece el estado del destino en `suspended`, avanza su
+versión de seguridad una vez, registra una acción de auditoría atribuida al staff, revoca cada sesión
+activa con el motivo `suspension` y crea una fila de outbox
+`users.session_revoked.v1` con el formato existente por cada sesión que cambió. Estas escrituras
+hacen commit juntas. Las solicitudes de suspensión repetidas y concurrentes son idempotentes:
+devuelven `204` sin otro avance de versión, acción de auditoría, revocación ni evento.
+La verificación sincrónica de sesión de Gateway rechaza las credenciales anteriores después del commit; el
+publisher del outbox luego le pide a Communications que desaloje los sockets ya abiertos y puede
+demorarse mientras RabbitMQ no está disponible.
 
-An enabled recovery request accepts `{"email":"learner@example.com"}` and always
-returns HTTP `202` with a generic message for valid input. Users stores only the
-SHA-256 token hash. Recipient and bearer plaintext are sealed in memory using the
-version-one AES-256-GCM contract maintained by Notifications, and the reset row plus
-protected outbox intent commit atomically. When `RECOVERY_PUBLISHER_ENABLED` is true,
-a bounded background worker publishes that durable work to RabbitMQ with mandatory
-routing and publisher confirms. Broker failures are recorded and retried without
-failing the request API; confirmed or expired work has its protected bytes erased.
-Gateway does not yet expose this as an unauthenticated application route or apply its
-recovery-specific edge limit. The direct URLs above are therefore only for diagnostics
-and tests until that integration is completed.
+Una solicitud de recuperación habilitada acepta `{"email":"learner@example.com"}` y siempre
+devuelve HTTP `202` con un mensaje genérico para una entrada válida. Users guarda solo el
+hash SHA-256 del token. El destinatario y el bearer en texto plano se sellan en memoria usando el
+contrato AES-256-GCM versión uno mantenido por Notifications, y la fila de restablecimiento más la
+intención de outbox protegida hacen commit de forma atómica. Cuando `RECOVERY_PUBLISHER_ENABLED` es true,
+un worker en segundo plano acotado publica ese trabajo durable en RabbitMQ con enrutamiento
+obligatorio y confirmaciones del publisher. Las fallas del broker se registran y se reintentan sin
+hacer fallar la API de solicitudes; al trabajo confirmado o vencido se le borran los bytes protegidos.
+Gateway todavía no expone esto como una ruta de aplicación no autenticada ni aplica su
+límite de borde específico de recuperación. Por lo tanto, las URL directas de arriba son solo para diagnóstico
+y tests hasta que se complete esa integración.
 
-Request acceptance and publication are independent switches so already accepted work can
-drain while new recovery requests are disabled. RabbitMQ host, port, runtime credential,
-virtual host, connection timeout, and publish-confirm timeout use the documented
-`RABBITMQ_*` variables in `.env.example`. DIS-114 owns enabling and mapping them in the
-deployed Compose flow. The publication transaction, duplicate window, retry schedule,
-expiry behavior, and session boundary are explained in
+La aceptación de solicitudes y la publicación son interruptores independientes para que el trabajo ya aceptado pueda
+drenarse mientras las nuevas solicitudes de recuperación están desactivadas. El host, el puerto, la credencial de ejecución,
+el virtual host, el timeout de conexión y el timeout de confirmación de publicación de RabbitMQ usan las variables
+`RABBITMQ_*` documentadas en `.env.example`. DIS-114 es dueño de habilitarlas y mapearlas en el
+flujo de Compose deployado. La transacción de publicación, la ventana de duplicados, el calendario de reintentos,
+el comportamiento ante el vencimiento y el límite de sesión se explican en el
 [ADR 0007](docs/adr/0007-recovery-outbox-publication.md).
 
-When `SESSION_REVOCATION_PUBLISHER_ENABLED` is true, a separate bounded worker claims
-only `users.session_revoked.v1` rows and retries them until RabbitMQ confirms routing.
-This asynchronous path closes WebSockets that were authenticated before logout; new
-HTTP requests and handshakes are rejected synchronously by current-session validation.
+Cuando `SESSION_REVOCATION_PUBLISHER_ENABLED` es true, un worker acotado separado reclama
+solo filas `users.session_revoked.v1` y las reintenta hasta que RabbitMQ confirma el enrutamiento.
+Este camino asincrónico cierra los WebSockets que se autenticaron antes del logout; los nuevos
+requests HTTP y handshakes se rechazan de forma sincrónica por la validación de sesión actual.
 
-Password-reset consumption remains available independently of new-request issuance so an
-already-issued one-hour link is not invalidated by disabling delivery. The client submits
-the reset ID, 43-character bearer, new password, and confirmation to
-`POST /api/v1/users/password-resets`. A successful non-cacheable `204` consumes the link,
-changes the password, advances the account security version, and revokes every existing
-session without creating a replacement login. Expired, revoked, consumed, unknown, and
-mismatched links share one `400 invalid_recovery_link` result. See the
-[password-reset decision record](docs/adr/0006-password-reset-consumption.md) for the
-transaction, concurrency, error, and session-invalidation rationale.
+El consumo del restablecimiento de contraseña sigue disponible de forma independiente de la emisión de nuevas solicitudes, para que un
+enlace de una hora ya emitido no se invalide al desactivar la entrega. El cliente envía
+el ID de restablecimiento, el bearer de 43 caracteres, la nueva contraseña y la confirmación a
+`POST /api/v1/users/password-resets`. Un `204` exitoso y no cacheable consume el enlace,
+cambia la contraseña, avanza la versión de seguridad de la cuenta y revoca toda sesión
+existente sin crear un login de reemplazo. Los enlaces vencidos, revocados, consumidos, desconocidos y
+que no coinciden comparten un único resultado `400 invalid_recovery_link`. Ver el
+[registro de decisión del restablecimiento de contraseña](docs/adr/0006-password-reset-consumption.md) para el
+fundamento de la transacción, la concurrencia, los errores y la invalidación de sesiones.
 
-## Administrative user listing
+## Listado administrativo de usuarios
 
-Staff uses `GET /api/v1/users/admin` through Gateway. Users authorizes global
-staff before querying accounts; community roles do not grant this capability.
-Gateway validates the current session and supplies canonical identity headers.
-Direct public deployments require the existing `GATEWAY_SERVICE_CREDENTIAL`;
-local runtimes without it must retain network isolation.
+El staff usa `GET /api/v1/users/admin` a través de Gateway. Users autoriza al staff
+global antes de consultar cuentas; los roles de comunidad no otorgan esta capacidad.
+Gateway valida la sesión actual y provee los encabezados de identidad canónicos.
+Los deploys públicos directos requieren el `GATEWAY_SERVICE_CREDENTIAL` existente;
+los entornos locales sin él deben mantener el aislamiento de red.
 
-Query parameters:
+Parámetros de consulta:
 
-- `q`: optional literal email **or** display-name prefix, case-insensitive, with
-  surrounding whitespace removed. Maximum length is 254 characters. Empty input
-  lists all accounts. `q=ada` matches `Ada Lovelace` or `ada@example.test`, but
-  `q=lovelace` does not match that name. `%`, `_`, and backslash are literal.
-- `status`: optional `active` or `suspended`; combined with the search prefix.
-- `limit`: default 50, minimum 1, maximum 100.
-- `cursor`: the UUID returned as `next_cursor` from the previous page.
+- `q`: prefijo literal opcional de email **o** de nombre visible, sin distinguir mayúsculas de minúsculas y
+  con los espacios circundantes eliminados. La longitud máxima es de 254 caracteres. Una entrada vacía
+  lista todas las cuentas. `q=ada` coincide con `Ada Lovelace` o `ada@example.test`, pero
+  `q=lovelace` no coincide con ese nombre. `%`, `_` y la barra invertida son literales.
+- `status`: opcional, `active` o `suspended`; se combina con el prefijo de búsqueda.
+- `limit`: por defecto 50, mínimo 1, máximo 100.
+- `cursor`: el UUID devuelto como `next_cursor` en la página anterior.
 
-The response is `{"users": [...], "next_cursor": "<UUID>"}`. Each summary contains
-only `id`, `email`, `name`, `status`, and `created_at`. It never includes passwords,
-sessions, recovery data, security versions, or audit history. Results use descending
-creation time and UUID; there is no total count. The final page has
-`next_cursor: null`; no matches returns `users: []`.
+La respuesta es `{"users": [...], "next_cursor": "<UUID>"}`. Cada resumen contiene
+solo `id`, `email`, `name`, `status` y `created_at`. Nunca incluye contraseñas,
+sesiones, datos de recuperación, versiones de seguridad ni historial de auditoría. Los resultados usan
+momento de creación y UUID descendentes; no hay conteo total. La última página tiene
+`next_cursor: null`; sin coincidencias devuelve `users: []`.
 
-Restart pagination after changing `q` or `status`. An unknown cursor, or an anchor
-that no longer matches because of a profile rename or account-state change, returns
-`422`. Each read reflects current committed data; pages do not freeze a cross-request
-snapshot. Missing/ambiguous identity returns `401`, non-staff returns
-`403 {"detail": "Platform staff required"}`, and stale cursors return
-`422 {"detail": "Invalid user list cursor"}`. Invalid/unknown query parameters use
-Users' scrubbed `422 invalid_request` response. Success and expected errors use
+Reiniciá la paginación después de cambiar `q` o `status`. Un cursor desconocido, o un ancla
+que ya no coincide por un cambio de nombre del perfil o de estado de la cuenta, devuelve
+`422`. Cada lectura refleja los datos confirmados actuales; las páginas no congelan un snapshot
+entre requests. Una identidad ausente o ambigua devuelve `401`, quien no es staff recibe
+`403 {"detail": "Platform staff required"}`, y los cursores desactualizados devuelven
+`422 {"detail": "Invalid user list cursor"}`. Los parámetros de consulta inválidos o desconocidos usan la
+respuesta depurada `422 invalid_request` de Users. El éxito y los errores esperados usan
 `Cache-Control: no-store`.
 
-Existing account creation/status and email/name prefix indexes support this contract.
-No new migration, environment variable, dependency, or Gateway route is required.
-Backoffice consumes the API in DIS-244; suspension remains separate work in DIS-237.
+Los índices existentes de creación/estado de cuentas y de prefijo de email/nombre soportan este contrato.
+No se requiere ninguna migración, variable de entorno, dependencia ni ruta de Gateway nueva.
+Backoffice consume la API en DIS-244; la suspensión sigue siendo un trabajo separado en DIS-237.
 
-Verify real login, filters, paging, forged-header rejection, loss of staff authority,
-logout and suspended-actor rejection with this isolated runner:
+Verificá el login real, los filtros, la paginación, el rechazo de encabezados falsificados, la pérdida de autoridad de staff,
+el logout y el rechazo de actores suspendidos con este runner aislado:
 
 ```bash
 bash tests/integration/assert-admin-users-flow.sh
 ```
 
-It builds real Users and Gateway, uses disposable databases and dynamic ports,
-and removes only its own stack. It also verifies reactivation with fixture-only
-suspension, old access/refresh rejection and a fresh login/profile. PostgreSQL cases run under
-`RUN_POSTGRES_INTEGRATION_TESTS=1` with the existing integration fixtures.
+Construye Users y Gateway reales, usa bases de datos descartables y puertos dinámicos,
+y elimina solo su propio stack. También verifica la reactivación con una suspensión
+solo de fixture, el rechazo de los access/refresh anteriores y un login/perfil nuevo. Los casos de PostgreSQL se ejecutan con
+`RUN_POSTGRES_INTEGRATION_TESTS=1` y los fixtures de integración existentes.
 
-## Staff investigation dossier
+## Expediente de investigación del staff
 
-Staff reads the Users part of an investigation dossier with
-`GET /api/v1/users/admin/{user_id}` through Gateway. The response contains:
+El staff lee la parte de Users de un expediente de investigación con
+`GET /api/v1/users/admin/{user_id}` a través de Gateway. La respuesta contiene:
 
-- `account`: the directory summary (`id`, `email`, `name`, `status`, `created_at`);
-- `activity`: `start_date`/`end_date` for the last 30 inclusive UTC days ending today,
-  the distinct `active_days` in that window (newest first) and `tracking_started_at`.
-  Days before tracking started are unknown, not inactive;
-- `account_actions`: the newest 20 platform actions (`suspended`, `reactivated`,
-  `staff_granted`, `staff_revoked`) with `origin`, nullable `actor_user_id`, the
-  actor's current display name and `created_at`, plus `more_account_actions`.
+- `account`: el resumen del directorio (`id`, `email`, `name`, `status`, `created_at`);
+- `activity`: `start_date`/`end_date` para los últimos 30 días UTC inclusive que terminan hoy,
+  los `active_days` distintos en esa ventana (los más nuevos primero) y `tracking_started_at`.
+  Los días anteriores al inicio del seguimiento son desconocidos, no inactivos;
+- `account_actions`: las 20 acciones de plataforma más nuevas (`suspended`, `reactivated`,
+  `staff_granted`, `staff_revoked`) con `origin`, `actor_user_id` anulable, el
+  nombre visible actual del actor y `created_at`, más `more_account_actions`.
 
-Users authorizes staff before looking up the target: missing/ambiguous identity
-returns `401`, non-staff `403 {"detail": "Platform staff required"}`, an unknown
-account `404 {"detail": "Account not found"}` and a malformed UUID the scrubbed
-`422 invalid_request`. Every response is `Cache-Control: no-store`. Security
-versions, reasons, sessions and credentials are never returned. Activity days only
-say that a validated request or sign-in happened that day. Server memberships,
-reports and community moderation come from Servers; Backoffice composes them.
-No migration, environment variable, dependency or Gateway route is added.
+Users autoriza al staff antes de buscar el destino: una identidad ausente o ambigua
+devuelve `401`, quien no es staff recibe `403 {"detail": "Platform staff required"}`, una
+cuenta desconocida `404 {"detail": "Account not found"}` y un UUID mal formado el depurado
+`422 invalid_request`. Toda respuesta es `Cache-Control: no-store`. Nunca se devuelven las versiones
+de seguridad, los motivos, las sesiones ni las credenciales. Los días de actividad solo
+dicen que ese día ocurrió un request validado o un inicio de sesión. Las membresías en servidores,
+los reportes y la moderación de comunidades vienen de Servers; Backoffice los compone.
+No se agrega ninguna migración, variable de entorno, dependencia ni ruta de Gateway.
 
-## Administrative account reactivation
+## Reactivación administrativa de cuentas
 
-Staff sends `POST /api/v1/users/admin/{user_id}/reactivations` through Gateway;
-no request body is required. Users reuses the trusted administrative identity
-and authorizes global staff before looking up the target account. A community
-role does not grant this capability. Existing protected Gateway routing covers
-this endpoint without configuration changes.
+El staff envía `POST /api/v1/users/admin/{user_id}/reactivations` a través de Gateway;
+no se requiere cuerpo de request. Users reutiliza la identidad administrativa confiable
+y autoriza al staff global antes de buscar la cuenta destino. Un rol de
+comunidad no otorga esta capacidad. El enrutamiento protegido existente de Gateway cubre
+este endpoint sin cambios de configuración.
 
-Success returns a non-cacheable `204` with no body, including when the account
-is already active. Missing/invalid identity returns `401`, non-staff returns
-`403 {"detail": "Platform staff required"}`, an authorized unknown target returns
-`404 {"detail": "Account not found"}`, and an invalid UUID returns the existing
-scrubbed `422 invalid_request`. These responses use `Cache-Control: no-store`.
+El éxito devuelve un `204` no cacheable sin cuerpo, incluso cuando la cuenta
+ya está activa. Una identidad ausente o inválida devuelve `401`, quien no es staff recibe
+`403 {"detail": "Platform staff required"}`, un destino desconocido autorizado devuelve
+`404 {"detail": "Account not found"}`, y un UUID inválido devuelve el existente
+y depurado `422 invalid_request`. Estas respuestas usan `Cache-Control: no-store`.
 
-For a suspended account, one account-first locked transaction restores `active`,
-advances the security version, updates the account timestamp and records a staff
-`reactivated` action at the new version. It also revokes any remaining unrevoked
-sessions with the existing `suspension` reason and writes a standard
-`users.session_revoked.v1` outbox event per newly revoked session. Existing
-revocation timestamps and reasons are preserved. All writes commit or roll back
-together. The existing publisher delivers these events when enabled.
+Para una cuenta suspendida, una transacción con bloqueo de cuenta primero restaura `active`,
+avanza la versión de seguridad, actualiza el timestamp de la cuenta y registra una acción
+`reactivated` del staff en la nueva versión. También revoca cualquier sesión restante
+no revocada con el motivo existente `suspension` y escribe un evento de outbox estándar
+`users.session_revoked.v1` por cada sesión recién revocada. Se preservan los timestamps
+y motivos de revocación existentes. Todas las escrituras hacen commit o rollback
+juntas. El publisher existente entrega estos eventos cuando está habilitado.
 
-Old access tokens and refresh credentials remain invalid; reactivation does not
-create a session. The user must log in again before accessing their profile.
-Repeated or concurrent reactivation of an active account does not change its
-version, audit or sessions, including a new login created after reactivation.
-No migration, dependency or environment variable is added. Suspension itself
-and the Backoffice confirmation UI remain separate capabilities.
+Los access tokens y las credenciales de refresh anteriores siguen siendo inválidos; la reactivación no
+crea una sesión. El usuario debe volver a iniciar sesión antes de acceder a su perfil.
+La reactivación repetida o concurrente de una cuenta activa no cambia su
+versión, su auditoría ni sus sesiones, incluido un login nuevo creado después de la reactivación.
+No se agrega ninguna migración, dependencia ni variable de entorno. La suspensión en sí
+y la UI de confirmación de Backoffice siguen siendo capacidades separadas.
 
-## Granting platform staff
+## Otorgamiento de staff de plataforma
 
-Registration always creates non-staff accounts and every administrative route
-requires a staff caller, so the first Backoffice account cannot be created through
-the API. An operator promotes an **already registered** account with one command.
-For a local process it reads the migration settings from the `.env` created in
-[Setup](#setup):
+El registro siempre crea cuentas que no son staff y toda ruta administrativa
+requiere un llamador de staff, así que la primera cuenta de Backoffice no puede crearse a través de
+la API. Un operador promueve una cuenta **ya registrada** con un único comando.
+Para un proceso local, lee la configuración de migraciones del `.env` creado en
+[Configuración inicial](#configuración-inicial):
 
 ```bash
 uv run python -m app.modules.identity.administration.grant_staff learner@example.com
 ```
 
-Local Compose stack (from `discordia-infra`, with the stack built from this version
-and running). The one-off migration job already carries the right settings:
+Stack local de Compose (desde `discordia-infra`, con el stack construido a partir de esta versión
+y en ejecución). El job de migración de un solo uso ya lleva la configuración correcta:
 
 ```bash
 docker compose run --rm --no-deps users-migrations \
   python -m app.modules.identity.administration.grant_staff learner@example.com
 ```
 
-Production is run the way production migrations are applied: from a trusted
-workstation with a checkout of the deployed Users revision. Export `DATABASE_HOST`,
+En producción se ejecuta de la misma forma en que se aplican las migraciones de producción: desde una
+estación de trabajo confiable con un checkout de la revisión deployada de Users. Exportá `DATABASE_HOST`,
 `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_MIGRATION_USER`,
-`DATABASE_MIGRATION_PASSWORD` and `DATABASE_RUNTIME_ROLE` for the deployed database,
-exactly as for `uv run alembic upgrade head`, and run the first command. Export all
-six: exported variables override a local `.env`, and a missing one would silently
-fall back to its local value. Never write these values into a committed file, a
-ticket or a chat.
+`DATABASE_MIGRATION_PASSWORD` y `DATABASE_RUNTIME_ROLE` para la base de datos deployada,
+exactamente como para `uv run alembic upgrade head`, y ejecutá el primer comando. Exportá las
+seis: las variables exportadas sobrescriben un `.env` local, y si falta una se usaría
+silenciosamente su valor local. Nunca escribas estos valores en un archivo commiteado, un
+ticket ni un chat.
 
-The command connects with the migration identity, not the runtime one. The grants
-of the initial migration would also let the runtime role do these writes, so this
-is not a database-enforced boundary. The migration settings are used because they
-are what an operator already holds, and they are complete with those six variables;
-the runtime settings would additionally require the signing key and the other API
-secrets. The API never runs this code: it is not a route and not a startup step.
+El comando se conecta con la identidad de migración, no con la de ejecución. Los permisos
+de la migración inicial también le permitirían al rol de ejecución hacer estas escrituras, así que esto
+no es un límite aplicado por la base de datos. Se usa la configuración de migraciones porque es
+lo que un operador ya tiene, y está completa con esas seis variables;
+la configuración de ejecución requeriría además la clave de firma y los demás secretos de
+la API. La API nunca ejecuta este código: no es una ruta ni un paso del arranque.
 
-What one successful grant does, in a single transaction that locks the account
-first (the same order as login, refresh, suspension and reactivation):
+Lo que hace un otorgamiento exitoso, en una única transacción que bloquea primero la
+cuenta (el mismo orden que el login, el refresh, la suspensión y la reactivación):
 
-- sets `users.is_staff`, advances the security version and updates the timestamp;
-- appends a `staff_granted` account action with origin `bootstrap` and no actor,
-  which the staff investigation dossier lists like any other action;
-- revokes the account's open sessions with reason `staff_change` and writes one
-  `users.session_revoked.v1` outbox row per revoked session.
+- establece `users.is_staff`, avanza la versión de seguridad y actualiza el timestamp;
+- agrega una acción de cuenta `staff_granted` con origen `bootstrap` y sin actor,
+  que el expediente de investigación del staff lista como cualquier otra acción;
+- revoca las sesiones abiertas de la cuenta con el motivo `staff_change` y escribe una
+  fila de outbox `users.session_revoked.v1` por cada sesión revocada.
 
-**The account must sign in again.** Session validation reads `is_staff` from the
-account on every request and no token carries it, but the grant deliberately ends
-the sessions opened before it, so earlier access and refresh credentials stop
-working. The next login returns `is_staff: true`.
+**La cuenta debe volver a iniciar sesión.** La validación de sesiones lee `is_staff` de la
+cuenta en cada request y ningún token lo lleva, pero el otorgamiento termina deliberadamente
+las sesiones abiertas antes de él, así que las credenciales de acceso y de refresh anteriores dejan de
+funcionar. El siguiente login devuelve `is_staff: true`.
 
-The command is idempotent: an account that is already staff is reported and left
-untouched (no new version, action, revocation or event), and two concurrent runs
-record one transition. A suspended account can be granted staff but still cannot
-sign in until it is reactivated; the output says so. Output names the account by
-UUID only and never prints the email, database address or credentials.
+El comando es idempotente: una cuenta que ya es staff se informa y se deja
+intacta (sin nueva versión, acción, revocación ni evento), y dos ejecuciones concurrentes
+registran una única transición. A una cuenta suspendida se le puede otorgar staff pero igual no puede
+iniciar sesión hasta que se la reactive; la salida lo indica. La salida nombra la cuenta solo por
+UUID y nunca imprime el email, la dirección de la base de datos ni las credenciales.
 
-| Exit code | Meaning |
+| Código de salida | Significado |
 | --- | --- |
-| `0` | Staff granted, or the account was already staff |
-| `1` | No account is registered with that email; nothing changed |
-| `2` | Missing email argument, or missing/invalid `DATABASE_*` settings (names are listed) |
-| `3` | The database was unreachable, rejected the login or timed out on the account lock; run it again |
+| `0` | Se otorgó staff, o la cuenta ya era staff |
+| `1` | No hay ninguna cuenta registrada con ese email; no cambió nada |
+| `2` | Falta el argumento de email, o faltan o son inválidas las variables `DATABASE_*` (se listan los nombres) |
+| `3` | La base de datos no estaba alcanzable, rechazó el login o agotó el timeout en el bloqueo de la cuenta; volvé a ejecutarlo |
 
-There is no command to revoke staff. No migration, dependency or environment
-variable is added.
+No hay ningún comando para revocar el staff. No se agrega ninguna migración, dependencia ni variable
+de entorno.
 
-## Public profiles (DIS-24)
+## Perfiles públicos (DIS-24)
 
-Authenticated `GET /api/v1/users/{target_user_id}/profile` returns exactly
-`user_id`, `name`, nullable `avatar`, and `description`. Any current authenticated
-account may read an explicit target; no shared community is required. Unknown
-and suspended targets produce the same non-disclosing404. Dependency failure is
-503, not evidence that a target is unavailable. Controlled responses are
-`Cache-Control: no-store`. Email, registration, custom status, manual activity
-preference, credentials and messages are excluded from the projection.
+`GET /api/v1/users/{target_user_id}/profile`, autenticado, devuelve exactamente
+`user_id`, `name`, `avatar` anulable y `description`. Cualquier cuenta autenticada
+actual puede leer un destino explícito; no se requiere una comunidad compartida. Los destinos desconocidos
+y suspendidos producen el mismo 404 que no revela nada. Una falla de dependencias es
+503, no evidencia de que un destino no esté disponible. Las respuestas controladas son
+`Cache-Control: no-store`. El email, el registro, el estado personalizado, la preferencia manual
+de actividad, las credenciales y los mensajes quedan excluidos de la proyección.
 
-Users owns only identity/photo/description and active-account availability.
-Servers owns current communities in common; Communications owns effective
-presence. The client combines those contracts without a Users-to-Servers call,
-new projection or profile write. See [ADR0014](docs/adr/0014-public-profile-visibility.md)
-and the [canonical contract](../discordia-infra/docs/contracts/public-profile-v1.md).
-This change adds zero migrations, environment variables or dependencies.
+Users es dueño solo de la identidad/foto/descripción y de la disponibilidad de cuentas activas.
+Servers es dueño de las comunidades en común actuales; Communications es dueño de la presencia
+efectiva. El cliente combina esos contratos sin una llamada de Users a Servers,
+una nueva proyección ni una escritura de perfil. Ver el [ADR0014](docs/adr/0014-public-profile-visibility.md)
+y el [contrato canónico](../discordia-infra/docs/contracts/public-profile-v1.md).
+Este cambio no agrega migraciones, variables de entorno ni dependencias.
 
-`bash tests/integration/assert-public-profile-flow.sh` builds disposable real
-Users/Servers/Gateway services, checks session enforcement, minimal fields,
-mutual membership/leave/rejoin and suspension parity, and removes its own stack.
-Set `DISCORDIA_INFRA_ROOT`, `DISCORDIA_SERVERS_ROOT` and `DISCORDIA_GATEWAY_ROOT`
-only to select sibling test sources. Unused service DNS names resolve to a
-fixture echo; this does not prove messaging, media, providers or device UI.
+`bash tests/integration/assert-public-profile-flow.sh` construye servicios reales y descartables de
+Users/Servers/Gateway, verifica la aplicación de sesiones, los campos mínimos,
+la membresía mutua/salida/reingreso y la paridad ante suspensiones, y elimina su propio stack.
+Configurá `DISCORDIA_INFRA_ROOT`, `DISCORDIA_SERVERS_ROOT` y `DISCORDIA_GATEWAY_ROOT`
+solo para seleccionar fuentes de test hermanas. Los nombres DNS de servicios no usados resuelven a un
+eco de fixture; esto no prueba mensajería, medios, proveedores ni UI de dispositivos.
 
-## Profiles and avatar uploads
+## Perfiles y subidas de avatar
 
-Authenticated `POST /api/v1/users/profile-names` accepts `{"user_ids": ["<UUID>"]}`
-with 1–50 entries, including duplicates. It returns a JSON list of only
-`{"user_id": "<UUID>", "name": "<current name>", "avatar": null, "custom_status": ""}` summaries, once per known ID in
-first-requested order. Unknown IDs are omitted; all unknown returns `[]`.
-Invalid/empty/oversized batches and extra fields receive a safe 422 response.
-Responses use `Cache-Control: no-store`.
+`POST /api/v1/users/profile-names`, autenticado, acepta `{"user_ids": ["<UUID>"]}`
+con 1 a 50 entradas, incluidos duplicados. Devuelve una lista JSON solo de resúmenes
+`{"user_id": "<UUID>", "name": "<current name>", "avatar": null, "custom_status": ""}`, una vez por ID conocido en
+el orden de la primera solicitud. Los ID desconocidos se omiten; si todos son desconocidos devuelve `[]`.
+Los lotes inválidos/vacíos/demasiado grandes y los campos extra reciben una respuesta 422 segura.
+Las respuestas usan `Cache-Control: no-store`.
 
-Names, custom statuses and nullable avatar URLs are visible to any account with a currently valid Gateway-authenticated
-session, including accounts without a shared channel. This route does not reveal
-voice presence or grant channel access; Communications/Servers own those checks.
-Use user IDs from authorized presence, not temporary participant or session IDs.
-The additive `avatar` field is the current stored image URL or `null`; existing
-name-only clients may ignore it. No image bytes, descriptions, emails or registration
-dates are returned by this summary operation. There is no name search. See
+Los nombres, los estados personalizados y las URL de avatar anulables son visibles para cualquier cuenta con una sesión
+autenticada por Gateway válida actualmente, incluidas las cuentas sin un canal compartido. Esta ruta no revela
+la presencia de voz ni otorga acceso a canales; Communications/Servers son dueños de esas verificaciones.
+Usá los ID de usuario de la presencia autorizada, no ID temporales de participante ni de sesión.
+El campo aditivo `avatar` es la URL de la imagen guardada actualmente o `null`; los clientes existentes
+que solo usan nombres pueden ignorarlo. Esta operación de resumen no devuelve bytes de imagen, descripciones, emails ni fechas
+de registro. No hay búsqueda por nombre. Ver el
 [ADR 0009](docs/adr/0009-authenticated-profile-name-lookup.md).
 
-From this repository, `bash tests/integration/assert-profile-names-flow.sh`
-builds an isolated Compose stack and checks lookup using a real admitted voice
-participant's user ID, cross-account visibility, renamed profiles, batch limits,
-forged identity and rejection after logout. It requires Docker and the sibling
-Infra, Gateway, Servers and Communications checkouts. It uses disposable test
-credentials and cleans up its own stack without changing existing deployments.
+Desde este repositorio, `bash tests/integration/assert-profile-names-flow.sh`
+construye un stack de Compose aislado y verifica la búsqueda usando el ID de usuario de un participante
+de voz realmente admitido, la visibilidad entre cuentas, los perfiles renombrados, los límites del lote,
+la identidad falsificada y el rechazo después del logout. Requiere Docker y los checkouts hermanos de
+Infra, Gateway, Servers y Communications. Usa credenciales de test descartables
+y limpia su propio stack sin cambiar los deploys existentes.
 
-Local Infra Compose provides a small image origin for avatar testing without a
-Cloudinary account. It sends uploads through `CDN_UPLOAD_URL` with the runtime-only
-`CDN_UPLOAD_CREDENTIAL` and persists browser URLs under `CDN_PUBLIC_URL`. All three
-must be configured together; the public URL must be loopback HTTP or match the
-exact non-secret `CDN_ALLOWED_LAN_IPV4` local testing address supplied by Infra.
-This optional setting defaults to blank; it does not discover adapters inside
-the service. Production rejects both the LAN opt-in and the local origin.
-A direct Users process with no storage configuration can
-still edit profile text but cannot upload an avatar. Complete Cloudinary credentials
-take precedence over the local origin when both are supplied.
+El Compose local de Infra provee un pequeño origen de imágenes para probar avatares sin una
+cuenta de Cloudinary. Envía las subidas a través de `CDN_UPLOAD_URL` con el `CDN_UPLOAD_CREDENTIAL`
+solo de ejecución y persiste las URL de navegador bajo `CDN_PUBLIC_URL`. Las tres
+deben configurarse juntas; la URL pública debe ser HTTP de loopback o coincidir con la
+dirección exacta, no secreta, de pruebas locales `CDN_ALLOWED_LAN_IPV4` provista por Infra.
+Esta configuración opcional está vacía por defecto; no descubre adaptadores dentro
+del servicio. Producción rechaza tanto la opción de LAN como el origen local.
+Un proceso directo de Users sin configuración de almacenamiento puede
+igual editar el texto del perfil pero no puede subir un avatar. Las credenciales completas de Cloudinary
+tienen prioridad sobre el origen local cuando se proveen ambos.
 
-Gateway-authenticated `GET /api/v1/users/me/profile` returns `name`, `avatar`,
-`description`, `custom_status`, and `registered_at`. `PATCH` at the same path accepts multipart
-fields `name`, `description`, `custom_status`, and `avatar`. Omitted fields remain unchanged;
-empty descriptions clear the bio, and empty/whitespace names are rejected.
-Names are trimmed and limited to 100 characters; descriptions allow 500. Null
-characters are rejected. An empty PATCH returns the existing profile unchanged.
+`GET /api/v1/users/me/profile`, autenticado por Gateway, devuelve `name`, `avatar`,
+`description`, `custom_status` y `registered_at`. `PATCH` en el mismo path acepta los campos
+multipart `name`, `description`, `custom_status` y `avatar`. Los campos omitidos no cambian;
+las descripciones vacías borran la bio, y los nombres vacíos o con solo espacios se rechazan.
+Los nombres se recortan y se limitan a 100 caracteres; las descripciones permiten 500. Los caracteres
+nulos se rechazan. Un PATCH vacío devuelve el perfil existente sin cambios.
 
-Custom status is trimmed and limited to 64 Unicode code points (not UTF-16 units).
-An omitted `custom_status` preserves it; empty/whitespace clears it. No configured
-status is the empty string in own and cross-account summaries. It is plain text,
-independent of online/away availability, with no expiration or live profile event.
-Clients apply their own saved result immediately and refresh others on view
-entry/focus. Older clients ignore this additive field; new clients tolerate its
-absence on older backends.
+El estado personalizado se recorta y se limita a 64 code points Unicode (no unidades UTF-16).
+Un `custom_status` omitido lo conserva; uno vacío o con solo espacios lo borra. Sin estado
+configurado es el string vacío en los resúmenes propios y entre cuentas. Es texto plano,
+independiente de la disponibilidad en línea/ausente, sin vencimiento ni evento de perfil en vivo.
+Los clientes aplican su propio resultado guardado de inmediato y refrescan los de los demás al entrar
+a la vista o recuperar el foco. Los clientes anteriores ignoran este campo aditivo; los clientes nuevos toleran su
+ausencia en backends anteriores.
 
-Apply the one new migration `0007_custom_status` and deploy Users before clients.
-Existing profiles and older writers default to an empty status. Readiness requires
-this revision. No new environment variables or tables are needed. Roll back the
-application before downgrading this column; downgrade discards saved statuses.
+Aplicá la única migración nueva `0007_custom_status` y deployá Users antes que los clientes.
+Los perfiles existentes y los escritores anteriores usan por defecto un estado vacío. La readiness requiere
+esta revisión. No se necesitan nuevas variables de entorno ni tablas. Hacé rollback de la
+aplicación antes de hacer downgrade de esta columna; el downgrade descarta los estados guardados.
 
-Avatars must decode as JPEG, PNG, or WebP, match the declared MIME type, fit
-5 MiB, and contain at most 16 megapixels. Invalid input returns 422 without any
-profile write. Missing profiles return 404 and provider failures return a safe
-502. Responses are non-cacheable. This endpoint does not accept a target user ID.
+Los avatares deben decodificarse como JPEG, PNG o WebP, coincidir con el tipo MIME declarado, entrar en
+5 MiB y contener como máximo 16 megapíxeles. Una entrada inválida devuelve 422 sin ninguna
+escritura en el perfil. Los perfiles inexistentes devuelven 404 y las fallas del proveedor devuelven un
+502 seguro. Las respuestas no son cacheables. Este endpoint no acepta un ID de usuario destino.
 
-Set all three `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and
-`CLOUDINARY_API_SECRET` for a direct local Users process. For Compose, use the
-`USERS_CLOUDINARY_*` names in Infra's ignored `.env`. Leaving them blank in
-Compose selects the local image origin; partial credentials fail startup.
-Never expose these secrets to clients. The SDK has a two-second socket timeout
-and two concurrent upload slots per process. No external upload is retried
-implicitly. Real provider access is not needed by CI.
+Configurá las tres variables `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` y
+`CLOUDINARY_API_SECRET` para un proceso local directo de Users. Para Compose, usá los
+nombres `USERS_CLOUDINARY_*` en el `.env` ignorado de Infra. Dejarlos vacíos en
+Compose selecciona el origen local de imágenes; las credenciales parciales hacen fallar el arranque.
+Nunca expongas estos secretos a los clientes. El SDK tiene un timeout de socket de dos segundos
+y dos lugares de subida concurrentes por proceso. Ninguna subida externa se reintenta
+implícitamente. CI no necesita acceso real al proveedor.
 
-See [profile update decisions](docs/adr/0008-profile-updates-and-avatar-storage.md)
-for concurrent writes, immutable uploads, and retained provider assets.
+Ver las [decisiones de actualización de perfil](docs/adr/0008-profile-updates-and-avatar-storage.md)
+para las escrituras concurrentes, las subidas inmutables y los assets conservados en el proveedor.
 
 ## Tests
 
@@ -560,14 +560,14 @@ uv run ruff format --check .
 uv run pytest --cov=app --cov-report=term-missing
 ```
 
-Run the PostgreSQL integration test after starting the test environment from
+Ejecutá el test de integración con PostgreSQL después de iniciar el entorno de test desde
 `discordia-infra/compose.test.yaml`:
 
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 SKIP_POSTGRES_SCHEMA_RESET=1 uv run pytest tests/integration
 ```
 
-With the isolated RabbitMQ test service running, verify the real producer route as well:
+Con el servicio aislado de RabbitMQ de test en ejecución, verificá también la ruta real del productor:
 
 ```bash
 RUN_POSTGRES_INTEGRATION_TESTS=1 SKIP_POSTGRES_SCHEMA_RESET=1 \
@@ -576,205 +576,205 @@ TEST_DATABASE_ENV_FILE=../discordia-infra/.env.test \
 uv run pytest tests/integration/test_recovery_rabbitmq.py
 ```
 
-## Google login
+## Login con Google
 
-Optional Google login reuses the normal session lifecycle. Configure the public
-`GOOGLE_CLIENT_ID`, apply migration `0002_federated_identity`, and register client
-origins/package signing information with Google. A first link to an existing
-account requires its Discordia password; email recovery can also establish a
-Google-only account's first password. See the [HTTP contract and setup](docs/google-login.md)
-and [short decision record](docs/adr/0011-google-login-and-account-linking.md).
+El login opcional con Google reutiliza el ciclo de vida normal de sesiones. Configurá el
+`GOOGLE_CLIENT_ID` público, aplicá la migración `0002_federated_identity` y registrá ante Google
+los orígenes de los clientes y la información de firma de los paquetes. Una primera vinculación con una
+cuenta existente requiere su contraseña de Discordia; la recuperación por email también puede establecer la
+primera contraseña de una cuenta solo de Google. Ver el [contrato HTTP y la configuración](docs/google-login.md)
+y el [registro de decisión breve](docs/adr/0011-google-login-and-account-linking.md).
 
-## Global activity metrics
+## Métricas globales de actividad
 
-Staff reads `GET /api/v1/users/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
-through Gateway. Users unions successful session creation with unique validated
-user/day rows and counts distinct people over the entire interval. Every successful
-sign-in also materializes its activity day in the same transaction, so credential
-cleanup preserves participation history. HTTP validations and WebSocket handshakes
-count, not a continuing idle socket.
+El staff lee `GET /api/v1/users/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+a través de Gateway. Users une las creaciones de sesión exitosas con filas únicas de
+usuario/día validadas y cuenta personas distintas a lo largo de todo el intervalo. Todo inicio de sesión
+exitoso también materializa su día de actividad en la misma transacción, así que la limpieza de credenciales
+preserva el historial de participación. Las validaciones HTTP y los handshakes de WebSocket
+cuentan; un socket inactivo que sigue abierto, no.
 
-Apply migration `0006_global_activity_metrics` with old processes drained before
-starting this image. It adds empty activity/coverage tables, a global sign-in time
-index, insert/select-only activity grants and read-only coverage. Readiness requires
-the new revision, objects and stored coverage. History is not backfilled; partial
-periods are explicit and a destructive downgrade is refused.
+Aplicá la migración `0006_global_activity_metrics` con los procesos anteriores drenados antes de
+iniciar esta imagen. Agrega tablas vacías de actividad/cobertura, un índice global de momento de inicio de sesión,
+permisos de actividad solo de insert/select y cobertura de solo lectura. La readiness requiere
+la nueva revisión, los objetos y la cobertura guardada. El historial no se completa retroactivamente; los períodos
+parciales son explícitos y se rechaza un downgrade destructivo.
 
-Optional `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily gauges. Users alone
-accepts `DATADOG_EMBED_BASE_URL` / `DATADOG_EMBED_CREDENTIAL` as a complete optional pair
-for `GET /api/v1/users/admin/metrics/datadog-embed`. Credentials remain server-only;
-signed single-use URLs are non-cacheable and must never be logged or persisted.
-The [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
-[Datadog setup](../discordia-infra/docs/observability/datadog.md) define coverage,
-configuration, provider limitations, rollout and integrated acceptance.
+Las opcionales `DATADOG_SITE` / `DATADOG_API_KEY` habilitan gauges diarios cada cinco minutos. Solo Users
+acepta `DATADOG_EMBED_BASE_URL` / `DATADOG_EMBED_CREDENTIAL` como un par opcional completo
+para `GET /api/v1/users/admin/metrics/datadog-embed`. Las credenciales quedan solo en el servidor;
+las URL firmadas de un solo uso no son cacheables y nunca deben registrarse en logs ni persistirse.
+El [contrato compartido](../discordia-infra/docs/contracts/global-metrics-v1.md) y la
+[configuración de Datadog](../discordia-infra/docs/observability/datadog.md) definen la cobertura,
+la configuración, las limitaciones del proveedor, el despliegue y la aceptación integrada.
 
-Global activity history is forward-only. Use `SKIP_POSTGRES_SCHEMA_RESET=1` when
-reusing a provisioned isolated test database; CI does the same after migration checks.
-For a fresh test schema, recreate only the disposable Infra test database instead
-of downgrading retained metric history. Never reset a deployed database for testing.
+El historial de actividad global solo avanza. Usá `SKIP_POSTGRES_SCHEMA_RESET=1` al
+reutilizar una base de datos de test aislada ya aprovisionada; CI hace lo mismo después de las verificaciones de migraciones.
+Para un esquema de test nuevo, recreá solo la base de datos de test descartable de Infra en lugar
+de hacer downgrade del historial de métricas conservado. Nunca reinicies una base de datos deployada para hacer pruebas.
 
-## Internal recipient existence
+## Existencia interna de destinatarios
 
-Communications calls `POST /internal/v1/account-existence` with
-`{"user_id":"<UUID>"}`. It returns only `{"exists":true}` or `{"exists":false}`,
-including existence for suspended accounts. The internal middleware requires the
-existing `INTERNAL_SERVICE_CREDENTIAL` in `INTERNAL_SERVICE_AUTH_HEADER`, default
-`X-Service-Authorization`, before input parsing. Unlike the legacy local block
-query, this route rejects an empty configured credential. It is not exposed through
-Gateway, grants no contact permission and returns no profile/account attributes.
-Responses are non-cacheable; malformed/extra fields receive safe 422 errors.
-No new Users migration, dependency or environment variable is added. Verify with
-`.venv/bin/pytest tests/test_account_directory.py`; the Communications isolated DM
-runner also exercises this contract against real account persistence.
+Communications llama a `POST /internal/v1/account-existence` con
+`{"user_id":"<UUID>"}`. Devuelve solo `{"exists":true}` o `{"exists":false}`,
+incluida la existencia de cuentas suspendidas. El middleware interno requiere la
+`INTERNAL_SERVICE_CREDENTIAL` existente en `INTERNAL_SERVICE_AUTH_HEADER`, por defecto
+`X-Service-Authorization`, antes de parsear la entrada. A diferencia de la consulta heredada de bloqueos
+local, esta ruta rechaza una credencial configurada vacía. No se expone a través de
+Gateway, no otorga ningún permiso de contacto y no devuelve atributos de perfil/cuenta.
+Las respuestas no son cacheables; los campos mal formados o extra reciben errores 422 seguros.
+No se agrega ninguna migración, dependencia ni variable de entorno nueva de Users. Verificalo con
+`.venv/bin/pytest tests/test_account_directory.py`; el runner aislado de mensajes directos de Communications
+también ejercita este contrato contra la persistencia real de cuentas.
 
-## Activity preference
+## Preferencia de actividad
 
-`GET /api/v1/users/me/profile` returns the authenticated account's
-`activity_preference`. The existing multipart PATCH accepts `automatic`,
-`do_not_disturb`, or `invisible`; omission preserves the current value and empty,
-`null`, or unknown text is rejected. This preference is independent of custom status
-and is never included in `profile-names`. It does not change notification behavior.
+`GET /api/v1/users/me/profile` devuelve la `activity_preference` de la cuenta
+autenticada. El PATCH multipart existente acepta `automatic`,
+`do_not_disturb` o `invisible`; la omisión conserva el valor actual y un texto vacío,
+`null` o desconocido se rechaza. Esta preferencia es independiente del estado personalizado
+y nunca se incluye en `profile-names`. No cambia el comportamiento de las notificaciones.
 
-Trusted services use `POST /internal/v1/activity-preferences` with a `user_ids` array
-of 1–50 UUIDs. The response is an array of existing profiles containing `user_id`,
-`activity_preference`, and decimal-string `activity_preference_version`. The existing
-internal service credential protects this endpoint. It is not a client route.
+Los servicios confiables usan `POST /internal/v1/activity-preferences` con un array `user_ids`
+de 1 a 50 UUID. La respuesta es un array de perfiles existentes que contiene `user_id`,
+`activity_preference` y `activity_preference_version` como string decimal. La credencial
+de servicio interna existente protege este endpoint. No es una ruta para clientes.
 
-Every actual preference change increments its own revision and commits an outbox row
-in the same profile transaction. When RabbitMQ credentials are configured, a worker
-publishes `users.activity_preference_changed.v1` to `discordia.events` in batches of
-10 with persistent retries, woken by the committed insert rather than by a poll. An HTTP success confirms the
-commit, not socket delivery. Broker confirms do not guarantee consumer processing;
-duplicates and out-of-order events are possible. Communications must query Users at
-startup and after interruptions, tolerate duplicates, and ignore stale revisions.
-Deploy its queue and binding before enabling this publisher.
+Cada cambio real de preferencia incrementa su propia revisión y confirma una fila de outbox
+en la misma transacción de perfil. Cuando las credenciales de RabbitMQ están configuradas, un worker
+publica `users.activity_preference_changed.v1` en `discordia.events` en lotes de
+10 con reintentos persistentes, despertado por la inserción confirmada y no por polling. Un éxito HTTP confirma el
+commit, no la entrega por socket. Las confirmaciones del broker no garantizan el procesamiento por el consumer;
+son posibles los duplicados y los eventos fuera de orden. Communications debe consultar a Users al
+arrancar y después de interrupciones, tolerar duplicados e ignorar revisiones desactualizadas.
+Deployá su cola y su binding antes de habilitar este publisher.
 
-Apply migration `0008_activity_preference` before starting this version. Defaults keep
-older profile writers compatible, but older readiness probes reject the new revision.
-Prefer forward repair after use: downgrade rejects non-default preferences, advanced
-revisions, and retained preference events. No new environment variables are needed.
-The shared contract and rollout sequence are in Infra's
-[activity preference contract](../discordia-infra/docs/contracts/activity-preference-v1.md).
+Aplicá la migración `0008_activity_preference` antes de iniciar esta versión. Los valores por defecto mantienen
+compatibles a los escritores de perfil anteriores, pero las sondas de readiness anteriores rechazan la nueva revisión.
+Preferí una reparación hacia adelante después de usarla: el downgrade rechaza preferencias no predeterminadas, revisiones
+avanzadas y eventos de preferencia conservados. No se necesitan nuevas variables de entorno.
+El contrato compartido y la secuencia de despliegue están en el
+[contrato de preferencia de actividad](../discordia-infra/docs/contracts/activity-preference-v1.md) de Infra.
 
-To run the focused PostgreSQL, authenticated internal HTTP, and RabbitMQ recovery
-checks with disposable dependencies and dynamically allocated ports:
+Para ejecutar las verificaciones focalizadas de PostgreSQL, HTTP interno autenticado y recuperación de RabbitMQ
+con dependencias descartables y puertos asignados dinámicamente:
 
 ```bash
 bash tests/integration/assert-activity-preference-flow.sh
 ```
 
-## Declared platform status
+## Estado declarado de la plataforma
 
-Users owns a separate `platform_status` module and retained PostgreSQL incidents.
-Current authenticated accounts read; current platform staff publish and resolve.
-Apply `0009_platform_incidents` before starting this version; readiness expects that
-head. Runtime cannot delete incidents; rollback preserves retained records.
+Users es dueño de un módulo `platform_status` separado y de incidentes conservados en PostgreSQL.
+Las cuentas autenticadas actuales leen; el staff actual de la plataforma publica y resuelve.
+Aplicá `0009_platform_incidents` antes de iniciar esta versión; la readiness espera ese
+head. La ejecución no puede borrar incidentes; el rollback preserva los registros conservados.
 
-## Live cues to connected clients
+## Avisos en vivo a los clientes conectados
 
-Revision `0011_live_dispatch` lets `identity_outbox` hold `users.live_dispatch.v1`
-rows (it only widens the event-type check). Users writes one in the same
-transaction as the change it announces, and `app/modules/live` publishes it to
-`discordia.events`; Communications relays it over the session socket
+La revisión `0011_live_dispatch` permite que `identity_outbox` contenga filas `users.live_dispatch.v1`
+(solo amplía la restricción check del tipo de evento). Users escribe una en la misma
+transacción que el cambio que anuncia, y `app/modules/live` la publica en
+`discordia.events`; Communications la retransmite por el socket de la sesión
 (`discordia-infra/docs/contracts/realtime-gateway-v1.md`).
 
-| Client event | Written when | Audience | Data |
+| Evento del cliente | Se escribe cuando | Audiencia | Datos |
 | --- | --- | --- | --- |
-| `user.profile.updated` | name, description, avatar or custom status is edited | everyone | `user_id` |
-| `user.blocks.changed` | the account blocks or unblocks someone | the blocker's own sessions | none |
-| `platform.status.changed` | an incident is first published or first resolved | everyone | none |
+| `user.profile.updated` | se edita el nombre, la descripción, el avatar o el estado personalizado | todos | `user_id` |
+| `user.blocks.changed` | la cuenta bloquea o desbloquea a alguien | las propias sesiones de quien bloquea | ninguno |
+| `platform.status.changed` | un incidente se publica por primera vez o se resuelve por primera vez | todos | ninguno |
 
-Every cue tells clients to read again through the existing endpoints; none
-carries state, so visibility rules stay in those reads and a lost or repeated
-cue cannot leave wrong data on screen. The blocked account is never told. Live
-rows are published without mandatory routing, deleted once RabbitMQ confirms
-them, and dropped after five failed attempts, because a late cue is old news
-and clients re-read on reconnection. Apply `0011_live_dispatch` before starting
-this version: readiness expects that head. The downgrade deletes pending live
-rows and restores the previous check.
+Cada aviso les dice a los clientes que vuelvan a leer a través de los endpoints existentes; ninguno
+lleva estado, así que las reglas de visibilidad quedan en esas lecturas y un aviso perdido o repetido
+no puede dejar datos incorrectos en pantalla. A la cuenta bloqueada nunca se le avisa. Las filas
+en vivo se publican sin enrutamiento obligatorio, se borran una vez que RabbitMQ las
+confirma y se descartan después de cinco intentos fallidos, porque un aviso tardío es una noticia vieja
+y los clientes vuelven a leer al reconectarse. Aplicá `0011_live_dispatch` antes de iniciar
+esta versión: la readiness espera ese head. El downgrade borra las filas en vivo pendientes
+y restaura la restricción check anterior.
 
-## Outbox wake-on-commit
+## Despertar del outbox al hacer commit
 
-Revision `0010_outbox_notify` adds a statement-level `AFTER INSERT` trigger on
-`identity_outbox` that calls `pg_notify('identity_outbox', '')`. PostgreSQL delivers
-the notification only when the inserting transaction commits. One dedicated
-connection per process listens for it (`app/db/outbox_wake.py`) and wakes the
-recovery, session-revocation and activity-preference publishers, so an event leaves
-right after its commit and an idle process issues no periodic outbox query.
+La revisión `0010_outbox_notify` agrega un trigger `AFTER INSERT` a nivel de sentencia sobre
+`identity_outbox` que llama a `pg_notify('identity_outbox', '')`. PostgreSQL entrega
+la notificación solo cuando la transacción que inserta hace commit. Una conexión
+dedicada por proceso la escucha (`app/db/outbox_wake.py`) y despierta a los publishers de
+recuperación, revocación de sesiones y preferencia de actividad, así que un evento sale
+justo después de su commit y un proceso inactivo no emite consultas periódicas al outbox.
 
-The notification is a hint, not the record of work: the outbox table stays the
-source of truth. Publishers also wake on every (re)connection of the listener, for
-a retry they scheduled themselves, and on a safety sweep.
-`RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS` and
-`SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS` now set only that sweep
-(default 30 seconds); a deployment that still sets them to `1` keeps polling every
-second. Apply `0010_outbox_notify` before starting this version: readiness expects
-that head and the enabled trigger. The downgrade drops only the trigger and its
-function. No new environment variable or dependency is required.
+La notificación es una pista, no el registro del trabajo: la tabla del outbox sigue siendo la
+fuente de verdad. Los publishers también se despiertan en cada (re)conexión del listener, ante
+un reintento que programaron ellos mismos y en un barrido de seguridad.
+`RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS` y
+`SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS` ahora configuran solo ese barrido
+(por defecto 30 segundos); un deploy que todavía los configure en `1` sigue haciendo polling cada
+segundo. Aplicá `0010_outbox_notify` antes de iniciar esta versión: la readiness espera
+ese head y el trigger habilitado. El downgrade elimina solo el trigger y su
+función. No se requiere ninguna variable de entorno ni dependencia nueva.
 
-The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
-status precedence and coordinated rollout. No environment variables are added.
+El [contrato compartido](../discordia-infra/docs/contracts/platform-status-v1.md) registra el flujo, la semántica de reintentos,
+la precedencia de estados y el despliegue coordinado. No se agregan variables de entorno.
 
-## Observability
+## Observabilidad
 
 ### Logs
 
-The process writes one JSON object per line on standard output, including
-Uvicorn's server and access lines:
+El proceso escribe un objeto JSON por línea en la salida estándar, incluidas
+las líneas de servidor y de acceso de Uvicorn:
 
 ```json
 {"timestamp": "2026-12-04T12:00:00.123Z", "level": "INFO", "logger": "app.modules.identity.sessions.router", "message": "Password login succeeded", "service": "users", "request_id": "6f1f6a0e-5f0b-4a53-9c57-0f0d2a8f6b11", "user_id": "0b0e3a4c-7f55-4c0e-9d41-2f6f6f0f8a10", "session_id": "c1b6a6f2-3f0a-4f3e-8a55-7d0f4b2e9a77"}
 ```
 
-`timestamp` (UTC), `level`, `logger`, `message` and `service` (`users`) are always
-present. `request_id` appears while a request is handled, `trace_id` and `span_id`
-while a trace span is active, and `exception` holds a traceback. Other members are
-identifiers added by the log call.
+`timestamp` (UTC), `level`, `logger`, `message` y `service` (`users`) siempre están
+presentes. `request_id` aparece mientras se maneja un request, `trace_id` y `span_id`
+mientras hay un span de traza activo, y `exception` contiene un traceback. Los demás miembros son
+identificadores agregados por la llamada de log.
 
-| Variable | Default | Meaning |
+| Variable | Por defecto | Significado |
 | --- | --- | --- |
-| `LOG_LEVEL` | `INFO` | Lowest level written by Users' own code: `DEBUG`, `INFO`, `WARNING` or `ERROR`, in any letter case. Any other value stops the process at start. |
+| `LOG_LEVEL` | `INFO` | Nivel más bajo que escribe el código propio de Users: `DEBUG`, `INFO`, `WARNING` o `ERROR`, en mayúsculas o minúsculas. Cualquier otro valor detiene el proceso al arrancar. |
 
-Levels mean: `ERROR` a failure that prevented the operation, `WARNING` an anomaly
-the service worked around (an unreachable provider, a lost listener connection),
-`INFO` an action a user or the system started (registration, login outcome,
-refresh, logout, recovery, second factor, suspension), and `DEBUG` technical
-context at the outbox listener, RabbitMQ, Google and avatar-storage boundaries.
-`LOG_LEVEL` governs `app.*` loggers only. Libraries stay at `WARNING` and Uvicorn
-at `INFO` even with `LOG_LEVEL=DEBUG`, because their debug output is not reviewed
-for personal data.
+Los niveles significan: `ERROR` una falla que impidió la operación, `WARNING` una anomalía
+que el servicio sorteó (un proveedor inalcanzable, una conexión del listener perdida),
+`INFO` una acción que inició un usuario o el sistema (registro, resultado del login,
+refresh, logout, recuperación, segundo factor, suspensión), y `DEBUG` contexto
+técnico en los límites del listener del outbox, RabbitMQ, Google y el almacenamiento de avatares.
+`LOG_LEVEL` gobierna solo los loggers `app.*`. Las bibliotecas quedan en `WARNING` y Uvicorn
+en `INFO` incluso con `LOG_LEVEL=DEBUG`, porque su salida de debug no está revisada
+en cuanto a datos personales.
 
-Logs never contain email addresses, passwords, tokens, codes, recovery links,
-credential headers or request bodies: log calls pass identifiers (UUIDs) and
-outcomes only. Access lines are written without the query string and without the
-peer address.
+Los logs nunca contienen direcciones de email, contraseñas, tokens, códigos, enlaces de recuperación,
+encabezados de credenciales ni cuerpos de request: las llamadas de log pasan solo identificadores (UUID) y
+resultados. Las líneas de acceso se escriben sin el query string y sin la
+dirección del peer.
 
-### Request correlation
+### Correlación de requests
 
-Users reads `X-Request-ID` (set by Kong's `correlation-id` plugin), binds it to
-every log line of that request and returns it in the `X-Request-ID` response
-header. A missing, repeated or malformed value (anything other than 8 to 128
-letters, digits, `.`, `_` or `-`) is replaced by a new UUID. Events are published
-later by background workers and do not carry the request identifier; the
-`event_id` logged by the request and by the publisher (at `DEBUG`) joins the two.
+Users lee `X-Request-ID` (establecido por el plugin `correlation-id` de Kong), lo vincula a
+cada línea de log de ese request y lo devuelve en el encabezado de respuesta `X-Request-ID`.
+Un valor ausente, repetido o mal formado (cualquier cosa distinta de 8 a 128
+letras, dígitos, `.`, `_` o `-`) se reemplaza por un UUID nuevo. Los eventos se publican
+más tarde desde workers en segundo plano y no llevan el identificador del request; el
+`event_id` registrado por el request y por el publisher (en `DEBUG`) une a ambos.
 
-### Tracing
+### Trazas (tracing)
 
-OpenTelemetry tracing is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set in the
-process environment (not in `.env`). When off, no exporter, thread or library
-patch is created. When on, spans are exported with OTLP over HTTP for inbound
-requests (except `/livez` and `/readyz`), SQL statements (text with placeholders,
-never values), outbound HTTP through `httpx`, `urllib3` and `urllib`, and RabbitMQ
-publication. Request query strings are removed from spans. The names are the
-standard OpenTelemetry ones and the SDK reads them itself:
+El tracing de OpenTelemetry está apagado salvo que `OTEL_EXPORTER_OTLP_ENDPOINT` esté configurada en el
+entorno del proceso (no en `.env`). Cuando está apagado, no se crea ningún exporter, hilo ni parche
+de biblioteca. Cuando está encendido, se exportan spans con OTLP sobre HTTP para los requests
+entrantes (excepto `/livez` y `/readyz`), las sentencias SQL (texto con placeholders,
+nunca valores), el HTTP saliente a través de `httpx`, `urllib3` y `urllib`, y la publicación en
+RabbitMQ. Los query strings de los requests se quitan de los spans. Los nombres son los
+estándar de OpenTelemetry y el SDK los lee por sí mismo:
 
-| Variable | Default | Meaning |
+| Variable | Por defecto | Significado |
 | --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Base URL of an OTLP/HTTP collector. |
-| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Collector authentication headers. Secret. |
-| `OTEL_SERVICE_NAME` | `discordia-users` | Service name on exported spans. |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | SDK default (`parentbased_always_on`) | Sampling. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | sin configurar (tracing apagado) | URL base de un collector OTLP/HTTP. |
+| `OTEL_EXPORTER_OTLP_HEADERS` | sin configurar | Encabezados de autenticación del collector. Secreto. |
+| `OTEL_SERVICE_NAME` | `discordia-users` | Nombre del servicio en los spans exportados. |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Valor por defecto del SDK (`parentbased_always_on`) | Muestreo. |
 
-The Datadog daily gauges described under [Global activity metrics](#global-activity-metrics)
-are separate and unchanged. See [Architecture](docs/architecture.md#observability)
-for the design and its limits.
+Los gauges diarios de Datadog descritos en [Métricas globales de actividad](#métricas-globales-de-actividad)
+son independientes y no cambian. Ver la [Arquitectura](docs/architecture.md#observabilidad)
+para el diseño y sus límites.

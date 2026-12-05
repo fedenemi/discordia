@@ -1,139 +1,139 @@
-# ADR 0001: Authentication and session identity
+# ADR 0001: Autenticación e identidad de sesión
 
-- Status: Accepted
-- Date: 2026-09-10
+- Estado: aceptada
+- Fecha: 2026-09-10
 - Issue: DIS-98
 
-## Context
+## Contexto
 
-Users must authenticate web and native clients without allowing Gateway or downstream
-services to mint identity. The design must limit credential enumeration, database and
-token leaks, forged/stale identity, login races, resource exhaustion, and key compromise.
-A signed token alone cannot provide immediate revocation.
+Los usuarios deben autenticar clientes web y nativos sin permitir que Gateway ni los
+servicios downstream emitan identidad. El diseño debe limitar la enumeración de credenciales, las filtraciones de base de datos y
+de tokens, la identidad falsificada o desactualizada, las carreras de login, el agotamiento de recursos y el compromiso de claves.
+Un token firmado por sí solo no puede proporcionar revocación inmediata.
 
-## Decision
+## Decisión
 
-### Ownership and flow
+### Responsabilidad y flujo
 
-- Users verifies credentials, creates and validates sessions, rotates hashed refresh
-  tokens, performs logout, and signs access tokens. Gateway enforcement is DIS-99;
-  lifecycle details are recorded in [ADR 0002](0002-session-validation-refresh-and-revocation.md).
-- Resource-owning services retain domain authorization.
-- `POST /api/v1/users/sessions` accepts bounded `email`, `password`, and
-  `refresh_token_delivery` (`cookie` or `body`). Email uses `strip().lower()`.
-- Unknown email, wrong password, and suspended account return the same
-  `401 invalid_credentials`; malformed input returns a scrubbed `422 invalid_request`.
+- Users verifica credenciales, crea y valida sesiones, rota refresh
+  tokens hasheados, realiza el logout y firma los access tokens. La aplicación en Gateway es DIS-99;
+  los detalles del ciclo de vida están registrados en [ADR 0002](0002-session-validation-refresh-and-revocation.md).
+- Los servicios dueños de recursos conservan la autorización de dominio.
+- `POST /api/v1/users/sessions` acepta `email`, `password` y
+  `refresh_token_delivery` (`cookie` o `body`) acotados. El email usa `strip().lower()`.
+- Un email desconocido, una contraseña incorrecta y una cuenta suspendida devuelven el mismo
+  `401 invalid_credentials`; una entrada mal formada devuelve un `422 invalid_request` depurado.
 
-Login uses this resource-safe, race-safe sequence:
+El login usa esta secuencia segura en cuanto a recursos y carreras:
 
-1. Read an account security snapshot and release the database connection.
-2. Run one real-or-dummy Argon2id check in a worker thread. A process-wide limiter
-   allows two by default; Gateway rate limits are still required.
-3. In a fresh transaction, lock the account and recheck status, password hash, and
+1. Leer un snapshot de seguridad de la cuenta y liberar la conexión a la base de datos.
+2. Ejecutar una verificación Argon2id real o ficticia en un hilo worker. Un limitador a nivel de proceso
+   permite dos por defecto; los rate limits de Gateway siguen siendo necesarios.
+3. En una transacción nueva, bloquear la cuenta y volver a verificar el estado, el hash de la contraseña y
    `security_version`.
-4. Insert the session and commit, or fail generically if the snapshot changed.
+4. Insertar la sesión y hacer commit, o fallar de forma genérica si el snapshot cambió.
 
-A login unit-of-work contract keeps SQLAlchemy out of the application service and owns
-the transaction boundary.
+Un contrato de unidad de trabajo de login mantiene SQLAlchemy fuera del servicio de aplicación y es dueño
+del límite transaccional.
 
 ### Tokens
 
-Users signs RS256 JWTs with a private RSA key of at least 2048 bits. Verifiers receive
-only public keys and select them through required `kid`. HS256 was rejected because
-each verifier would also be able to mint tokens.
+Users firma JWT RS256 con una clave RSA privada de al menos 2048 bits. Los verificadores reciben
+solo claves públicas y las seleccionan mediante el `kid` obligatorio. Se rechazó HS256 porque
+cada verificador también podría emitir tokens.
 
-| Claims | Meaning |
+| Claims | Significado |
 | --- | --- |
-| `iss`, `aud` | Required issuer and API audience |
-| `sub`, `sid`, `sv` | User UUID, session UUID, and security version |
-| `iat`, `nbf`, `exp` | Issuance, acceptance, and expiry times |
+| `iss`, `aud` | Emisor y audiencia de API obligatorios |
+| `sub`, `sid`, `sv` | UUID del usuario, UUID de la sesión y versión de seguridad |
+| `iat`, `nbf`, `exp` | Momentos de emisión, aceptación y vencimiento |
 
-Access lifetime is at most 15 minutes with 30 seconds of clock tolerance. Tokens omit
-email, profile, status, staff, roles, and permissions because payloads are readable and
-those values become stale. DIS-146 validation must additionally check current account
-and session state for every protected operation.
+La vida útil del acceso es de 15 minutos como máximo, con 30 segundos de tolerancia de reloj. Los tokens omiten
+email, perfil, estado, staff, roles y permisos porque los payloads son legibles y
+esos valores quedan desactualizados. La validación de DIS-146 debe además verificar el estado actual de la cuenta
+y de la sesión en cada operación protegida.
 
-Each session gets 32 random refresh-token bytes encoded as unpadded base64url. Users
-stores only `SHA-256(raw_bytes)`; the token's high entropy makes deterministic hashing
-appropriate for indexed lookup and rotation. Sessions last at most seven days.
+Cada sesión obtiene 32 bytes aleatorios de refresh token codificados como base64url sin padding. Users
+guarda solo `SHA-256(raw_bytes)`; la alta entropía del token hace que un hash determinístico sea
+apropiado para la búsqueda indexada y la rotación. Las sesiones duran como máximo siete días.
 
-- Browser delivery: HttpOnly cookie scoped to `/api/v1/users/sessions`.
-  HTTPS uses `Secure; SameSite=None; Partitioned` so a Web/Gateway deployment on
-  separate sites can refresh within the initiating top-level site. Local HTTP
-  uses `SameSite=Lax` with `Secure=false`.
-- Native delivery: JSON response for platform secure storage; no cookie.
+- Entrega en navegador: cookie HttpOnly con alcance `/api/v1/users/sessions`.
+  HTTPS usa `Secure; SameSite=None; Partitioned` para que un deploy de Web/Gateway en
+  sitios separados pueda refrescar dentro del sitio de nivel superior que lo inició. HTTP local
+  usa `SameSite=Lax` con `Secure=false`.
+- Entrega nativa: respuesta JSON para el almacenamiento seguro de la plataforma; sin cookie.
 
-Delivery channels are exclusive and responses use `Cache-Control: no-store`. Future
-topologies may need a CSRF token in addition to the exact allowed-origin validation
-implemented for cookie refresh/logout.
-Success returns expiry metadata plus current `user_id`, `session_id`, and `is_staff`;
-staff context is not domain authorization.
+Los canales de entrega son excluyentes y las respuestas usan `Cache-Control: no-store`. Las topologías
+futuras podrían necesitar un token CSRF además de la validación exacta de orígenes permitidos
+implementada para el refresh y el logout por cookie.
+El éxito devuelve metadatos de vencimiento junto con los `user_id`, `session_id` e `is_staff` actuales;
+el contexto de staff no es autorización de dominio.
 
-### Validation and keys
+### Validación y claves
 
-DIS-146 exposes `POST /internal/v1/session-validations`; DIS-99 will call it for each
-protected operation, remove client identity headers, and inject only Users-returned
-identity. This favors immediate revocation over caching. Gateway validates immutable
-JWT claims; Users validates current account/session state as detailed in ADR 0002.
+DIS-146 expone `POST /internal/v1/session-validations`; DIS-99 lo llamará en cada
+operación protegida, eliminará los encabezados de identidad del cliente e inyectará solo la identidad
+devuelta por Users. Esto prioriza la revocación inmediata por sobre el cache. Gateway valida los claims
+JWT inmutables; Users valida el estado actual de la cuenta y la sesión, como se detalla en el ADR 0002.
 
-Infra generates an ignored RSA pair atomically. The private file is mode `0600` and
-mounted only into Users; production requires managed secrets. Rotation publishes the
-new public key, switches Users to its matching private key/`kid`, retains the old public
-key for the access lifetime plus tolerance, then retires the old pair.
+Infra genera de forma atómica un par RSA ignorado. El archivo privado tiene modo `0600` y se
+monta solo en Users; producción requiere secretos gestionados. La rotación publica la
+nueva clave pública, cambia Users a su clave privada/`kid` correspondiente, conserva la clave pública
+anterior durante la vida útil del acceso más la tolerancia y luego retira el par anterior.
 
-## Consequences
+## Consecuencias
 
-- Private-key compromise enables forgery until verifiers remove that public key.
-- Refresh-token theft remains useful until expiry/revocation.
-- Per-operation validation makes protected traffic depend on Users availability.
-- Multiple logins create multiple sessions; device management, MFA, federation, and
-  logout-all-devices remain out of scope.
+- El compromiso de la clave privada permite falsificaciones hasta que los verificadores eliminen esa clave pública.
+- El robo de un refresh token sigue siendo útil hasta el vencimiento o la revocación.
+- La validación por operación hace que el tráfico protegido dependa de la disponibilidad de Users.
+- Varios logins crean varias sesiones; la gestión de dispositivos, MFA, la federación y
+  el logout de todos los dispositivos quedan fuera de alcance.
 
-## Verification
+## Verificación
 
-Tests cover generic failures, dummy/bounded worker-thread Argon2id, released database
-resources, security races, RS256 claims, refresh hashing/delivery, PostgreSQL
-persistence, and HTTP behavior. Infra verifies keypair and Compose contracts.
+Los tests cubren fallas genéricas, Argon2id ficticio y acotado en hilos worker, recursos de base de datos
+liberados, carreras de seguridad, claims RS256, hash y entrega del refresh, persistencia en PostgreSQL
+y comportamiento HTTP. Infra verifica el par de claves y los contratos de Compose.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento vinculado ya rechaza;
+el motivo se toma de allí. **Comparable** marca una opción técnicamente comparable
+descartada por la restricción citada; el repositorio no registra que se haya
+evaluado cuando se tomó la decisión.
 
-- **Recorded — HS256 (a shared symmetric key).** Every verifier would also be
-  able to mint tokens ("Tokens").
-- **Recorded — Gateway or a downstream service minting identity.** Users alone
-  verifies credentials and signs access tokens ("Context").
-- **Recorded — a signed token as the only validity check.** It cannot provide
-  immediate revocation; logout and security changes would stay usable until
-  expiry ("Context" and
-  [ADR 0002](0002-session-validation-refresh-and-revocation.md#alternatives-rejected)).
-- **Recorded — caching the validation result at Gateway.** The design favors
-  immediate revocation over caching; ADR 0002 records that a cache improves
-  availability but opens a revocation window.
-- **Recorded — email, profile, status, staff, roles or permissions in the
-  claims.** Payloads are readable and those values become stale ("Tokens").
-- **Recorded — sliding seven-day sessions.** ADR 0002 rejects them because
-  ordinary activity would become indefinite login persistence.
-- **Comparable — a salted or slow hash for refresh tokens.** The token is 32
-  random bytes, and the record states that this entropy makes a deterministic
-  SHA-256 appropriate for indexed lookup and rotation; a per-row salt would
-  prevent that lookup.
-- **Comparable — a distinct error for unknown email, wrong password and
-  suspended account.** The context requires limiting credential enumeration, so
-  the three cases share `401 invalid_credentials` and an unknown email still
-  runs a dummy Argon2id check.
-- **Comparable — keeping the database connection during password hashing.** The
-  context names resource exhaustion; the login sequence releases the connection
-  before the Argon2id check and rechecks the account in a fresh transaction.
+- **Registrada — HS256 (una clave simétrica compartida).** Cada verificador también
+  podría emitir tokens ("Tokens").
+- **Registrada — que Gateway o un servicio downstream emita identidad.** Solo Users
+  verifica credenciales y firma access tokens ("Contexto").
+- **Registrada — un token firmado como única verificación de validez.** No puede proporcionar
+  revocación inmediata; el logout y los cambios de seguridad seguirían siendo utilizables hasta el
+  vencimiento ("Contexto" y
+  [ADR 0002](0002-session-validation-refresh-and-revocation.md#alternativas-rechazadas)).
+- **Registrada — cachear el resultado de la validación en Gateway.** El diseño prioriza
+  la revocación inmediata por sobre el cache; el ADR 0002 registra que un cache mejora la
+  disponibilidad pero abre una ventana de revocación.
+- **Registrada — email, perfil, estado, staff, roles o permisos en los
+  claims.** Los payloads son legibles y esos valores quedan desactualizados ("Tokens").
+- **Registrada — sesiones deslizantes de siete días.** El ADR 0002 las rechaza porque
+  la actividad común se convertiría en una persistencia de login indefinida.
+- **Comparable — un hash con salt o lento para los refresh tokens.** El token es de 32
+  bytes aleatorios, y el registro indica que esta entropía hace que un SHA-256
+  determinístico sea apropiado para la búsqueda indexada y la rotación; un salt por fila
+  impediría esa búsqueda.
+- **Comparable — un error distinto para email desconocido, contraseña incorrecta y
+  cuenta suspendida.** El contexto exige limitar la enumeración de credenciales, así que
+  los tres casos comparten `401 invalid_credentials` y un email desconocido igual
+  ejecuta una verificación Argon2id ficticia.
+- **Comparable — mantener la conexión a la base de datos durante el hash de la contraseña.** El
+  contexto menciona el agotamiento de recursos; la secuencia de login libera la conexión
+  antes de la verificación Argon2id y vuelve a verificar la cuenta en una transacción nueva.
 
-Source has moved since this record was written, without changing the decision:
-"Consequences" lists MFA and federation as out of scope. Later records added
-Google login ([ADR 0011](0011-google-login-and-account-linking.md)),
-device-bound PIN authentication
-([ADR 0012](0012-device-bound-pin-authentication.md)) and TOTP
+El código fuente cambió desde que se escribió este registro, sin modificar la decisión:
+"Consecuencias" enumera MFA y la federación como fuera de alcance. Registros posteriores agregaron
+el login con Google ([ADR 0011](0011-google-login-and-account-linking.md)),
+la autenticación con PIN ligada al dispositivo
+([ADR 0012](0012-device-bound-pin-authentication.md)) y TOTP
 ([ADR 0013](0013-totp-challenges-and-recovery-codes.md)).

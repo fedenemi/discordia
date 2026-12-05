@@ -1,216 +1,216 @@
-# ADR 0002: Session validation, refresh, and revocation
+# ADR 0002: Validación, refresh y revocación de sesiones
 
-- Status: Accepted
-- Date: 2026-09-14
+- Estado: aceptada
+- Fecha: 2026-09-14
 - Issue: DIS-146
-- Extends: [ADR 0001](0001-authentication-and-session-identity.md)
-- Amended by: [ADR 0005](0005-capability-packages-inside-identity.md)
-- Extended by: DIS-237 administrative account suspension
+- Extiende: [ADR 0001](0001-authentication-and-session-identity.md)
+- Modificado por: [ADR 0005](0005-capability-packages-inside-identity.md)
+- Extendido por: DIS-237 suspensión administrativa de cuentas
 
-## Context
+## Contexto
 
-ADR 0001 established short-lived signed access tokens and seven-day database
-sessions. A signature proves that Users minted a token, but it cannot show that the
-account and session remain active after logout, suspension, a password reset, or
-another security transition. Browser and native clients also need to renew access
-without storing a usable refresh credential in Users.
+El ADR 0001 estableció access tokens firmados de vida corta y sesiones de base de datos
+de siete días. Una firma prueba que Users emitió un token, pero no puede mostrar que la
+cuenta y la sesión sigan activas después de un logout, una suspensión, un restablecimiento de contraseña u
+otra transición de seguridad. Los clientes de navegador y nativos también necesitan renovar el acceso
+sin que Users guarde una credencial de refresh utilizable.
 
-The lifecycle must reject stale identity immediately, make refresh-token replay
-single-use under concurrency, support cookie and native storage without crossing
-delivery channels, and make logout both idempotent and observable to future realtime
-consumers.
+El ciclo de vida debe rechazar de inmediato la identidad desactualizada, hacer que el replay del refresh token
+sea de un solo uso bajo concurrencia, soportar almacenamiento en cookie y nativo sin cruzar
+canales de entrega, y hacer que el logout sea a la vez idempotente y observable para futuros consumers
+en tiempo real.
 
-## Decision
+## Decisión
 
-### Gateway and Users trust boundary
+### Límite de confianza entre Gateway y Users
 
-Gateway verifies access-token RS256 signatures, `kid`, issuer, audience, `iat`, `nbf`,
-and `exp`. It maps the verified `sub`, `sid`, and `sv` claims to `user_id`,
-`session_id`, and a strict positive-integer `security_version` in
+Gateway verifica las firmas RS256 del access token, `kid`, emisor, audiencia, `iat`, `nbf`
+y `exp`. Mapea los claims verificados `sub`, `sid` y `sv` a `user_id`,
+`session_id` y un `security_version` entero estrictamente positivo en
 `POST /internal/v1/session-validations`.
 
-Users then joins the named session to its account and succeeds only when:
+Users luego une la sesión nombrada con su cuenta y solo tiene éxito cuando:
 
-- the session belongs to the supplied user;
-- the session is unexpired and unrevoked;
-- the account is active; and
-- the supplied security version equals the account's current positive version.
+- la sesión pertenece al usuario informado;
+- la sesión no venció y no fue revocada;
+- la cuenta está activa; y
+- la versión de seguridad informada es igual a la versión positiva actual de la cuenta.
 
-Success returns current `user_id`, `session_id`, `security_version`, and `is_staff`.
-Every state rejection is the same `401 invalid_session`. `is_staff` remains identity
-context for presentation or policy routing, not domain authorization.
+El éxito devuelve los `user_id`, `session_id`, `security_version` e `is_staff` actuales.
+Todo rechazo por estado es el mismo `401 invalid_session`. `is_staff` sigue siendo contexto de
+identidad para presentación o enrutamiento de políticas, no autorización de dominio.
 
-This endpoint trusts the internal Gateway caller to have verified immutable JWT
-claims. It must not be published as a client route. Users does not maintain a second
-public-key ring, and DIS-99 remains responsible for stripping client identity headers
-before injecting this result.
+Este endpoint confía en que el llamador interno Gateway haya verificado los claims JWT
+inmutables. No debe publicarse como ruta para clientes. Users no mantiene un segundo
+anillo de claves públicas, y DIS-99 sigue siendo responsable de quitar los encabezados de identidad del cliente
+antes de inyectar este resultado.
 
-### Vocabulary and dependency roles
+### Vocabulario y roles de las dependencias
 
-Names in the implementation distinguish policy roles from implementation mechanisms:
+Los nombres en la implementación distinguen los roles de política de los mecanismos de implementación:
 
-- `SessionValidationClaims` are immutable identity claims whose signature Gateway has
-  already verified; `CurrentSessionIdentity` is the mutable account/session state that
-  Users has just confirmed in its database.
-- `RefreshCredential.client_value` is the bearer secret returned to the client;
-  `RefreshCredential.lookup_key` is the non-bearer SHA-256 value allowed in storage.
-- Application dependencies are named for the capability they provide, such as
-  `RefreshCredentialIssuer` and `SessionLifecycleRepository`. Concrete adapters may
-  also name their mechanism, such as `RandomRefreshCredentialIssuer` and
+- `SessionValidationClaims` son claims de identidad inmutables cuya firma Gateway ya
+  verificó; `CurrentSessionIdentity` es el estado mutable de cuenta/sesión que
+  Users acaba de confirmar en su base de datos.
+- `RefreshCredential.client_value` es el secreto bearer devuelto al cliente;
+  `RefreshCredential.lookup_key` es el valor SHA-256 no bearer permitido en el almacenamiento.
+- Las dependencias de la aplicación se nombran según la capacidad que proveen, como
+  `RefreshCredentialIssuer` y `SessionLifecycleRepository`. Los adaptadores concretos pueden
+  también nombrar su mecanismo, como `RandomRefreshCredentialIssuer` y
   `SqlAlchemySessionLifecycleRepository`.
-- The session service creates only session-policy data. Persistence creates the
-  outbox event ID because that ID is an implementation detail of the atomic database
-  write, not part of the logout use case.
-- Login and lifecycle persistence share one `sessions/repository.py` module because
-  both use the account-first locking and mutable session-state boundary. ADR 0005 later
-  grouped the session files into their own capability package without splitting that
-  cohesive repository.
+- El servicio de sesiones crea solo datos de política de sesión. La persistencia crea el
+  ID del evento de outbox porque ese ID es un detalle de implementación de la escritura
+  atómica en la base de datos, no parte del caso de uso de logout.
+- La persistencia de login y de ciclo de vida comparten un único módulo `sessions/repository.py` porque
+  ambas usan el bloqueo con la cuenta primero y el límite de estado mutable de la sesión. El ADR 0005 luego
+  agrupó los archivos de sesiones en su propio paquete de capacidad sin dividir ese
+  repositorio cohesivo.
 
-This is an educational project, so abstractions are kept only where they expose an
-important boundary: database transactions, password verification, credential issuance,
-token lookup, and token signing. Ordinary UUID creation and file organization do not
-receive extension points solely for hypothetical future implementations.
+Este es un proyecto educativo, así que las abstracciones se mantienen solo donde exponen un
+límite importante: transacciones de base de datos, verificación de contraseñas, emisión de credenciales,
+búsqueda de tokens y firma de tokens. La creación común de UUID y la organización de archivos no
+reciben puntos de extensión solo por hipotéticas implementaciones futuras.
 
 ### Refresh
 
-`POST /api/v1/users/sessions/refresh` accepts exactly one credential source:
+`POST /api/v1/users/sessions/refresh` acepta exactamente una fuente de credencial:
 
-- the HttpOnly refresh cookie for browsers; or
-- a bounded JSON `refresh_token` for native secure storage.
+- la cookie HttpOnly de refresh para navegadores; o
+- un `refresh_token` JSON acotado para el almacenamiento seguro nativo.
 
-The 43-character unpadded base64url value must decode to exactly 32 bytes. Users
-hashes those bytes with SHA-256 and never stores or logs the presented value.
+El valor base64url sin padding de 43 caracteres debe decodificarse en exactamente 32 bytes. Users
+hashea esos bytes con SHA-256 y nunca guarda ni registra en logs el valor presentado.
 
-Refresh locks the owning account before the session, rechecks active account state,
-expiry, revocation, and equality with the currently stored hash, then replaces that
-hash in the same transaction. This ordering matches future account-security writes
-and prevents lock-order deadlocks. Two requests using one token can both begin, but
-only the request that still finds the presented hash under lock can commit.
+El refresh bloquea la cuenta dueña antes que la sesión, vuelve a verificar el estado activo de la cuenta,
+el vencimiento, la revocación y la igualdad con el hash guardado actualmente, y luego reemplaza ese
+hash en la misma transacción. Este orden coincide con las futuras escrituras de seguridad de la cuenta
+y evita deadlocks por orden de bloqueo. Dos requests que usan un mismo token pueden empezar ambos, pero
+solo el request que todavía encuentra el hash presentado bajo el bloqueo puede hacer commit.
 
-The session ID and absolute expiry do not change. The replacement credential returns
-through the same channel that supplied its predecessor. The new access token uses
-current account identity and expires at the earlier of its normal 15-minute limit or
-the absolute session expiry.
+El ID de sesión y el vencimiento absoluto no cambian. La credencial de reemplazo vuelve
+por el mismo canal que proveyó su predecesora. El nuevo access token usa
+la identidad actual de la cuenta y vence en el menor entre su límite normal de 15 minutos y
+el vencimiento absoluto de la sesión.
 
-Rotation commits before new credentials are returned. If the winning response is
-lost, the old token is no longer usable and the client must log in again. Retaining a
-replay grace token would weaken the single-use rule and require additional state.
+La rotación hace commit antes de que se devuelvan las nuevas credenciales. Si la respuesta ganadora se
+pierde, el token anterior ya no es utilizable y el cliente debe volver a iniciar sesión. Conservar un
+token de gracia para replay debilitaría la regla de un solo uso y requeriría estado adicional.
 
-### Logout and revocation event
+### Logout y evento de revocación
 
-`DELETE /api/v1/users/sessions/current` authenticates through the same exclusive
-refresh-token channels. A recognized token conditionally sets `revoked_at` and the
-`logout` reason. The same transaction inserts one `users.session_revoked.v1` outbox
-row containing only user ID, session ID, and revocation time.
+`DELETE /api/v1/users/sessions/current` se autentica a través de los mismos canales excluyentes
+de refresh token. Un token reconocido establece de forma condicional `revoked_at` y el
+motivo `logout`. La misma transacción inserta una fila de outbox `users.session_revoked.v1`
+que contiene solo el ID de usuario, el ID de sesión y el momento de revocación.
 
-Missing, malformed, unknown, or already revoked credentials still produce `204`.
-Only the first active-row transition inserts an event, so retries reveal no session
-existence and cannot duplicate the business transition. A browser response also
-expires the refresh cookie. Because validation reads the committed revocation row,
-subsequent protected operations fail immediately; outbox publication is not on that
-synchronous correctness path.
+Las credenciales ausentes, mal formadas, desconocidas o ya revocadas igual producen `204`.
+Solo la primera transición de una fila activa inserta un evento, así que los reintentos no revelan la
+existencia de la sesión y no pueden duplicar la transición de negocio. Una respuesta de navegador también
+hace vencer la cookie de refresh. Como la validación lee la fila de revocación confirmada,
+las operaciones protegidas posteriores fallan de inmediato; la publicación del outbox no está en ese
+camino sincrónico de corrección.
 
-DIS-134 adds a bounded session-revocation publisher for the asynchronous side of this
-contract. It claims only committed `users.session_revoked.v1` rows, publishes their
-stable IDs with mandatory routing and broker confirmation, and retries transient
-failure. Communications consumes the event to close sockets that completed their
-Gateway handshake before logout. Duplicate delivery is safe because eviction is
-idempotent.
+DIS-134 agrega un publisher acotado de revocación de sesiones para el lado asincrónico de este
+contrato. Reclama solo filas `users.session_revoked.v1` confirmadas, publica sus
+ID estables con enrutamiento obligatorio y confirmación del broker, y reintenta ante fallas
+transitorias. Communications consume el evento para cerrar los sockets que completaron su
+handshake con Gateway antes del logout. La entrega duplicada es segura porque el desalojo es
+idempotente.
 
-### Administrative suspension
+### Suspensión administrativa
 
-`POST /api/v1/users/admin/{user_id}/suspensions` is a Gateway-routed Users
-operation with no request body. Gateway supplies the current user ID and canonical
-staff context only after its uncached current-session validation, but Users remains
-the authorization owner. The route rejects missing, ambiguous, or non-canonical
-identity context with `401`, and the application service rejects an authenticated
-non-staff actor with `403` before looking up the target. An unknown target is therefore
-reported as `404` only to an authorized staff actor. Responses are non-cacheable.
+`POST /api/v1/users/admin/{user_id}/suspensions` es una operación de Users enrutada por Gateway
+y sin cuerpo de request. Gateway provee el ID del usuario actual y el contexto canónico
+de staff solo después de su validación de sesión actual sin cache, pero Users sigue siendo
+el dueño de la autorización. La ruta rechaza el contexto de identidad ausente, ambiguo o no canónico
+con `401`, y el servicio de aplicación rechaza a un actor autenticado que no es
+staff con `403` antes de buscar el destino. Por lo tanto, un destino desconocido se
+informa como `404` solo a un actor de staff autorizado. Las respuestas no son cacheables.
 
-The service locks the target account before any session rows, using the same
-account-first order as login, refresh, and password reset. For an active target, one
-transaction changes the status to `suspended`, advances `security_version` exactly
-once, revokes every previously active session with reason `suspension`, inserts one
-staff-attributed `AccountAction`, and creates one existing-format
-`users.session_revoked.v1` outbox row per session whose revocation changed. A failure
-in any of those writes rolls the complete transition back.
+El servicio bloquea la cuenta destino antes que cualquier fila de sesión, usando el mismo
+orden de cuenta primero que el login, el refresh y el restablecimiento de contraseña. Para un destino activo, una
+transacción cambia el estado a `suspended`, avanza `security_version` exactamente
+una vez, revoca cada sesión previamente activa con el motivo `suspension`, inserta una
+`AccountAction` atribuida al staff y crea una fila de outbox
+`users.session_revoked.v1` con el formato existente por cada sesión cuya revocación cambió. Una falla
+en cualquiera de esas escrituras hace rollback de toda la transición.
 
-The lock serializes concurrent suspension and login operations. A login that commits
-before suspension has its newly created session revoked by that command; a login that
-waits for suspension rechecks the account and fails. Repeated or concurrent
-suspensions observe the locked `suspended` state and return the same empty `204`
-without another version advance, audit entry, revocation, or event.
+El bloqueo serializa las operaciones concurrentes de suspensión y login. Un login que hace commit
+antes de la suspensión ve su sesión recién creada revocada por ese comando; un login que
+espera a la suspensión vuelve a verificar la cuenta y falla. Las suspensiones repetidas o concurrentes
+observan el estado `suspended` bloqueado y devuelven el mismo `204` vacío
+sin otro avance de versión, entrada de auditoría, revocación ni evento.
 
-Advancing the security version invalidates old access tokens through the existing
-Gateway-to-Users validation contract, while explicit session revocation invalidates
-stored refresh credentials and identifies the audit reason. The per-session outbox
-events enable Communications to evict sockets that were already upgraded. They are
-durable intent, not a synchronous socket-close guarantee: RabbitMQ delivery is
-at-least-once, duplicate eviction is harmless, and a broker outage can delay eviction
-until publication resumes.
+Avanzar la versión de seguridad invalida los access tokens anteriores a través del contrato de validación
+existente de Gateway a Users, mientras que la revocación explícita de sesiones invalida las
+credenciales de refresh guardadas e identifica el motivo de auditoría. Los eventos de outbox por sesión
+permiten que Communications desaloje sockets que ya habían hecho upgrade. Son
+una intención durable, no una garantía sincrónica de cierre de sockets: la entrega de RabbitMQ es
+al menos una vez, el desalojo duplicado es inofensivo y una caída del broker puede demorar el desalojo
+hasta que se reanude la publicación.
 
-### Browser request integrity
+### Integridad de requests del navegador
 
-Cookie-authenticated refresh and logout require an `Origin` header that exactly
-matches one configured HTTP(S) origin. Configuration accepts scheme, host, and port
-only. An empty allowlist fails cookie mutation closed. Browser credentials remain
-HttpOnly and scoped to `/api/v1/users/sessions`. Local HTTP uses SameSite=Lax;
-HTTPS uses `Secure; SameSite=None; Partitioned`. The partition confines the cookie
-to the top-level site that established the session, allowing Web and Gateway on
-separate `onrender.com` hosts without sharing refresh state with another site.
-Logout expires the cookie with the same partition and path attributes.
+El refresh y el logout autenticados por cookie requieren un encabezado `Origin` que coincida
+exactamente con un origen HTTP(S) configurado. La configuración acepta solo esquema, host y puerto.
+Una allowlist vacía hace que la mutación por cookie falle cerrada. Las credenciales de navegador siguen siendo
+HttpOnly y con alcance `/api/v1/users/sessions`. HTTP local usa SameSite=Lax;
+HTTPS usa `Secure; SameSite=None; Partitioned`. La partición confina la cookie
+al sitio de nivel superior que estableció la sesión, lo que permite Web y Gateway en
+hosts `onrender.com` separados sin compartir el estado de refresh con otro sitio.
+El logout hace vencer la cookie con los mismos atributos de partición y path.
 
-The exact Origin check is the CSRF boundary for cross-site cookie refresh and
-logout: a browser cannot forge that header, and an unlisted origin cannot rotate
-or revoke a session even when its browser sends the cookie. Partitioning limits
-cross-site reuse but does not replace the Origin check. Native body credentials
-do not use ambient cookie authority and therefore do not require it. A separate
-CSRF token is not needed for these two endpoints while exact Origin rejection is
-maintained; new cookie-authenticated mutations must reassess that decision.
+La verificación exacta de Origin es el límite CSRF para el refresh y el logout por cookie entre sitios:
+un navegador no puede falsificar ese encabezado, y un origen no listado no puede rotar
+ni revocar una sesión aunque su navegador envíe la cookie. El particionado limita la
+reutilización entre sitios pero no reemplaza la verificación de Origin. Las credenciales nativas en el cuerpo
+no usan autoridad ambiental de cookie y, por lo tanto, no la requieren. No se necesita un token
+CSRF separado para estos dos endpoints mientras se mantenga el rechazo exacto por Origin;
+las nuevas mutaciones autenticadas por cookie deben reevaluar esa decisión.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **JWT expiry as the only validity check:** logout and security changes would remain
-  reusable for up to fifteen minutes.
-- **Cache Users validation at Gateway:** improves availability but introduces a
-  revocation window, contradicting the immediate-invalidation outcome.
-- **Send the raw JWT to Users for duplicate cryptographic verification:** would make
-  Users maintain the same overlapping public-key rotation ring as Gateway without
-  removing Gateway's own verification responsibility.
-- **Sliding seven-day sessions:** silently turns ordinary activity into indefinite
-  login persistence and makes client expiry metadata misleading.
-- **Read then overwrite a refresh hash without a locked conditional recheck:** allows
-  two concurrent requests to both receive valid replacements.
-- **Use the access token alone for logout:** couples public logout to completed Gateway
-  enforcement and does not prove possession of the refreshable session credential.
-- **Emit revocation after commit:** a crash between revocation and enqueue could leave
-  realtime consumers unaware of the transition.
-- **Authorize after target lookup:** lets a non-staff caller probe whether an account
-  exists through a distinguishable response or timing.
-- **Only suspend the account:** leaves old access tokens and refresh credentials on
-  different mutable validity paths, and does not notify realtime consumers.
+- **El vencimiento del JWT como única verificación de validez:** el logout y los cambios de seguridad seguirían siendo
+  reutilizables por hasta quince minutos.
+- **Cachear la validación de Users en Gateway:** mejora la disponibilidad pero introduce una
+  ventana de revocación, lo que contradice el resultado de invalidación inmediata.
+- **Enviar el JWT crudo a Users para una verificación criptográfica duplicada:** haría que
+  Users mantuviera el mismo anillo superpuesto de rotación de claves públicas que Gateway sin
+  quitarle a Gateway su propia responsabilidad de verificación.
+- **Sesiones deslizantes de siete días:** convierte silenciosamente la actividad común en una persistencia de login
+  indefinida y hace que los metadatos de vencimiento del cliente sean engañosos.
+- **Leer y luego sobrescribir un hash de refresh sin una reverificación condicional bajo bloqueo:** permite
+  que dos requests concurrentes reciban ambos reemplazos válidos.
+- **Usar solo el access token para el logout:** acopla el logout público a la aplicación completa en Gateway
+  y no prueba la posesión de la credencial de sesión refrescable.
+- **Emitir la revocación después del commit:** una caída entre la revocación y el encolado podría dejar
+  a los consumers en tiempo real sin enterarse de la transición.
+- **Autorizar después de buscar el destino:** permite que un llamador que no es staff averigüe si una cuenta
+  existe a través de una respuesta o un tiempo distinguibles.
+- **Solo suspender la cuenta:** deja los access tokens y las credenciales de refresh anteriores en
+  caminos de validez mutables distintos, y no notifica a los consumers en tiempo real.
 
-## Consequences
+## Consecuencias
 
-- Protected traffic depends on Users availability and one database read per operation.
-- Account-first locking serializes simultaneous lifecycle writes for one user, including
-  independent device refreshes, in exchange for a consistent security lock order.
-- Access tokens remain small and free of mutable account/profile authorization state.
-- The database schema from migration 0001 is sufficient; this change needs no migration.
-- Administrative suspension reuses the session-revocation event version and publisher;
-  it adds neither a new event contract nor configuration.
-- Allowed browser origins are configuration-sensitive and must be mapped by each
-  runtime environment.
-- Client redirection and pending-action behavior remain separate issues.
+- El tráfico protegido depende de la disponibilidad de Users y de una lectura de base de datos por operación.
+- El bloqueo con la cuenta primero serializa las escrituras simultáneas de ciclo de vida de un usuario, incluidos
+  los refresh de dispositivos independientes, a cambio de un orden de bloqueo de seguridad consistente.
+- Los access tokens siguen siendo pequeños y libres de estado mutable de autorización de cuenta/perfil.
+- El esquema de base de datos de la migración 0001 es suficiente; este cambio no necesita migración.
+- La suspensión administrativa reutiliza la versión del evento de revocación de sesión y su publisher;
+  no agrega ni un contrato de evento nuevo ni configuración.
+- Los orígenes de navegador permitidos dependen de la configuración y deben mapearse en cada
+  entorno de ejecución.
+- La redirección del cliente y el comportamiento de acciones pendientes siguen siendo issues separados.
 
-## Verification
+## Verificación
 
-Focused tests cover strict refresh encoding, access expiry capping, safe HTTP errors,
-exclusive cookie/body delivery, allowed origins, all validation states, concurrent
-single-winner rotation, replay rejection, idempotent logout, one outbox event, rollback
-when event insertion fails, and the real login-to-logout PostgreSQL/HTTP flow.
-Suspension coverage adds staff authorization before target lookup, safe HTTP errors and
-non-cacheable responses, atomic account/version/audit/session/outbox persistence,
-idempotent concurrent calls, rollback, and login/session-validation races. Infra's
-Gateway and two-instance Communications assertions exercise the published contract and
-event-driven socket eviction separately from this Users-owned decision.
+Los tests focalizados cubren la codificación estricta del refresh, el tope del vencimiento del acceso, los errores HTTP seguros,
+la entrega excluyente por cookie/cuerpo, los orígenes permitidos, todos los estados de validación, la rotación concurrente
+con un único ganador, el rechazo de replay, el logout idempotente, un único evento de outbox, el rollback
+cuando falla la inserción del evento y el flujo real de login a logout con PostgreSQL/HTTP.
+La cobertura de suspensión agrega la autorización de staff antes de buscar el destino, errores HTTP seguros y
+respuestas no cacheables, persistencia atómica de cuenta/versión/auditoría/sesión/outbox,
+llamadas concurrentes idempotentes, rollback y carreras de login/validación de sesión. Las aserciones de Infra
+sobre Gateway y Communications con dos instancias ejercitan el contrato publicado y el
+desalojo de sockets dirigido por eventos por separado de esta decisión propia de Users.
