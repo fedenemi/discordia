@@ -1,79 +1,87 @@
-# ADR 0027: Android sharing temporarily keeps call audio alive
+# ADR 0027: Compartir en Android mantiene temporalmente vivo el audio de la llamada
 
-> **Status note (DIS-395).** The client implementation this decision describes
-> was replaced when both UIs were rebuilt; files and components named here no
-> longer exist. The decision is kept as history. Current behavior is in the
-> [Web](../../apps/web/docs/architecture.md) and
-> [Android](../../apps/mobile/docs/architecture.md) documents.
+> **Nota de estado (DIS-395).** La implementación de cliente que describe esta decisión
+> se reemplazó cuando se reconstruyeron ambas UI; los archivos y componentes nombrados
+> aquí ya no existen. La decisión se conserva como historial. El comportamiento actual
+> está en los documentos de [Web](../../apps/web/docs/architecture.md) y
+> [Android](../../apps/mobile/docs/architecture.md).
 
-## Context
+## Contexto
 
-Android participants need to share their screen, but
-[ADR 0012](0012-android-voice-client.md) ends a call whenever the app is hidden, and
-opening the app someone wants to show hides Discordia. Android requires consent and
-a foreground service for screen capture, and new native permission and service
-declarations require rebuilding the APK. Keeping the camera running while
-Discordia is hidden would mean unseen camera capture. Android's app-only capture
-uses a separate app-selection task that can change the call's visibility while
-consent is pending.
+Los participantes de Android necesitan compartir su pantalla, pero el
+[ADR 0012](0012-android-voice-client.md) termina una llamada cada vez que la app queda
+oculta, y abrir la app que alguien quiere mostrar oculta Discordia. Android requiere
+consentimiento y un servicio en primer plano para la captura de pantalla, y las nuevas
+declaraciones nativas de permisos y servicios requieren recompilar el APK. Mantener la
+cámara funcionando mientras Discordia está oculta implicaría una captura de cámara no
+vista. La captura de una sola app de Android usa una tarea separada de selección de app
+que puede cambiar la visibilidad de la llamada mientras el consentimiento está
+pendiente.
 
-## Decision
+## Decisión
 
-Reuse the camera/screen lanes from [ADR 0022](0022-independent-video-sources.md).
-Android explicitly captures the whole display through the installed WebRTC
-`getDisplayMedia` API. Android asks for consent every time. There is no system
-audio, recording, automatic restart, or saved consent. Stop and share again to
-start a new presentation. Camera and screen have separate senders and tiles.
+Se reutilizan los carriles de cámara/pantalla del [ADR 0022](0022-independent-video-sources.md).
+Android captura explícitamente la pantalla completa a través de la API `getDisplayMedia`
+de WebRTC instalada. Android pide consentimiento cada vez. No hay audio del sistema,
+grabación, reinicio automático ni consentimiento guardado. Para iniciar una presentación
+nueva se detiene y se vuelve a compartir. La cámara y la pantalla tienen senders y tiles
+separados.
 
-While a screen is actively shared, switching apps keeps screen and call audio
-alive and stops the camera. The camera needs an explicit action to restart.
-A pending picker does not grant this exception. Ordinary calls still end when
-hidden. Locking, activity destruction, route departure, logout, lost admission
-or disconnection close the whole attempt. Stopping screen while visible keeps
-audio; stopping it while hidden ends the call because the exception has ended.
+Mientras una pantalla se comparte activamente, cambiar de app mantiene vivos la pantalla
+y el audio de la llamada y detiene la cámara. La cámara necesita una acción explícita
+para reiniciarse. Un selector pendiente no otorga esta excepción. Las llamadas
+ordinarias siguen terminando cuando quedan ocultas. El bloqueo, la destrucción de la
+actividad, la salida de la ruta, el logout, la pérdida de la admisión o la desconexión
+cierran todo el intento. Detener la pantalla mientras está visible mantiene el audio;
+detenerla mientras está oculta termina la llamada porque la excepción terminó.
 
-Android requires a foreground service for capture. Enable the installed
-WebRTC MediaProjection service and its notification. A small native service
-keeps playback and, only when already permitted, microphone access available
-while presenting. Separate ownership avoids patching WebRTC's capture service.
-Start it while Discordia is visible, release it on cancellation
-or teardown, and never restart it automatically. Each capture has an owner ID,
-so late cleanup cannot stop another call's audio service.
+Android requiere un servicio en primer plano para la captura. Se habilitan el servicio
+MediaProjection de WebRTC instalado y su notificación. Un pequeño servicio nativo
+mantiene disponibles la reproducción y, solo cuando ya está permitido, el acceso al
+micrófono mientras se presenta. La titularidad separada evita parchear el servicio de
+captura de WebRTC. Se inicia mientras Discordia está visible, se libera ante la
+cancelación o el desmontaje, y nunca se reinicia automáticamente. Cada captura tiene un
+ID de owner, así que una limpieza tardía no puede detener el servicio de audio de otra
+llamada.
 
-## Why and consequences
+## Por qué y consecuencias
 
-Keeping the old background policy would disconnect as soon as someone opens
-what they want to show. Keeping every call in the background would broaden this
-feature unnecessarily. Camera stops when hidden to avoid unseen camera capture.
+Mantener la política anterior de segundo plano desconectaría apenas alguien abre lo que
+quiere mostrar. Mantener cada llamada en segundo plano ampliaría esta funcionalidad
+innecesariamente. La cámara se detiene cuando queda oculta para evitar una captura de
+cámara no vista.
 
-Whole-display capture avoids Android's separate app-selection task changing the
-call's visibility while consent is pending. App-only capture is not supported
-in this version; Android's consent makes the whole-screen scope explicit.
-Native permission and service declarations require rebuilding and reinstalling
-the APK. Old binaries can receive screen tracks but cannot start sharing.
+La captura de la pantalla completa evita que la tarea separada de selección de app de
+Android cambie la visibilidad de la llamada mientras el consentimiento está pendiente.
+La captura de una sola app no está soportada en esta versión; el consentimiento de
+Android hace explícito el alcance de pantalla completa. Las declaraciones nativas de
+permisos y servicios requieren recompilar y reinstalar el APK. Los binarios viejos
+pueden recibir tracks de pantalla, pero no pueden empezar a compartir.
 
-No new package, backend command, environment variable or migration is added.
-Login sessions and voice admission are unchanged; media remains peer-to-peer.
-This is a screen-sharing exception to [ADR 0012](0012-android-voice-client.md).
-See Android's [MediaProjection](https://developer.android.com/media/grow/media-projection)
-and [foreground service requirements](https://developer.android.com/develop/background-work/services/fgs/service-types).
+No se agrega ningún paquete, comando de backend, variable de entorno ni migración nueva.
+Las sesiones de login y la admisión a la voz no cambian; los medios siguen siendo peer
+to peer. Esta es una excepción de compartir pantalla al [ADR 0012](0012-android-voice-client.md).
+Ver [MediaProjection](https://developer.android.com/media/grow/media-projection)
+y los [requisitos de servicios en primer plano](https://developer.android.com/develop/background-work/services/fgs/service-types)
+de Android.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones siguientes se toman de este ADR o de un
+documento enlazado; esta sección solo las reúne.
 
-- **Recorded — keeping the foreground-only policy while presenting.** The call would
-  disconnect as soon as someone opens what they want to show.
-- **Recorded — keeping every call alive in the background.** It would broaden this
-  feature unnecessarily; ordinary calls still end when hidden.
-- **Recorded — leaving the camera capturing while hidden.** It stops to avoid unseen
-  camera capture and needs an explicit action to restart.
-- **Recorded — app-only capture.** It is not supported in this version; whole-display
-  capture avoids Android's separate app-selection task changing the call's visibility
-  while consent is pending.
-- **Recorded — patching WebRTC's capture service to keep audio.** A small native
-  service with separate ownership avoids it.
-- **Recorded — saved consent or automatic restart.** Android asks for consent every
-  time, and the service is never restarted automatically.
+- **Registrada — mantener la política de solo primer plano mientras se presenta.** La
+  llamada se desconectaría apenas alguien abre lo que quiere mostrar.
+- **Registrada — mantener cada llamada viva en segundo plano.** Ampliaría esta
+  funcionalidad innecesariamente; las llamadas ordinarias siguen terminando cuando
+  quedan ocultas.
+- **Registrada — dejar la cámara capturando mientras está oculta.** Se detiene para
+  evitar una captura de cámara no vista y necesita una acción explícita para reiniciarse.
+- **Registrada — captura de una sola app.** No está soportada en esta versión; la
+  captura de la pantalla completa evita que la tarea separada de selección de app de
+  Android cambie la visibilidad de la llamada mientras el consentimiento está pendiente.
+- **Registrada — parchear el servicio de captura de WebRTC para mantener el audio.** Un
+  pequeño servicio nativo con titularidad separada lo evita.
+- **Registrada — consentimiento guardado o reinicio automático.** Android pide
+  consentimiento cada vez, y el servicio nunca se reinicia automáticamente.

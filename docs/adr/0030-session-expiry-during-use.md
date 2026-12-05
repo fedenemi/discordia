@@ -1,71 +1,77 @@
-# Session expiry during use
+# Vencimiento de la sesión durante el uso
 
-Status: Accepted
+Estado: aceptada
 
-## Context
+## Contexto
 
-An expired or revoked session was only noticed by the scheduled renewal, up to
-fourteen minutes later. Until then every feature call failed with its own inline
-error, the user stayed in a workspace that no longer worked, and the eventual
-sign-in screen gave no reason and forgot where the user was.
+Una sesión vencida o revocada solo la detectaba la renovación programada, hasta catorce
+minutos después. Hasta entonces, cada llamada de una funcionalidad fallaba con su propio
+error en línea, el usuario se quedaba en un espacio de trabajo que ya no funcionaba, y la
+pantalla de inicio de sesión que finalmente aparecía no daba ningún motivo y olvidaba
+dónde estaba el usuario.
 
-## Decision
+## Decisión
 
-- Both clients inject one Shared `fetch` (`createSessionFetch`) into every adapter
-  that makes HTTP calls. Only the Gateway's `401 invalid_session` counts; Users'
-  other `401`s (wrong current password, wrong second-factor code) reach their form.
-- That `fetch` renews through the existing single-flight `refreshNow()`, so requests
-  that fail together spend one single-use refresh token, then repeats the request
-  once with the new token. The Gateway refused the first one before any service saw
-  it, so repeating a write cannot apply it twice.
-- A rejected credential ends the login as _expired_: the sign-in screen shows
-  "Tu sesión expiró. Volvé a iniciar sesión para continuar." and, after signing in,
-  the same user returns to the text channel they had open, with its unsent draft.
-- The remembered place lives in Shared module memory, tied to the user id. Both
-  clients reach sign-in by switching screens inside the same page or process, so
-  memory survives the moment that matters, and no draft or reading place is left on
-  a shared device after sign-out. Another account discards it without seeing it;
-  explicit logout clears it and shows no notice.
-- WebSockets are only checked at their handshake, where a browser cannot read the
-  status. When the session socket drops, platform status is read once through the
-  same `fetch`, which tells a revoked session from a network cut without spending
-  a refresh token on every disconnect.
+- Ambos clientes inyectan un único `fetch` de Shared (`createSessionFetch`) en cada
+  adaptador que hace llamadas HTTP. Solo cuenta el `401 invalid_session` del Gateway; los
+  otros `401` de Users (contraseña actual incorrecta, código de segundo factor
+  incorrecto) llegan a su formulario.
+- Ese `fetch` renueva a través del `refreshNow()` single-flight existente, de modo que
+  las solicitudes que fallan juntas gastan un único refresh token de un solo uso, y
+  luego repite la solicitud una vez con el token nuevo. El Gateway rechazó la primera
+  antes de que la viera ningún servicio, así que repetir una escritura no puede
+  aplicarla dos veces.
+- Una credencial rechazada termina el login como _vencido_: la pantalla de inicio de
+  sesión muestra "Tu sesión expiró. Volvé a iniciar sesión para continuar." y, después
+  de iniciar sesión, el mismo usuario vuelve al canal de texto que tenía abierto, con su
+  borrador sin enviar.
+- El lugar recordado vive en la memoria del módulo de Shared, ligado al id del usuario.
+  Ambos clientes llegan al inicio de sesión cambiando de pantalla dentro de la misma
+  página o proceso, así que la memoria sobrevive al momento que importa, y no queda
+  ningún borrador ni lugar de lectura en un dispositivo compartido después de cerrar
+  sesión. Otra cuenta lo descarta sin verlo; el logout explícito lo limpia y no muestra
+  ningún aviso.
+- Los WebSockets solo se verifican en su handshake, donde un navegador no puede leer el
+  estado. Cuando se cae el socket de sesión, el estado de la plataforma se lee una vez a
+  través del mismo `fetch`, lo que distingue una sesión revocada de un corte de red sin
+  gastar un refresh token en cada desconexión.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (WP-46) to complete this record; the decision above is
-unchanged._ **Recorded** options are the ones this record already rejects.
-**Comparable** options are ruled out by constraints stated in this record; it does
-not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (WP-46) para completar este registro; la decisión anterior no
+cambia._ Las opciones **registradas** son las que este registro ya rechaza. Las opciones
+**comparables** quedan descartadas por restricciones enunciadas en este registro; no
+registra que se hayan evaluado cuando se tomó la decisión.
 
-- **Recorded — patching the global `fetch`.** It would also wrap login and renewal,
-  and it hides the dependency; the Shared `fetch` is injected into each adapter
-  instead.
-- **Recorded — handling `401` in each adapter.** It would copy one rule into about
-  thirty places.
-- **Recorded — persisting the remembered place in browser storage or SecureStore.**
-  It would need its own expiry and cleanup and would leave message text on the
-  device after sign-out.
-- **Comparable — waiting for the scheduled renewal to notice the expiry.** That was
-  the previous behavior: up to fourteen minutes of failing feature calls, then a
-  sign-in screen with no reason and no remembered place.
-- **Comparable — treating every `401` as an expired session.** Users also answers a
-  wrong current password or second-factor code with `401`, and those must reach
-  their form.
-- **Comparable — renewing on every socket disconnect.** It would spend a single-use
-  refresh token on each network cut; one platform-status read through the same
-  `fetch` tells a revoked session from a network cut.
+- **Registrada — parchear el `fetch` global.** También envolvería el login y la
+  renovación, y oculta la dependencia; en su lugar, el `fetch` de Shared se inyecta en
+  cada adaptador.
+- **Registrada — manejar el `401` en cada adaptador.** Copiaría una única regla en unos
+  treinta lugares.
+- **Registrada — persistir el lugar recordado en el almacenamiento del navegador o en
+  SecureStore.** Necesitaría su propio vencimiento y limpieza, y dejaría texto de
+  mensajes en el dispositivo después de cerrar sesión.
+- **Comparable — esperar a que la renovación programada detecte el vencimiento.** Ese
+  era el comportamiento anterior: hasta catorce minutos de llamadas de funcionalidades
+  fallando, y después una pantalla de inicio de sesión sin motivo y sin lugar recordado.
+- **Comparable — tratar cada `401` como una sesión vencida.** Users también responde con
+  `401` a una contraseña actual o un código de segundo factor incorrectos, y esos deben
+  llegar a su formulario.
+- **Comparable — renovar en cada desconexión del socket.** Gastaría un refresh token de
+  un solo uso en cada corte de red; una lectura del estado de la plataforma a través del
+  mismo `fetch` distingue una sesión revocada de un corte de red.
 
-## Consequences
+## Consecuencias
 
-A page reload or an app restart at the sign-in screen forgets the place; so does
-starting the app with a saved login that is rejected, since nothing was open.
-Direct messages, Home and voice channels are not restored: reopening a voice
-channel on Android would join it unasked. Mentions in a restored draft come back
-as plain text. A renewal that cannot reach the server keeps the session and
-returns the original `401` to the feature, as before.
+Recargar la página o reiniciar la app en la pantalla de inicio de sesión olvida el
+lugar; lo mismo ocurre al iniciar la app con un login guardado que se rechaza, ya que no
+había nada abierto. Los mensajes directos, Inicio y los canales de voz no se restauran:
+reabrir un canal de voz en Android se uniría a él sin que se lo pidan. Las menciones en
+un borrador restaurado vuelven como texto plano. Una renovación que no puede llegar al
+servidor conserva la sesión y devuelve el `401` original a la funcionalidad, como antes.
 
-Rejected alternatives: patching the global `fetch` (also wraps login and renewal,
-and hides the dependency); handling `401` in each adapter (thirty copies of one
-rule); and persisting the place in browser storage or SecureStore (needs its own
-expiry and cleanup, and leaves message text on the device after sign-out).
+Alternativas rechazadas: parchear el `fetch` global (también envuelve el login y la
+renovación, y oculta la dependencia); manejar el `401` en cada adaptador (treinta copias
+de una única regla); y persistir el lugar en el almacenamiento del navegador o en
+SecureStore (necesita su propio vencimiento y limpieza, y deja texto de mensajes en el
+dispositivo después de cerrar sesión).

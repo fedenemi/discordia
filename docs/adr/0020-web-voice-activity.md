@@ -1,66 +1,72 @@
-# ADR 0020: Measure Web voice activity in the browser
+# ADR 0020: Medir la actividad de voz de Web en el navegador
 
-## Context
+## Contexto
 
-Call participants should see who is speaking, shown by a green ring on cards and
-sidebar rows. The Web call already holds the authorized microphone stream and every
-received WebRTC stream, and the browser can analyze them with Web Audio. Activity
-must follow capture changes such as muting, revoked speaking permission and ended
-tracks, and its analysis must be released when the call ends but not merely on
-navigation. Raw sound levels flicker between words.
+Los participantes de una llamada deberían ver quién está hablando, indicado con un anillo
+verde en las tarjetas y en las filas de la barra lateral. La llamada de Web ya tiene el
+stream de micrófono autorizado y cada stream WebRTC recibido, y el navegador puede
+analizarlos con Web Audio. La actividad debe seguir los cambios de captura, como el
+silenciamiento, la revocación del permiso para hablar y los tracks terminados, y su
+análisis debe liberarse cuando termina la llamada, pero no por la mera navegación. Los
+niveles de sonido crudos parpadean entre palabras.
 
-## Decision
+## Decisión
 
-Reuse the call's authorized microphone and received WebRTC streams to measure
-audio energy locally, keyed by temporary participant ID. One call owns one Web
-Audio context. Every accepted microphone capture attaches to the meter, including
-capture after speaking permission returns; revoked capture detaches its analysis.
+Se reutilizan el micrófono autorizado de la llamada y los streams WebRTC recibidos para
+medir la energía de audio localmente, indexada por ID de participante temporal. Una
+llamada es dueña de un único contexto de Web Audio. Cada captura de micrófono aceptada se
+conecta al medidor, incluida la captura después de que vuelve el permiso para hablar;
+una captura revocada desconecta su análisis.
 
-Keep the existing 80 ms sampling, RMS thresholds of 0.02 to start and 0.01 to
-remain active, and 250 ms release. Disabled, muted or ended tracks bypass that
-release and become inactive at the next sample. Call teardown disconnects nodes,
-closes the context and removes sampling and gesture listeners. Navigation alone
-does not end the call.
+Se mantienen el muestreo existente de 80 ms, los umbrales RMS de 0.02 para empezar y
+0.01 para seguir activo, y la liberación de 250 ms. Los tracks deshabilitados,
+silenciados o terminados se saltean esa liberación y pasan a inactivos en la muestra
+siguiente. El desmontaje de la llamada desconecta los nodos, cierra el contexto y quita
+los listeners de muestreo y de gestos. La navegación por sí sola no termina la llamada.
 
-Cards and sidebar rows expose speaking activity in their accessible names as well
-as the existing green ring. Observer previews have no received media to measure.
+Las tarjetas y las filas de la barra lateral exponen la actividad de habla en sus
+nombres accesibles, además del anillo verde existente. Las vistas previas de
+observadores no tienen medios recibidos para medir.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-Measuring existing streams avoids extra capture, audio recording/storage, and a
-new backend speaking-event contract. Broadcasting every meter change would add
-network traffic for information each receiving browser can already derive.
-Participant identity keeps separate tabs of the same account independent.
+Medir los streams existentes evita una captura extra, la grabación/almacenamiento de
+audio y un nuevo contrato de backend de eventos de habla. Difundir cada cambio del
+medidor agregaría tráfico de red por información que cada navegador receptor ya puede
+derivar. La identidad del participante mantiene independientes las pestañas separadas
+de la misma cuenta.
 
-Thresholds and a short release reduce flicker between words. This detects sound,
-including noise, rather than recognizing speech; it is not a moderation or
-authorization decision. Unsupported or suspended Web Audio can leave the ring
-off while the voice connection remains usable. Browsers need not show identical
-timing. The room still owns stopping tracks, independently of analysis cleanup.
+Los umbrales y una liberación corta reducen el parpadeo entre palabras. Esto detecta
+sonido, incluido el ruido, en lugar de reconocer habla; no es una decisión de moderación
+ni de autorización. Un Web Audio no soportado o suspendido puede dejar el anillo apagado
+mientras la conexión de voz sigue siendo usable. Los navegadores no tienen por qué
+mostrar tiempos idénticos. La sala sigue siendo dueña de detener los tracks,
+independientemente de la limpieza del análisis.
 
-Existing [admission and session decisions](0011-web-voice-client.md) and
-[cross-instance room signaling](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md)
-remain the surrounding contracts. See [behavior and verification](../web-voice-activity.md).
+Las [decisiones existentes de admisión y sesión](0011-web-voice-client.md) y la
+[señalización de salas entre instancias](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md)
+siguen siendo los contratos que lo rodean. Ver [comportamiento y verificación](../web-voice-activity.md).
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones **registradas** ya están rechazadas en
+este ADR o en un documento enlazado. Las opciones **comparables** quedan descartadas por
+las restricciones citadas; el repositorio no registra que se hayan evaluado cuando se
+tomó la decisión.
 
-- **Recorded — a backend speaking-event contract, or broadcasting every meter change.**
-  It would add network traffic for information each receiving browser can already
-  derive.
-- **Recorded — an extra capture, or recording and storing audio.** Measuring the call's
-  existing streams avoids both.
-- **Recorded — keying activity by account.** Participant identity keeps separate tabs of
-  the same account independent.
-- **Recorded — treating the indicator as speech recognition, moderation or
-  authorization.** It detects sound, including noise.
-- **Comparable — a single threshold without a release time.** Two thresholds and a
-  250 ms release reduce flicker between words.
-- **Comparable — polling WebRTC statistics, as Android does.**
-  [ADR 0021](0021-android-voice-activity.md) uses statistics because React Native has no
-  Web Audio context, and records that its 200 ms poll may miss very short sounds. The
-  browser has Web Audio, which this decision samples every 80 ms.
+- **Registrada — un contrato de backend de eventos de habla, o difundir cada cambio del
+  medidor.** Agregaría tráfico de red por información que cada navegador receptor ya
+  puede derivar.
+- **Registrada — una captura extra, o grabar y almacenar audio.** Medir los streams
+  existentes de la llamada evita ambas cosas.
+- **Registrada — indexar la actividad por cuenta.** La identidad del participante
+  mantiene independientes las pestañas separadas de la misma cuenta.
+- **Registrada — tratar el indicador como reconocimiento de habla, moderación o
+  autorización.** Detecta sonido, incluido el ruido.
+- **Comparable — un único umbral sin tiempo de liberación.** Dos umbrales y una
+  liberación de 250 ms reducen el parpadeo entre palabras.
+- **Comparable — hacer polling de estadísticas WebRTC, como hace Android.**
+  El [ADR 0021](0021-android-voice-activity.md) usa estadísticas porque React Native no
+  tiene un contexto de Web Audio, y registra que su polling de 200 ms puede perder sonidos
+  muy cortos. El navegador tiene Web Audio, que esta decisión muestrea cada 80 ms.

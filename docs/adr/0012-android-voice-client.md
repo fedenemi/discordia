@@ -1,129 +1,129 @@
-# ADR 0012: Android voice uses a foreground native WebRTC attempt
+# ADR 0012: La voz en Android usa un intento WebRTC nativo en primer plano
 
-> **Status note (DIS-395).** The client implementation this decision describes
-> was replaced when both UIs were rebuilt; files and components named here no
-> longer exist. The decision is kept as history. Current behavior is in the
-> [Web](../../apps/web/docs/architecture.md) and
-> [Android](../../apps/mobile/docs/architecture.md) documents.
+> **Nota de estado (DIS-395).** La implementación del cliente que describe esta decisión
+> se reemplazó cuando se reconstruyeron ambas UIs; los archivos y componentes nombrados acá ya
+> no existen. La decisión se conserva como historia. El comportamiento actual está en los documentos de
+> [Web](../../apps/web/docs/architecture.md) y de
+> [Android](../../apps/mobile/docs/architecture.md).
 
-The screen-sharing exception in [ADR 0027](0027-android-screen-sharing.md)
-supersedes the foreground-only policy below while a presentation is active.
+La excepción de compartir pantalla del [ADR 0027](0027-android-screen-sharing.md)
+reemplaza la política de solo primer plano de abajo mientras haya una presentación activa.
 
-## Context
+## Contexto
 
-Android needs the voice calls that Web already offers
-([ADR 0011](0011-web-voice-client.md)), but browser media APIs are unavailable in
-React Native and Expo Go does not include a native WebRTC module. The native
-client shares Shared's voice event parser and session boundary, which serialize
-session operations to protect the single-use refresh token. Android can pause a
-still-visible activity for a permission dialog, so React Native AppState alone
-cannot tell that dialog from leaving the app. Calls that continue in the
-background would require an explicit service, lifecycle and notification design.
+Android necesita las llamadas de voz que Web ya ofrece
+([ADR 0011](0011-web-voice-client.md)), pero las APIs de medios del navegador no están disponibles en
+React Native y Expo Go no incluye un módulo WebRTC nativo. El cliente nativo
+comparte el parser de eventos de voz y el límite de sesión de Shared, que serializan las
+operaciones de sesión para proteger el refresh token de un solo uso. Android puede pausar una
+activity todavía visible por un diálogo de permisos, así que AppState de React Native por sí solo
+no puede distinguir ese diálogo de salir de la app. Las llamadas que siguen en
+segundo plano requerirían un diseño explícito de servicio, ciclo de vida y notificación.
 
-## Decision
+## Decisión
 
-Use `react-native-webrtc` with its Expo config plugin and a development build.
-Expo Go does not include this native module. Request Android microphone permission
-only after explicit join and speech-capable admission. Declare camera permission
-in the native build, but request it only after an admitted participant explicitly
-enables camera; joining and listening never request it.
-Import the native module at join time so unavailable voice does not prevent other
-screens from loading.
+Usar `react-native-webrtc` con su plugin de configuración de Expo y un build de desarrollo.
+Expo Go no incluye este módulo nativo. Pedir el permiso de micrófono de Android
+solo después de una unión explícita y de una admisión con capacidad de hablar. Declarar el permiso de cámara
+en el build nativo, pero pedirlo solo después de que un participante admitido habilite explícitamente
+la cámara; unirse y escuchar nunca lo piden.
+Importar el módulo nativo al momento de unirse, para que la voz no disponible no impida que se carguen otras
+pantallas.
 
-Reuse Shared's voice event parser and Mobile session boundary. Native `/ws` sends
-the in-memory access token in the bearer header, refreshing before a new handshake
-when needed. Shared already serializes session operations to protect the single-use
-refresh token. `connected` is transport readiness; `voice_joined` is room admission.
-Servers remains authoritative for `connect_voice` and `speak`. Listen-only
-admission requests no microphone permission or capture; capability withdrawal
-stops capture and restoration requires explicit unmute.
+Reutilizar el parser de eventos de voz de Shared y el límite de sesión de Mobile. El `/ws` nativo envía
+el access token en memoria en el header bearer, refrescándolo antes de un nuevo handshake
+cuando hace falta. Shared ya serializa las operaciones de sesión para proteger el refresh
+token de un solo uso. `connected` es readiness del transporte; `voice_joined` es admisión a la sala.
+Servers sigue siendo autoritativo para `connect_voice` y `speak`. La admisión de solo escucha
+no pide permiso de micrófono ni captura; el retiro de la capacidad
+detiene la captura y la restauración requiere reactivar el micrófono explícitamente.
 
-Match Web's participant-based offer ownership, early ICE queue, signal
-deduplication and `iceServers: []`. Native WebRTC plays received audio without
-an audio element; video-only `RTCView` containers display camera tracks; no provider or credential is added to public build configuration.
+Igualar la asignación de quién hace la oferta basada en participantes de Web, la cola de ICE temprano, la
+deduplicación de señales e `iceServers: []`. WebRTC nativo reproduce el audio recibido sin
+un elemento de audio; los contenedores `RTCView` de solo video muestran las pistas de cámara; no se agrega ningún proveedor ni credencial a la configuración pública del build.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-Browser media APIs are unavailable in React Native. Keeping device integration in
-Mobile avoids importing native dependencies into Shared or Web. The native module
-adds a compilation requirement; Expo bundle export cannot establish APK compatibility.
+Las APIs de medios del navegador no están disponibles en React Native. Mantener la integración con el dispositivo en
+Mobile evita importar dependencias nativas en Shared o Web. El módulo nativo
+agrega un requisito de compilación; el export del bundle de Expo no puede establecer compatibilidad con el APK.
 
-Voice lasts only while its route has focus and its Android activity is visible. Background calls
-would require an explicit service, lifecycle and notification design. For this scope,
-backgrounding, navigation, socket closure, withdrawn admission and failed peers close
-WebRTC connections and stop/release microphone and camera capture. Returning requires explicit
-join. A socket alone cannot terminate established peer media.
+La voz dura solo mientras su ruta tiene el foco y su activity de Android está visible. Las llamadas en segundo plano
+requerirían un diseño explícito de servicio, ciclo de vida y notificación. Para este alcance,
+pasar a segundo plano, la navegación, el cierre del socket, la admisión retirada y los pares fallidos cierran
+las conexiones WebRTC y detienen/liberan la captura de micrófono y cámara. Volver requiere una
+unión explícita. Un socket por sí solo no puede terminar el audio ya establecido entre pares.
 
-Android [permission requests](https://developer.android.com/reference/android/app/Activity)
-can pause a still-visible activity. [React Native AppState](https://reactnative.dev/docs/appstate)
-alone therefore cannot distinguish that dialog from leaving the app.
-A small local Expo module checks native window visibility and emits on
-`onStop`/destruction. A camera permission dialog preserves audio; Home, locking
-or a real app switch still closes the call, including a pending capture.
-Old APKs without the module retain conservative AppState shutdown. Rebuild the
-APK to deliver this native hook; no background service or auto-resume is added.
+Las [solicitudes de permisos](https://developer.android.com/reference/android/app/Activity) de Android
+pueden pausar una activity todavía visible. Por eso [AppState de React Native](https://reactnative.dev/docs/appstate)
+por sí solo no puede distinguir ese diálogo de salir de la app.
+Un pequeño módulo local de Expo verifica la visibilidad de la ventana nativa y emite en
+`onStop`/destrucción. Un diálogo de permiso de cámara conserva el audio; el botón Inicio, el bloqueo
+o un cambio real de app igual cierran la llamada, incluida una captura pendiente.
+Los APKs viejos sin el módulo conservan el apagado conservador por AppState. Volvé a compilar el
+APK para entregar este hook nativo; no se agrega ningún servicio en segundo plano ni reanudación automática.
 
-Each retry replaces the attempt. Pending permission, capture, refresh or SDP work
-checks whether the old attempt still owns its resources before continuing. A late
-capture is released, and old signaling is never sent on the new socket.
+Cada reintento reemplaza el intento. El trabajo pendiente de permiso, captura, refresco o SDP
+verifica si el intento anterior sigue siendo dueño de sus recursos antes de continuar. Una captura
+tardía se libera, y la señalización anterior nunca se envía por el socket nuevo.
 
-Camera follows [ADR 0022](0022-independent-video-sources.md): replace only its
-negotiated sender, and keep microphone mute and `speak` independent. An admitted
-listener may explicitly share camera without requesting microphone permission.
-Permission denial, ended capture, failed replacement or loss of the video-state
-channel stops video while preserving audio. Native channel closure is asynchronous,
-so retire its usability immediately rather than waiting for a close event.
+La cámara sigue el [ADR 0022](0022-independent-video-sources.md): reemplazar solo su
+sender negociado, y mantener independientes el silencio del micrófono y `speak`. Un oyente
+admitido puede compartir la cámara explícitamente sin pedir permiso de micrófono.
+La denegación del permiso, la captura terminada, el reemplazo fallido o la pérdida del canal de estado
+de video detienen el video y conservan el audio. El cierre del canal nativo es asíncrono,
+así que hay que retirar su usabilidad de inmediato en lugar de esperar un evento de cierre.
 
-Use video-only native containers for preview and remote tiles. Remove views on off,
-muted/ended tracks or departure to discard frozen frames. Release remote view
-containers with `release(false)` because receivers own those tracks; the default
-release would destroy a track needed when video resumes. Stop and release local
-capture instead. Camera and peer writes reuse Shared's lifecycle, with serialized
-native sender writes for newly negotiated peers. Adopt incoming video lanes before
-creating an answer, but attach an active camera only after that answer is applied;
-native senders have no negotiated sending direction until then. Screen controls
-remain separate.
+Usar contenedores nativos de solo video para la vista previa y los mosaicos remotos. Quitar las vistas al apagar,
+con pistas silenciadas/terminadas o al salir, para descartar frames congelados. Liberar los contenedores
+de vistas remotas con `release(false)` porque los receptores son dueños de esas pistas; la liberación
+por defecto destruiría una pista necesaria cuando se reanuda el video. En cambio, detener y liberar la captura
+local. Las escrituras de cámara y de pares reutilizan el ciclo de vida de Shared, con escrituras serializadas
+en los senders nativos para los pares recién negociados. Adoptar los carriles de video entrantes antes de
+crear una respuesta, pero adjuntar una cámara activa solo después de aplicar esa respuesta;
+los senders nativos no tienen una dirección de envío negociada hasta entonces. Los controles de pantalla
+siguen separados.
 
-The shared/backend protocol is unchanged. Rolling camera support back restores
-audio-only calls without a data migration. No background service, new environment
-variable or backend change is required. An arm64 local-testing APK build passed
-inside the disposable Android container; audible Android–Android / Web–Android
-acceptance remains pending. Empty ICE markers are ignored as in the native
-module; restrictive networks may require a later approved STUN/TURN configuration.
+El protocolo compartido/backend no cambia. Revertir el soporte de cámara restaura
+las llamadas solo de audio sin una migración de datos. No se requiere ningún servicio en segundo plano, variable
+de entorno nueva ni cambio en el backend. Un build de APK arm64 para pruebas locales pasó
+dentro del contenedor descartable de Android; la aceptación audible Android–Android / Web–Android
+sigue pendiente. Los marcadores ICE vacíos se ignoran como en el módulo
+nativo; las redes restrictivas pueden requerir más adelante una configuración STUN/TURN aprobada.
 
-See the [room protocol](../../../discordia-communications/docs/voice-protocol.md),
-[Web decision](0011-web-voice-client.md) and
-[Android backend integration](../../apps/mobile/docs/backend-integration.md#voice-and-calls).
+Ver el [protocolo de salas](../../../discordia-communications/docs/voice-protocol.md),
+la [decisión de Web](0011-web-voice-client.md) y
+la [integración con el backend de Android](../../apps/mobile/docs/backend-integration.md#voice-and-calls).
 
-Explicit leave and pending-join cancellation use the lifecycle in
-[ADR 0014](0014-explicit-voice-departure.md), including immediate local shutdown
-and the distinction between local confirmation and remote roster convergence.
+La salida explícita y la cancelación de una unión pendiente usan el ciclo de vida del
+[ADR 0014](0014-explicit-voice-departure.md), incluido el apagado local inmediato
+y la distinción entre la confirmación local y la convergencia del roster remoto.
 
-Listen-only admission opens no recording permission or capture. The [canonical contract](../../../discordia-infra/docs/contracts/voice-listening-v1.md) defines capability updates, late-capture fencing and restoration.
+La admisión de solo escucha no abre ningún permiso de grabación ni captura. El [contrato canónico](../../../discordia-infra/docs/contracts/voice-listening-v1.md) define las actualizaciones de capacidad, el fencing de capturas tardías y la restauración.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — running voice in Expo Go.** Expo Go does not include the native WebRTC
-  module; a development build is required.
-- **Recorded — the browser media APIs used by Web.** They are unavailable in React
+- **Registrada — ejecutar la voz en Expo Go.** Expo Go no incluye el módulo WebRTC
+  nativo; se requiere un build de desarrollo.
+- **Registrada — las APIs de medios del navegador que usa Web.** No están disponibles en React
   Native.
-- **Recorded — device integration in Shared.** It would import native dependencies into
-  Shared or Web; Mobile owns it and reuses Shared's event parser and session boundary.
-- **Recorded — calls that continue in the background.** They would require an explicit
-  service, lifecycle and notification design, outside this scope.
-  [ADR 0027](0027-android-screen-sharing.md) later adds the screen-sharing exception.
-- **Recorded — React Native AppState alone to detect leaving the app.** A permission
-  dialog pauses a still-visible activity, which AppState cannot tell apart; a small
-  local Expo module checks native window visibility.
-- **Recorded — importing the native module at start-up.** It is imported at join time so
-  that unavailable voice does not prevent other screens from loading.
-- **Recorded — the default release of remote view containers.** It would destroy a track
-  needed when video resumes; receivers own those tracks, hence `release(false)`.
-- **Recorded — a STUN/TURN provider or credential in the public build configuration.**
-  None is added by this record. Current source has since changed this point:
-  `apps/mobile/src/platform/webrtcModel.ts` uses the shared public STUN default unless
-  the build sets `EXPO_PUBLIC_ICE_SERVERS`.
+- **Registrada — la integración con el dispositivo en Shared.** Importaría dependencias nativas en
+  Shared o Web; Mobile es dueño de ella y reutiliza el parser de eventos y el límite de sesión de Shared.
+- **Registrada — llamadas que siguen en segundo plano.** Requerirían un diseño explícito de
+  servicio, ciclo de vida y notificación, fuera de este alcance.
+  El [ADR 0027](0027-android-screen-sharing.md) agrega después la excepción de compartir pantalla.
+- **Registrada — solo AppState de React Native para detectar la salida de la app.** Un diálogo de
+  permisos pausa una activity todavía visible, cosa que AppState no puede distinguir; un pequeño
+  módulo local de Expo verifica la visibilidad de la ventana nativa.
+- **Registrada — importar el módulo nativo al arrancar.** Se importa al momento de unirse para
+  que la voz no disponible no impida que se carguen otras pantallas.
+- **Registrada — la liberación por defecto de los contenedores de vistas remotas.** Destruiría una pista
+  necesaria cuando se reanuda el video; los receptores son dueños de esas pistas, de ahí `release(false)`.
+- **Registrada — un proveedor o credencial STUN/TURN en la configuración pública del build.**
+  Este registro no agrega ninguno. El código actual cambió este punto desde entonces:
+  `apps/mobile/src/platform/webrtcModel.ts` usa el STUN público compartido por defecto, salvo que
+  el build defina `EXPO_PUBLIC_ICE_SERVERS`.
