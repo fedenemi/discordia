@@ -20,6 +20,7 @@ from app.core.config import (
 from app.core.request_context import bound_request_id
 from app.integrations.activity_preferences import HttpActivityPreferences
 from app.integrations.channel_access import (
+    ChannelAccessUnavailable,
     DefaultChannelAccessVerifier,
     HttpServersChannelAccessVerifier,
     set_channel_access_verifier,
@@ -477,7 +478,9 @@ async def test_boolean_channel_access_denies_while_the_circuit_is_open():
         assert await verifier.can_view_channel(USER, CHANNEL) is False
         assert await verifier.can_send_message(USER, CHANNEL, SERVER) is False
         assert await verifier.resolve_view_admission(USER, CHANNEL) is None
-        assert await verifier.resolve_voice_admission(USER, CHANNEL, SERVER) is None
+        # Voice reports the outage instead of a denial, so live rooms are not evicted.
+        with pytest.raises(ChannelAccessUnavailable):
+            await verifier.resolve_voice_admission(USER, CHANNEL, SERVER)
     assert dependency.requests == []
 
 

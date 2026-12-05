@@ -672,7 +672,9 @@ service database, never restores state, and keeps the server fence after complet
 Voice shares authenticated sockets and revocation enforcement with text, while
 `VoiceRooms` owns room admission, per-connection participant identities, current
 `connect_voice` and `speak` checks, and transient presence/signaling. The internal `voice_participation` decision combines connect access with absence
-of moderation mute for joining, signaling and retention. The separate speak
+of moderation mute for joining, signaling and retention; signaling reuses a
+30-second signal grant and treats a Servers outage as unavailable rather than as
+revocation (see the voice protocol). The separate speak
 decision controls `can_speak`; denied role speech forces mute while retaining listeners. Its separate fan-out adapter uses
 `voice.<channel-id>` routes so SDP/ICE cannot enter text history or sequence recovery.
 No voice state or mute policy is written to MongoDB.
