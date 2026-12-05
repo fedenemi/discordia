@@ -1,108 +1,108 @@
-# Invitation redemption and membership events
+# Canje de invitaciones y eventos de membresía
 
-Status: accepted. Servers owns joining; the client landing screen remains separate.
+Estado: aceptada. Servers es dueño de la incorporación; la pantalla de llegada del cliente sigue siendo trabajo aparte.
 
-## Context
+## Contexto
 
-An invitation link from the [invitation decisions](0001-server-invitations.md)
-must eventually become a membership. Redemption competes with revocation,
-expiry, use limits, and bans, so validity has to be decided on current state in
-a fixed lock order. The bearer is a secret and must not help anyone discover a
-server, even when it is invalid. Clients may retry a join, and Notifications
-must learn about the new membership without the join depending on RabbitMQ
-being available.
+Un link de invitación de las [decisiones sobre invitaciones](0001-server-invitations.md)
+tiene que convertirse en algún momento en una membresía. El canje compite con la revocación,
+el vencimiento, los límites de uso y los bans, así que la validez tiene que decidirse sobre el estado actual en
+un orden de locks fijo. El bearer es un secreto y no debe ayudar a nadie a descubrir un
+servidor, aunque sea inválido. Los clientes pueden reintentar un join, y Notifications
+tiene que enterarse de la nueva membresía sin que el join dependa de que RabbitMQ
+esté disponible.
 
-## Decision
+## Decisión
 
-`POST /api/v1/servers/invitations/redeem` accepts the invitation bearer in the
-authenticated request body. Gateway verifies the current Users login session and
-supplies the user identity. Servers validates the canonical bearer, looks up its
-hash, then locks **server before invitation**. It checks current invitation validity
-and the active server ban after locking. An invalid, exhausted, expired, revoked,
-unknown, malformed, or banned attempt gets the same `404 Invitation unavailable`.
-The bearer, lookup hash, and server identity are absent from errors.
+`POST /api/v1/servers/invitations/redeem` acepta el bearer de la invitación en el
+body del request autenticado. Gateway verifica la sesión de login actual de Users y
+aporta la identidad del usuario. Servers valida el bearer canónico, busca su
+hash y después toma los locks **servidor antes que invitación**. Verifica la validez actual de la invitación
+y el ban activo en el servidor después de tomar los locks. Un intento inválido, agotado, vencido, revocado,
+desconocido, malformado o baneado recibe el mismo `404 Invitation unavailable`.
+El bearer, el hash de búsqueda y la identidad del servidor no aparecen en los errores.
 
-An existing member gets the current membership ID with `200`, without consuming a
-use or emitting a change event. The invitation must still be active, and a ban
-still denies the request. A new join gets `201`; Servers assigns its current
-default role and increments the invitation use count. All membership, role, use
-count, server `access_version`, and `servers.membership_changed.v1` outbox intent
-commit in one transaction. Malformed request bodies also use the safe error so
-framework validation cannot echo a bearer. The response exposes only server ID, membership ID,
-and whether this call joined.
+Un miembro existente recibe el ID de su membresía actual con `200`, sin consumir un
+uso ni emitir un evento de cambio. La invitación igual tiene que estar activa, y un ban
+igual deniega el request. Un join nuevo recibe `201`; Servers asigna su rol
+predeterminado actual e incrementa el conteo de usos de la invitación. Toda la membresía, el rol, el conteo
+de usos, el `access_version` del servidor y la intención de outbox `servers.membership_changed.v1`
+se commitean en una sola transacción. Los bodies de request malformados también usan el error seguro para que
+la validación del framework no pueda repetir un bearer. La respuesta expone solo el ID del servidor, el ID de la membresía
+y si esta llamada produjo el join.
 
-The response does not wait for Notifications. Servers is immediately authoritative
-for membership and channel access. Its existing outbox worker publishes the
-committed membership event to RabbitMQ with a stable event ID, and Notifications'
-existing durable consumer applies the versioned read scope. Broker downtime leaves
-the outbox row pending; a crash around publication may resend it. A configured
-broker must still be reachable when the Servers process starts. Consumers must
-deduplicate or reject stale versions. Multiple Servers instances share PostgreSQL
-locks and claim outbox rows with `SKIP LOCKED`.
+La respuesta no espera a Notifications. Servers es autoritativo de inmediato
+para la membresía y el acceso a canales. Su worker de outbox existente publica el
+evento de membresía commiteado en RabbitMQ con un ID de evento estable, y el consumer
+durable existente de Notifications aplica el alcance de lectura versionado. Una caída del broker deja
+la fila de outbox pendiente; una caída del proceso alrededor de la publicación puede reenviarla. Un broker
+configurado igual tiene que estar alcanzable cuando arranca el proceso de Servers. Los consumers tienen que
+deduplicar o rechazar versiones viejas. Varias instancias de Servers comparten los locks de PostgreSQL
+y reclaman filas de outbox con `SKIP LOCKED`.
 
-## Why these choices
+## Por qué estas decisiones
 
-- Checking the bearer before the server lock is necessary to find its server;
-  checking it again after both locks prevents stale expiry, revocation, and use
-  decisions. The common order also makes the final use single winner.
-- Ban state is checked before existing membership so a retained or concurrently
-  changing row cannot bypass moderation. Ban writers must take the same server
-  lock. A join ordered before a revocation may remain a member; a join ordered
-  after committed revocation fails.
-- Returning an existing membership without spending a use makes retries safe
-  while a link remains active. Requiring a valid link prevents an exhausted or
-  revoked bearer from becoming a way to discover a server.
-- RabbitMQ is for eventual downstream notification state, not the immediate join
-  decision. A synchronous broker dependency could reject a valid join during an
-  outage or acknowledge an event before the database transaction commits.
+- Verificar el bearer antes del lock del servidor es necesario para encontrar su servidor;
+  verificarlo de nuevo después de ambos locks evita decisiones viejas sobre vencimiento, revocación y
+  usos. El orden común también hace que el último uso tenga un único ganador.
+- El estado de ban se verifica antes que la membresía existente para que una fila conservada o que cambia
+  concurrentemente no pueda saltear la moderación. Los escritores de bans tienen que tomar el mismo lock
+  del servidor. Un join ordenado antes de una revocación puede seguir siendo miembro; un join ordenado
+  después de una revocación commiteada falla.
+- Devolver una membresía existente sin gastar un uso hace que los reintentos sean seguros
+  mientras el link sigue activo. Exigir un link válido evita que un bearer agotado o
+  revocado se convierta en una forma de descubrir un servidor.
+- RabbitMQ sirve para el estado eventual de notificaciones aguas abajo, no para la decisión inmediata
+  del join. Una dependencia sincrónica del broker podría rechazar un join válido durante una
+  caída o confirmar un evento antes de que la transacción de la base de datos haga commit.
 
-There is no schema migration or new dependency. The current membership uniqueness,
-default-role FK, active-ban index, access version, and outbox support this flow.
-The client `/invite` route must capture and clear the fragment, handle login, and
-submit the bearer in the body; that client behavior is not implemented here.
+No hay migración de esquema ni dependencias nuevas. La unicidad actual de la membresía,
+la FK del rol predeterminado, el índice de bans activos, la versión de acceso y el outbox soportan este flujo.
+La ruta `/invite` del cliente tiene que capturar y limpiar el fragmento, manejar el login y
+enviar el bearer en el body; ese comportamiento del cliente no está implementado acá.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento enlazado ya rechaza;
+el motivo se toma de ahí. **Comparable** marca una opción técnicamente comparable
+descartada por la restricción citada; el repositorio no registra que se haya
+evaluado cuando se tomó la decisión.
 
-- **Recorded — making the join depend on RabbitMQ.** A synchronous broker
-  dependency could reject a valid join during an outage, or acknowledge an event
-  before the database transaction commits. The broker carries eventual
-  downstream state, not the join decision ("Why these choices").
-- **Recorded — waiting for Notifications before answering.** Servers is
-  immediately authoritative for membership and channel access; the committed
-  outbox row reaches Notifications later ("Decision").
-- **Recorded — answering an existing member without requiring a valid link, or
-  spending a use on the repeat.** Returning the current membership without
-  spending a use keeps retries safe. Still requiring an active link stops an
-  exhausted or revoked bearer from becoming a way to discover a server.
-- **Recorded — checking existing membership before the ban.** A retained or
-  concurrently changing membership row could then bypass moderation, so the ban
-  is checked first and ban writers take the same server lock.
-- **Recorded — validating the bearer only before taking the locks.** The first
-  check is needed to find the server; repeating it after both locks prevents
-  decisions on stale expiry, revocation or use counts, and the common lock order
-  gives the last use a single winner.
-- **Comparable — a distinct error for each failure cause (expired, revoked,
-  exhausted, banned).** The decision returns the same `404 Invitation
-  unavailable` for all of them and keeps the bearer, its hash and the server
-  identity out of errors; the record's stated concern is that a bearer must not
-  reveal a server.
+- **Registrada — hacer que el join dependa de RabbitMQ.** Una dependencia sincrónica del broker
+  podría rechazar un join válido durante una caída, o confirmar un evento
+  antes de que la transacción de la base de datos haga commit. El broker lleva el estado eventual
+  aguas abajo, no la decisión del join ("Por qué estas decisiones").
+- **Registrada — esperar a Notifications antes de responder.** Servers es
+  autoritativo de inmediato para la membresía y el acceso a canales; la fila de outbox
+  commiteada llega a Notifications después ("Decisión").
+- **Registrada — responder a un miembro existente sin exigir un link válido, o
+  gastar un uso en la repetición.** Devolver la membresía actual sin
+  gastar un uso mantiene seguros los reintentos. Seguir exigiendo un link activo evita que un
+  bearer agotado o revocado se convierta en una forma de descubrir un servidor.
+- **Registrada — verificar la membresía existente antes que el ban.** Una fila de membresía conservada o
+  que cambia concurrentemente podría entonces saltear la moderación, así que el ban
+  se verifica primero y los escritores de bans toman el mismo lock del servidor.
+- **Registrada — validar el bearer solo antes de tomar los locks.** La primera
+  verificación hace falta para encontrar el servidor; repetirla después de ambos locks evita
+  decisiones sobre vencimiento, revocación o conteo de usos viejos, y el orden común de locks
+  le da al último uso un único ganador.
+- **Comparable — un error distinto para cada causa de falla (vencida, revocada,
+  agotada, baneado).** La decisión devuelve el mismo `404 Invitation
+  unavailable` para todas y deja el bearer, su hash y la identidad del servidor
+  fuera de los errores; la preocupación declarada del registro es que un bearer no debe
+  revelar un servidor.
 
-## Consequences
+## Consecuencias
 
-- Every failed attempt returns the same `404 Invitation unavailable`, so a
-  client cannot tell an expired link from a revoked, exhausted, or banned one.
-- A retry by an existing member returns `200` with the current membership and
-  spends no use, but only while the link is still active.
-- Notifications' read scope follows the join eventually. Broker downtime leaves
-  the outbox row pending, and a crash around publication may resend it, so
-  consumers must deduplicate or reject stale versions.
-- A configured broker must be reachable when the Servers process starts.
-- No schema migration or dependency is added. The client `/invite` route that
-  captures the fragment and submits the bearer is not implemented here.
+- Todo intento fallido devuelve el mismo `404 Invitation unavailable`, así que un
+  cliente no puede distinguir un link vencido de uno revocado, agotado o baneado.
+- Un reintento de un miembro existente devuelve `200` con la membresía actual y
+  no gasta ningún uso, pero solo mientras el link siga activo.
+- El alcance de lectura de Notifications sigue al join de forma eventual. Una caída del broker deja
+  la fila de outbox pendiente, y una caída del proceso alrededor de la publicación puede reenviarla, así que
+  los consumers tienen que deduplicar o rechazar versiones viejas.
+- Un broker configurado tiene que estar alcanzable cuando arranca el proceso de Servers.
+- No se agrega ninguna migración de esquema ni dependencia. La ruta `/invite` del cliente que
+  captura el fragmento y envía el bearer no está implementada acá.

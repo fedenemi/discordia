@@ -1,67 +1,67 @@
-# ADR 0013: Load “My servers” from current memberships
+# ADR 0013: Cargar “Mis servidores” a partir de las membresías actuales
 
-Status: Accepted — records the existing implementation.
+Estado: aceptada — registra la implementación existente.
 
-## Context
+## Contexto
 
-Web and Android show a “My servers” list of the communities the signed-in user
-currently belongs to. Servers owns membership and community availability. The
-list must survive a reload, reflect changes made on another device, and stay
-fast as a user's memberships grow, while excluding suspended and deleted
-communities.
+Web y Android muestran una lista “Mis servidores” con las comunidades a las que el usuario con sesión iniciada
+pertenece actualmente. Servers es dueño de la membresía y de la disponibilidad de las comunidades. La
+lista tiene que sobrevivir a una recarga, reflejar los cambios hechos en otro dispositivo y seguir siendo
+rápida a medida que crecen las membresías de un usuario, excluyendo las comunidades suspendidas y
+eliminadas.
 
-## Decision
+## Decisión
 
-`GET /api/v1/servers` reads the authenticated user's current memberships from
-Servers' PostgreSQL database. Gateway validates the current Users session and
-supplies the identity; Servers owns membership and community availability.
-Suspended and deleted communities are excluded. The response is non-cacheable.
+`GET /api/v1/servers` lee las membresías actuales del usuario autenticado desde la
+base de datos PostgreSQL de Servers. Gateway valida la sesión actual de Users y
+aporta la identidad; Servers es dueño de la membresía y de la disponibilidad de las comunidades.
+Las comunidades suspendidas y eliminadas se excluyen. La respuesta no se puede cachear.
 
-Return summaries in descending `(joined_at, membership_id)` order. The default
-page contains at most 50 entries and the API maximum is 100. Read one extra row
-to decide whether to return `next_cursor`, using the existing membership index.
-The cursor is a membership UUID belonging to this user. A removed or foreign
-membership returns 422; leaving and rejoining cannot revive the old cursor.
+Devolver los resúmenes en orden descendente por `(joined_at, membership_id)`. La página
+por defecto contiene como máximo 50 entradas y el máximo de la API es 100. Leer una fila extra
+para decidir si devolver `next_cursor`, usando el índice de membresías existente.
+El cursor es el UUID de una membresía que pertenece a este usuario. Una membresía quitada o ajena
+devuelve 422; salir y volver a unirse no puede revivir el cursor viejo.
 
-## Why
+## Por qué
 
-- A browser-only list disappears on reload and misses another device's changes.
-- An unbounded query becomes slower as memberships grow. A stable bookmark avoids
-  the positional shifting caused by offset pagination when newer memberships arrive.
-- The bookmark does not grant access. Every page selects current memberships;
-  opening a server still requires its own authorization check.
-- HTTP supplies the screen's immediate answer. No broker event or membership copy
-  in Users, Gateway, or the client is needed for this read.
+- Una lista que vive solo en el navegador desaparece al recargar y no ve los cambios de otro dispositivo.
+- Una consulta sin límite se vuelve más lenta a medida que crecen las membresías. Un marcador estable evita
+  el corrimiento de posiciones que causa la paginación por offset cuando llegan membresías más nuevas.
+- El marcador no otorga acceso. Cada página selecciona las membresías actuales;
+  abrir un servidor sigue requiriendo su propia verificación de autorización.
+- HTTP da la respuesta inmediata de la pantalla. Para esta lectura no hace falta ningún evento del broker ni una copia
+  de las membresías en Users, Gateway o el cliente.
 
-## Consequences
+## Consecuencias
 
-Web and Android fetch through their shared adapter after session restoration or
-login and request further pages on demand. They discard responses belonging to a
-previous login. Token renewal alone does not change the login's identity.
+Web y Android hacen el fetch mediante su adaptador compartido después de restaurar la sesión o del
+login, y piden más páginas a demanda. Descartan las respuestas que pertenecen a un
+login anterior. La renovación del token por sí sola no cambia la identidad del login.
 
-Pages are live reads, not a snapshot across requests. A newly joined server may
-require refreshing the first page; an invalid cursor requires restarting the list.
-A suspended community's retained membership can still provide a bookmark, although
-the community is excluded from results. The list is not automatically synchronized
-with creation on another client. No new migration, dependency or configuration is
-required. The Servers endpoint must be available before its client consumers.
+Las páginas son lecturas en vivo, no un snapshot entre requests. Un servidor al que se acaba de unir puede
+requerir actualizar la primera página; un cursor inválido requiere reiniciar la lista.
+La membresía conservada de una comunidad suspendida todavía puede servir como marcador, aunque
+la comunidad quede excluida de los resultados. La lista no se sincroniza automáticamente
+con la creación en otro cliente. No hace falta ninguna migración, dependencia ni configuración
+nueva. El endpoint de Servers tiene que estar disponible antes que sus clientes consumidores.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. No comparable option outside the record is
-added here.
+**Registrada** marca una opción que este registro o un documento enlazado ya rechaza;
+el motivo se toma de ahí. No se agrega acá ninguna opción comparable fuera del
+registro.
 
-- **Recorded — a list kept only in the browser.** It disappears on reload and
-  misses changes made on another device ("Why").
-- **Recorded — an unbounded query.** It becomes slower as memberships grow.
-- **Recorded — offset pagination.** Positions shift when newer memberships
-  arrive; a membership-ID bookmark does not.
-- **Recorded — a broker event or a copy of memberships in Users, Gateway or the
-  client.** HTTP gives the screen its immediate answer, so no copy is needed for
-  this read.
-- **Recorded — a snapshot held across pages.** Pages are live reads; a new join
-  may need the first page again and an invalid cursor restarts the list
-  ("Consequences").
+- **Registrada — una lista guardada solo en el navegador.** Desaparece al recargar y
+  no ve los cambios hechos en otro dispositivo ("Por qué").
+- **Registrada — una consulta sin límite.** Se vuelve más lenta a medida que crecen las membresías.
+- **Registrada — paginación por offset.** Las posiciones se corren cuando llegan membresías
+  más nuevas; un marcador por ID de membresía no.
+- **Registrada — un evento del broker o una copia de las membresías en Users, Gateway o el
+  cliente.** HTTP le da a la pantalla su respuesta inmediata, así que no hace falta ninguna copia para
+  esta lectura.
+- **Registrada — un snapshot que se mantiene entre páginas.** Las páginas son lecturas en vivo; un join nuevo
+  puede requerir volver a pedir la primera página y un cursor inválido reinicia la lista
+  ("Consecuencias").

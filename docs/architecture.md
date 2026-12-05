@@ -1,307 +1,307 @@
-# Servers architecture
+# Arquitectura de Servers
 
-Servers owns community servers and their icon/banner references, memberships,
-invitations, categories, text and voice channels, roles, permissions, moderation,
-and ownership transfers. It is the source of truth for whether a user may access
-a community resource.
+Servers es dueño de los servidores de la comunidad y de sus referencias de ícono/banner, las membresías,
+las invitaciones, las categorías, los canales de texto y de voz, los roles, los permisos, la moderación
+y las transferencias de propiedad. Es la fuente de verdad sobre si un usuario puede acceder
+a un recurso de la comunidad.
 
-Users owns identity and global account state. Communications owns message
-history, realtime connections, and voice signaling. Notifications owns delivery.
-Those services must use explicit contracts rather than reading Servers data
-directly.
+Users es dueño de la identidad y del estado global de la cuenta. Communications es dueño del historial
+de mensajes, las conexiones en tiempo real y la señalización de voz. Notifications es dueño de la entrega.
+Esos servicios deben usar contratos explícitos en lugar de leer directamente los datos
+de Servers.
 
-## Application boundaries
+## Límites de la aplicación
 
-- `app/main.py` is the process entrypoint and exposes the application created by
-  the factory.
-- `app/core` owns configuration, application composition, health behavior, and
-  technical policy shared by concrete modules, including the log format,
-  request correlation and tracing described under [Observability](#observability).
-- `app/db` owns the SQLAlchemy engine, operation-scoped sessions, declarative
-  model metadata, and database lifecycle.
-- `app/integrations` contains adapters for external services and event transport
-  when a concrete use case requires them.
-- `app/modules/<capability>` owns a vertical business capability. Routers handle
-  transport, services coordinate use cases, repositories implement persistence,
-  schemas define transport data, and models define owned database state.
+- `app/main.py` es el punto de entrada del proceso y expone la aplicación creada por
+  la factory.
+- `app/core` es dueño de la configuración, la composición de la aplicación, el comportamiento de salud y
+  la política técnica compartida por los módulos concretos, incluidos el formato de logs,
+  la correlación de requests y las trazas descriptas en [Observabilidad](#observabilidad).
+- `app/db` es dueño del engine de SQLAlchemy, las sesiones con alcance de operación, la metadata
+  declarativa de los modelos y el ciclo de vida de la base de datos.
+- `app/integrations` contiene adaptadores para servicios externos y para el transporte de eventos
+  cuando un caso de uso concreto los requiere.
+- `app/modules/<capability>` es dueño de una capacidad de negocio vertical. Los routers manejan
+  el transporte, los servicios coordinan casos de uso, los repositorios implementan la persistencia,
+  los schemas definen los datos de transporte y los modelos definen el estado propio en la base de datos.
 
-Permission decisions remain inside Servers. Do not duplicate permission truth in
-the gateway or another service merely to avoid a contract.
+Las decisiones de permisos quedan dentro de Servers. No dupliques la verdad sobre permisos en
+el gateway ni en otro servicio solo para evitar un contrato.
 
-The shared role representation, administration rules, and member-data boundary
-are recorded in the [role administration contract](adr/0007-role-administration-contract.md).
-Servers remains the data and policy owner; future App Web and Mobile adapters
-consume role APIs through Gateway. Role creation, catalog, member-by-role
-listing, current-member enumeration, selected-member reads, default selection,
-permission replacement, member assignment and removal, and role deletion are
-implemented in the live OpenAPI document.
+La representación compartida de roles, las reglas de administración y el límite de los datos de miembros
+están registrados en el [contrato de administración de roles](adr/0007-role-administration-contract.md).
+Servers sigue siendo el dueño de los datos y de la política; los futuros adaptadores de App Web y Mobile
+consumen las APIs de roles a través de Gateway. La creación de roles, el catálogo, el listado de miembros
+por rol, la enumeración de miembros actuales, las lecturas de miembros seleccionados, la selección del default,
+el reemplazo de permisos, la asignación y remoción de miembros, y la eliminación de roles están
+implementados en el documento OpenAPI vigente.
 
-## Gateway contract
+## Contrato con Gateway
 
-Clients access Servers only through the versioned `/api/v1/servers` public path.
-The Gateway validates the current session, removes client-supplied reserved
-identity headers, and injects `X-Discordia-User-Id`. Servers accepts that header
-as its authenticated user identity and still owns membership and permission
-decisions for every requested resource.
+Los clientes acceden a Servers solo a través del path público versionado `/api/v1/servers`.
+Gateway valida la sesión actual, quita los headers de identidad reservados
+enviados por el cliente e inyecta `X-Discordia-User-Id`. Servers acepta ese header
+como la identidad del usuario autenticado y sigue siendo dueño de las decisiones de membresía y permisos
+para cada recurso solicitado.
 
-Direct service calls are limited to health, OpenAPI, isolated tests, and trusted
-local diagnostics. They are not an alternative client integration path.
+Las llamadas directas al servicio se limitan a salud, OpenAPI, tests aislados y diagnósticos
+locales de confianza. No son un camino alternativo de integración para clientes.
 
-`GET /api/v1/servers` reads current membership rows to return bounded navigation
-summaries. It uses the existing `(user_id, joined_at, id)` index for keyset pages;
-the cursor is a position, not permission. Each page rechecks membership, so a
-removed member cannot keep discovering a server from an earlier list response.
+`GET /api/v1/servers` lee las filas de membresía actuales para devolver resúmenes de navegación
+acotados. Usa el índice existente `(user_id, joined_at, id)` para páginas por keyset;
+el cursor es una posición, no un permiso. Cada página vuelve a verificar la membresía, así que un
+miembro removido no puede seguir descubriendo un servidor a partir de una respuesta de listado anterior.
 
-### Public-profile communities in common (DIS-24)
+### Comunidades en común del perfil público (DIS-24)
 
 `GET /api/v1/servers/mutual/{target_user_id}?limit=25&cursor=<membership UUID>`
-intersects the authenticated viewer's current memberships with the explicit
-target's current memberships. Limits are1–50; results contain only
-`{servers:[{id,name,icon_url}],next_cursor}`. Suspended/deleted communities are
-excluded. Zero-role memberships remain eligible. An unknown target and no
-shared communities both yield an empty page; this does not disclose global
-account state. Users separately owns active-target public-profile admission.
+intersecta las membresías actuales del viewer autenticado con las membresías actuales del
+target explícito. Los límites son 1–50; los resultados contienen solo
+`{servers:[{id,name,icon_url}],next_cursor}`. Las comunidades suspendidas/eliminadas quedan
+excluidas. Las membresías sin roles siguen siendo elegibles. Un target desconocido y la ausencia de
+comunidades compartidas producen ambos una página vacía; esto no revela el estado global
+de la cuenta. Users es dueño por separado de la admisión del perfil público del target activo.
 
-Pages order by the viewer's descending `(joined_at,id)` and use one lookahead
-row. The optional cursor must still belong to this exact eligible pair;
-foreign/departed/unqualified anchors return safe422. Leaving and rejoining
-cannot revive the old membership UUID. Each page rechecks current rows; it is
-not a persistent authority grant or a distributed lease. All controlled responses
-are no-store, dependency failure is503, and extra query fields are rejected.
+Las páginas se ordenan por `(joined_at,id)` descendente del viewer y usan una fila
+de lookahead. El cursor opcional tiene que seguir perteneciendo a este mismo par elegible;
+los anchors ajenos/de miembros que se fueron/no calificados devuelven un 422 seguro. Salir y volver a unirse
+no puede revivir el UUID de membresía anterior. Cada página vuelve a verificar las filas actuales; no es
+una concesión de autoridad persistente ni un lease distribuido. Todas las respuestas controladas
+son no-store, una falla de dependencia es 503 y se rechazan los campos de query extra.
 
-The dedicated `mutual_servers` application/SQL/router modules use existing
-membership indexes and a two-second operation-local SQL statement budget inside
-a short read transaction. They do not read Users, enumerate rosters, copy private
-membership/owner data, mutate state or emit events. See the
-[canonical public-profile contract](../../discordia-infra/docs/contracts/public-profile-v1.md).
-This change adds zero migrations, environment variables and dependencies.
+Los módulos dedicados de aplicación/SQL/router `mutual_servers` usan los índices de membresía
+existentes y un presupuesto de sentencia SQL local a la operación de dos segundos dentro de
+una transacción de lectura corta. No leen Users, no enumeran rosters, no copian datos privados
+de membresía/owner, no mutan estado ni emiten eventos. Ver el
+[contrato canónico del perfil público](../../discordia-infra/docs/contracts/public-profile-v1.md).
+Este cambio agrega cero migraciones, variables de entorno y dependencias.
 
-### Platform staff discovery
+### Descubrimiento para el staff de la plataforma
 
-`GET /api/v1/servers/admin` is a separate global read capability, not a broader
-mode of member navigation. Gateway already strips client identity headers and
-injects Users-confirmed `X-Discordia-Is-Staff` on every protected request. Servers
-validates exactly one canonical `true` or `false` header within its existing trusted
-ingress, then authorizes staff in `community/administration.py` before any database
-lookup. Ownership and community role grants do not confer platform staff authority.
-No additional Users call or Gateway routing change is required.
+`GET /api/v1/servers/admin` es una capacidad de lectura global separada, no un modo más amplio
+de la navegación de miembros. Gateway ya quita los headers de identidad del cliente e
+inyecta `X-Discordia-Is-Staff` confirmado por Users en cada request protegido. Servers
+valida exactamente un header canónico `true` o `false` dentro de su ingreso de confianza
+existente y luego autoriza al staff en `community/administration.py` antes de cualquier búsqueda
+en la base de datos. La propiedad y los grants de roles de la comunidad no otorgan autoridad de staff de la plataforma.
+No se requiere ninguna llamada adicional a Users ni ningún cambio de ruteo en Gateway.
 
-`community/administration_repository.py` implements the service's narrow persistence
-contract. It selects up to `limit + 1` servers before joining and counting current
-membership rows in the same SQLAlchemy statement. This avoids per-server queries,
-unbounded total counts and inflated counts from role/channel joins. Counts include
-owners and do not depend on another service's user account state. The statement
-snapshot is consistent for that response; it does not freeze the platform across pages.
+`community/administration_repository.py` implementa el contrato de persistencia acotado
+del servicio. Selecciona hasta `limit + 1` servidores antes de hacer el join y contar las filas de
+membresía actuales en la misma sentencia de SQLAlchemy. Esto evita queries por servidor,
+conteos totales no acotados y conteos inflados por joins con roles/canales. Los conteos incluyen
+a los owners y no dependen del estado de la cuenta de usuario de otro servicio. El snapshot de la sentencia
+es consistente para esa respuesta; no congela la plataforma entre páginas.
 
-The query uses literal lowercase prefix matching and the existing name-prefix index.
-PostgreSQL lowercases both the name and the search pattern with the database collation,
-avoiding differences from Python Unicode casing. Wildcard and escape characters in
-the user prefix are escaped before adding the trailing wildcard. Creation order uses
-the existing `(created_at, id)` index, descending, and the membership index supports page counts.
-A cursor is an existing server UUID resolved under the same search, not an authorization
-capability. Invalid or removed anchors require a fresh first page with `422`.
+La query usa matching literal por prefijo en minúsculas y el índice existente de prefijo de nombre.
+PostgreSQL pasa a minúsculas tanto el nombre como el patrón de búsqueda con la collation de la base de datos,
+lo que evita diferencias con el manejo de mayúsculas Unicode de Python. Los caracteres comodín y de escape en
+el prefijo del usuario se escapan antes de agregar el comodín final. El orden de creación usa
+el índice existente `(created_at, id)`, descendente, y el índice de membresía sostiene los conteos de la página.
+Un cursor es un UUID de servidor existente resuelto bajo la misma búsqueda, no una capacidad
+de autorización. Los anchors inválidos o removidos requieren una primera página nueva con `422`.
 
-The route is declared before the UUID detail route. Domain errors are mapped globally
-to safe `403`/`422` responses; administrative identity and query errors are also
-non-cacheable. Responses expose only IDs, names, current member counts, creation and
-nullable suspension timestamps, and continuation. See [the administrative contract](../README.md#administrative-server-listing)
-for parameters, examples and the isolated Gateway integration runner. Backoffice
-consumes this capability; no administrative UI or new service boundary is introduced.
+La ruta se declara antes de la ruta de detalle por UUID. Los errores de dominio se mapean globalmente
+a respuestas seguras `403`/`422`; los errores de identidad administrativa y de query tampoco son
+cacheables. Las respuestas exponen solo IDs, nombres, conteos de miembros actuales, timestamps de creación y
+de suspensión (nullable), y la continuación. Ver [el contrato administrativo](../README.md#listado-administrativo-de-servidores)
+para parámetros, ejemplos y el runner aislado de integración con Gateway. Backoffice
+consume esta capacidad; no se introduce ninguna UI administrativa ni un nuevo límite de servicio.
 
-`GET /api/v1/servers/{server_id}` returns a server-owned navigation contract:
-Current active membership preserves server identity even with zero roles. Channel
-and category collections are loaded under current per-channel role grants and exceptions. A channel-only allow can
-restore an entry; an explicit deny removes only that channel for ordinary members.
-Owners and explicit administrators keep their bypass. Independent management hints retain their own policies.
-The membership-only internal navigation decision allows zero-role clients to
-watch for visibility restoration without authorizing any channel. See the
-[shared navigation contract](../../discordia-infra/docs/contracts/server-navigation-v1.md).
+`GET /api/v1/servers/{server_id}` devuelve un contrato de navegación propiedad de Servers:
+la membresía activa actual preserva la identidad del servidor incluso sin roles. Las colecciones de canales
+y categorías se cargan bajo los grants de rol y las excepciones actuales por canal. Un allow solo de canal puede
+restaurar una entrada; un deny explícito remueve solo ese canal para los miembros comunes.
+Los owners y los administradores explícitos conservan su bypass. Las pistas de gestión independientes mantienen sus propias políticas.
+La decisión interna de navegación solo por membresía permite a los clientes sin roles
+estar atentos a que se restaure la visibilidad sin autorizar ningún canal. Ver el
+[contrato compartido de navegación](../../discordia-infra/docs/contracts/server-navigation-v1.md).
 
-For authorized navigation, the response contains `categories` plus channels that
-each carry `category_id`, zero-based `position`,
-current `topic`, and optimistic `version`, as well as a decimal-string
-`order_version` and `can_delete_channels`, `can_manage_messages`, and
-`can_ban_members` for the current member. One read-only repeatable-read transaction
-projects the server revision, categories, channels, and current hints, so a reload
-cannot combine two committed layouts. General is synthetic rather than a
-`categories` row: `category_id: null` places a channel there. General channels are
-returned first; real categories and channels use their persisted positions.
-Servers derives the channel-deletion
-hint from ownership, `manage_channels`, or `administrator`; channel
-mutations check the rule again because membership and roles may change after
-navigation is loaded. The response is `Cache-Control: no-store` because both
-channel visibility and these UI hints are specific to the current member.
+Para la navegación autorizada, la respuesta contiene `categories` más canales que
+llevan cada uno `category_id`, `position` con base cero,
+el `topic` actual y la `version` optimista, además de un `order_version` como string decimal
+y `can_delete_channels`, `can_manage_messages` y
+`can_ban_members` para el miembro actual. Una única transacción repeatable-read de solo lectura
+proyecta la revisión del servidor, las categorías, los canales y las pistas actuales, así que una recarga
+no puede combinar dos layouts commiteados. General es sintética y no una
+fila de `categories`: `category_id: null` ubica un canal ahí. Los canales de General se
+devuelven primero; las categorías y canales reales usan sus posiciones persistidas.
+Servers deriva la pista de eliminación
+de canales a partir de la propiedad, `manage_channels` o `administrator`; las
+mutaciones de canales vuelven a verificar la regla porque la membresía y los roles pueden cambiar después de
+que se carga la navegación. La respuesta es `Cache-Control: no-store` porque tanto
+la visibilidad de los canales como estas pistas de UI son específicas del miembro actual.
 
-The message-moderation hint reuses the same effective grant read. It is true
-for the owner or a member with `administrator`, or for an ordinary member with
-both `view_channels` and `manage_messages`, including grants supplied by different
-assigned roles. Sending permission is unnecessary. This server-wide hint is only
-for presentation: Communications checks current channel visibility and persisted
-authorship on each deletion, then uses the existing internal moderation decision
-for a foreign message. Clients may expose author-owned deletion independently of
-the hint. A later permission change appears on the next navigation read; an earlier
-true hint never authorizes a mutation. Older clients ignore the additive field,
-and newer clients must treat its absence from an older server as no moderation hint.
+La pista de moderación de mensajes reutiliza la misma lectura de grants efectivos. Es verdadera
+para el owner o para un miembro con `administrator`, o para un miembro común con
+`view_channels` y `manage_messages`, incluidos grants aportados por distintos
+roles asignados. El permiso de envío no es necesario. Esta pista a nivel de servidor es solo
+para presentación: Communications verifica la visibilidad actual del canal y la autoría
+persistida en cada eliminación, y después usa la decisión interna de moderación existente
+para un mensaje ajeno. Los clientes pueden exponer la eliminación por parte del autor independientemente de
+la pista. Un cambio de permisos posterior aparece en la siguiente lectura de navegación; una pista
+verdadera anterior nunca autoriza una mutación. Los clientes más viejos ignoran el campo aditivo,
+y los clientes más nuevos deben tratar su ausencia en un servidor más viejo como la falta de pista de moderación.
 
-The per-channel `can_send_messages` hint and the response's `mute_expires_at`
-are not derived from that grant read. `access_repository._channel_operation_conditions`
-is the single definition of a channel operation (owner/administrator bypass,
-hierarchy-ordered channel rules over the server grant union, the mute fence and
-the channel kind). `find_internal_channel_access`, which Communications calls
-before storing a message, and `find_navigation_send_access` both build their
-statement from it, so the hint cannot follow a different rule than the refusal.
-The navigation read evaluates every channel in one outer-joined statement inside
-the same repeatable-read transaction: a muted member, who may write nowhere,
-still yields one row carrying the deadline. The deadline uses the mute fence's
-own conditions and is the instant that fence lifts. A mute and its manual
-revocation already announce `server.member.mute_updated`, and natural expiry
-publishes the same event at the deadline; none of them changes a revision, so
-clients re-read navigation on that event for their own user or when the
-deadline passes. Absent fields from an older server mean "may write".
+La pista `can_send_messages` por canal y el `mute_expires_at` de la respuesta
+no se derivan de esa lectura de grants. `access_repository._channel_operation_conditions`
+es la única definición de una operación de canal (bypass de owner/administrador,
+reglas de canal ordenadas por jerarquía sobre la unión de grants del servidor, la barrera del mute y
+el tipo de canal). `find_internal_channel_access`, que Communications llama
+antes de guardar un mensaje, y `find_navigation_send_access` construyen ambos su
+sentencia a partir de ella, así que la pista no puede seguir una regla distinta a la del rechazo.
+La lectura de navegación evalúa cada canal en una sola sentencia con outer join dentro
+de la misma transacción repeatable-read: un miembro silenciado, que no puede escribir en ningún lado,
+igual produce una fila que lleva la fecha límite. La fecha límite usa las propias condiciones
+de la barrera del mute y es el instante en que esa barrera se levanta. Un mute y su revocación
+manual ya anuncian `server.member.mute_updated`, y el vencimiento natural
+publica el mismo evento en la fecha límite; ninguno de ellos cambia una revisión, así que
+los clientes vuelven a leer la navegación ante ese evento para su propio usuario o cuando
+pasa la fecha límite. La ausencia de los campos en un servidor más viejo significa "puede escribir".
 
-The ban hint uses that same effective-grant read: current owner, explicit
-administrator, or `ban_members` is sufficient without `view_channels`. It does
-not decide hierarchy or target state and cannot authorize a command. The ban
-service rechecks those facts at execution time; role-management authority alone
-does not provide ban capability. Fresh navigation rechecks membership and grants.
+La pista de ban usa esa misma lectura de grants efectivos: owner actual, administrador
+explícito o `ban_members` alcanza, sin `view_channels`. No
+decide la jerarquía ni el estado del target y no puede autorizar un comando. El servicio de ban
+vuelve a verificar esos hechos en el momento de la ejecución; la autoridad de gestión de roles por sí sola
+no da capacidad de ban. Una navegación nueva vuelve a verificar la membresía y los grants.
 
-### Staff investigation dossiers
+### Expedientes de investigación del staff
 
-`community/investigation.py` owns the Servers part of Backoffice investigation
-dossiers for one user or one server. It reuses the platform staff actor above,
-authorizes before any lookup, and never consults community roles. Users (account,
-activity, platform actions) and Communications (server message activity) serve
-their own staff reads; Backoffice composes the three Gateway responses. No service
-calls another for a dossier and Gateway does not aggregate.
+`community/investigation.py` es dueño de la parte de Servers de los expedientes de investigación
+de Backoffice para un usuario o un servidor. Reutiliza el actor de staff de la plataforma descripto arriba,
+autoriza antes de cualquier búsqueda y nunca consulta los roles de la comunidad. Users (cuenta,
+actividad, acciones de la plataforma) y Communications (actividad de mensajes del servidor) atienden
+sus propias lecturas de staff; Backoffice compone las tres respuestas de Gateway. Ningún servicio
+llama a otro para armar un expediente y Gateway no agrega.
 
-`community/investigation_repository.py` reads every list of one dossier inside
-`read_only_repeatable_read`, so a report resolved mid-request cannot appear twice or
-vanish between lists. Each list selects `limit + 1` newest-first rows to expose a
-`more_*` flag instead of a cursor. Cross-server user lookups use the
-`(target_user_id, created_at, id)` report index and the
-`(target_user_id, occurred_at, id)` audit index from `0019_investigation_indexes`;
-server lookups reuse the existing server-leading indexes. Deleted servers are
-absent because terminal deletion already purged their reports and audit rows;
-suspended servers stay visible. Report reasons are exposed to staff exactly as to
-moderators, while message content, profiles and account state stay with their
-owners. See the [administrative contract](../README.md#staff-investigation-dossiers).
+`community/investigation_repository.py` lee todas las listas de un expediente dentro de
+`read_only_repeatable_read`, así que un reporte resuelto a mitad del request no puede aparecer dos veces ni
+desaparecer entre listas. Cada lista selecciona `limit + 1` filas, de la más nueva a la más vieja, para exponer un
+flag `more_*` en lugar de un cursor. Las búsquedas de usuario entre servidores usan el
+índice de reportes `(target_user_id, created_at, id)` y el
+índice de auditoría `(target_user_id, occurred_at, id)` de `0019_investigation_indexes`;
+las búsquedas por servidor reutilizan los índices existentes que empiezan por servidor. Los servidores eliminados
+no aparecen porque la eliminación terminal ya purgó sus reportes y filas de auditoría;
+los servidores suspendidos siguen visibles. Los motivos de los reportes se exponen al staff exactamente igual que a
+los moderadores, mientras que el contenido de los mensajes, los perfiles y el estado de la cuenta quedan con sus
+dueños. Ver el [contrato administrativo](../README.md#dossiers-de-investigación-del-staff).
 
-### Settings reads and atomic media saves
+### Lecturas de configuración y guardados atómicos de medios
 
-`community/settings_router.py` owns strict JSON keep/remove and multipart
-keep/replace/remove parsing, bounded reads and temporary-upload cleanup. Both
-images validate before the service can upload either. Banners share the icon
-decoder and immutable value with additional final-pixel dimension rules. The
-[implementation guide](server-settings.md) describes availability and verification;
-the [canonical settings contract](adr/0010-server-settings-contract.md) remains
-HTTP/live target and save-to-refresh diagram; the media profile contains the
-canonical precheck/upload/final-fence sequence.
+`community/settings_router.py` es dueño del parseo estricto de JSON keep/remove y del parseo multipart
+keep/replace/remove, de las lecturas acotadas y de la limpieza de uploads temporales. Ambas
+imágenes se validan antes de que el servicio pueda subir cualquiera de ellas. Los banners comparten el
+decodificador y el valor inmutable del ícono, con reglas adicionales de dimensiones finales en píxeles. La
+[guía de implementación](server-settings.md) describe la disponibilidad y la verificación;
+el [contrato canónico de configuración](adr/0010-server-settings-contract.md) sigue siendo el
+target HTTP/en vivo y el diagrama de guardado-hasta-refresco; el perfil de medios contiene la
+secuencia canónica de prechequeo/upload/barrera final.
 
-`community/settings.py` authorizes current owner/administrator reads inside the
-existing read-only repeatable-read scope. Saves reuse the ordering repository's
-active-server lock and refresh before current membership, owner/grant and revision
-checks. This root fence serializes with role writers, ownership acceptance,
-departure/ban, suspension and deletion. Authorization precedes revision checks,
-which precede no-op recognition. A cached hint or pre-wait ORM fact is no lease.
+`community/settings.py` autoriza las lecturas del owner/administrador actual dentro del
+alcance repeatable-read de solo lectura existente. Los guardados reutilizan el lock de servidor activo
+del repositorio de ordenamiento y refrescan antes de los chequeos de membresía actual, owner/grants y
+revisión. Esta barrera raíz se serializa con los escritores de roles, la aceptación de propiedad,
+la salida/ban, la suspensión y la eliminación. La autorización precede a los chequeos de revisión,
+que preceden al reconocimiento de no-ops. Una pista cacheada o un hecho del ORM anterior a la espera no es un lease.
 
-Replacements first acquire that same fence and check authority/revision/overflow,
-then roll back the read/check transaction to release its connection. The existing
-storage adapter uploads icon then banner without an open database transaction.
-The final transaction reacquires and refreshes the fence and repeats all checks;
-no pre-upload fact authorizes that later write. Keep/remove-only saves need just
-the final transaction. Storage keeps its bounded cancellation-safe worker ownership.
+Los reemplazos primero adquieren esa misma barrera y verifican autoridad/revisión/desborde,
+y después hacen rollback de la transacción de lectura/chequeo para liberar su conexión. El adaptador
+de almacenamiento existente sube el ícono y después el banner sin una transacción de base de datos abierta.
+La transacción final vuelve a adquirir y refrescar la barrera y repite todos los chequeos;
+ningún hecho previo al upload autoriza esa escritura posterior. Los guardados solo de keep/remove necesitan
+únicamente la transacción final. El almacenamiento conserva su propiedad acotada de workers, segura ante cancelaciones.
 
-`community/settings_repository.py` stages every changed name/image reference, timestamp, one settings
-revision increment and one minimal `servers.settings_changed.v1` intent. The
-service commits once before returning complete settings. Checked no-ops write
-nothing; a confirmed failed flush/commit rolls back data and intent together.
-Lost commit acknowledgement requires read-based reconciliation. Access/order
-revisions remain unchanged. Completed immutable uploads may be unreferenced after
-a provider, final-check or database failure; no compensation or retry is attempted.
-The outbox access column retains the
-current access revision; only its payload versions settings.
+`community/settings_repository.py` prepara cada referencia de nombre/imagen modificada, el timestamp, un incremento
+de la revisión de configuración y un intent mínimo `servers.settings_changed.v1`. El
+servicio hace commit una sola vez antes de devolver la configuración completa. Los no-ops verificados no escriben
+nada; un flush/commit fallido confirmado hace rollback de los datos y del intent juntos.
+La pérdida del acuse de commit requiere una reconciliación basada en lectura. Las revisiones de acceso/orden
+no cambian. Los uploads inmutables completados pueden quedar sin referencia después de
+una falla del proveedor, del chequeo final o de la base de datos; no se intenta ninguna compensación ni reintento.
+La columna de acceso del outbox conserva la
+revisión de acceso actual; solo su payload versiona la configuración.
 
-Navigation computes `can_manage_server_settings` from the same current owner/admin
-snapshot, independently of channel visibility and mutes. Membership-only internal
-navigation admission selects its settings revision in the same statement as the
-membership and access revision. Communications' compatibility parser accepts this
-additive field without changing navigation authority or controls.
+La navegación calcula `can_manage_server_settings` a partir del mismo snapshot actual de owner/admin,
+independientemente de la visibilidad de los canales y de los mutes. La admisión interna de navegación
+solo por membresía selecciona su revisión de configuración en la misma sentencia que la
+membresía y la revisión de acceso. El parser de compatibilidad de Communications acepta este
+campo aditivo sin cambiar la autoridad ni los controles de navegación.
 
-The common publisher selects settings intents with envelope-only time and stable
-retry identity. HTTP success reports the local commit only. Full settings consumers
-and media/client support remain rollout prerequisites; parser compatibility is
-not settings delivery. Reuse the canonical diagram rather than duplicating it.
+El publisher común selecciona los intents de configuración con tiempo solo de envelope e identidad
+de reintento estable. El éxito HTTP informa únicamente el commit local. Los consumers completos de configuración
+y el soporte de medios/clientes siguen siendo prerrequisitos del rollout; la compatibilidad del parser
+no es entrega de la configuración. Reutilizá el diagrama canónico en lugar de duplicarlo.
 
-### Staff suspension
+### Suspensión por parte del staff
 
-`POST /api/v1/servers/{server_id}/suspension` and
-`DELETE /api/v1/servers/{server_id}/suspension` reuse the exact
-`AdministrativeActor` and `StaffRequiredError` policy from platform discovery; they
-do not introduce a second staff guard or contact Users. The protected Servers prefix
-is already routed by Gateway, so no Gateway route change is required. Only global
-staff can use these commands: community ownership and `administrator` remain
-insufficient.
+`POST /api/v1/servers/{server_id}/suspension` y
+`DELETE /api/v1/servers/{server_id}/suspension` reutilizan exactamente la política de
+`AdministrativeActor` y `StaffRequiredError` del descubrimiento para la plataforma; no
+introducen un segundo guard de staff ni contactan a Users. El prefijo protegido de Servers
+ya está ruteado por Gateway, así que no se requiere ningún cambio de rutas en Gateway. Solo el staff
+global puede usar estos comandos: la propiedad de la comunidad y `administrator` siguen siendo
+insuficientes.
 
-`community/suspension.py` authorizes before persistence. Its SQLAlchemy adapter then
-locks the server row, retaining all memberships, roles, channels, and invitations.
-On a real state transition it writes `suspended_at`, `suspended_by_user_id`, and an
-optional normalized reason, increments `access_version`, and stages one
-`servers.access_changed.v1` outbox row in the same transaction. Repeating the current
-state changes none of those values and stages no event. A reactivation clears only
-the active suspension audit fields; it does not recreate or delete community data.
+`community/suspension.py` autoriza antes de la persistencia. Después, su adaptador de SQLAlchemy
+bloquea la fila del servidor y conserva todas las membresías, roles, canales e invitaciones.
+En una transición de estado real escribe `suspended_at`, `suspended_by_user_id` y un
+motivo normalizado opcional, incrementa `access_version` y prepara una fila de outbox
+`servers.access_changed.v1` en la misma transacción. Repetir el estado actual
+no cambia ninguno de esos valores y no prepara ningún evento. Una reactivación limpia solo
+los campos de auditoría de la suspensión activa; no recrea ni elimina datos de la comunidad.
 
-Member navigation, member server pages, channel-access decisions, text-channel
-visibility, and invitation operations all filter on `Server.suspended_at IS NULL`.
-The invitation server-first lock participates in the same fence, preventing a
-redemption that began before the command from committing after a suspension. A
-suspended server is non-discoverable to members and invitation callers, while staff
-discovery continues to show it with `suspended_at`.
+La navegación de miembros, las páginas de servidores de miembros, las decisiones de acceso a canales, la visibilidad
+de canales de texto y las operaciones de invitación filtran todas por `Server.suspended_at IS NULL`.
+El lock de invitación que empieza por el servidor participa en la misma barrera, lo que impide que
+un canje que empezó antes del comando haga commit después de una suspensión. Un
+servidor suspendido no es descubrible para los miembros ni para quienes llaman a las invitaciones, mientras que el descubrimiento
+del staff lo sigue mostrando con `suspended_at`.
 
-The versioned event payload is `{server_id, access_version, suspended,
-actor_user_id, acted_at}`. The outbox publisher routes its event type through the
-existing topic exchange with at-least-once delivery. Communications owns local
-session invalidation: it must retain the highest version it has observed for a server,
-deduplicate envelope IDs, and revalidate with Servers for a new access decision. No
-Communications consumer is implemented in this repository; its contract is this
-event plus the existing internal access provider.
+El payload versionado del evento es `{server_id, access_version, suspended,
+actor_user_id, acted_at}`. El publisher del outbox rutea su tipo de evento a través del
+topic exchange existente con entrega at-least-once. Communications es dueño de la invalidación
+local de sesiones: debe conservar la versión más alta que haya observado para un servidor,
+deduplicar los IDs de envelope y revalidar con Servers para obtener una nueva decisión de acceso. No hay
+ningún consumer de Communications implementado en este repositorio; su contrato es este
+evento más el proveedor interno de acceso existente.
 
-### Administrative and owner server deletion
+### Eliminación de servidores por parte del staff y del owner
 
-`DELETE /api/v1/servers/{server_id}` reuses the same `AdministrativeActor` and
-`StaffRequiredError` as staff discovery and suspension. The body must confirm the
-current server name exactly. The service authorizes staff before persistence, then
-the repository locks the active server root. That row is the shared mutation fence:
-channel, category, role, moderation, invitation, and membership writers either
-commit before deletion and are included in its cleanup, or resume after deletion
-and fail the active-server predicate.
+`DELETE /api/v1/servers/{server_id}` reutiliza los mismos `AdministrativeActor` y
+`StaffRequiredError` que el descubrimiento y la suspensión del staff. El body debe confirmar
+exactamente el nombre actual del servidor. El servicio autoriza al staff antes de la persistencia y después
+el repositorio bloquea la raíz del servidor activo. Esa fila es la barrera de mutación compartida:
+los escritores de canales, categorías, roles, moderación, invitaciones y membresías o bien
+hacen commit antes de la eliminación y quedan incluidos en su limpieza, o bien se reanudan después de la eliminación
+y fallan el predicado de servidor activo.
 
-The accepting transaction advances `access_version`, sets terminal audit fields,
-clears the icon/banner and owner/default references, deletes every Servers-owned operational
-child, and retains only the non-restorable server root, one `server_deletions`
-operation, and one `servers.server_deleted.v1` outbox row. Active and staff reads,
-internal access decisions, suspension, invitation flows, and creation replay all
-exclude terminal roots. No code path clears the terminal fields or reconstructs the
-deleted graph.
+La transacción que acepta avanza `access_version`, setea los campos de auditoría terminales,
+limpia el ícono/banner y las referencias de owner/default, elimina todos los hijos operativos
+propiedad de Servers y conserva solo la raíz del servidor no restaurable, una operación de `server_deletions`
+y una fila de outbox `servers.server_deleted.v1`. Las lecturas activas y del staff,
+las decisiones internas de acceso, la suspensión, los flujos de invitación y el replay de creación
+excluyen todos las raíces terminales. Ningún camino de código limpia los campos terminales ni reconstruye el
+grafo eliminado.
 
-The operation and event share one stable deletion-event UUID. An exact HTTP retry
-returns that UUID and current `pending` or `completed` status without repeating the
-cleanup or publication. Communications acknowledges with
-`communications.server_history_deleted.v1`; Notifications acknowledges with
-`notifications.server_state_deleted.v1`. The common durable receipt queue validates
-both the server UUID and original event UUID, preserves the first timestamp for each
-owner, and closes the operation only after both receipts commit. Neither receipt
-handler reads or deletes data owned by the acknowledging service.
+La operación y el evento comparten un UUID de evento de eliminación estable. Un reintento HTTP exacto
+devuelve ese UUID y el estado actual `pending` o `completed` sin repetir la
+limpieza ni la publicación. Communications acusa recibo con
+`communications.server_history_deleted.v1`; Notifications acusa recibo con
+`notifications.server_state_deleted.v1`. La cola durable común de receipts valida
+tanto el UUID del servidor como el UUID del evento original, preserva el primer timestamp de cada
+dueño y cierra la operación solo después de que ambos receipts hacen commit. Ninguno de los handlers de receipts
+lee ni elimina datos propiedad del servicio que acusa recibo.
 
-The owner command and status read in the following sequence are implemented.
-Owner POST requires current ownership
-of an unsuspended, nonterminal server under the same mutation lock; role grants
-and staff status do not bypass it. GET recovers only the recorded requester's or
-current staff's operation after membership removal. New operation projections use
-a decimal-string access version; the existing staff response remains numeric.
-The [owner API decision](adr/0008-server-deletion-events.md#owner-api-v1)
-defines exact errors, confirmation, terminal replay and compatibility. DIS-303
-owns the App lifecycle contract. Existing audit fields suffice; no new migration,
-event, queue, dependency or environment variable is required.
+El comando del owner y la lectura de estado de la siguiente secuencia están implementados.
+El POST del owner requiere la propiedad actual
+de un servidor no suspendido y no terminal bajo el mismo lock de mutación; los grants de roles
+y la condición de staff no lo saltean. El GET recupera solo la operación del solicitante registrado o
+del staff actual después de la remoción de la membresía. Las nuevas proyecciones de la operación usan
+una versión de acceso como string decimal; la respuesta existente del staff sigue siendo numérica.
+La [decisión sobre la API del owner](adr/0008-server-deletion-events.md#api-de-owner-v1)
+define los errores exactos, la confirmación, el replay terminal y la compatibilidad. DIS-303
+es dueño del contrato del ciclo de vida en App. Los campos de auditoría existentes alcanzan; no se requiere
+ninguna migración, evento, cola, dependencia ni variable de entorno nueva.
 
 ```mermaid
 sequenceDiagram
@@ -347,160 +347,160 @@ sequenceDiagram
     end
 ```
 
-Consumers and their durable queues must be deployed before the Servers producer is
-enabled. A broker failure leaves the outbox row pending for retry; invalid receipts
-use the existing dead-letter path, while transient database failures requeue. Once
-terminal state exists, recovery is forward-only. The complete API, wire examples,
-concurrency argument, and recovery rules are recorded in
+Los consumers y sus colas durables deben estar deployados antes de habilitar el producer
+de Servers. Una falla del broker deja la fila de outbox pendiente para reintento; los receipts inválidos
+usan el camino de dead-letter existente, mientras que las fallas transitorias de la base de datos vuelven a encolarse. Una vez que
+existe el estado terminal, la recuperación es solo hacia adelante. La API completa, los ejemplos de wire,
+el argumento de concurrencia y las reglas de recuperación están registrados en
 [ADR 0008](adr/0008-server-deletion-events.md).
 
-`POST /api/v1/servers/{server_id}/categories` creates one normalized display
-name for an owner or a member with `manage_channels` or `administrator`.
-Membership is checked before the category name, preserving the ordinary
-`404` response for non-members. Category names are unique within a server: the
-service reports known duplicates and the database constraint translates a
-concurrent creation race to `409`.
+`POST /api/v1/servers/{server_id}/categories` crea un nombre de visualización normalizado
+para un owner o un miembro con `manage_channels` o `administrator`.
+La membresía se verifica antes del nombre de la categoría, lo que preserva la respuesta
+`404` habitual para quienes no son miembros. Los nombres de categoría son únicos dentro de un servidor: el
+servicio informa los duplicados conocidos y la restricción de la base de datos traduce una
+carrera de creación concurrente a `409`.
 
-`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` changes `name`,
-`topic`, and optionally placement without changing the channel kind. Omitted
-`category_id` preserves placement; a UUID must identify a category in the same
-server, while explicit `null` moves the channel to General. The service checks
-the final name and category scope before the repository applies all requested
-changes through one versioned update. That update increments the version, so a
-concurrent metadata or placement change returns `409` rather than being silently
-overwritten. Moving through this metadata route appends the channel to the
-destination group, closes its old gap, and advances the separate server order
-revision. Channel names remain unique in `(server_id, category_id)` and the
-database constraint closes races after the service-level check.
+`PATCH /api/v1/servers/{server_id}/channels/{channel_id}` cambia `name`,
+`topic` y, opcionalmente, la ubicación, sin cambiar el tipo de canal. Omitir
+`category_id` preserva la ubicación; un UUID debe identificar una categoría del mismo
+servidor, mientras que un `null` explícito mueve el canal a General. El servicio verifica
+el nombre final y el alcance de la categoría antes de que el repositorio aplique todos los cambios
+solicitados mediante una única actualización versionada. Esa actualización incrementa la versión, así que un
+cambio concurrente de metadata o de ubicación devuelve `409` en lugar de ser sobrescrito
+silenciosamente. Mover un canal por esta ruta de metadata lo agrega al final del
+grupo de destino, cierra su hueco anterior y avanza la revisión de orden del servidor,
+que es independiente. Los nombres de canal siguen siendo únicos en `(server_id, category_id)` y la
+restricción de la base de datos cierra las carreras después del chequeo a nivel de servicio.
 
-`PATCH /api/v1/servers/{server_id}/navigation-order` owns explicit category and
-channel movement. The request carries one resource, a zero-based destination, and
-the last observed `order_version`; channel requests explicitly select a real
-category or null General group. The application first locks the active server row,
-then rechecks membership and `manage_channels`/`administrator` authority. That row
-is the single mutation fence for create, move, placement update, and deletion.
-Deferred unique constraints permit set-based position shifts inside the transaction
-while still rejecting a non-unique committed layout. A successful visible move
-increments `order_version` once; a same-position move retains it. Waiters refresh
-the locked server and reject a stale revision with `409`, so concurrent clients
-cannot both commit from the same snapshot.
+`PATCH /api/v1/servers/{server_id}/navigation-order` es dueño del movimiento explícito de categorías y
+canales. El request lleva un recurso, un destino con base cero y
+el último `order_version` observado; los requests de canales seleccionan explícitamente una categoría
+real o el grupo General null. La aplicación primero bloquea la fila del servidor activo
+y después vuelve a verificar la membresía y la autoridad `manage_channels`/`administrator`. Esa fila
+es la única barrera de mutación para crear, mover, actualizar la ubicación y eliminar.
+Las restricciones únicas diferidas permiten desplazamientos de posiciones basados en conjuntos dentro de la transacción
+y, aun así, rechazan un layout commiteado no único. Un movimiento visible exitoso
+incrementa `order_version` una vez; un movimiento a la misma posición lo conserva. Quienes esperan refrescan
+el servidor bloqueado y rechazan una revisión desactualizada con `409`, así que los clientes concurrentes
+no pueden hacer commit ambos a partir del mismo snapshot.
 
-`POST /api/v1/servers/{server_id}/channels` creates text or voice channel
-metadata for the current owner or a member with `manage_channels` or
-`administrator`. The service checks membership first, so non-members retain
-`404 {"detail":"Server not found"}` and cannot discover the server through
-this endpoint. It checks the current permission grants before category or name
-lookups and before writing; a member without either grant receives
-`403 {"detail":"Missing required permission"}` with no channel persisted.
-Navigation data does not authorize this mutation: Servers rechecks current
-membership and grants when the request is handled.
+`POST /api/v1/servers/{server_id}/channels` crea la metadata de un canal de texto o de voz
+para el owner actual o un miembro con `manage_channels` o
+`administrator`. El servicio verifica primero la membresía, así que quienes no son miembros siguen recibiendo
+`404 {"detail":"Server not found"}` y no pueden descubrir el servidor a través de
+este endpoint. Verifica los grants de permisos actuales antes de las búsquedas de categoría o de nombre
+y antes de escribir; un miembro sin ninguno de los dos grants recibe
+`403 {"detail":"Missing required permission"}` sin que se persista ningún canal.
+Los datos de navegación no autorizan esta mutación: Servers vuelve a verificar la membresía
+y los grants actuales cuando se procesa el request.
 
-## Server creation and icon storage
+## Creación de servidores y almacenamiento de íconos
 
-The [server settings v1 contract](adr/0010-server-settings-contract.md) defines
-settings policy, HTTP and multi-server live metadata boundary. Name saves reuse
-this storage ownership and mutation fence with an independent revision. Media
-saves and Communications/App settings delivery remain pending. The contract is
-the canonical save-to-refresh sequence and names each implementation owner.
+El [contrato de configuración del servidor v1](adr/0010-server-settings-contract.md) define
+la política de configuración, HTTP y el límite de metadata en vivo multi-servidor. Los guardados de nombre reutilizan
+esta propiedad del almacenamiento y esta barrera de mutación con una revisión independiente. Los guardados de
+medios y la entrega de configuración a Communications/App siguen pendientes. El contrato es
+la secuencia canónica de guardado-hasta-refresco y nombra a cada dueño de la implementación.
 
-Creation acknowledgements, member server-list items and detail's nested server
-object include nullable `banner_url` and decimal-string `settings_version` beside
-`icon_url`. The database supplies revision 1 and no banner for both legacy and
-new roots. Replay reads current persisted values without restoring old imagery
-or resetting revisions. Existing creation inputs, bootstrap acknowledgements,
-navigation envelopes and zero-role channel visibility remain unchanged. Staff
-and membership/role discovery shapes do not gain image/settings fields.
+Los acuses de creación, los ítems de la lista de servidores del miembro y el objeto de servidor anidado del detalle
+incluyen `banner_url` nullable y `settings_version` como string decimal junto a
+`icon_url`. La base de datos aporta la revisión 1 y ningún banner tanto para las raíces heredadas como para las
+nuevas. El replay lee los valores persistidos actuales sin restaurar imágenes anteriores
+ni resetear revisiones. Las entradas de creación existentes, los acuses de bootstrap,
+los envelopes de navegación y la visibilidad de canales sin roles no cambian. Las formas de descubrimiento
+del staff y de membresía/roles no ganan campos de imagen/configuración.
 
-The independent settings revision never replaces `access_version` or
-`order_version`. Terminal deletion clears both stored image references in its
-existing fenced transaction without provider deletion or a settings-revision
-reset. The wider outbox constraint admits `servers.settings_changed.v1`; name saves
-stage it and the existing worker selects it. Live-delivery owners and production
-rollout requirements remain those named by the settings contract.
+La revisión de configuración independiente nunca reemplaza a `access_version` ni a
+`order_version`. La eliminación terminal limpia ambas referencias de imagen guardadas en su
+transacción con barrera existente, sin eliminación en el proveedor ni reseteo de la revisión de
+configuración. La restricción ampliada del outbox admite `servers.settings_changed.v1`; los guardados de nombre
+lo preparan y el worker existente lo selecciona. Los dueños de la entrega en vivo y los requisitos
+del rollout en producción siguen siendo los que nombra el contrato de configuración.
 
-`POST /api/v1/servers` accepts the existing JSON body and an optional multipart
-form containing `name`, `request_id`, and an icon file. The multipart form
-cannot supply an `icon_url`. The router validates the image before storage;
-the community service and repository still own the bootstrap transaction and
-persist the returned immutable URL in Servers' existing `icon_url` column.
+`POST /api/v1/servers` acepta el body JSON existente y un formulario multipart opcional
+que contiene `name`, `request_id` y un archivo de ícono. El formulario multipart
+no puede aportar un `icon_url`. El router valida la imagen antes del almacenamiento;
+el servicio y el repositorio de la comunidad siguen siendo dueños de la transacción de bootstrap y
+persisten la URL inmutable devuelta en la columna `icon_url` existente de Servers.
 
-An upload provider is called only when a multipart request contains an icon.
-Servers can use Cloudinary or the local development image origin through the
-`ServerIconStorage` boundary. The provider upload precedes the database commit;
-the server, owner membership, default role, channels, and membership outbox event
-remain atomic within PostgreSQL. A successful external upload followed by a
-failed database transaction can leave an unreferenced object. Unique object
-names prevent overwriting stored icons; automatic orphan cleanup is not part of
-this boundary. See the [creation and icon decision](adr/0005-server-icon-creation.md)
-for validation, replay, provider selection, and failure semantics.
+Solo se llama a un proveedor de upload cuando un request multipart contiene un ícono.
+Servers puede usar Cloudinary o el origen local de imágenes de desarrollo a través del
+límite `ServerIconStorage`. El upload al proveedor precede al commit de la base de datos;
+el servidor, la membresía del owner, el rol default, los canales y el evento de outbox de membresía
+siguen siendo atómicos dentro de PostgreSQL. Un upload externo exitoso seguido de una
+transacción de base de datos fallida puede dejar un objeto sin referencia. Los nombres de objeto
+únicos evitan sobrescribir íconos guardados; la limpieza automática de huérfanos no forma parte de
+este límite. Ver la [decisión de creación e íconos](adr/0005-server-icon-creation.md)
+para la validación, el replay, la selección del proveedor y la semántica de fallas.
 
-## Temporary member moderation
+## Moderación temporal de miembros
 
-The three `/api/v1/servers/{server_id}/members/{membership_id}/mutes` routes
-delegate authorization, hierarchy, retry identity, expiry, and commit policy to
-`community/moderation.py`. `community/moderation_repository.py` owns the
-PostgreSQL statements and row locks. HTTP dependencies translate only the stable
-`403`, non-discoverable `404`, `409`, and `422` failures.
+Las tres rutas `/api/v1/servers/{server_id}/members/{membership_id}/mutes`
+delegan la autorización, la jerarquía, la identidad de reintento, el vencimiento y la política de commit a
+`community/moderation.py`. `community/moderation_repository.py` es dueño de las
+sentencias de PostgreSQL y de los locks de filas. Las dependencias HTTP traducen solo las fallas estables
+`403`, `404` no descubrible, `409` y `422`.
 
-Owners, administrators, and members with `ban_members` may mute a strictly
-lower-ranked membership. A non-owner cannot target themselves, the owner, or an
-equal/higher-ranked member. Mutations lock the server before the target and mute
-rows. That shared ordering serializes the time-dependent rule that only one mute
-may currently be effective; an exact actor/request retry returns its original
-row, while a conflicting command is rejected.
+Los owners, los administradores y los miembros con `ban_members` pueden silenciar una membresía de rango
+estrictamente inferior. Quien no es owner no puede apuntarse a sí mismo, al owner ni a un
+miembro de rango igual o superior. Las mutaciones bloquean el servidor antes que las filas del target y del
+mute. Ese orden compartido serializa la regla dependiente del tiempo según la cual solo un mute
+puede estar vigente a la vez; un reintento exacto de actor/request devuelve su fila
+original, mientras que un comando en conflicto se rechaza.
 
-`member_mutes` keeps the actor, request identity, optional reason, expiry, and
-revocation audit fields. Its composite `(server_id, membership_id)` foreign key
-attaches the restriction to one membership incarnation and cascades on membership
-deletion. Applying or manually revoking a mute increments `Server.access_version`
-and inserts one `servers.permissions_changed.v1` outbox row in the same transaction.
-The underlying role grants are never edited. See the
-[temporary member mute decision](adr/0014-temporary-member-mutes.md).
+`member_mutes` conserva el actor, la identidad del request, el motivo opcional, el vencimiento y
+los campos de auditoría de revocación. Su clave foránea compuesta `(server_id, membership_id)`
+vincula la restricción a una encarnación de la membresía y se propaga en cascada con la eliminación de la
+membresía. Aplicar o revocar manualmente un mute incrementa `Server.access_version`
+e inserta una fila de outbox `servers.permissions_changed.v1` en la misma transacción.
+Los grants de roles subyacentes nunca se editan. Ver la
+[decisión sobre mutes temporales de miembros](adr/0014-temporary-member-mutes.md).
 
-`GET /api/v1/servers/{server_id}/moderation/members` exposes a bounded,
-non-cacheable control projection. It repeats the same current owner,
-administrator or `ban_members` authorization and strict target hierarchy used
-by mute commands. Each member contains only `membership_id`, `user_id`, and an
-optional effective mute with `id` and `expires_at`; actor, reason and revocation
-audit remain private. The page also identifies its `server_id` and current
-`access_version`, while its UUID keyset cursor is only a position and never an
-authorization lease. Every continuation rechecks current authority and target
-eligibility, and clients must still let each mutation reauthorize independently.
+`GET /api/v1/servers/{server_id}/moderation/members` expone una proyección de control
+acotada y no cacheable. Repite la misma autorización de owner,
+administrador o `ban_members` actual y la jerarquía estricta de targets que usan
+los comandos de mute. Cada miembro contiene solo `membership_id`, `user_id` y un
+mute vigente opcional con `id` y `expires_at`; el actor, el motivo y la auditoría
+de revocación siguen siendo privados. La página también identifica su `server_id` y el
+`access_version` actual, mientras que su cursor keyset por UUID es solo una posición y nunca un
+lease de autorización. Cada continuación vuelve a verificar la autoridad actual y la elegibilidad
+del target, y los clientes igual deben dejar que cada mutación vuelva a autorizar de forma independiente.
 
-## Moderation reports
+## Reportes de moderación
 
-`community/reports.py` owns report creation, retry identity, pending-target
-deduplication, moderator reads, and terminal review policy. The strict HTTP models
-live in `community/report_schemas.py`; `community/report_repository.py` owns
-PostgreSQL locks and keyset reads. Reports retain user IDs and content-free message
-metadata independently of memberships and messages so later removal does not rewrite
-review evidence. Terminal server deletion still purges this server-owned aggregate.
+`community/reports.py` es dueño de la creación de reportes, la identidad de reintento, la deduplicación
+de targets pendientes, las lecturas de moderadores y la política de revisión terminal. Los modelos HTTP estrictos
+viven en `community/report_schemas.py`; `community/report_repository.py` es dueño de los
+locks de PostgreSQL y de las lecturas por keyset. Los reportes conservan IDs de usuario y metadata de mensajes sin contenido
+independientemente de las membresías y los mensajes, así que una remoción posterior no reescribe la
+evidencia de la revisión. La eliminación terminal del servidor igual purga este agregado propiedad del servidor.
 
-Creation requires a current active membership. User reports resolve another current
-same-server member under the server mutation fence. Message reports have a two-phase
-boundary: Servers first proves current membership and text-channel visibility in a
-read-only transaction, rolls it back, then asks Communications for the exact
-message's author and creation time. Servers subsequently locks the server and repeats
-every local check before inserting. It never holds a PostgreSQL transaction over the
-network, and Communications never receives the reason, reporter identity, or a
-client-provided permission claim. A provider failure creates no partial report.
+La creación requiere una membresía activa actual. Los reportes de usuarios resuelven a otro miembro actual
+del mismo servidor bajo la barrera de mutación del servidor. Los reportes de mensajes tienen un límite
+en dos fases: Servers primero prueba la membresía actual y la visibilidad del canal de texto en una
+transacción de solo lectura, le hace rollback y después le pide a Communications el autor y la hora de creación
+exactos del mensaje. A continuación, Servers bloquea el servidor y repite
+cada chequeo local antes de insertar. Nunca mantiene una transacción de PostgreSQL abierta durante la
+llamada de red, y Communications nunca recibe el motivo, la identidad de quien reporta ni un
+reclamo de permisos aportado por el cliente. Una falla del proveedor no crea ningún reporte parcial.
 
-The external message decision is a current snapshot, not a lease. A message can be
-deleted after confirmation while its stable IDs remain in the report. A committed
-`request_id` retry is recovered before another provider call, even after the target
-disappears, but the reporter must still be a current member. Different input under
-that identity conflicts. Partial unique indexes enforce one pending report for each
-`(server, reporter, exact target)` under concurrent or noncooperating writers.
+La decisión externa sobre el mensaje es un snapshot actual, no un lease. Un mensaje puede ser
+eliminado después de la confirmación mientras sus IDs estables quedan en el reporte. Un reintento
+de un `request_id` commiteado se recupera antes de otra llamada al proveedor, incluso después de que el target
+desaparece, pero quien reporta igual tiene que ser un miembro actual. Una entrada distinta bajo
+esa identidad genera conflicto. Los índices únicos parciales garantizan un solo reporte pendiente por cada
+`(server, reporter, exact target)` ante escritores concurrentes o no cooperativos.
 
-List pages are newest-first by `(created_at, id)` and contain pending reports only.
-The retained report UUID cursor is server-scoped and positional, not a snapshot or
-authority lease; current owner, administrator, or `ban_members` capability is
-rechecked on every page and mutation. A resolution stores the first reviewer,
-timestamp, and `reviewed` or `dismissed` outcome. It does not perform another
-moderation action or advance access state. Public records exclude content,
-attachments, profiles, emails, account state, and internal credentials. The exact
-[public and internal contract](contracts/moderation-reports-v1.md) defines shapes,
-safe failures, and rollout.
+Las páginas del listado van de la más nueva a la más vieja por `(created_at, id)` y contienen solo reportes pendientes.
+El cursor de UUID de reporte conservado tiene alcance de servidor y es posicional, no un snapshot ni un
+lease de autoridad; la capacidad actual de owner, administrador o `ban_members` se
+vuelve a verificar en cada página y mutación. Una resolución guarda el primer revisor,
+el timestamp y el resultado `reviewed` o `dismissed`. No realiza otra
+acción de moderación ni avanza el estado de acceso. Los registros públicos excluyen el contenido,
+los adjuntos, los perfiles, los emails, el estado de la cuenta y las credenciales internas. El
+[contrato público e interno](contracts/moderation-reports-v1.md) exacto define las formas,
+las fallas seguras y el rollout.
 
 ```mermaid
 sequenceDiagram
@@ -525,105 +525,105 @@ sequenceDiagram
     Servers-->>Moderator: Non-cacheable retained report state
 ```
 
-## Member expulsion
+## Expulsión de miembros
 
-`community/kicks_router.py` exposes the bodyless
-`DELETE /api/v1/servers/{server_id}/members/{membership_id}` through the existing
-Gateway prefix. `deps.get_kick_service` maps private no-store policy errors;
-`ModerationService.kick_member` owns authorization, hierarchy and commit.
+`community/kicks_router.py` expone el
+`DELETE /api/v1/servers/{server_id}/members/{membership_id}` sin body a través del prefijo
+existente de Gateway. `deps.get_kick_service` mapea los errores de política privados no-store;
+`ModerationService.kick_member` es dueño de la autorización, la jerarquía y el commit.
 
-Lock the active server first, recheck the actor's current owner/administrator/
-`ban_members` capability, then lock the exact same-server membership. Self/owner
-and strict hierarchy guards are shared with mute/ban creation; smaller positive
-role positions are stronger, base/unassigned positions rank last, and administrator
-never bypasses hierarchy. Role changes, invitation redemption, ownership transfer,
-suspension and removal serialize through the same database fence.
+Se bloquea primero el servidor activo, se vuelve a verificar la capacidad actual de owner/administrador/
+`ban_members` del actor y después se bloquea la membresía exacta del mismo servidor. Los guards de sí mismo/owner
+y de jerarquía estricta se comparten con la creación de mutes/bans; las posiciones de rol positivas más chicas
+son más fuertes, las posiciones base/sin asignar quedan últimas en el ranking y administrator
+nunca saltea la jerarquía. Los cambios de roles, el canje de invitaciones, la transferencia de propiedad,
+la suspensión y la remoción se serializan a través de la misma barrera de la base de datos.
 
-An authorized absent incarnation commits an unchanged no-op. Authorization still
-precedes that lookup, and the service never resolves another current membership by
-user ID. Thus an old retry cannot expel a later rejoin. No request ID, retained kick
-row, ban or new migration is required. A valid invitation can create a fresh
-incarnation with the existing join semantics.
+Una encarnación ausente autorizada hace commit de un no-op sin cambios. La autorización igual
+precede a esa búsqueda, y el servicio nunca resuelve otra membresía actual por
+ID de usuario. Así, un reintento viejo no puede expulsar una reincorporación posterior. No se requiere ningún request ID, fila
+de expulsión conservada, ban ni migración nueva. Una invitación válida puede crear una nueva
+encarnación con la semántica de unión existente.
 
-`SqlAlchemyModerationRepository.remove_member_with_event` is the shared ban/kick
-transaction: cancel a pending transfer targeting that incarnation, delete it with
-role/mute cascades, increment access_version once, stage the unchanged
-`servers.membership_changed.v1` removal payload and update the daily membership
-count. Ban creation additionally inserts its durable ban row; kick does not.
-Rollback covers these effects together. The removed membership ID remains in the
-outbox rather than a foreign key to the deleted row.
+`SqlAlchemyModerationRepository.remove_member_with_event` es la transacción compartida de ban/expulsión:
+cancela una transferencia pendiente que apunte a esa encarnación, la elimina con las cascadas de
+roles/mutes, incrementa access_version una vez, prepara el payload de remoción
+`servers.membership_changed.v1` sin cambios y actualiza el conteo diario de
+membresías. La creación de un ban además inserta su fila de ban durable; la expulsión no.
+El rollback cubre estos efectos juntos. El ID de la membresía removida queda en el
+outbox en lugar de ser una clave foránea a la fila eliminada.
 
-Fresh authoritative navigation/channel decisions deny access after commit. The
-existing publisher and consumers perform eventual eviction; HTTP204 does not
-prove delivery. Communications currently closes all of the user's sockets,
-including other communities, without revoking Users login; a delayed removal can
-close a socket opened after reentry but cannot revoke that new membership.
-Notifications deactivates the removed read scope under the existing version rules.
-No synchronous downstream call, new event/routing key or consumer change is added.
-The existing [departure decision](adr/0009-voluntary-membership-departure.md)
-records this consumer limitation and incarnation lifecycle. Voluntary departure
-remains a separate self-only command.
+Las decisiones autoritativas nuevas de navegación/canales niegan el acceso después del commit. El
+publisher y los consumers existentes realizan el desalojo eventual; un HTTP 204 no
+prueba la entrega. Communications actualmente cierra todos los sockets del usuario,
+incluidos los de otras comunidades, sin revocar el login de Users; una remoción demorada puede
+cerrar un socket abierto después de la reincorporación, pero no puede revocar esa nueva membresía.
+Notifications desactiva el alcance de lectura removido bajo las reglas de versión existentes.
+No se agrega ninguna llamada sincrónica downstream, ningún evento/routing key nuevo ni ningún cambio en los consumers.
+La [decisión sobre la salida](adr/0009-voluntary-membership-departure.md) existente
+registra esta limitación de los consumers y el ciclo de vida de las encarnaciones. La salida voluntaria
+sigue siendo un comando aparte, solo sobre uno mismo.
 
-## Durable server bans
+## Bans durables de servidor
 
-The dedicated `community/bans_router.py` exposes creation, revocation, active
-catalogs and current-user-ban reads under the existing protected Gateway prefix.
-`community/moderation.py` and
-`community/moderation_repository.py` share current actor and target hierarchy facts
-with mutes; ban transport has its own safe failures and non-cacheable validation.
-The [public ban contract](../README.md#server-bans) defines bodies and responses.
+El `community/bans_router.py` dedicado expone la creación, la revocación, los catálogos
+de bans activos y las lecturas del ban del usuario actual bajo el prefijo protegido existente de Gateway.
+`community/moderation.py` y
+`community/moderation_repository.py` comparten con los mutes los hechos actuales de jerarquía de actor y target;
+el transporte de bans tiene sus propias fallas seguras y su validación no cacheable.
+El [contrato público de bans](../README.md#bans-de-servidores) define los bodies y las respuestas.
 
-Ban creation locks an active server before mutable actor, retry and target reads,
-then locks the user's current membership. This is the same server-first fence used
-by invitation redemption, role mutations and suspension. A command targets that
-current incarnation, even after leave/rejoin. Self/owner guards and strict hierarchy
-apply to creation; administrator capability does not bypass hierarchy. A read checks
-active-server actor membership and capability without requiring the deleted target.
+La creación de un ban bloquea un servidor activo antes de las lecturas mutables de actor, reintento y target,
+y después bloquea la membresía actual del usuario. Es la misma barrera que empieza por el servidor que usan
+el canje de invitaciones, las mutaciones de roles y la suspensión. Un comando apunta a esa
+encarnación actual, incluso después de salir y volver a unirse. Los guards de sí mismo/owner y la jerarquía estricta
+se aplican a la creación; la capacidad de administrator no saltea la jerarquía. Una lectura verifica
+la membresía y la capacidad del actor en el servidor activo sin requerir el target eliminado.
 
-Active-ban catalogs reuse that current-actor policy before resolving a same-server
-retained UUID cursor. The adapter reads active rows in descending `(created_at, id)`
-order through the existing server/creation/ID index, with one lookahead row.
-Revoked anchors still identify their immutable creation position; only returned
-rows require `revoked_at IS NULL`. These reads acquire no row locks and commit no
-changes. Each page is a current observation, not a cross-request snapshot or an
-authorization lease. Revocation does not advance `access_version`, so that value
-cannot version the catalog. Unknown or foreign anchors return the same safe 422.
+Los catálogos de bans activos reutilizan esa política de actor actual antes de resolver un cursor de UUID
+conservado del mismo servidor. El adaptador lee las filas activas en orden descendente por `(created_at, id)`
+a través del índice existente de servidor/creación/ID, con una fila de lookahead.
+Los anchors revocados siguen identificando su posición de creación inmutable; solo las filas
+devueltas requieren `revoked_at IS NULL`. Estas lecturas no adquieren locks de filas ni hacen commit de
+cambios. Cada página es una observación actual, no un snapshot entre requests ni un
+lease de autorización. La revocación no avanza `access_version`, así que ese valor
+no puede versionar el catálogo. Los anchors desconocidos o ajenos devuelven el mismo 422 seguro.
 
-Retained `(server_id, created_by_user_id, request_id)` identity is checked after
-current actor authorization but before current target lookup. Exact target and
-normalized-reason replay returns the original row without a second mutation;
-different input or another active command conflicts. A replay of a later-revoked
-row reports that row and cannot reapply moderation. Ban audit is user-scoped and
-survives membership deletion; role assignments and temporary mutes cascade with
-the removed incarnation.
+La identidad conservada `(server_id, created_by_user_id, request_id)` se verifica después de la
+autorización del actor actual pero antes de la búsqueda del target actual. El replay con el mismo target y
+el mismo motivo normalizado devuelve la fila original sin una segunda mutación;
+una entrada distinta u otro comando activo genera conflicto. Un replay de una fila revocada
+más tarde informa esa fila y no puede volver a aplicar la moderación. La auditoría de bans tiene alcance de usuario y
+sobrevive a la eliminación de la membresía; las asignaciones de roles y los mutes temporales se eliminan en cascada con
+la encarnación removida.
 
-One transaction inserts `ServerBan`, deletes the membership, advances
-`Server.access_version` once, and stages one `servers.membership_changed.v1`
-outbox row. Its unchanged payload contains `server_id`, `user_id`, the removed
-`membership_id`, `present: false`, `access_version`, `actor_id`, and `changed_at`.
-Audit reasons remain solely in the ban table. Session closure on failure rolls
-back all four effects. A redemption ordered before the ban may return existing
-membership, which the subsequent ban removes; a redemption ordered after commit
-fails the existing ban check before creating membership or consuming a use.
+Una sola transacción inserta `ServerBan`, elimina la membresía, avanza
+`Server.access_version` una vez y prepara una fila de outbox `servers.membership_changed.v1`.
+Su payload sin cambios contiene `server_id`, `user_id`, el
+`membership_id` removido, `present: false`, `access_version`, `actor_id` y `changed_at`.
+Los motivos de auditoría quedan únicamente en la tabla de bans. El cierre de la sesión ante una falla hace rollback
+de los cuatro efectos. Un canje ordenado antes del ban puede devolver la
+membresía existente, que el ban posterior remueve; un canje ordenado después del commit
+falla el chequeo de ban existente antes de crear la membresía o consumir un uso.
 
-Revocation locks the active server before reading current actor authority and
-locking the same-server ban by its retained ID. Any current owner, administrator,
-or ban-members moderator may revoke a ban; neither its original creator nor the
-deleted target's hierarchy limits this operation. The first transition writes
-the paired revocation timestamp and actor, with time no earlier than creation.
-An authorized repeat preserves the first audit, including after rejoin or a
-replacement ban. A foreign or unknown ID remains non-discoverable. Commit
-precedes the response, and failed writes or commits roll back both audit fields.
+La revocación bloquea el servidor activo antes de leer la autoridad actual del actor y de
+bloquear el ban del mismo servidor por su ID conservado. Cualquier owner, administrador
+o moderador con ban-members actual puede revocar un ban; ni su creador original ni la
+jerarquía del target eliminado limitan esta operación. La primera transición escribe
+el par de timestamp y actor de la revocación, con una hora no anterior a la creación.
+Una repetición autorizada preserva la primera auditoría, incluso después de una reincorporación o de un
+ban de reemplazo. Un ID ajeno o desconocido sigue sin ser descubrible. El commit
+precede a la respuesta, y las escrituras o commits fallidos hacen rollback de ambos campos de auditoría.
 
-Revocation changes no membership, assignments, mutes, invitation uses, access
-version or outbox rows. No existing access is restored by changing ban audit:
-the user must redeem a still-valid invitation. Redemption's server-first fence
-orders its active-ban check with revocation: before revocation it fails without
-a use; after commit it may create a new incarnation, current default assignment,
-use count, version increment and ordinary membership-present event atomically.
-The original ban-creation retry still returns its revoked row rather than
-removing the new membership. The retained ban ID prevents a delayed revocation
-from lifting a different, newer ban.
+La revocación no cambia membresías, asignaciones, mutes, usos de invitaciones, la versión de
+acceso ni filas de outbox. Ningún acceso existente se restaura al cambiar la auditoría del ban:
+el usuario tiene que canjear una invitación todavía válida. La barrera que empieza por el servidor del canje
+ordena su chequeo de ban activo con la revocación: antes de la revocación falla sin
+consumir un uso; después del commit puede crear atómicamente una nueva encarnación, la asignación default actual,
+el conteo de usos, el incremento de versión y el evento ordinario de membresía presente.
+El reintento original de creación del ban sigue devolviendo su fila revocada en lugar de
+remover la nueva membresía. El ID de ban conservado evita que una revocación demorada
+levante un ban distinto y más nuevo.
 
 ```mermaid
 sequenceDiagram
@@ -665,34 +665,34 @@ sequenceDiagram
     Broker->>Notifications: Project new membership at its committed version
 ```
 
-This adds no migration, runtime setting or consumer. The publisher can retry a
-stable event after failure, and broker downtime delays downstream cleanup.
-Rolling back endpoint code retains committed bans, revocations, removals, joins and
-pending events; it does not compensate completed moderation or membership changes.
+Esto no agrega ninguna migración, setting de runtime ni consumer. El publisher puede reintentar un
+evento estable después de una falla, y una caída del broker demora la limpieza downstream.
+Hacer rollback del código del endpoint conserva los bans, revocaciones, remociones, uniones y
+eventos pendientes ya commiteados; no compensa los cambios de moderación ni de membresía completados.
 
-## Moderation audit log
+## Log de auditoría de moderación
 
-`community/moderation_audit.py` owns current-page authorization and opaque cursor
-policy. `moderation_audit_repository.py` resolves server-scoped anchors and reads
-immutable entries newest first by `(occurred_at, id)`. The public router returns
-stable user and resource UUIDs only, through Gateway, with `Cache-Control: no-store`.
-Every continuation repeats active membership plus owner, administrator, or
-`ban_members` authority before any cursor lookup.
+`community/moderation_audit.py` es dueño de la autorización de la página actual y de la política
+del cursor opaco. `moderation_audit_repository.py` resuelve anchors con alcance de servidor y lee
+entradas inmutables de la más nueva a la más vieja por `(occurred_at, id)`. El router público devuelve
+solo UUIDs estables de usuarios y recursos, a través de Gateway, con `Cache-Control: no-store`.
+Cada continuación repite la verificación de membresía activa más la autoridad de owner, administrador o
+`ban_members` antes de cualquier búsqueda de cursor.
 
-Mute and ban creation/manual revocation stage an audit row in the same existing
-PostgreSQL transaction as the moderation transition. Actor and target are stable
-user UUIDs, so later membership deletion cannot erase history. A revocation appends
-another action; natural mute expiry appends nothing. Terminal server deletion
-explicitly removes its audit rows before deleting the server root.
+La creación y la revocación manual de mutes y bans preparan una fila de auditoría en la misma
+transacción de PostgreSQL existente que la transición de moderación. El actor y el target son UUIDs
+de usuario estables, así que una eliminación posterior de la membresía no puede borrar el historial. Una revocación agrega
+otra acción; el vencimiento natural de un mute no agrega nada. La eliminación terminal del servidor
+remueve explícitamente sus filas de auditoría antes de eliminar la raíz del servidor.
 
-Communications remains authoritative for message authorship and committed message
-deletion. Its transactional outbox publishes the strict, content-free
-`communications.message_deleted_by_moderator.v1` event. Servers consumes it on a
-dedicated durable work queue, validates the complete versioned shape, and inserts
-under a unique source-event constraint. Exact or concurrent duplicates become
-no-ops; conflicting reuse is invalid, and transient failures remain pending for
-retry. A known channel must belong to the stated server, while an absent channel is
-allowed for delayed delivery after channel cleanup.
+Communications sigue siendo la autoridad sobre la autoría de los mensajes y la eliminación de mensajes
+commiteada. Su outbox transaccional publica el evento estricto y sin contenido
+`communications.message_deleted_by_moderator.v1`. Servers lo consume en una
+cola de trabajo durable dedicada, valida la forma versionada completa e inserta
+bajo una restricción única por evento de origen. Los duplicados exactos o concurrentes se vuelven
+no-ops; la reutilización en conflicto es inválida y las fallas transitorias quedan pendientes para
+reintento. Un canal conocido debe pertenecer al servidor indicado, mientras que se permite un canal ausente
+para entregas demoradas después de la limpieza del canal.
 
 ```mermaid
 flowchart LR
@@ -703,235 +703,235 @@ flowchart LR
   clients["Web and Android"] -->|Gateway GET| audit
 ```
 
-Migration `0015_moderation_audit` backfills only mute and ban actions that can be
-reconstructed from retained Servers rows. It cannot infer historical message
-moderators. The [v1 contract](contracts/moderation-audit-v1.md) defines the exact
-HTTP/event shapes, privacy exclusions, rollout, and forward-only rollback policy;
-the [decision record](adr/0012-moderation-audit.md) explains ownership and tradeoffs.
+La migración `0015_moderation_audit` hace backfill solo de las acciones de mute y ban que pueden
+reconstruirse a partir de las filas conservadas de Servers. No puede inferir los moderadores históricos
+de mensajes. El [contrato v1](contracts/moderation-audit-v1.md) define las formas exactas
+HTTP/de eventos, las exclusiones de privacidad, el rollout y la política de rollback solo hacia adelante;
+el [registro de decisión](adr/0012-moderation-audit.md) explica la propiedad y los tradeoffs.
 
-## Ownership transfers
+## Transferencias de propiedad
 
-`community/ownership_transfers_router.py` exposes the protected proposal,
-pending-read, and decision routes below the existing Gateway `/api/v1/servers`
-prefix. Gateway supplies the current user identity. The router owns strict HTTP
-shapes and no-cache responses; `community/ownership_transfers.py` owns proposal
-authorization, participant privacy, lifecycle, replay, and terminal-decision
-policy; `community/ownership_transfer_repository.py` owns the SQLAlchemy
-transaction. The [public contract](../README.md#ownership-transfers) and
-[ownership-transfer decision](adr/0015-ownership-transfer-lifecycle.md) are the
-canonical behavior records.
+`community/ownership_transfers_router.py` expone las rutas protegidas de propuesta,
+lectura de pendientes y decisión bajo el prefijo existente de Gateway `/api/v1/servers`.
+Gateway aporta la identidad del usuario actual. El router es dueño de las formas HTTP
+estrictas y de las respuestas no-cache; `community/ownership_transfers.py` es dueño de la autorización
+de propuestas, la privacidad de los participantes, el ciclo de vida, el replay y la política
+de decisiones terminales; `community/ownership_transfer_repository.py` es dueño de la
+transacción de SQLAlchemy. El [contrato público](../README.md#transferencias-de-ownership) y la
+[decisión sobre transferencias de propiedad](adr/0015-ownership-transfer-lifecycle.md) son los
+registros canónicos del comportamiento.
 
-A proposal retains stable source and target user IDs for audit but binds its
-receiver to `target_membership_id`. The service locks the active server first,
-then resolves current membership incarnations and the retained transfer row. This
-shared fence serializes proposals and resolutions with bans, joins, and role
-writers. It returns an exact live replay for the same owner and target, conflicts
-with another valid pending target, and cancels stale pending state before a new
-proposal or a non-actionable response. The database's single-pending guard remains
-the final concurrency backstop.
+Una propuesta conserva IDs de usuario estables de origen y de target para auditoría, pero vincula a su
+receptor con `target_membership_id`. El servicio bloquea primero el servidor activo
+y después resuelve las encarnaciones de membresía actuales y la fila de transferencia conservada. Esta
+barrera compartida serializa las propuestas y resoluciones con los bans, las uniones y los escritores
+de roles. Devuelve un replay vivo exacto para el mismo owner y target, genera conflicto
+con otro target pendiente válido y cancela el estado pendiente desactualizado antes de una nueva
+propuesta o de una respuesta no accionable. El guard de un único pendiente de la base de datos sigue siendo
+el respaldo final de concurrencia.
 
-Pending reads do not become a member-discovery API: only the current owner or the
-exact current target can see a valid proposal, and a pending read after target
-departure remains a non-disclosing 404. Resolution first identifies the retained
-target user. If that user's pending target membership is no longer current, the
-service cancels the audit and returns the lifecycle 409 before requiring a current
-membership. An accept or reject otherwise requires the exact current target
-membership. A missing, foreign, inaccessible, or actor-not-target transfer is
-hidden behind the same 404. An exact repeat of an accepted or rejected decision
-is a checked replay; an opposite decision conflicts and makes no second state
-change.
+Las lecturas de pendientes no se convierten en una API de descubrimiento de miembros: solo el owner actual o el
+target actual exacto pueden ver una propuesta válida, y una lectura de pendientes después de la
+salida del target sigue siendo un 404 que no revela nada. La resolución primero identifica al usuario target
+conservado. Si la membresía target pendiente de ese usuario ya no es la actual, el
+servicio cancela la auditoría y devuelve el 409 de ciclo de vida antes de requerir una membresía
+actual. En los demás casos, una aceptación o un rechazo requiere la membresía target actual
+exacta. Una transferencia faltante, ajena, inaccesible o en la que el actor no es el target queda
+oculta detrás del mismo 404. Una repetición exacta de una decisión aceptada o rechazada
+es un replay verificado; una decisión opuesta genera conflicto y no produce un segundo cambio
+de estado.
 
-Acceptance is one PostgreSQL transaction. It switches `Server.owner_membership_id`,
-retains the outgoing membership, removes only its explicit higher-role assignments,
-and ensures its hierarchy-zero base-role assignment. It leaves the incoming owner's
-existing assignments intact, records the accepted audit state, increments the
-server-wide access version once, and stages one existing
-`servers.permissions_changed.v1` intent. Rejection and cancellation only record
-their terminal audit state. They do not modify ownership, roles, the access
-version, or the outbox. Navigation summaries expose the owner membership ID as a
-current presentation field, not an authorization lease.
+La aceptación es una única transacción de PostgreSQL. Cambia `Server.owner_membership_id`,
+conserva la membresía saliente, remueve solo sus asignaciones explícitas a roles superiores
+y asegura su asignación al rol base de jerarquía cero. Deja intactas las asignaciones
+existentes del owner entrante, registra el estado de auditoría aceptado, incrementa la
+versión de acceso de todo el servidor una vez y prepara un intent existente
+`servers.permissions_changed.v1`. El rechazo y la cancelación solo registran
+su estado de auditoría terminal. No modifican la propiedad, los roles, la versión de
+acceso ni el outbox. Los resúmenes de navegación exponen el ID de la membresía del owner como un
+campo de presentación actual, no como un lease de autorización.
 
-`moderation_repository.py` cancels a pending transfer targeting the membership
-being banned before deleting that membership, inside the same server-fenced
-transaction. If the retained target later resolves that proposal, the lifecycle
-result is 409 rather than a concealed 404; other actors still cannot discover it.
-The cancellation helper is also the maintained ownership boundary for a future
-membership-departure workflow; DIS-210 does not add a separate departure endpoint.
-The retained transfer audit is not deleted when a target membership disappears.
+`moderation_repository.py` cancela una transferencia pendiente que apunte a la membresía
+que se está baneando antes de eliminar esa membresía, dentro de la misma transacción
+con barrera de servidor. Si el target conservado resuelve después esa propuesta, el resultado
+de ciclo de vida es 409 en lugar de un 404 encubierto; los demás actores siguen sin poder descubrirla.
+El helper de cancelación es también el límite de propiedad mantenido para un futuro
+flujo de salida de membresías; DIS-210 no agrega un endpoint de salida separado.
+La auditoría de transferencia conservada no se elimina cuando desaparece una membresía target.
 
-The outbox publication boundary is unchanged. A committed acceptance proves only
-the local ownership, role, version, audit, and intent transition. The existing
-publisher may deliver the stable event later or retry it after failure; no route
-promises consumer refresh, socket eviction, or a downstream completed action.
+El límite de publicación del outbox no cambia. Una aceptación commiteada prueba solo
+la transición local de propiedad, roles, versión, auditoría e intent. El publisher
+existente puede entregar el evento estable más tarde o reintentarlo después de una falla; ninguna ruta
+promete el refresco de los consumers, el desalojo de sockets ni una acción downstream completada.
 
-## Role administration
+## Administración de roles
 
-Role creation, catalog, hierarchy reordering, default selection, permission replacement, member
-role assignment and removal, role deletion, and privileged member reads use the
-existing protected `/api/v1/servers` Gateway path. Gateway supplies the
-authenticated identity. `community/roles.py` owns mutation policy;
-`community/member_reads.py` owns read authorization, snapshots, and presentation;
-`community/role_repository.py` persists role data and bounded read projections.
-The common role shape and authority contract are recorded in
-[ADR 0007](adr/0007-role-administration-contract.md), and public request and
-response contracts are in the
-[README](../README.md#roles-and-permissions). The server-wide access version
-and permission-invalidation intent are defined in
+La creación de roles, el catálogo, el reordenamiento de la jerarquía, la selección del default, el reemplazo de permisos, la asignación
+y remoción de roles a miembros, la eliminación de roles y las lecturas privilegiadas de miembros usan el
+path protegido existente de Gateway `/api/v1/servers`. Gateway aporta la
+identidad autenticada. `community/roles.py` es dueño de la política de mutaciones;
+`community/member_reads.py` es dueño de la autorización de lecturas, los snapshots y la presentación;
+`community/role_repository.py` persiste los datos de roles y las proyecciones de lectura acotadas.
+La forma común de los roles y el contrato de autoridad están registrados en
+[ADR 0007](adr/0007-role-administration-contract.md), y los contratos públicos de request y
+response están en el
+[README](../README.md#roles-y-permisos). La versión de acceso de todo el servidor
+y el intent de invalidación de permisos están definidos en
 [ADR 0006](adr/0006-role-access-versioning.md).
 
-Creation locks the active server row before reading the actor's membership or
-current grants. After any lock wait it rechecks current authority: the owner or
-an `administrator` grant bypasses the grant ceiling, while a `manage_roles`
-member must already hold all five initial grants. Under this server-first
-fence, persistence appends at `max(hierarchy_position) + 1`, flushes the role
-before its five grant rows, and leaves the service to commit both together
-before returning success. A failed transaction leaves neither half behind.
+La creación bloquea la fila del servidor activo antes de leer la membresía del actor o sus
+grants actuales. Después de cualquier espera por el lock vuelve a verificar la autoridad actual: el owner o
+un grant de `administrator` saltea el techo de grants, mientras que un miembro con `manage_roles`
+ya tiene que tener los cinco grants iniciales. Bajo esta barrera que empieza por el servidor,
+la persistencia agrega al final en `max(hierarchy_position) + 1`, hace flush del rol
+antes de sus cinco filas de grants y deja que el servicio haga commit de ambos juntos
+antes de devolver éxito. Una transacción fallida no deja ninguna de las dos mitades.
 
-A created role starts at version 1, is non-default, and is not assigned to any
-membership. Creation leaves the bootstrap `Member` role, current default,
-assignments, `Server.access_version`, and outbox unchanged; no migration or
-event is needed for this operation.
+Un rol creado empieza en la versión 1, no es default y no está asignado a ninguna
+membresía. La creación deja sin cambios el rol de bootstrap `Member`, el default actual,
+las asignaciones, `Server.access_version` y el outbox; esta operación no necesita ninguna migración ni
+evento.
 
-Catalog reads require current membership in an active server but no management
-grant. The service checks membership before resolving a cursor. Persistence
-selects at most `limit + 1` roles in `(hierarchy_position, id)` order, then loads
-the explicit grants for only the returned page in one bounded query. This keeps
-the requested page size based on role rows and avoids a query per role. Each
-role's `is_default` value is derived from the `default_role_id` read from the
-active server for that request; later reads may reflect a changed default
-without changing the role's version. Pages are current reads, not a snapshot
-spanning requests. Each page also returns the current `Server.access_version`
-as a decimal string. Consumers compare it across pages and restart when it
-changes, because a reorder or deletion can move the UUID anchor.
-The UUID cursor is an ordering position rather than an authorization token, and
-catalog results expose no membership, profile, or assignment-audit data. Create,
-catalog, default-selection, permission-replacement, and member-listing routes
-keep successful and expected error responses out of shared caches with
-`Cache-Control: no-store`; Gateway retains its existing session and ingress
-error boundary.
+Las lecturas del catálogo requieren membresía actual en un servidor activo, pero ningún grant de
+gestión. El servicio verifica la membresía antes de resolver un cursor. La persistencia
+selecciona como máximo `limit + 1` roles en orden `(hierarchy_position, id)` y después carga
+los grants explícitos solo de la página devuelta en una única query acotada. Esto mantiene
+el tamaño de página solicitado basado en filas de roles y evita una query por rol. El valor
+`is_default` de cada rol se deriva del `default_role_id` leído del
+servidor activo para ese request; lecturas posteriores pueden reflejar un default cambiado
+sin cambiar la versión del rol. Las páginas son lecturas actuales, no un snapshot
+que abarque varios requests. Cada página también devuelve el `Server.access_version` actual
+como string decimal. Los consumers lo comparan entre páginas y reinician cuando
+cambia, porque un reordenamiento o una eliminación puede mover el anchor UUID.
+El cursor UUID es una posición de orden y no un token de autorización, y
+los resultados del catálogo no exponen datos de membresía, perfil ni auditoría de asignaciones. Las rutas de creación,
+catálogo, selección del default, reemplazo de permisos y listado de miembros
+mantienen las respuestas exitosas y de error esperadas fuera de las cachés compartidas con
+`Cache-Control: no-store`; Gateway conserva su límite existente de errores de sesión y de
+ingreso.
 
-### Role hierarchy reordering
+### Reordenamiento de la jerarquía de roles
 
-`PUT /api/v1/servers/{server_id}/roles/order` moves one positive-position role
-immediately before another, or to the weakest slot. The active server row is the
-first mutation fence. The service then rechecks membership and current role
-authority, compares the catalog's observed `access_version`, and locks the
-complete same-server role hierarchy in stable order. Position zero is the fixed
-base role and is never a target or reference.
+`PUT /api/v1/servers/{server_id}/roles/order` mueve un rol de posición positiva
+inmediatamente antes de otro, o al lugar más débil. La fila del servidor activo es la
+primera barrera de mutación. Después, el servicio vuelve a verificar la membresía y la autoridad
+actual sobre roles, compara el `access_version` observado en el catálogo y bloquea la
+jerarquía completa de roles del mismo servidor en un orden estable. La posición cero es el rol
+base fijo y nunca es un target ni una referencia.
 
-The owner may move any positive role. For every non-owner, the minimum positive
-position among their current assignments is the hierarchy ceiling. The target
-and requested reference must both be strictly weaker. A `manage_roles` actor
-without `administrator` must additionally hold every explicit server grant and
-be able to delegate every channel-rule permission on all crossed roles. These
-checks prevent reordering from becoming a route around the existing delegation
-ceiling.
+El owner puede mover cualquier rol positivo. Para quien no es owner, la mínima posición
+positiva entre sus asignaciones actuales es el techo de jerarquía. El target
+y la referencia solicitada tienen que ser ambos estrictamente más débiles. Un actor con `manage_roles`
+sin `administrator` además tiene que tener todos los grants explícitos del servidor y
+poder delegar todos los permisos de reglas de canal en todos los roles atravesados. Estos
+chequeos evitan que el reordenamiento se convierta en un desvío del techo de
+delegación existente.
 
-Persistence permutes the existing positive position values, preserving gaps. It
-parks the target in a free positive slot and shifts crossed rows one at a time,
-so PostgreSQL's non-deferrable per-server unique constraint is never transiently
-violated. A real move increments every affected `Role.version`, advances
-`Server.access_version` once, and stages one `servers.permissions_changed.v1`
-outbox row in the same transaction. An already-satisfied relative position is a
-checked no-op. The response contains the moved role and committed server
-revision; clients reload the versioned catalog for every shifted row.
+La persistencia permuta los valores de posición positivos existentes, preservando los huecos.
+Estaciona el target en un lugar positivo libre y desplaza las filas atravesadas de a una,
+así que la restricción única por servidor, no diferible, de PostgreSQL nunca se viola
+transitoriamente. Un movimiento real incrementa cada `Role.version` afectado, avanza
+`Server.access_version` una vez y prepara una fila de outbox `servers.permissions_changed.v1`
+en la misma transacción. Una posición relativa que ya se cumple es un
+no-op verificado. La respuesta contiene el rol movido y la revisión del servidor
+commiteada; los clientes recargan el catálogo versionado para cada fila desplazada.
 
-### Member-by-role listing
+### Listado de miembros por rol
 
-`GET /api/v1/servers/{server_id}/roles/{role_id}/members` returns a bounded
-`200` page from a Servers-owned read. The service checks active-server
-membership and owner, `administrator`, or `manage_roles` authority before
-resolving the scoped role and then the cursor. Enumeration does not apply the
-mutation grant ceiling.
+`GET /api/v1/servers/{server_id}/roles/{role_id}/members` devuelve una página `200`
+acotada a partir de una lectura propiedad de Servers. El servicio verifica la membresía en el servidor activo
+y la autoridad de owner, `administrator` o `manage_roles` antes de
+resolver el rol con alcance y después el cursor. La enumeración no aplica el
+techo de grants de las mutaciones.
 
-Cursor validation joins the requested role assignment to a current membership
-in the same server. The page query then joins explicit `MembershipRole` rows to
-current `Membership` rows and selects only `membership_id` and `user_id`.
-It orders by membership UUID and fetches at most `limit + 1` rows, so it can
-derive `next_cursor` without a total count or per-member query. The existing
+La validación del cursor hace join de la asignación del rol solicitado con una membresía actual
+del mismo servidor. Después, la query de la página hace join de las filas explícitas de `MembershipRole` con
+las filas actuales de `Membership` y selecciona solo `membership_id` y `user_id`.
+Ordena por UUID de membresía y trae como máximo `limit + 1` filas, así que puede
+derivar `next_cursor` sin un conteo total ni una query por miembro. El índice existente
 `ix_membership_roles_server_role_membership(server_id, role_id, membership_id)`
-index supports the scope, ordering, and forward cursor; this endpoint adds no
-schema or index.
+sostiene el alcance, el orden y el cursor hacia adelante; este endpoint no agrega
+ningún schema ni índice.
 
-Default-role selection is not itself an assignment; join processing writes the
-selected default as an explicit assignment for a new membership. Membership
-departure removes that incarnation's assignments, so a later join with a new
-membership UUID does not restore them. Each page repeats authorization and reads
-current assignments independently. A concurrent change may invalidate
-a cursor with `422 {"detail":"Invalid role member list cursor"}`; clients restart
-from the first page. Pages are not a snapshot or an authorization lease. The
-read does not change assignments, role/default state, access versions, or
-outbox rows.
+La selección del rol default no es en sí misma una asignación; el procesamiento de la unión escribe el
+default seleccionado como una asignación explícita para una nueva membresía. La salida de una
+membresía remueve las asignaciones de esa encarnación, así que una unión posterior con un nuevo
+UUID de membresía no las restaura. Cada página repite la autorización y lee
+las asignaciones actuales de forma independiente. Un cambio concurrente puede invalidar
+un cursor con `422 {"detail":"Invalid role member list cursor"}`; los clientes reinician
+desde la primera página. Las páginas no son un snapshot ni un lease de autorización. La
+lectura no cambia asignaciones, el estado de roles/default, las versiones de acceso ni las
+filas de outbox.
 
-### Current member and role reads
+### Lecturas actuales de miembros y roles
 
-The bodyless `GET /api/v1/servers/{server_id}/members` and
-`GET /api/v1/servers/{server_id}/members/{membership_id}/roles` routes are
-mounted beside the existing community router under the protected Gateway
-prefix. `community/member_reads_router.py` validates the bounded query and
-passes only Gateway's trusted actor ID. `community/member_reads.py` authorizes
-that actor before resolving a cursor or selected membership. Roster enumeration
-admits current owners, explicit administrators, and members with `manage_roles`
-or `ban_members`. Selected-member role and permission-detail reads remain limited
-to owner, administrator, or `manage_roles` authority, as does member-by-role listing.
-The mutation grant ceiling is not a read restriction. Roster entries remain identity-only;
-ban-only access never discloses privileged role metadata. A missing, suspended, or
-inaccessible server and a nonmember actor return the same server 404. The
-selected membership is looked up inside that server after authorization, so
-foreign, departed, or old-incarnation IDs remain a non-disclosing member 404.
-Successes and expected Servers validation, identity, and domain errors carry
-`Cache-Control: no-store`; Gateway session and ingress failures keep their
-existing contract.
+Las rutas sin body `GET /api/v1/servers/{server_id}/members` y
+`GET /api/v1/servers/{server_id}/members/{membership_id}/roles` se
+montan junto al router de comunidad existente, bajo el prefijo protegido de
+Gateway. `community/member_reads_router.py` valida la consulta acotada y
+pasa solo el ID de actor confiable de Gateway. `community/member_reads.py` autoriza
+a ese actor antes de resolver un cursor o una membresía seleccionada. La enumeración del roster
+admite a los owners actuales, a los administradores explícitos y a los miembros con `manage_roles`
+o `ban_members`. Las lecturas de roles y del detalle de permisos de un miembro seleccionado siguen limitadas
+a la autoridad de owner, administrador o `manage_roles`, igual que el listado de miembros por rol.
+El techo de grants para mutaciones no es una restricción de lectura. Las entradas del roster siguen siendo solo de identidad;
+el acceso basado únicamente en ban nunca revela metadatos privilegiados de roles. Un servidor inexistente, suspendido o
+inaccesible y un actor que no es miembro devuelven el mismo 404 de servidor. La
+membresía seleccionada se busca dentro de ese servidor después de la autorización, así que
+los IDs ajenos, de membresías que se fueron o de encarnaciones viejas siguen dando un 404 de miembro que no revela nada.
+Las respuestas exitosas y los errores esperados de validación, identidad y dominio de Servers llevan
+`Cache-Control: no-store`; las fallas de sesión y de ingreso de Gateway mantienen su
+contrato existente.
 
-Each request uses one session from the existing operation-scoped session
-factory. The service begins a transaction and sets PostgreSQL
-`REPEATABLE READ READ ONLY` before its first data query. Actor membership and
-authority, target and cursor resolution, identity, server revision,
-assignments, ownership, grants, and mute state then share that snapshot. The
-service rolls the transaction back in `finally` on success, error, or
-cancellation, releasing the connection without changing engine-wide isolation,
-acquiring the mutation fence, or writing audit or outbox state.
-`SET TRANSACTION` configures repeatable-read and read-only behavior before any
-data query. PostgreSQL establishes the snapshot at the first
-non-transaction-control statement, which is the first actor-data query here;
-all later repository reads in the transaction use that same snapshot. Data
-reads remain the maintained SQLAlchemy repository queries. See the
-[PostgreSQL 17 isolation documentation](https://www.postgresql.org/docs/17/transaction-iso.html#XACT-REPEATABLE-READ).
+Cada request usa una sesión de la factory de sesiones existente con alcance por
+operación. El servicio inicia una transacción y fija PostgreSQL
+`REPEATABLE READ READ ONLY` antes de su primera consulta de datos. La membresía y la
+autoridad del actor, la resolución del destino y del cursor, la identidad, la revisión del servidor,
+las asignaciones, la titularidad, los grants y el estado de silencio comparten entonces ese snapshot. El
+servicio hace rollback de la transacción en `finally` ante éxito, error o
+cancelación, y libera la conexión sin cambiar el aislamiento de todo el engine,
+sin adquirir la barrera de mutación y sin escribir estado de auditoría ni de outbox.
+`SET TRANSACTION` configura el comportamiento repeatable-read y de solo lectura antes de cualquier
+consulta de datos. PostgreSQL establece el snapshot en la primera
+sentencia que no es de control de transacción, que acá es la primera consulta de datos del actor;
+todas las lecturas posteriores del repositorio en la transacción usan ese mismo snapshot. Las lecturas
+de datos siguen siendo las consultas mantenidas del repositorio SQLAlchemy. Ver la
+[documentación de aislamiento de PostgreSQL 17](https://www.postgresql.org/docs/17/transaction-iso.html#XACT-REPEATABLE-READ).
 
-Both endpoints accept a page limit from 1 through 100, defaulting to 50, and a
-bounded opaque cursor. Membership pages request at most `limit + 1` rows in
-ascending `(joined_at, id)` order and reuse
-`ix_memberships_server_joined_at_id`; unassigned members remain in the page.
-Assignment pages request at most `limit + 1` role UUIDs in ascending order
-using the `MembershipRole` primary key ordered by
-`(membership_id, role_id)`. Their cursor anchor must still be assigned to that
-same target membership and server. These page queries keep result
-transfer bounded. The complete permission union is a separate database
-`DISTINCT` projection over all current assignments, returning no more than
-the fixed eleven-name allowlist to Python; the union is not truncated to the
-current role-ID page. Active mute expiry uses
-`ix_member_mutes_server_membership_expires_at` and returns no reason or audit
-data. The number of data queries stays fixed as page sizes grow; none is issued
-per returned member or role. No migration or index change is needed.
+Ambos endpoints aceptan un límite de página de 1 a 100, con 50 por defecto, y un
+cursor opaco acotado. Las páginas de membresías piden como máximo `limit + 1` filas en
+orden ascendente por `(joined_at, id)` y reutilizan
+`ix_memberships_server_joined_at_id`; los miembros sin asignaciones siguen en la página.
+Las páginas de asignaciones piden como máximo `limit + 1` UUIDs de rol en orden ascendente
+usando la clave primaria de `MembershipRole` ordenada por
+`(membership_id, role_id)`. Su ancla de cursor tiene que seguir asignada a esa
+misma membresía destino y servidor. Estas consultas de página mantienen acotada la
+transferencia de resultados. La unión completa de permisos es una proyección `DISTINCT`
+separada en la base de datos sobre todas las asignaciones actuales, que no devuelve a Python más que
+la allowlist fija de once nombres; la unión no se trunca a la
+página actual de IDs de rol. El vencimiento de silencios activos usa
+`ix_member_mutes_server_membership_expires_at` y no devuelve motivo ni datos
+de auditoría. La cantidad de consultas de datos se mantiene fija aunque crezcan los tamaños de página; no se emite ninguna
+por cada miembro o rol devuelto. No hace falta ninguna migración ni cambio de índices.
 
-The read revision is serialized as a canonical positive signed-64-bit decimal
-string. Every continuation reauthorizes its actor, then checks endpoint, server,
-actor membership incarnation, selected target where applicable, and revision.
-A compatible-version mismatch returns 409 before scoped anchor resolution;
-an invalid or missing scoped anchor returns 422. Membership discovery remains
-a current paginated enumeration: no roster lock or frozen snapshot survives
-between requests. The access version detects versioned changes, not every
-possible membership change; a disappeared anchor requires a restart. The
-selected-member response carries the complete current grant presentation on
-every page, while assigned role IDs are complete only after every compatible
-page through `next_cursor: null` has arrived. Natural mute expiry can change
-eligibility at an unchanged revision. Neither a revision match nor completed
-paging grants a time-independent authorization lease.
+La revisión de lectura se serializa como un string decimal canónico positivo de 64 bits
+con signo. Cada continuación vuelve a autorizar a su actor y después verifica endpoint, servidor,
+encarnación de la membresía del actor, destino seleccionado cuando corresponde, y revisión.
+Una discrepancia de versión compatible devuelve 409 antes de resolver el ancla con alcance;
+un ancla con alcance inválida o ausente devuelve 422. El descubrimiento de membresías sigue siendo
+una enumeración paginada actual: ningún bloqueo del roster ni snapshot congelado sobrevive
+entre requests. La versión de acceso detecta los cambios versionados, no todo
+cambio posible de membresía; un ancla que desapareció exige reiniciar. La
+respuesta del miembro seleccionado lleva la presentación completa y actual de grants en
+cada página, mientras que los IDs de roles asignados quedan completos solo después de que llegó cada
+página compatible hasta `next_cursor: null`. El vencimiento natural de un silencio puede cambiar
+la elegibilidad con una revisión sin cambios. Ni una coincidencia de revisión ni una paginación
+completa otorgan un lease de autorización independiente del tiempo.
 
-### Member read and refresh flow
+### Flujo de lectura y actualización de miembros
 
-The sequence keeps read snapshots separate from the existing assignment
-mutation transaction. The post-mutation read is a new request and new snapshot:
+La secuencia mantiene los snapshots de lectura separados de la transacción existente de
+mutación de asignaciones. La lectura posterior a la mutación es un request nuevo y un snapshot nuevo:
 
 ```mermaid
 sequenceDiagram
@@ -966,124 +966,124 @@ sequenceDiagram
     Note over Client,PostgreSQL: Refresh failure or cancellation does not undo the commit or authorize an automatic mutation retry.
 ```
 
-### Default-role selection
+### Selección del rol predeterminado
 
-`PUT /api/v1/servers/{server_id}/default-role` accepts a body containing only
-the required `role_id` UUID and returns the existing unwrapped `RoleResponse`
-with status `200`. The role service takes the same active-server row lock before
-checking current membership and the actor's explicit grant union. It checks
-selection authority before resolving the same-server target: the current owner
-and a member with `administrator` may select any role, while a `manage_roles`
-member may select only a role whose explicit grants are a subset of that
-member's current union. After a lock wait, the service uses fresh server,
-membership, grant, and target state. Repeating the current choice succeeds only
-after these checks run again.
+`PUT /api/v1/servers/{server_id}/default-role` acepta un body que contiene solo
+el UUID obligatorio `role_id` y devuelve el `RoleResponse` existente sin envoltorio
+con estado `200`. El servicio de roles toma el mismo bloqueo de fila del servidor activo antes
+de verificar la membresía actual y la unión de grants explícitos del actor. Verifica la
+autoridad de selección antes de resolver el destino dentro del mismo servidor: el owner actual
+y un miembro con `administrator` pueden seleccionar cualquier rol, mientras que un miembro con `manage_roles`
+solo puede seleccionar un rol cuyos grants explícitos sean un subconjunto de la
+unión actual de ese miembro. Después de esperar un bloqueo, el servicio usa estado nuevo de servidor,
+membresía, grants y destino. Repetir la elección actual tiene éxito solo
+después de que estas verificaciones vuelven a ejecutarse.
 
-The selection repository helper flushes only `Server.default_role_id`; the
-operation-scoped session commits before the router returns success and rolls
-back unexpected persistence failures. Existing membership assignments,
-role versions, `access_version`, and the outbox remain unchanged. The
-invitation-redemption adapter holds the same server lock before it reads the
-default and writes a new membership's explicit `MembershipRole`, so a join
-ordered before a selection gets the old role and a join ordered after gets the
-new role. The redemption commit keeps that assignment, its access-version
-increment, and the usual `servers.membership_changed.v1` outbox intent
-together, as documented in [ADR 0003](adr/0003-invitation-redemption.md). The
-event projects membership presence; selection creates no event and does not
-change permissions for existing members.
+El helper del repositorio para la selección hace flush solo de `Server.default_role_id`; la
+sesión con alcance por operación hace commit antes de que el router devuelva éxito y hace rollback
+de las fallas de persistencia inesperadas. Las asignaciones de membresías existentes,
+las versiones de roles, `access_version` y el outbox no cambian. El
+adaptador de canje de invitaciones toma el mismo bloqueo del servidor antes de leer el
+predeterminado y escribir el `MembershipRole` explícito de una nueva membresía, así que un ingreso
+ordenado antes de una selección recibe el rol anterior y un ingreso ordenado después recibe el
+rol nuevo. El commit del canje mantiene juntos esa asignación, su incremento de versión de acceso
+y la intención de outbox habitual `servers.membership_changed.v1`,
+como se documenta en [ADR 0003](adr/0003-invitation-redemption.md). El
+evento proyecta la presencia de la membresía; la selección no crea ningún evento y no
+cambia los permisos de los miembros existentes.
 
-The existing deferred composite `fk_servers_default_role` constraint protects
-the current same-server default as a final database guard. To remove it, an
-administrator first selects a replacement; selection changes only future-join
-policy and leaves existing assignments intact.
+La restricción compuesta diferida existente `fk_servers_default_role` protege
+el predeterminado actual del mismo servidor como resguardo final en la base de datos. Para quitarlo, un
+administrador primero selecciona un reemplazo; la selección cambia solo la política de ingresos
+futuros y deja intactas las asignaciones existentes.
 
-`DELETE /api/v1/servers/{server_id}/roles/{role_id}` accepts the last observed
-role `version` in a strict JSON body and returns an empty `204` only after
-commit. After acquiring the active server's mutation fence, the service reads
-current membership and authority before resolving the same-server role. Owners
-and administrators bypass the limited-manager grant ceiling; a `manage_roles`
-member may delete only a role whose explicit grants are all in the actor's
-current grant union. The service rejects the selected default before checking
-the role version, so the default-role `409` wins when both conflicts apply.
-An absent or foreign target remains a non-disclosing role `404` after the
-membership and authority checks.
+`DELETE /api/v1/servers/{server_id}/roles/{role_id}` acepta la última
+`version` observada del rol en un body JSON estricto y devuelve un `204` vacío solo después del
+commit. Después de adquirir la barrera de mutación del servidor activo, el servicio lee
+la membresía y la autoridad actuales antes de resolver el rol del mismo servidor. Los owners
+y administradores evitan el techo de grants del gestor limitado; un miembro con `manage_roles`
+solo puede borrar un rol cuyos grants explícitos estén todos en la
+unión actual de grants del actor. El servicio rechaza el predeterminado seleccionado antes de verificar
+la versión del rol, así que el `409` del rol predeterminado gana cuando aplican ambos conflictos.
+Un destino ausente o ajeno sigue siendo un `404` de rol que no revela nada después de las
+verificaciones de membresía y autoridad.
 
-Deletion and default selection share the server-first fence. If a selection
-commits first and makes the target the default, deletion returns the protected
-default `409`. If deletion commits first for a non-default target, a waiting
-selection receives the absent-role `404`. Invitation redemption uses the same
-fence when assigning the current default to a new membership. Any assignment
-mutation must cooperate with this fence; the scoped role lock and restrictive
-foreign keys remain persistence guards.
+El borrado y la selección del predeterminado comparten la barrera que empieza por el servidor. Si una selección
+hace commit primero y convierte al destino en el predeterminado, el borrado devuelve el `409` de
+predeterminado protegido. Si el borrado hace commit primero para un destino que no es el predeterminado, una
+selección en espera recibe el `404` de rol ausente. El canje de invitaciones usa la misma
+barrera al asignar el predeterminado actual a una nueva membresía. Cualquier mutación
+de asignaciones tiene que cooperar con esta barrera; el bloqueo del rol con alcance y las
+claves foráneas restrictivas siguen siendo resguardos de persistencia.
 
-The repository locks and refreshes the scoped target role after the server
-fence, then uses set-based deletes for its assignments and explicit grants
-before deleting the role row. These explicit deletes satisfy the RESTRICT
-foreign keys; the deferred same-server default constraint remains a backstop.
-Other roles and assignments are untouched, overlapping grants remain
-effective, and hierarchy positions are not compacted. No affected-members
-query or per-assignment application loop is needed. A large deletion can hold
-the server lock longer while PostgreSQL removes its child rows.
+El repositorio bloquea y refresca el rol destino con alcance después de la barrera
+del servidor, y después usa borrados por conjuntos para sus asignaciones y grants explícitos
+antes de borrar la fila del rol. Estos borrados explícitos satisfacen las claves
+foráneas RESTRICT; la restricción diferida del predeterminado del mismo servidor queda como respaldo.
+Los demás roles y asignaciones no se tocan, los grants superpuestos siguen
+vigentes y las posiciones de jerarquía no se compactan. No hace falta ninguna consulta de miembros
+afectados ni un bucle de aplicación por asignación. Un borrado grande puede retener
+el bloqueo del servidor más tiempo mientras PostgreSQL elimina sus filas hijas.
 
-Every committed deletion advances `Server.access_version` once and stores one
-`servers.permissions_changed.v1` outbox intent in the same transaction,
-regardless of how many assignments or grants were removed. The outbox payload
-uses the committed server version, authenticated actor ID, and one UTC
-`changed_at` instant. A flush or commit failure rolls back the row cleanup,
-version, and intent together. Fresh access-provider requests read the committed
-role state; an in-flight decision can still reflect its earlier snapshot.
-The common worker maps `changed_at` and selects permission-change rows when it
-starts with RabbitMQ settings. A committed intent can remain pending while the
-broker is absent or unavailable, retry/progress is outstanding, or routing and
-confirmation have not completed. Publication progress does not promise
-downstream consumption, active socket eviction, or unread refresh. Role deletion
-adds no migration, dependency, environment setting, or Gateway route.
+Cada borrado confirmado avanza `Server.access_version` una vez y guarda una
+intención de outbox `servers.permissions_changed.v1` en la misma transacción,
+sin importar cuántas asignaciones o grants se eliminaron. El payload del outbox
+usa la versión confirmada del servidor, el ID del actor autenticado y un único instante UTC
+`changed_at`. Una falla de flush o de commit revierte juntos la limpieza de filas,
+la versión y la intención. Los requests nuevos al proveedor de acceso leen el estado confirmado
+del rol; una decisión en curso todavía puede reflejar su snapshot anterior.
+El worker común mapea `changed_at` y selecciona las filas de cambio de permisos cuando
+arranca con la configuración de RabbitMQ. Una intención confirmada puede quedar pendiente mientras el
+broker está ausente o no disponible, hay reintentos o avance pendientes, o el ruteo y la
+confirmación no terminaron. El avance de la publicación no promete
+consumo downstream, desalojo de sockets activos ni actualización de no leídos. El borrado de roles
+no agrega ninguna migración, dependencia, variable de entorno ni ruta de Gateway.
 
-### Member role assignment
+### Asignación de roles a miembros
 
-The bodyless `PUT` and `DELETE`
-`/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}` routes
-grant or remove one role from a current membership incarnation. The actor comes
-from Gateway's trusted identity. A current owner or member with `administrator`
-may manage the assignment; a member relying on `manage_roles` must also hold
-every explicit grant on the target role in their own current grant union. Role
-names, hierarchy position, creator identity, and global staff status do not
-provide authority.
+Las rutas sin body `PUT` y `DELETE`
+`/api/v1/servers/{server_id}/members/{membership_id}/roles/{role_id}`
+otorgan o quitan un rol de una encarnación de membresía actual. El actor sale
+de la identidad confiable de Gateway. Un owner actual o un miembro con `administrator`
+puede gestionar la asignación; un miembro que se apoya en `manage_roles` además tiene que tener
+cada grant explícito del rol destino en su propia unión actual de grants. Los nombres de rol,
+la posición en la jerarquía, la identidad del creador y el estado global de staff no
+otorgan autoridad.
 
-`community/roles.py` locks the active server before checking authority or
-resolving targets. It checks the actor first, locks the actor and target
-membership rows in stable UUID order, then locks the scoped role and assignment.
-After each potentially blocking lock it rechecks current authority; it checks
-the target role's grant ceiling again before writing or accepting a no-op.
-Foreign and departed membership IDs are not resolved globally, and membership
-is checked before the role so unauthorized callers cannot discover target data.
+`community/roles.py` bloquea el servidor activo antes de verificar la autoridad o
+resolver destinos. Verifica primero al actor, bloquea las filas de membresía del actor y del destino
+en orden estable de UUID, y después bloquea el rol con alcance y la asignación.
+Después de cada bloqueo que puede esperar, vuelve a verificar la autoridad actual; verifica
+otra vez el techo de grants del rol destino antes de escribir o aceptar un no-op.
+Los IDs de membresía ajenos y de miembros que se fueron no se resuelven globalmente, y la membresía
+se verifica antes que el rol para que los llamadores no autorizados no puedan descubrir datos del destino.
 
-An existing assignment on PUT or an absent assignment on DELETE is a checked
-`200` no-op. It does not rewrite assignment audit data, advance the version, or
-stage an outbox row. A real transition writes or deletes only the requested
-membership-role pair, increments `Server.access_version` once, and stages one
-`servers.permissions_changed.v1` outbox row in the same PostgreSQL transaction.
-The bounded response contains `server_id`, `membership_id`, `role_id`,
-`assigned`, and the committed `access_version`; it is returned only after commit.
-Neither `Role.version`, role grants, hierarchy, nor the selected default changes.
-The default role is not an implicit assignment to current members, and another
-assigned role continues to supply any overlapping grants.
+Una asignación existente en PUT o una asignación ausente en DELETE es un no-op
+`200` verificado. No reescribe los datos de auditoría de la asignación, no avanza la versión ni
+prepara una fila de outbox. Una transición real escribe o borra solo el par
+membresía-rol pedido, incrementa `Server.access_version` una vez y prepara una
+fila de outbox `servers.permissions_changed.v1` en la misma transacción de PostgreSQL.
+La respuesta acotada contiene `server_id`, `membership_id`, `role_id`,
+`assigned` y el `access_version` confirmado; se devuelve solo después del commit.
+No cambian ni `Role.version`, ni los grants del rol, ni la jerarquía, ni el predeterminado seleccionado.
+El rol predeterminado no es una asignación implícita a los miembros actuales, y otro
+rol asignado sigue aportando cualquier grant superpuesto.
 
-Every later authoritative access query reads current assignments and combines
-their explicit grants, so it observes a committed change without a separate
-permission cache. The access-version field describes the committed state; it is
-not a lease for an in-flight request. An assignment event has the minimal
-payload `server_id`, `access_version`, `actor_id`, and canonical UTC
-`changed_at`.
+Cada consulta de acceso autoritativa posterior lee las asignaciones actuales y combina
+sus grants explícitos, así que observa un cambio confirmado sin una cache
+de permisos separada. El campo de versión de acceso describe el estado confirmado; no es
+un lease para un request en curso. Un evento de asignación tiene el payload
+mínimo `server_id`, `access_version`, `actor_id` y `changed_at`
+UTC canónico.
 
-The integrated baseline maps this event through the shared publisher. The
-application lifespan starts that worker only when the existing RabbitMQ
-settings are present, so publication is a conditional later attempt after the
-transaction commits. DIS-182 adds no publisher implementation, dependency,
-environment setting, or migration. The HTTP response reports the PostgreSQL
-commit only; it does not promise broker confirmation, consumer refresh, or
-socket eviction. The routes use `Cache-Control: no-store` for success and
-expected errors, including malformed UUID paths.
+La base integrada mapea este evento a través del publisher compartido. El
+lifespan de la aplicación arranca ese worker solo cuando está presente la configuración
+de RabbitMQ existente, así que la publicación es un intento condicional posterior, después de que
+la transacción hace commit. DIS-182 no agrega ninguna implementación de publisher, dependencia,
+variable de entorno ni migración. La respuesta HTTP informa solo el commit de
+PostgreSQL; no promete confirmación del broker, actualización de los consumers ni
+desalojo de sockets. Las rutas usan `Cache-Control: no-store` para el éxito y los
+errores esperados, incluidos los paths con UUID mal formados.
 
 ```mermaid
 sequenceDiagram
@@ -1116,161 +1116,161 @@ sequenceDiagram
     Note over Gateway,Broker: HTTP success reports the database commit; publication and consumer effects are separate.
 ```
 
-### Permission replacement
+### Reemplazo de permisos
 
-Permission replacement uses
-`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` with the complete
-explicit grant set and the current role version. The service locks the active
-server first, then rechecks current membership and authority after any wait.
-Only after the actor passes the base authority check does it resolve the target
-role inside that server. A manage_roles-only actor must hold both the role's
-current grants and the desired grants in their current assigned-role union.
-The service checks the supplied role version before accepting an identical set;
-it also prevents removing administrator from a role assigned to the actor's
-current membership, even for the owner or an actor with another administrator
-role.
+El reemplazo de permisos usa
+`PUT /api/v1/servers/{server_id}/roles/{role_id}/permissions` con el conjunto completo
+de grants explícitos y la versión actual del rol. El servicio bloquea primero el servidor
+activo y después vuelve a verificar la membresía y la autoridad actuales tras cualquier espera.
+Solo después de que el actor pasa la verificación base de autoridad resuelve el rol
+destino dentro de ese servidor. Un actor que solo tiene manage_roles tiene que tener tanto los
+grants actuales del rol como los grants deseados en su unión actual de roles asignados.
+El servicio verifica la versión del rol recibida antes de aceptar un conjunto idéntico;
+también impide quitar administrator de un rol asignado a la membresía actual
+del actor, incluso para el owner o para un actor con otro rol de
+administrador.
 
-For an identical set, the operation commits its checked transaction without
-changing grant rows, `Role.version`, the role edit timestamp,
-`Server.access_version`, or the outbox. For a real replacement, the repository
-replaces only the target role's grants, increments `Role.version` and the
-server-wide `Server.access_version` once, and inserts one
-`servers.permissions_changed.v1` outbox row in the same transaction. The
-common role response is prepared from the locked role/default state and returned
-only after commit. Role version is the optimistic revision for one role;
-`Server.access_version` is the conservative server-wide invalidation version.
-Unassigned roles and edits whose grants overlap another role still advance the
-server version once, avoiding member enumeration and effective-grant diffs.
+Para un conjunto idéntico, la operación hace commit de su transacción verificada sin
+cambiar las filas de grants, `Role.version`, la marca de tiempo de edición del rol,
+`Server.access_version` ni el outbox. Para un reemplazo real, el repositorio
+reemplaza solo los grants del rol destino, incrementa una vez `Role.version` y el
+`Server.access_version` de todo el servidor, e inserta una
+fila de outbox `servers.permissions_changed.v1` en la misma transacción. La
+respuesta común de rol se prepara a partir del estado bloqueado de rol/predeterminado y se devuelve
+solo después del commit. La versión del rol es la revisión optimista de un rol;
+`Server.access_version` es la versión conservadora de invalidación de todo el servidor.
+Los roles sin asignar y las ediciones cuyos grants se superponen con otro rol igual avanzan la
+versión del servidor una vez, evitando enumerar miembros y calcular diferencias de grants efectivos.
 
-The existing internal channel-access provider reads the committed role grants
-on each authoritative query, so current assignees observe a replacement on
-their next access decision. A commit is not a lease for a query already in
-progress and does not evict an open socket or promise client refresh.
+El proveedor interno existente de acceso a canales lee los grants confirmados del rol
+en cada consulta autoritativa, así que quienes tienen el rol asignado observan un reemplazo en
+su próxima decisión de acceso. Un commit no es un lease para una consulta que ya está en
+curso y no desaloja un socket abierto ni promete la actualización del cliente.
 
 ```mermaid
 flowchart LR
-  gateway["Gateway · trusted actor"] -->|"PUT role permissions"| service["community/roles.py"]
-  service -->|"server-first lock and checks"| database["PostgreSQL transaction<br/>role grants · Role.version<br/>Server.access_version · CommunityOutbox"]
+  gateway["Gateway · actor confiable"] -->|"PUT de permisos del rol"| service["community/roles.py"]
+  service -->|"bloqueo del servidor primero y verificaciones"| database["Transacción de PostgreSQL<br/>grants del rol · Role.version<br/>Server.access_version · CommunityOutbox"]
   database -->|"commit"| service
-  service -->|"200 common role object"| gateway
-  access["Internal channel-access provider"] -->|"fresh current-grant query"| database
-  database -->|"committed outbox row"| publisher["Existing CommunityOutboxPublisherWorker"]
-  publisher -->|"asynchronous, at-least-once delivery"| broker["RabbitMQ"]
+  service -->|"200 objeto de rol común"| gateway
+  access["Proveedor interno de acceso a canales"] -->|"consulta nueva de grants actuales"| database
+  database -->|"fila de outbox confirmada"| publisher["CommunityOutboxPublisherWorker existente"]
+  publisher -->|"entrega asíncrona, al menos una vez"| broker["RabbitMQ"]
 ```
 
-This path adds no permission-event consumer. Publication can be delayed or
-repeated after a broker or process failure; the HTTP success reflects the
-Servers database commit, not delivery or downstream completion.
+Este camino no agrega ningún consumer de eventos de permisos. La publicación puede demorarse o
+repetirse después de una falla del broker o del proceso; el éxito HTTP refleja el
+commit en la base de datos de Servers, no la entrega ni la finalización downstream.
 
-## Channel role overrides
+## Overrides de roles por canal
 
-`channel_permissions_router.py` owns strict HTTP shapes;
-`channel_permissions.py` reuses current role-management policy and the server-first
-mutation fence; `channel_permission_repository.py` replaces the scoped rows and
-stages the ordinary access invalidation. `access_repository.py` supplies the SQL
-predicates shared by navigation, single-channel decisions, visibility pages and
-manager delegation checks. The general repository reexports established access
-entrypoints for existing callers without adding another workflow layer.
+`channel_permissions_router.py` es dueño de las formas HTTP estrictas;
+`channel_permissions.py` reutiliza la política actual de gestión de roles y la barrera de
+mutación que empieza por el servidor; `channel_permission_repository.py` reemplaza las filas con alcance y
+prepara la invalidación de acceso habitual. `access_repository.py` aporta los predicados
+SQL compartidos por la navegación, las decisiones de un solo canal, las páginas de visibilidad y
+las verificaciones de delegación de gestores. El repositorio general reexporta los puntos de entrada
+de acceso establecidos para los llamadores existentes sin agregar otra capa de workflow.
 
-The [v1 contract](contracts/channel-role-overrides-v1.md) defines hierarchy precedence,
-owner/admin bypass, manager ceilings, the independent persistent channel revision,
-HTTP shapes and rollback. The [short ADR](adr/0011-channel-role-overrides.md)
-explains the alternatives. A real edit commits rules, channel revision, access
-version and one ordinary outbox row together. A clear never resets the revision.
-Role assignment, default selection, deletion and permission replacement also
-check channel-rule powers for limited managers.
+El [contrato v1](contracts/channel-role-overrides-v1.md) define la precedencia por jerarquía,
+la excepción de owner/admin, los techos de los gestores, la revisión persistente independiente del canal,
+las formas HTTP y el rollback. El [ADR breve](adr/0011-channel-role-overrides.md)
+explica las alternativas. Una edición real hace commit juntos de las reglas, la revisión del canal, la versión
+de acceso y una fila de outbox habitual. Un vaciado nunca reinicia la revisión.
+La asignación de roles, la selección del predeterminado, el borrado y el reemplazo de permisos también
+verifican los poderes sobre reglas de canal para los gestores limitados.
 
-Navigation filters channels in SQL and preserves persisted positions, including
-gaps. Categories retain their existing visibility/ordering contract. The internal
-text page gates on ordinary server visibility or a genuinely visible channel,
-independently of the cursor, while filtering each row before the limit.
-Current members still use membership-only navigation watches to learn restoration.
+La navegación filtra los canales en SQL y preserva las posiciones persistidas, incluidos
+los huecos. Las categorías conservan su contrato existente de visibilidad/orden. La página interna
+de texto se habilita por la visibilidad habitual del servidor o por un canal realmente visible,
+independientemente del cursor, mientras filtra cada fila antes del límite.
+Los miembros actuales siguen usando watches de navegación solo de membresía para enterarse de la restauración.
 
-## Channel mention discovery
+## Descubrimiento de menciones en canales
 
-`community/mention_options_router.py` exposes the bodyless selector below the
-existing protected Gateway prefix. `mention_options.py` owns scoped cursor and
-paging policy; `access_repository.py` reuses DIS-366's current author authorization
-and recipient visibility predicates. Authorization and the bounded page share one
-read-only repeatable-read transaction, with rollback on every exit. User references
-are enriched by App through Users; Servers returns no profile or privileged roster
-data. Role discovery and the everyone hint require the server-level mass grant or
-owner/administrator bypass. The existing administrative directory remains privileged.
-The [selector contract](contracts/channel-mention-options-v1.md) owns schemas,
-pagination limits, lifecycle and the real Gateway/provider verification path.
+`community/mention_options_router.py` expone el selector sin body debajo del
+prefijo protegido existente de Gateway. `mention_options.py` es dueño de la política de cursor con alcance y
+de paginación; `access_repository.py` reutiliza los predicados actuales de autorización del autor
+y de visibilidad del destinatario de DIS-366. La autorización y la página acotada comparten una
+transacción repeatable-read de solo lectura, con rollback en cada salida. App enriquece las referencias
+a usuarios a través de Users; Servers no devuelve ningún perfil ni datos privilegiados del
+roster. El descubrimiento de roles y la sugerencia de everyone requieren el grant masivo a nivel de servidor o
+la excepción de owner/administrador. El directorio administrativo existente sigue siendo privilegiado.
+El [contrato del selector](contracts/channel-mention-options-v1.md) es dueño de los esquemas,
+los límites de paginación, el ciclo de vida y el camino real de verificación por Gateway/proveedor.
 
-## Internal channel-access provider
+## Proveedor interno de acceso a canales
 
-`POST /internal/v1/channel-access-decisions` is mounted separately from the
-public `/servers` router and is read-only. Communications uses the single-
-channel form for message and realtime admission; Notifications uses the
-visibility-page form for text-channel read scopes. Both callers authenticate
-with the configured `INTERNAL_SERVICE_AUTH_HEADER` and the runtime-only
-`INTERNAL_SERVICE_CREDENTIAL`.
+`POST /internal/v1/channel-access-decisions` se monta por separado del
+router público `/servers` y es de solo lectura. Communications usa la forma de un solo
+canal para la admisión de mensajes y de tiempo real; Notifications usa la
+forma de página de visibilidad para los alcances de lectura de canales de texto. Ambos llamadores se autentican
+con el `INTERNAL_SERVICE_AUTH_HEADER` configurado y la
+`INTERNAL_SERVICE_CREDENTIAL` disponible solo en runtime.
 
-Single-channel requests may omit `server_id`—as Communications does for
-subscriptions and history—and Servers derives the server through `channel_id`;
-a supplied server remains an enforced constraint. Visibility-page requests
-must include `server_id`.
+Los requests de un solo canal pueden omitir `server_id` (como hace Communications para
+las suscripciones y el historial) y Servers deriva el servidor a partir de `channel_id`;
+un servidor informado sigue siendo una restricción que se aplica. Los requests de página de visibilidad
+tienen que incluir `server_id`.
 
-The provider returns the current membership ID and positive `access_version`
-with each successful decision. It returns the same `404 {"allowed": false}`
-body for missing, cross-server, inaccessible, or permission-denied resources,
-so this service boundary cannot become a resource-discovery API. The page
-form uses an opaque `(created_at, id)` keyset cursor and rechecks authorization
-on every request; it returns text channels only and is backed by the partial
-`ix_channels_server_text_created_at_id` keyset index. Channel exceptions are evaluated by these reads; role-management writes, caching,
-events and mutations remain outside this read-only boundary.
+El proveedor devuelve el ID de la membresía actual y un `access_version` positivo
+con cada decisión exitosa. Devuelve el mismo body `404 {"allowed": false}`
+para recursos inexistentes, de otro servidor, inaccesibles o con permiso denegado,
+para que este límite de servicio no se convierta en una API de descubrimiento de recursos. La forma
+de página usa un cursor keyset opaco `(created_at, id)` y vuelve a verificar la autorización
+en cada request; devuelve solo canales de texto y se apoya en el índice keyset parcial
+`ix_channels_server_text_created_at_id`. Estas lecturas evalúan las excepciones de canal; las escrituras de gestión de roles, el cacheo,
+los eventos y las mutaciones quedan fuera de este límite de solo lectura.
 
-The `manage_messages` decision requires a text channel and current membership in
-its owning server. Ordinary members need both visibility and an explicit moderation
-grant, which may come from different assigned roles; sending permission is not
-required. Owners and administrators bypass those grants, never server scope,
-membership, or channel kind. The existing query evaluates all of these conditions
-in one SQL statement without caching, so a removed permission, assignment, or
-membership is reflected by the next request. Its positive `access_version` describes
-the queried snapshot, not a lease against subsequent changes.
+La decisión `manage_messages` exige un canal de texto y una membresía actual en
+el servidor al que pertenece. Los miembros ordinarios necesitan tanto visibilidad como un grant explícito
+de moderación, que pueden venir de roles asignados distintos; no se requiere
+permiso de envío. Los owners y administradores evitan esos grants, pero nunca el alcance del servidor,
+la membresía ni el tipo de canal. La consulta existente evalúa todas estas condiciones
+en una sola sentencia SQL sin cache, así que un permiso, una asignación o una
+membresía eliminados se reflejan en el siguiente request. Su `access_version` positivo describe
+el snapshot consultado, no un lease frente a cambios posteriores.
 
-The `add_reactions` decision uses the same text-channel, current-membership,
-active-server, owner/administrator and visibility policy as `manage_messages`,
-with its own independent explicit grant. It does not require `send_messages` and
-is not restricted by temporary mutes. The grant and visibility may come from
-different assigned roles. Single-channel success/error shapes and internal service
-authentication remain unchanged. Communications owns reaction state and delivery;
-Servers provides only the current authorization snapshot.
+La decisión `add_reactions` usa la misma política de canal de texto, membresía actual,
+servidor activo, owner/administrador y visibilidad que `manage_messages`,
+con su propio grant explícito independiente. No requiere `send_messages` y
+no está restringida por los silencios temporales. El grant y la visibilidad pueden venir de
+roles asignados distintos. Las formas de éxito/error de un solo canal y la autenticación
+interna entre servicios no cambian. Communications es dueño del estado y la entrega de las reacciones;
+Servers aporta solo el snapshot actual de autorización.
 
-Migration `0011_add_reactions` widens the permission CHECK without changing stored
-grants or bootstrap defaults. Its downgrade refuses remaining reaction grants
-without deleting data. Readiness verifies its exact revision and validated permission
-vocabulary. See the [migration guide](../README.md#migrations) for image sequencing
-and the DIS-322 App compatibility prerequisite before assigning new grants.
+La migración `0011_add_reactions` amplía el CHECK de permisos sin cambiar los grants
+guardados ni los valores por defecto del bootstrap. Su downgrade rechaza la operación si quedan grants de reacciones,
+sin borrar datos. La readiness verifica su revisión exacta y el vocabulario de permisos
+validado. Ver la [guía de migraciones](../README.md#migraciones) para la secuencia de imágenes
+y el prerrequisito de compatibilidad de App de DIS-322 antes de asignar grants nuevos.
 
-Migration `0017_mention_everyone` widens the permission CHECK to include `mention_everyone`.
-This single server-level permission authorizes both `@role` and `@everyone` mentions.
-Its downgrade refuses remaining grants transactorially. Readiness verifies the
-exact revision and validated permission check.
+La migración `0017_mention_everyone` amplía el CHECK de permisos para incluir `mention_everyone`.
+Este único permiso a nivel de servidor autoriza tanto las menciones `@role` como `@everyone`.
+Su downgrade rechaza de forma transaccional la operación si quedan grants. La readiness verifica la
+revisión exacta y el CHECK de permisos validado.
 
-`POST /internal/v1/channel-mention-decisions` tells Communications which mentions
-the author may use and which channel members may receive them (DIS-366).
-Author sending authority is checked against active membership, text channel kind,
-channel role overrides, and mutes; failure yields `404 {"allowed": false}`.
-Recipient visibility is evaluated in the same read-only snapshot, where recipient
-mutes do not restrict visibility. Mentions are subject to a 1,000 distinct user
-quota per message: individual mentions are prioritized, mass mentions are evaluated
-in order of appearance, and any mass mention exceeding the quota degrades entirely
-to `plain_text`. Candidate expansion is capped at 1,001 in PostgreSQL using a lateral
-join to detect excess without unbounded row loading. Transient operational errors
-from Servers must be distinguished by Communications from `plain_text` decisions.
-See the [v1 mention decisions contract](contracts/channel-mention-decisions-v1.md).
+`POST /internal/v1/channel-mention-decisions` le indica a Communications qué menciones
+puede usar el autor y qué miembros del canal pueden recibirlas (DIS-366).
+La autoridad de envío del autor se verifica contra la membresía activa, el tipo de canal de texto,
+los overrides de roles por canal y los silencios; una falla devuelve `404 {"allowed": false}`.
+La visibilidad del destinatario se evalúa en el mismo snapshot de solo lectura, donde los silencios
+del destinatario no restringen la visibilidad. Las menciones están sujetas a una cuota de 1.000 usuarios
+distintos por mensaje: se priorizan las menciones individuales, las menciones masivas se evalúan
+en orden de aparición, y cualquier mención masiva que supere la cuota se degrada por completo
+a `plain_text`. La expansión de candidatos se limita a 1.001 en PostgreSQL usando un lateral
+join para detectar el exceso sin cargar filas sin límite. Communications tiene que distinguir
+los errores operativos transitorios de Servers de las decisiones `plain_text`.
+Ver el [contrato v1 de decisiones de menciones](contracts/channel-mention-decisions-v1.md).
 
-Communications uses the `manage_messages` decision only for deleting another
-author's message; it owns author checks, message state, and deletion. Servers
-never accepts a client assertion of moderation authority or a message author's
-identity as proof.
+Communications usa la decisión `manage_messages` solo para borrar el mensaje de otro
+autor; es dueño de las verificaciones de autoría, del estado del mensaje y del borrado. Servers
+nunca acepta como prueba una afirmación del cliente sobre autoridad de moderación ni la
+identidad del autor de un mensaje.
 
-The `role_permissions` vocabulary is extended by migration `0004_manage_messages`,
-which grants nothing automatically and refuses a downgrade while moderation grants
-remain. Role assignment and editing continue to use the existing permission model.
+El vocabulario de `role_permissions` se extiende con la migración `0004_manage_messages`,
+que no otorga nada automáticamente y rechaza un downgrade mientras queden grants
+de moderación. La asignación y la edición de roles siguen usando el modelo de permisos existente.
 
 La decisión `connect_voice` exige un canal de voz y, para miembros ordinarios,
 `view_channels` junto con `connect_voice`. Propietario y administrador conservan
@@ -1278,81 +1278,81 @@ su excepción de permisos, nunca del tipo de canal. El resultado usa el contrato
 existente con `text_channel: false`; la versión describe el estado consultado,
 no un permiso permanente. Véase la [decisión de entrada a voz](adr/0004-voice-channel-admission.md).
 
-`connect_voice` and `speak` both require a voice channel and, for ordinary
-members, `view_channels` plus the requested grant. Owners and administrators
-bypass those explicit grants, never the channel kind. A current member mute is
-an additional predicate for `send_messages` and `speak`, applied after those
-grant shortcuts so even owners and administrators remain restricted. It does
-not affect `view_channels`, `connect_voice`, or `add_reactions`. PostgreSQL evaluates
-the exclusive `expires_at > clock_timestamp()` boundary in the same statement as membership,
-grants, and channel kind; the decision is current at that statement, not a lease.
-See the [voice admission decision](adr/0004-voice-channel-admission.md) and
-[temporary member mute decision](adr/0014-temporary-member-mutes.md).
+`connect_voice` y `speak` exigen ambos un canal de voz y, para los miembros
+ordinarios, `view_channels` más el grant pedido. Los owners y administradores
+evitan esos grants explícitos, pero nunca el tipo de canal. Un silencio actual del miembro es
+un predicado adicional para `send_messages` y `speak`, aplicado después de esos
+atajos de grants para que incluso los owners y administradores queden restringidos. No
+afecta a `view_channels`, `connect_voice` ni `add_reactions`. PostgreSQL evalúa
+el límite exclusivo `expires_at > clock_timestamp()` en la misma sentencia que la membresía,
+los grants y el tipo de canal; la decisión es actual en esa sentencia, no un lease.
+Ver la [decisión de admisión a voz](adr/0004-voice-channel-admission.md) y la
+[decisión de silencios temporales de miembros](adr/0014-temporary-member-mutes.md).
 
-## Role access versioning contract
+## Contrato de versionado de acceso por roles
 
-Current decisions use the union of allowlisted grants on roles explicitly assigned
-to the current membership incarnation, combined with scoped channel allow/deny
-rows. For each channel permission, the strongest assigned role with an explicit
-decision wins; absent rules inherit to the next lower role, position zero is
-evaluated last, and the server grant union applies only when no role decides.
-No base-role assignment is synthesized. The owner membership and an `administrator` grant
-bypass permission-specific grants, while membership, server scope, channel kind,
-and suspension still apply. A leave and later rejoin has a new membership ID and
-does not regain the old role assignments; suspension filters access without
-deleting that membership or its role state.
+Las decisiones actuales usan la unión de los grants de la allowlist en los roles asignados explícitamente
+a la encarnación actual de la membresía, combinada con filas allow/deny con alcance de canal.
+Para cada permiso de canal, gana el rol asignado más fuerte que tenga una
+decisión explícita; las reglas ausentes se heredan al siguiente rol inferior, la posición cero se
+evalúa al final, y la unión de grants del servidor aplica solo cuando ningún rol decide.
+No se sintetiza ninguna asignación de rol base. La membresía del owner y un grant `administrator`
+evitan los grants específicos de cada permiso, mientras que la membresía, el alcance del servidor, el tipo de canal
+y la suspensión siguen aplicando. Salir y volver a entrar después genera un nuevo ID de membresía y
+no recupera las asignaciones de roles anteriores; la suspensión filtra el acceso sin
+borrar esa membresía ni su estado de roles.
 
-Real role-permission replacements, member-role assignments and removals,
-hierarchy reorders, and permitted non-default deletions advance the shared `Server.access_version` once
-and commit one `servers.permissions_changed.v1` intent in the same transaction.
-Checked no-ops and uncommitted mutations do neither. DIS-216 implements mute
-event production and the shared publisher path; DIS-178, DIS-182, and DIS-190
-add the permission-replacement, assignment/removal, and role-deletion
-producers. The complete mutation matrix, wire contract, and delivery limits are
-in
-the [role access versioning decision](adr/0006-role-access-versioning.md).
-DIS-277 adds read-only member and assignment snapshots that expose the same
-server revision as a decimal string; they do not change mutation acknowledgements
-or event payloads. Cursor, expiry, and consistency limits are recorded in the
-[role administration contract](adr/0007-role-administration-contract.md). The
-[member read and refresh sequence](#member-read-and-refresh-flow) shows how a
-fresh read follows the existing mutation commit.
+Los reemplazos reales de permisos de roles, las asignaciones y remociones de roles a miembros,
+los reordenamientos de jerarquía y los borrados permitidos de roles no predeterminados avanzan una vez el `Server.access_version` compartido
+y hacen commit de una intención `servers.permissions_changed.v1` en la misma transacción.
+Los no-ops verificados y las mutaciones sin commit no hacen ninguna de las dos cosas. DIS-216 implementa la producción
+de eventos de silencio y el camino del publisher compartido; DIS-178, DIS-182 y DIS-190
+agregan los productores de reemplazo de permisos, asignación/remoción y borrado de roles.
+La matriz completa de mutaciones, el contrato de wire y los límites de entrega están
+en
+la [decisión de versionado de acceso por roles](adr/0006-role-access-versioning.md).
+DIS-277 agrega snapshots de solo lectura de miembros y asignaciones que exponen la misma
+revisión del servidor como string decimal; no cambian los acuses de las mutaciones
+ni los payloads de los eventos. Los límites de cursor, vencimiento y consistencia están registrados en el
+[contrato de administración de roles](adr/0007-role-administration-contract.md). La
+[secuencia de lectura y actualización de miembros](#flujo-de-lectura-y-actualización-de-miembros) muestra cómo una
+lectura nueva sigue al commit de la mutación existente.
 
-## Observability
+## Observabilidad
 
-Servers writes structured logs, correlates them by request, and can export
-traces. The [README](../README.md#observability) lists the log members, the
-level meanings and every setting; this section records where each concern lives
-and why.
+Servers escribe logs estructurados, los correlaciona por request y puede exportar
+trazas. El [README](../README.md#observabilidad) lista los miembros del log, el
+significado de los niveles y cada variable de configuración; esta sección registra dónde vive cada aspecto
+y por qué.
 
-### Log pipeline
+### Pipeline de logs
 
-`app/core/log_config.py` installs one handler on the root logger that writes
-each record as a single JSON object to standard output. Uvicorn installs its own
-text handlers before it imports the application, so the application factory
-removes them and lets those loggers propagate; server, access and service lines
-therefore share one format and one `LOG_LEVEL`. The factory configures logging
-from the process environment before the first request, and the lifespan repeats
-it with the fully loaded settings so a value from `.env` also applies.
+`app/core/log_config.py` instala un handler en el logger raíz que escribe
+cada registro como un único objeto JSON en la salida estándar. Uvicorn instala sus propios
+handlers de texto antes de importar la aplicación, así que la factory de la aplicación
+los quita y deja que esos loggers propaguen; por lo tanto, las líneas del servidor, de acceso y del servicio
+comparten un formato y un `LOG_LEVEL`. La factory configura el logging
+a partir del entorno del proceso antes del primer request, y el lifespan lo repite
+con la configuración completamente cargada para que también aplique un valor de `.env`.
 
-`DEBUG` is applied to the `app` logger tree only. The root logger never goes
-below `INFO`, because third-party debug output is wire-level detail whose
-content Servers cannot vouch for.
+`DEBUG` se aplica solo al árbol de loggers `app`. El logger raíz nunca baja
+de `INFO`, porque la salida de debug de terceros es detalle a nivel de wire cuyo
+contenido Servers no puede garantizar.
 
-Use cases report a completed change through `log_action` in
-`app/core/action_log.py`. Services call it **after** the transaction commits and
-only when state really changed, so one line means one durable change: idempotent
-replays, no-op saves and rolled-back attempts stay silent. Its fields are
-identifiers and small outcome values. Reasons, names, tokens, links and message
-text are never passed to it, and the access-log filter removes query strings.
-The internal access-decision endpoints log at `DEBUG` only, since Communications
-and Notifications call them for every message.
+Los casos de uso informan un cambio completado mediante `log_action` en
+`app/core/action_log.py`. Los servicios lo llaman **después** de que la transacción hace commit y
+solo cuando el estado realmente cambió, así que una línea significa un cambio durable: las repeticiones
+idempotentes, los guardados sin cambios y los intentos revertidos no dejan rastro. Sus campos son
+identificadores y valores de resultado pequeños. Nunca se le pasan motivos, nombres, tokens, links ni texto
+de mensajes, y el filtro del log de acceso quita los query strings.
+Los endpoints internos de decisiones de acceso loguean solo en `DEBUG`, ya que Communications
+y Notifications los llaman en cada mensaje.
 
-### Request correlation
+### Correlación de requests
 
-`RequestIdMiddleware` in `app/core/request_context.py` is the outermost
-application middleware, so rejections by the gateway-credential check and the
-forbidden-word guard are logged and answered with the identifier too.
+`RequestIdMiddleware` en `app/core/request_context.py` es el middleware de aplicación
+más externo, así que los rechazos de la verificación de credencial del gateway y del
+guard de palabras prohibidas también se loguean y se responden con el identificador.
 
 ```mermaid
 sequenceDiagram
@@ -1366,249 +1366,249 @@ sequenceDiagram
     Servers-->>Gateway: response with X-Request-ID
 ```
 
-The identifier lives in a context variable that is reset when the request ends,
-so it cannot leak into the next request handled by the same worker. An unhandled
-error is logged once with the identifier and then re-raised; the `500` body is
-still produced by the framework's outermost error handler, which runs outside
-this middleware, so that one response carries no `X-Request-ID` header.
+El identificador vive en una variable de contexto que se reinicia cuando termina el request,
+así que no puede filtrarse al siguiente request que atienda el mismo worker. Un error
+no manejado se loguea una vez con el identificador y después se vuelve a lanzar; el body del `500`
+igual lo produce el handler de errores más externo del framework, que se ejecuta fuera de
+este middleware, así que esa respuesta en particular no lleva el header `X-Request-ID`.
 
-The RabbitMQ consumer binds a delivery's AMQP `correlation_id`, when it passes
-the same check, while the delivery is handled. Servers sets **no**
-`correlation_id` on the events it publishes. Every publication is made by the
-outbox worker after the request has ended, and `community_outbox` has no column
-for metadata: its `payload` is the published payload itself and the event
-envelope is fixed at `id`, `type`, `occurred_at` and `payload`. Carrying the
-identifier from the request to the publication therefore needs a schema
-migration and is not implemented.
+El consumer de RabbitMQ vincula el `correlation_id` AMQP de una entrega, cuando pasa
+la misma verificación, mientras se procesa la entrega. Servers **no** fija
+`correlation_id` en los eventos que publica. Cada publicación la hace el
+worker del outbox después de que terminó el request, y `community_outbox` no tiene columna
+para metadatos: su `payload` es el propio payload publicado y el sobre del evento
+está fijado en `id`, `type`, `occurred_at` y `payload`. Por lo tanto, llevar el
+identificador del request a la publicación necesita una migración de esquema
+y no está implementado.
 
-Servers has no WebSocket endpoints; the middleware passes non-HTTP scopes
-through unchanged.
+Servers no tiene endpoints WebSocket; el middleware deja pasar sin cambios los alcances
+que no son HTTP.
 
-### Tracing
+### Trazas (tracing)
 
-`app/core/tracing.py` owns OpenTelemetry. `OTEL_EXPORTER_OTLP_ENDPOINT` in the
-process environment is the only switch. Without it the `Tracing` object is
-inert: no tracer provider, exporter or thread is created and no library is
-patched. The standard `OTEL_*` variables are read by the SDK from the process
-environment, which is why the settings field is not populated from `.env`: a
-value there would enable tracing in Servers while the exporter itself saw no
+`app/core/tracing.py` es dueño de OpenTelemetry. `OTEL_EXPORTER_OTLP_ENDPOINT` en el
+entorno del proceso es el único interruptor. Sin esa variable, el objeto `Tracing` queda
+inerte: no se crea ningún tracer provider, exportador ni thread, y no se parchea
+ninguna biblioteca. El SDK lee las variables estándar `OTEL_*` del entorno
+del proceso, y por eso el campo de configuración no se completa desde `.env`: un
+valor ahí habilitaría las trazas en Servers mientras el propio exportador no vería ningún
 endpoint.
 
-When enabled, one application instance owns one tracer provider, passed
-explicitly to each instrumentation rather than registered globally:
+Cuando está habilitado, una instancia de la aplicación es dueña de un tracer provider, que se pasa
+explícitamente a cada instrumentación en lugar de registrarse globalmente:
 
-| Boundary | Instrumentation | Scope |
+| Límite | Instrumentación | Alcance |
 | --- | --- | --- |
-| Inbound HTTP | FastAPI/ASGI, wrapping the whole middleware stack | This application; `/livez` and `/readyz` excluded |
-| Outbound HTTP | httpx | The Communications client only |
-| PostgreSQL | SQLAlchemy, on the application engine | Statements of that engine; the outbox `LISTEN` connection is not traced |
-| RabbitMQ | aio-pika | Process-wide publish and consume; trace context travels in AMQP headers |
+| HTTP entrante | FastAPI/ASGI, envolviendo todo el stack de middlewares | Esta aplicación; se excluyen `/livez` y `/readyz` |
+| HTTP saliente | httpx | Solo el cliente de Communications |
+| PostgreSQL | SQLAlchemy, sobre el engine de la aplicación | Sentencias de ese engine; la conexión `LISTEN` del outbox no se traza |
+| RabbitMQ | aio-pika | Publicación y consumo en todo el proceso; el contexto de traza viaja en headers AMQP |
 
-The inbound span is the parent of the database and outbound spans of the same
-request, and the active span's identifiers are added to each log line. Spans
-record the request path without its query string and statement text without
-bound values. Export happens on a background thread with a bounded queue, so an
-unreachable collector drops spans instead of delaying requests. Shutdown removes
-the process-wide patches and flushes pending spans after the engine is disposed.
+El span entrante es el padre de los spans de base de datos y salientes del mismo
+request, y los identificadores del span activo se agregan a cada línea de log. Los spans
+registran el path del request sin su query string y el texto de la sentencia sin
+los valores vinculados. La exportación ocurre en un thread en segundo plano con una cola acotada, así que un
+collector inalcanzable descarta spans en lugar de demorar requests. El apagado quita
+los parches de todo el proceso y vacía los spans pendientes después de liberar el engine.
 
-The Datadog daily gauges in `app/integrations/datadog.py` are an independent
-exporter with their own settings and are not part of tracing.
+Los gauges diarios de Datadog en `app/integrations/datadog.py` son un exportador
+independiente con su propia configuración y no forman parte de las trazas.
 
-## Persistence and lifecycle
+## Persistencia y ciclo de vida
 
-Servers owns the `discordia_servers` PostgreSQL database. API operations use the
-runtime identity and a fresh scoped session; Alembic uses a separate migration
-identity. Importing modules must not connect to PostgreSQL, and application
-startup must not call `create_all()` or apply migrations.
+Servers es dueño de la base de datos PostgreSQL `discordia_servers`. Las operaciones de la API usan la
+identidad de runtime y una sesión con alcance nueva; Alembic usa una identidad de migración
+separada. Importar módulos no debe conectarse a PostgreSQL, y el arranque de la
+aplicación no debe llamar a `create_all()` ni aplicar migraciones.
 
-The application owns one reusable engine and disposes it during shutdown.
-`/livez` reports process health without external I/O. `/readyz` checks PostgreSQL
-with a bounded timeout. Readiness requires exactly `0020_merge_investigation_indexes`,
-preserving every independent migration history, plus scoped channel-rule
-foreign keys/checks/indexes, the forbidden-word schema, moderation-report and moderation-audit schemas
-with their per-target investigation indexes,
-the independent typed channel revision, the existing required tables/indexes and
-category/channel position constraints, and
-the settings column types, nullability/defaults, positive-version check and exact
-validated outbox vocabulary, the custom emoji table constraints and columns,
-plus the exact validated thirteen-name role-permission CHECK. A forged revision stamp or same-named weaker check
-does not establish compatibility. Catalog reads and connection cleanup share the
-existing deadline and safe unavailable response.
+La aplicación es dueña de un engine reutilizable y lo libera durante el apagado.
+`/livez` informa la salud del proceso sin I/O externo. `/readyz` verifica PostgreSQL
+con un timeout acotado. La readiness exige exactamente `0020_merge_investigation_indexes`,
+preservando cada historial de migraciones independiente, más las claves foráneas/checks/índices
+de reglas de canal con alcance, el esquema de palabras prohibidas, los esquemas de reportes de moderación y de auditoría de moderación
+con sus índices de investigación por destino,
+la revisión tipada independiente del canal, las tablas/índices obligatorios existentes y las
+restricciones de posición de categorías/canales, y
+los tipos de columna de la configuración, la nulabilidad/valores por defecto, el check de versión positiva y el vocabulario
+exacto y validado del outbox, las restricciones y columnas de la tabla de emojis personalizados,
+más el CHECK de permisos de roles exacto y validado de trece nombres. Un sello de revisión falsificado o un check más débil con el mismo nombre
+no establece compatibilidad. Las lecturas del catálogo y la limpieza de conexiones comparten el
+plazo existente y la respuesta segura de no disponible.
 
-The settings migration preserves old rows and supplies defaults. An unchanged
-old binary requires revision 0009, so rollout must stop/drain it before migration
-and compatible-image startup. Downgrade locks settings roots and outbox rows
-before checking for populated banners, revisions above 1 or retained new events;
-any such state refuses rollback without losing data. Prefer a forward repair.
-The [migration guide](../README.md#migrations) records operator sequencing.
+La migración de configuración preserva las filas viejas y aporta valores por defecto. Un binario viejo
+sin cambios requiere la revisión 0009, así que el rollout tiene que detenerlo/drenarlo antes de la migración
+y del arranque de la imagen compatible. El downgrade bloquea las raíces de configuración y las filas del outbox
+antes de verificar si hay banners cargados, revisiones mayores a 1 o eventos nuevos retenidos;
+cualquiera de esos estados rechaza el rollback sin perder datos. Preferí una reparación hacia adelante.
+La [guía de migraciones](../README.md#migraciones) registra la secuencia para operadores.
 
-## Community event delivery
+## Entrega de eventos de comunidad
 
-The delete request removes the channel row and commits a tombstone plus one
-`servers.channel_deleted.v1` outbox event. When RabbitMQ is configured, the
-background worker attempts publication and schedules failed attempts for retry.
-The transport requires broker routing confirmation for a successful call, but
-a configured attempt can still fail, and the delete response does not report
-that later outcome or consumer progress. The receipt consumer binds one durable
-queue to `communications.channel_history_deleted.v1` and
-`notifications.channel_state_deleted.v1`; it validates the original event ID
-against Servers' outbox before marking either owner complete. See the
-[deletion event decision](adr/0002-channel-deletion-events.md).
+El request de borrado elimina la fila del canal y hace commit de un tombstone más un
+evento de outbox `servers.channel_deleted.v1`. Cuando RabbitMQ está configurado, el
+worker en segundo plano intenta la publicación y programa los intentos fallidos para reintento.
+El transporte exige confirmación de ruteo del broker para que una llamada sea exitosa, pero
+un intento configurado igual puede fallar, y la respuesta de borrado no informa
+ese resultado posterior ni el avance de los consumers. El consumer de receipts vincula una cola
+durable a `communications.channel_history_deleted.v1` y
+`notifications.channel_state_deleted.v1`; valida el ID del evento original
+contra el outbox de Servers antes de marcar como completo a cualquiera de los dueños. Ver la
+[decisión sobre eventos de borrado](adr/0002-channel-deletion-events.md).
 
-Administrative server deletion uses the same outbox publisher and durable receipt
-consumer with distinct versioned contracts. Its accepting transaction makes the
-server inaccessible and removes Servers-owned data before returning; remote cleanup
-is deliberately asynchronous. The retained operation closes only after matching
-`communications.server_history_deleted.v1` and
-`notifications.server_state_deleted.v1` receipts reference the exact
-`servers.server_deleted.v1` event. See
-[the terminal server deletion decision](adr/0008-server-deletion-events.md).
+El borrado administrativo de servidores usa el mismo publisher de outbox y el mismo consumer durable
+de receipts con contratos versionados distintos. Su transacción de aceptación deja el
+servidor inaccesible y elimina los datos que son de Servers antes de responder; la limpieza remota
+es asíncrona a propósito. La operación retenida se cierra solo después de que los receipts
+`communications.server_history_deleted.v1` y
+`notifications.server_state_deleted.v1` correspondientes referencian el evento
+`servers.server_deleted.v1` exacto. Ver
+[la decisión sobre el borrado terminal de servidores](adr/0008-server-deletion-events.md).
 
-The shared publisher sends `servers.membership_changed.v1` and
-`servers.permissions_changed.v1`, plus the envelope-only-time
-`servers.settings_changed.v1`. Application lifespan starts the integrated
-worker only when the existing RabbitMQ settings are present. It claims due
-mapped rows, canonicalizes payload timestamps, and publishes with persistent,
-mandatory routing and publisher confirms; failed attempts remain eligible for a
-later retry. This is a conditional publication attempt, not a guarantee that a
-consumer applies the event.
+El publisher compartido envía `servers.membership_changed.v1` y
+`servers.permissions_changed.v1`, más `servers.settings_changed.v1`, cuyo único
+dato temporal está en el sobre. El lifespan de la aplicación arranca el
+worker integrado solo cuando está presente la configuración de RabbitMQ existente. Reclama las filas
+mapeadas que vencieron, canonicaliza las marcas de tiempo del payload y publica con ruteo persistente y
+obligatorio y con publisher confirms; los intentos fallidos siguen siendo elegibles para un
+reintento posterior. Es un intento condicional de publicación, no una garantía de que un
+consumer aplique el evento.
 
-The mute payload retains the target membership and user, affected
-`send_messages` and `speak` permissions, restriction state, optional effective
-deadline, actor, change time, and access version defined in ADR 0014. Role
-permission replacement, assignment/removal, and deletion use the smaller
-invalidation payload `server_id`, `access_version`, `actor_id`, and `changed_at`; it
-contains no mute-specific recipient, restriction, or expiry fields. The shared
-event type does not make those fields part of a role payload. Notifications
-does not consume permission-change events. Compatible Communications instances
-requery local text/voice resources and navigation watches on server-wide notices;
-text delivery also makes a fresh Servers decision before emitting content. Broker confirmation does not prove
-consumer refresh or socket eviction.
+El payload de silencio conserva la membresía y el usuario destino, los permisos afectados
+`send_messages` y `speak`, el estado de la restricción, el plazo efectivo
+opcional, el actor, el momento del cambio y la versión de acceso definidos en ADR 0014. El reemplazo
+de permisos de roles, la asignación/remoción y el borrado usan el payload de
+invalidación más chico `server_id`, `access_version`, `actor_id` y `changed_at`;
+no contiene campos de destinatario, restricción ni vencimiento propios del silencio. El tipo de
+evento compartido no hace que esos campos formen parte de un payload de rol. Notifications
+no consume eventos de cambio de permisos. Las instancias compatibles de Communications
+vuelven a consultar los recursos locales de texto/voz y los watches de navegación ante avisos que abarcan todo el servidor;
+la entrega de texto además pide una decisión nueva a Servers antes de emitir contenido. La confirmación del broker no prueba
+la actualización de los consumers ni el desalojo de sockets.
 
-### Publication is woken by the commit
+### El commit despierta la publicación
 
-The worker does not poll while idle. A trigger on `community_outbox` notifies on
-insert, PostgreSQL delivers the notification at commit, and
-`app/db/outbox_wake.py` holds one dedicated `LISTEN` connection that wakes the
-worker. The notification is a hint, not the record of work: the worker still
-claims rows from the table, wakes on every (re)connection of the listener, and
-keeps a safety sweep. Rows that become due without an insert (a rescheduled
-publication, or an event written for a future instant) are covered by reading
-the earliest pending `available_at` once when the worker goes idle.
+El worker no hace polling mientras está inactivo. Un trigger sobre `community_outbox` notifica en cada
+insert, PostgreSQL entrega la notificación en el commit, y
+`app/db/outbox_wake.py` mantiene una conexión `LISTEN` dedicada que despierta al
+worker. La notificación es una pista, no el registro del trabajo: el worker igual
+reclama filas de la tabla, se despierta en cada (re)conexión del listener y
+mantiene un barrido de seguridad. Las filas que vencen sin un insert (una
+publicación reprogramada, o un evento escrito para un instante futuro) se cubren leyendo
+el `available_at` pendiente más temprano una vez, cuando el worker queda inactivo.
 
-### Live events for connected clients
+### Eventos en vivo para clientes conectados
 
-Servers also records `servers.live_dispatch.v1` rows through the same outbox.
-Each carries the exact object a client receives, the audience allowed to receive
-it, and the server's `live_seq`, written in the transaction that changes the
-data (`live_events.record_live_event`, called while the server row lock is held
-so the sequence increases in commit order). Communications relays the payload
-unchanged to its connected session sockets; Servers stays the only authority for
-the data and for who may see it.
+Servers también registra filas `servers.live_dispatch.v1` a través del mismo outbox.
+Cada una lleva el objeto exacto que recibe un cliente, la audiencia autorizada a recibirlo
+y el `live_seq` del servidor, escrito en la transacción que cambia los
+datos (`live_events.record_live_event`, llamado mientras se mantiene el bloqueo de la fila del servidor
+para que la secuencia crezca en orden de commit). Communications retransmite el payload
+sin cambios a sus sockets de sesión conectados; Servers sigue siendo la única autoridad sobre
+los datos y sobre quién puede verlos.
 
-Role administration records these events, all addressed to every member:
+La administración de roles registra estos eventos, todos dirigidos a cada miembro:
 
-| Event | `data` | Recorded when |
+| Evento | `data` | Se registra cuando |
 | --- | --- | --- |
-| `server.role.created` | `role` | A role is created |
-| `server.role.updated` | `role`, `access_version` | A permission replacement really changes the grants |
-| `server.role.deleted` | `role_id`, `access_version` | A role is deleted |
-| `server.role.reordered` | `roles` (`id`, `hierarchy_position`, `version` of every positive role), `access_version` | A reorder really changes the order |
-| `server.default_role.selected` | `role_id` | The default pointer really changes |
-| `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | A role is really assigned or removed |
+| `server.role.created` | `role` | Se crea un rol |
+| `server.role.updated` | `role`, `access_version` | Un reemplazo de permisos realmente cambia los grants |
+| `server.role.deleted` | `role_id`, `access_version` | Se borra un rol |
+| `server.role.reordered` | `roles` (`id`, `hierarchy_position`, `version` de cada rol positivo), `access_version` | Un reordenamiento realmente cambia el orden |
+| `server.default_role.selected` | `role_id` | El puntero al predeterminado realmente cambia |
+| `server.member.roles_updated` | `user_id`, `membership_id`, `role_ids`, `access_version` | Un rol realmente se asigna o se quita |
 
-Channel-tree changes (category creation, channel creation, edit, move and
-deletion, and a reorder that really changes the order) record one
-`server.navigation.changed` event with only `order_version`. Navigation is
-filtered per viewer and carries per-viewer capability hints, so the event names
-no channel and each client re-reads its own authorized tree once in response.
+Los cambios en el árbol de canales (creación de categorías, creación, edición, movimiento y
+borrado de canales, y un reordenamiento que realmente cambia el orden) registran un
+evento `server.navigation.changed` con solo `order_version`. La navegación se
+filtra por espectador y lleva sugerencias de capacidades por espectador, así que el evento no nombra
+ningún canal y cada cliente vuelve a leer una vez su propio árbol autorizado como respuesta.
 
-Membership changes record two events. `server.member.joined` or
-`server.member.removed` (`user_id`, `membership_id`) goes to every member so
-open member lists can re-read. `server.joined` or `server.left` (`server_id`)
-goes only to the affected user's own sockets so their server list follows on
-every device; it carries no server sequence, because the recipient may not hold
-that server's scope. Creating a server records `server.joined` for its creator.
-Emoji uploads and deletions record `server.emojis.changed` with no data.
+Los cambios de membresía registran dos eventos. `server.member.joined` o
+`server.member.removed` (`user_id`, `membership_id`) va a cada miembro para que
+las listas de miembros abiertas puedan volver a leerse. `server.joined` o `server.left` (`server_id`)
+va solo a los sockets propios del usuario afectado para que su lista de servidores se actualice en
+cada dispositivo; no lleva secuencia del servidor, porque el destinatario puede no tener
+el alcance de ese servidor. Crear un servidor registra `server.joined` para su creador.
+Las subidas y borrados de emojis registran `server.emojis.changed` sin datos.
 
-Moderation and administration record content-free events for the readers of
-each list, so a recipient re-reads it through its own authorized request:
+La moderación y la administración registran eventos sin contenido para los lectores de
+cada lista, así que el destinatario la vuelve a leer mediante su propio request autorizado:
 
-| Event | Audience | Recorded when |
+| Evento | Audiencia | Se registra cuando |
 | --- | --- | --- |
-| `server.bans.changed` | permission `ban_members` | A ban is created or revoked |
-| `server.reports.changed` | permission `ban_members` | A report is created or resolved |
-| `server.invitations.changed` | permission `create_invites` | An invitation is created or revoked |
-| `server.forbidden_words.changed` | permission `manage_messages` | The list really changes |
-| `server.ownership_transfer.changed` | the outgoing owner and the candidate only | A proposal is created, cancelled, rejected or accepted |
-| `server.member.mute_updated` | every member | A mute starts or ends |
+| `server.bans.changed` | permiso `ban_members` | Se crea o se revoca un ban |
+| `server.reports.changed` | permiso `ban_members` | Se crea o se resuelve un reporte |
+| `server.invitations.changed` | permiso `create_invites` | Se crea o se revoca una invitación |
+| `server.forbidden_words.changed` | permiso `manage_messages` | La lista realmente cambia |
+| `server.ownership_transfer.changed` | solo el owner saliente y el candidato | Se crea, cancela, rechaza o acepta una propuesta |
+| `server.member.mute_updated` | cada miembro | Un silencio empieza o termina |
 
-An accepted transfer also records `server.navigation.changed`, because every
-member's tree shows the owner. A mute's natural expiry has no request to attach
-an event to, so creating a mute also stores its expiry announcement with
-`available_at` set to the deadline; the outbox worker publishes it when due and
-a manual revocation deletes it. That scheduled row carries no sequence, since
-its number would be assigned now but delivered behind newer events.
+Una transferencia aceptada también registra `server.navigation.changed`, porque el
+árbol de cada miembro muestra al owner. El vencimiento natural de un silencio no tiene un request al que asociar
+un evento, así que crear un silencio también guarda su anuncio de vencimiento con
+`available_at` fijado en el plazo; el worker del outbox lo publica cuando vence y
+una revocación manual lo borra. Esa fila programada no lleva secuencia, ya que
+su número se asignaría ahora pero se entregaría detrás de eventos más nuevos.
 
-`role` is the same object the HTTP role endpoints return. A command that changes
-nothing (a repeated assignment, an already-selected default, an already-satisfied
-order) records no event. `access_version` is the server revision after the
-change, so a client can keep presenting a current revision without a read.
+`role` es el mismo objeto que devuelven los endpoints HTTP de roles. Un comando que no cambia
+nada (una asignación repetida, un predeterminado ya seleccionado, un orden ya
+cumplido) no registra ningún evento. `access_version` es la revisión del servidor después del
+cambio, así que un cliente puede seguir presentando una revisión actual sin hacer una lectura.
 
-Two internal endpoints behind the runtime service credential answer delivery-time
-questions and return identifiers only:
+Dos endpoints internos detrás de la credencial de servicio de runtime responden preguntas
+del momento de la entrega y devuelven solo identificadores:
 
-- `POST /internal/v1/user-server-scopes` lists a user's active memberships with
-  each server's `live_seq`.
-- `POST /internal/v1/server-audience-decisions` returns which of up to 500
-  candidate users currently hold one permission, or can currently view one
-  channel. Owners and administrators are included, as on the guarded HTTP read.
+- `POST /internal/v1/user-server-scopes` lista las membresías activas de un usuario con
+  el `live_seq` de cada servidor.
+- `POST /internal/v1/server-audience-decisions` devuelve cuáles de hasta 500
+  usuarios candidatos tienen actualmente un permiso, o pueden ver actualmente un
+  canal. Se incluyen los owners y administradores, como en la lectura HTTP protegida.
 
-Live events repeat state the tables already hold. They are published
-non-mandatory because, with no Communications process bound, there is no socket
-to deliver to and reconnecting clients re-read. A payload above 16 KiB is stored
-as `data: null`, which is delivered as a request to re-read. The contract is
+Los eventos en vivo repiten estado que las tablas ya tienen. Se publican
+sin ruteo obligatorio porque, si no hay ningún proceso de Communications vinculado, no hay ningún socket
+al que entregar y los clientes que se reconectan vuelven a leer. Un payload de más de 16 KiB se guarda
+como `data: null`, que se entrega como un pedido de volver a leer. El contrato es
 [realtime gateway v1](../../discordia-infra/docs/contracts/realtime-gateway-v1.md).
 
-## Invitation management
+## Gestión de invitaciones
 
-`POST` and `GET /api/v1/servers/{server_id}/invitations` create links and list active
-manageable metadata. `DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`
-revokes an existing link. Current inviters manage their own links; current owners and
-administrators manage all. `community/invitations.py` keeps that policy independent of
-HTTP and SQLAlchemy, using the concrete adapter in `community/repository.py`.
+`POST` y `GET /api/v1/servers/{server_id}/invitations` crean links y listan los metadatos
+activos que se pueden gestionar. `DELETE /api/v1/servers/{server_id}/invitations/{invitation_id}`
+revoca un link existente. Los invitadores actuales gestionan sus propios links; los owners actuales y los
+administradores gestionan todos. `community/invitations.py` mantiene esa política independiente de
+HTTP y de SQLAlchemy, usando el adaptador concreto de `community/repository.py`.
 
-Only a token hash is stored. Mutations lock the server before the invitation and
-commit before success; redemption uses the same order. Invitation management
-needs no broker, schema migration, or new dependency. See the [invitation decision
-record and walkthrough](adr/0001-server-invitations.md) for the API, alternatives,
-configuration behavior, concurrency contract, and client integration limits.
+Solo se guarda un hash del token. Las mutaciones bloquean el servidor antes que la invitación y
+hacen commit antes de informar éxito; el canje usa el mismo orden. La gestión de invitaciones
+no necesita broker, migración de esquema ni dependencias nuevas. Ver el [registro de decisión
+y recorrido de invitaciones](adr/0001-server-invitations.md) para la API, las alternativas,
+el comportamiento de la configuración, el contrato de concurrencia y los límites de integración con clientes.
 
-## Invitation redemption
+## Canje de invitaciones
 
-The initial owner membership follows the same projection boundary as later joins:
-server creation persists a `servers.membership_changed.v1` outbox row in its bootstrap
-transaction. Migration `0003_owner_membership_backfill` queues a deterministic event
-for owners whose servers predate that behavior, avoiding a permanent unread-projection
-gap without duplicating later invitation-join events.
+La membresía inicial del owner sigue el mismo límite de proyección que los ingresos posteriores:
+la creación del servidor persiste una fila de outbox `servers.membership_changed.v1` en su transacción
+de bootstrap. La migración `0003_owner_membership_backfill` encola un evento determinístico
+para los owners cuyos servidores son anteriores a ese comportamiento, evitando un hueco permanente en la proyección
+de no leídos sin duplicar los eventos posteriores de ingreso por invitación.
 
-`POST /api/v1/servers/invitations/redeem` accepts the bearer in an authenticated
-body. Servers locks the server and invitation, rechecks validity and active bans,
-and returns an existing membership without consuming a use. A new join commits
-membership, default role, use count, access version, and a membership-change
-outbox row together. The community outbox worker publishes that committed event
-through RabbitMQ for Notifications; broker delivery is not part of the HTTP join
-decision. See the [redemption decision](adr/0003-invitation-redemption.md).
+`POST /api/v1/servers/invitations/redeem` acepta el bearer en un body
+autenticado. Servers bloquea el servidor y la invitación, vuelve a verificar la validez y los bans activos,
+y devuelve una membresía existente sin consumir un uso. Un ingreso nuevo hace commit juntos de
+la membresía, el rol predeterminado, el contador de usos, la versión de acceso y una fila de outbox
+de cambio de membresía. El worker del outbox de comunidad publica ese evento confirmado
+a través de RabbitMQ para Notifications; la entrega del broker no forma parte de la decisión
+HTTP de ingreso. Ver la [decisión de canje](adr/0003-invitation-redemption.md).
 
-## Voluntary membership departure
+## Salida voluntaria de la membresía
 
-`community/membership_router.py` exposes the current user's minimal membership
-snapshot and an exact-incarnation departure command. `community/memberships.py`
-owns the self-only and owner rules; `community/membership_repository.py` owns the
-shared server lock and persistence. Suspended members may leave. A retry against
-an old membership ID cannot remove a later rejoin. The existing ownership helper
-cancels a pending transfer targeting the departing incarnation; role assignments
-and mutes cascade without deleting invitations or message history.
+`community/membership_router.py` expone el snapshot mínimo de la membresía del usuario actual
+y un comando de salida para una encarnación exacta. `community/memberships.py`
+es dueño de las reglas de solo-uno-mismo y de owner; `community/membership_repository.py` es dueño del
+bloqueo compartido del servidor y de la persistencia. Los miembros suspendidos pueden salir. Un reintento contra
+un ID de membresía viejo no puede quitar un reingreso posterior. El helper de titularidad existente
+cancela una transferencia pendiente dirigida a la encarnación que se va; las asignaciones de roles
+y los silencios se borran en cascada sin borrar invitaciones ni el historial de mensajes.
 
 ```mermaid
 sequenceDiagram
@@ -1637,76 +1637,76 @@ sequenceDiagram
     end
 ```
 
-Communications currently closes all user sockets, including other communities;
-Users login sessions remain valid. Notifications deactivates the removed scope
-and deletes its reads. Socket eviction depends on event delivery, and outgoing
-chat delivery can continue during that delay. The [departure decision](adr/0009-voluntary-membership-departure.md)
-records the API, retry, concurrency and rollout limits. No new schema or setting
-is needed; the existing publisher and consumer contracts are reused.
+Communications actualmente cierra todos los sockets del usuario, incluidos los de otras comunidades;
+las sesiones de login de Users siguen siendo válidas. Notifications desactiva el alcance eliminado
+y borra sus lecturas. El desalojo de sockets depende de la entrega del evento, y la entrega saliente
+de chat puede continuar durante esa demora. La [decisión de salida](adr/0009-voluntary-membership-departure.md)
+registra la API, los reintentos, la concurrencia y los límites del rollout. No hace falta ningún esquema ni
+variable de configuración nuevos; se reutilizan los contratos existentes del publisher y del consumer.
 
-## Global server creation metrics
+## Métricas globales de creación de servidores
 
-Staff reads `GET /api/v1/servers/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
-through Gateway. The bounded UTC aggregation reuses the existing creation index and
-includes retained suspended/deleted roots. Membership is not a filter and no other
-service's database is accessed. Existing timestamps supply complete creation history.
-No new migration is required.
+El staff lee `GET /api/v1/servers/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+a través de Gateway. La agregación UTC acotada reutiliza el índice de creación existente e
+incluye las raíces suspendidas/borradas retenidas. La membresía no es un filtro y no se accede
+a la base de datos de ningún otro servicio. Las marcas de tiempo existentes aportan el historial completo de creación.
+No hace falta ninguna migración nueva.
 
-Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable a five-minute export of
-daily global creation gauges. Provider failure does not gate requests or readiness.
-See the [shared metric contract](../../discordia-infra/docs/contracts/global-metrics-v1.md)
-and [Datadog setup](../../discordia-infra/docs/observability/datadog.md) for the 90-day
-period contract, dashboard, configuration and real Gateway verification.
+Las variables opcionales, solo de backend, `DATADOG_SITE` / `DATADOG_API_KEY` habilitan una exportación cada cinco minutos de
+gauges diarios de creación global. Una falla del proveedor no bloquea los requests ni la readiness.
+Ver el [contrato compartido de métricas](../../discordia-infra/docs/contracts/global-metrics-v1.md)
+y la [configuración de Datadog](../../discordia-infra/docs/observability/datadog.md) para el contrato del período
+de 90 días, el dashboard, la configuración y la verificación real por Gateway.
 
-For local development, Infra's optional `datadog-local` profile selects the fixed
-HTTP emulator using `DATADOG_LOCAL_EMULATOR_ENABLED`. Every environment other than
-`development` rejects that switch, including when intake is disabled. Local exports
-reconcile real owner data every five seconds; production keeps 300 seconds. The
-emulator caches aggregates only and owns no domain persistence or migration.
+Para el desarrollo local, el perfil opcional `datadog-local` de Infra selecciona el emulador
+HTTP fijo usando `DATADOG_LOCAL_EMULATOR_ENABLED`. Todo entorno distinto de
+`development` rechaza ese interruptor, incluso cuando la ingesta está deshabilitada. Las exportaciones locales
+reconcilian los datos reales del dueño cada cinco segundos; producción mantiene 300 segundos. El
+emulador cachea solo agregados y no es dueño de ninguna persistencia de dominio ni migración.
 
-## Server-scoped metrics
+## Métricas por servidor
 
-The [server metrics contract](../../discordia-infra/docs/contracts/server-metrics-v1.md)
-is the canonical boundary and flow. Servers owns immutable first-join history and
-current owner/administrator authority. Communications owns daily activity and
-transactional message counts. Its activity observations use the existing terminal
-fence; scoped purges preserve global aggregate retention. Clients combine the two
-protected reads through Gateway without a new aggregation service.
+El [contrato de métricas de servidor](../../discordia-infra/docs/contracts/server-metrics-v1.md)
+es el límite y el flujo canónicos. Servers es dueño del historial inmutable de primeros ingresos y de la
+autoridad actual de owner/administrador. Communications es dueño de la actividad diaria y de los
+conteos transaccionales de mensajes. Sus observaciones de actividad usan la barrera terminal
+existente; las purgas con alcance preservan la retención de agregados globales. Los clientes combinan las dos
+lecturas protegidas a través de Gateway sin un servicio de agregación nuevo.
 
-### Total membership history
+### Historial del total de miembros
 
-The same authorized read returns `total_members` alongside first joins.
-`server_metrics_repository` counts current membership through its server index
-after successful bootstrap/join/departure/ban changes, in the existing server
-lock and transaction. Bootstrap records its creation-day baseline; later
-transitions sample the database clock after lock acquisition.
-The `(server_id, day)` snapshot key supports bounded range reads plus one prior
-row; reads carry unchanged days forward without scanning all retained history.
-Coverage is independent of first joins and cannot be rewritten by runtime.
-Terminal purge removes snapshots; they contain no user identifiers. The canonical
-contract defines end-date stock semantics, unknown coverage and ordered rollout.
+La misma lectura autorizada devuelve `total_members` junto con los primeros ingresos.
+`server_metrics_repository` cuenta la membresía actual mediante su índice por servidor
+después de los cambios exitosos de bootstrap/ingreso/salida/ban, dentro del bloqueo del servidor
+y la transacción existentes. El bootstrap registra su línea base del día de creación; las
+transiciones posteriores toman el reloj de la base de datos después de adquirir el bloqueo.
+La clave de snapshot `(server_id, day)` admite lecturas de rangos acotados más una fila
+anterior; las lecturas arrastran los días sin cambios sin recorrer todo el historial retenido.
+La cobertura es independiente de los primeros ingresos y el runtime no puede reescribirla.
+La purga terminal elimina los snapshots; no contienen identificadores de usuarios. El contrato
+canónico define la semántica de stock a la fecha final, la cobertura desconocida y el rollout ordenado.
 
-## Forbidden words
+## Palabras prohibidas
 
-Servers owns a versioned list per server. Current owners and administrators read
-and replace it through Gateway; the active-server fence serializes replacement
-with authority and lifecycle changes. Communications reads committed snapshots
-through a separately authenticated internal endpoint. The [contract](forbidden-words.md)
-describes validation, concurrency and deployment.
+Servers es dueño de una lista versionada por servidor. Los owners y administradores actuales la leen
+y la reemplazan a través de Gateway; la barrera del servidor activo serializa el reemplazo
+con los cambios de autoridad y de ciclo de vida. Communications lee snapshots confirmados
+a través de un endpoint interno con autenticación separada. El [contrato](forbidden-words.md)
+describe la validación, la concurrencia y el deploy.
 
-## Custom emojis
+## Emojis personalizados
 
-`community/custom_emojis.py` owns each server's catalog of at most 50 immutable
-emojis (name `^[A-Za-z0-9_]{2,32}$`, PNG/WebP/GIF up to 5 MiB). Any current member
-reads it; uploads and deletions require the owner, `administrator` or the new
-`manage_emojis` grant. `custom_emojis_router.py` validates the multipart name and
-the fully decoded image before the service locks the server. Uploads reuse the
-settings media sequence: a fenced precheck (authority, then capacity, then name),
-rollback, immutable upload, and a fenced final recheck before the insert. Common
-rejections therefore never upload a file; a lost race can orphan one immutable
-object, which is not compensated.
+`community/custom_emojis.py` es dueño del catálogo de cada servidor, de como máximo 50 emojis
+inmutables (nombre `^[A-Za-z0-9_]{2,32}$`, PNG/WebP/GIF de hasta 5 MiB). Cualquier miembro actual
+lo lee; las subidas y los borrados requieren al owner, `administrator` o el nuevo
+grant `manage_emojis`. `custom_emojis_router.py` valida el nombre multipart y
+la imagen completamente decodificada antes de que el servicio bloquee el servidor. Las subidas reutilizan la
+secuencia de medios de la configuración: una verificación previa dentro de la barrera (autoridad, después
+capacidad, después nombre), rollback, subida inmutable y una verificación final dentro de la barrera antes del insert. Por lo tanto,
+los rechazos comunes nunca suben un archivo; una carrera perdida puede dejar huérfano un objeto
+inmutable, que no se compensa.
 
-Deletion removes only the catalog row. Communications keeps message tokens
-`<:name:id>` and stored reactions unchanged; its `POST /internal/v1/custom-emoji-decisions`
-call rejects only new custom reactions. See the
-[custom emoji contract](contracts/custom-emojis-v1.md).
+El borrado elimina solo la fila del catálogo. Communications mantiene sin cambios los tokens de mensaje
+`<:name:id>` y las reacciones guardadas; su llamada `POST /internal/v1/custom-emoji-decisions`
+rechaza solo las reacciones personalizadas nuevas. Ver el
+[contrato de emojis personalizados](contracts/custom-emojis-v1.md).

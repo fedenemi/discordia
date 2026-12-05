@@ -1,96 +1,96 @@
-# Server invitations: decisions and request flow
+# Invitaciones a servidores: decisiones y flujo de requests
 
-Status: accepted. Servers owns these rules; Users and Gateway supply current identity.
+Estado: aceptada. Servers es dueño de estas reglas; Users y Gateway aportan la identidad actual.
 
-## Context
+## Contexto
 
-Members need a shareable link that lets someone else attempt to join a server.
-Such a link is a bearer capability: whoever holds it can try to join, so it must
-resist guessing, must not be recoverable from storage, and must stop working
-when it expires, runs out of uses, or is revoked. A valid login session only
-identifies the caller; it says nothing about who may create, list, or revoke a
-server's invitations. Revocation and redemption can race, so both need a
-defined order against the same current database state.
+Los miembros necesitan un link compartible que le permita a otra persona intentar unirse a un servidor.
+Ese link es una capacidad bearer: quien lo tenga puede intentar unirse, así que debe
+resistir que lo adivinen, no debe poder recuperarse desde el almacenamiento y debe dejar de funcionar
+cuando vence, se queda sin usos o se revoca. Una sesión de login válida solo
+identifica a quien llama; no dice nada sobre quién puede crear, listar o revocar las
+invitaciones de un servidor. La revocación y el canje pueden competir, así que ambos necesitan un
+orden definido frente al mismo estado actual de la base de datos.
 
-## Decision
+## Decisión
 
-Servers owns invitations and decides every request from its own membership and
-role data, never from login state alone. The owner and members with
-`administrator` manage every invitation of a server; members with
-`create_invites` create invitations and manage their own. An invitation is a
-random 32-byte bearer, returned once in the URL fragment and stored only as a
-SHA-256 hash. The sections below give the details.
+Servers es dueño de las invitaciones y decide cada request a partir de sus propios datos de membresía y
+roles, nunca solo a partir del estado de login. El owner y los miembros con
+`administrator` gestionan todas las invitaciones de un servidor; los miembros con
+`create_invites` crean invitaciones y gestionan las propias. Una invitación es un
+bearer aleatorio de 32 bytes, que se devuelve una sola vez en el fragmento de la URL y se guarda solo como un
+hash SHA-256. Las secciones siguientes dan los detalles.
 
-## Authentication is not permission
+## Autenticación no es permiso
 
-Gateway verifies the access JWT and asks Users whether its login session is still
-valid. Servers checks the Gateway ingress credential before trusting its user header.
-Then Servers reads membership and role grants from its own database. Neither global
-staff status nor a user ID in a client payload grants invitation authority.
+Gateway verifica el JWT de acceso y le pregunta a Users si su sesión de login sigue siendo
+válida. Servers verifica la credencial de ingreso de Gateway antes de confiar en su header de usuario.
+Después Servers lee la membresía y los grants de roles desde su propia base de datos. Ni el estado global
+de staff ni un ID de usuario en un payload del cliente otorgan autoridad sobre invitaciones.
 
-A **login session** is a Users record lasting up to seven days. A **database session**
-is a short-lived transaction resource for one operation. An **invitation** is a
-shareable capability to attempt a join; it does not log anyone in.
+Una **sesión de login** es un registro de Users que dura hasta siete días. Una **sesión de base de datos**
+es un recurso transaccional de vida corta para una sola operación. Una **invitación** es una
+capacidad compartible para intentar unirse; no inicia la sesión de nadie.
 
-See the Users [authentication](../../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
-and [session lifecycle](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
-decisions for signing keys, refresh rotation, storage, and immediate logout checks.
+Ver las decisiones de Users sobre [autenticación](../../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
+y [ciclo de vida de la sesión](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
+para claves de firma, rotación de refresh, almacenamiento y verificaciones inmediatas de logout.
 
-## Permission policy
+## Política de permisos
 
-| Current caller | Create | List and revoke |
+| Quien llama actualmente | Crear | Listar y revocar |
 | --- | --- | --- |
-| Server owner or member with `administrator` | Yes | All invitations in that server |
-| Member with `create_invites` | Yes | Their own invitations |
-| Anyone else | No | No |
+| Owner del servidor o miembro con `administrator` | Sí | Todas las invitaciones de ese servidor |
+| Miembro con `create_invites` | Sí | Sus propias invitaciones |
+| Cualquier otra persona | No | No |
 
-The default Member role already grants `create_invites`. Ownership follows the
-current owner membership, not the original creator. We avoid inventing a new
-`manage_invites` permission and prevent ordinary members from revoking each other's
-links. Every request rechecks authority; a creator who leaves loses management access.
-Existing invitations remain usable until their own expiry, exhaustion, or revocation;
-logout or the creator's departure does not itself revoke them.
+El rol Member predeterminado ya otorga `create_invites`. La propiedad sigue a la
+membresía actual del owner, no a quien creó originalmente el servidor. Evitamos inventar un nuevo
+permiso `manage_invites` e impedimos que los miembros comunes revoquen los links
+de otros. Cada request vuelve a verificar la autoridad; quien creó una invitación y se va pierde el acceso de gestión.
+Las invitaciones existentes siguen siendo usables hasta su propio vencimiento, agotamiento o revocación;
+el logout o la salida de quien la creó no las revoca por sí mismos.
 
-## Link and storage choices
+## Decisiones sobre el link y el almacenamiento
 
-- Generate 32 cryptographically random bytes; encode them as 43 Base64URL characters.
-- Store only SHA-256 of the **decoded bytes**, protected by the existing unique constraint.
-  Random tokens resist guessing; passwords need a slower hash because humans choose them.
-- Return `INVITATIONS_LANDING_URL#token=<bearer>` once, after commit. No JWT is needed:
-  expiry, use counts, and revocation require current database state anyway.
-- Use configured HTTPS, never the request Host header. HTTP is allowed for loopback
-  development or the exact `INVITATIONS_ALLOWED_LAN_IPV4` local testing opt-in.
-  Infra discovers host ownership; Servers validates the exact host and forbids
-  the opt-in in production. Credentials, queries, and existing fragments remain rejected.
-- A fragment is not sent in the initial frontend HTTP request. It is still a secret:
-  the future client must remove it from the address bar after capture, avoid analytics/logs,
-  retain it only as needed through login, and submit redemption in a request body.
-- Creation returns `Cache-Control: no-store`; lists expose metadata, never bearer/hash.
-  A lost response cannot be replayed from a hash. Retrying creates another link; list
-  and revoke the unused one. We accept that cost instead of storing recoverable secrets.
+- Generar 32 bytes criptográficamente aleatorios; codificarlos como 43 caracteres Base64URL.
+- Guardar solo el SHA-256 de los **bytes decodificados**, protegido por la restricción de unicidad existente.
+  Los tokens aleatorios resisten que los adivinen; las contraseñas necesitan un hash más lento porque las eligen personas.
+- Devolver `INVITATIONS_LANDING_URL#token=<bearer>` una sola vez, después del commit. No hace falta un JWT:
+  el vencimiento, la cantidad de usos y la revocación requieren igual el estado actual de la base de datos.
+- Usar el HTTPS configurado, nunca el header Host del request. Se permite HTTP para el desarrollo
+  en loopback o para el opt-in exacto de pruebas locales `INVITATIONS_ALLOWED_LAN_IPV4`.
+  Infra descubre a quién pertenece el host; Servers valida el host exacto y prohíbe
+  el opt-in en producción. Las credenciales, las queries y los fragmentos existentes siguen rechazándose.
+- Un fragmento no se envía en el request HTTP inicial al frontend. Igual es un secreto:
+  el futuro cliente debe quitarlo de la barra de direcciones después de capturarlo, evitar analytics/logs,
+  conservarlo solo lo necesario durante el login y enviar el canje en el body de un request.
+- La creación devuelve `Cache-Control: no-store`; los listados exponen metadatos, nunca el bearer ni el hash.
+  Una respuesta perdida no puede reproducirse a partir de un hash. Reintentar crea otro link; se lista
+  y se revoca el que no se usa. Aceptamos ese costo en lugar de guardar secretos recuperables.
 
-## Public API
+## API pública
 
-All paths are below `/api/v1/servers/{server_id}/invitations` and require Gateway auth.
+Todas las rutas están bajo `/api/v1/servers/{server_id}/invitations` y requieren autenticación de Gateway.
 
-| Method | Input | Success |
+| Método | Entrada | Éxito |
 | --- | --- | --- |
-| POST | `{ "expires_at": null, "max_uses": null }`; both fields optional | 201 with `invitation` metadata and one-time `invite_url` |
-| GET | `limit` 1–100, default 50; optional invitation UUID `cursor` | 200 with `invitations` and nullable `next_cursor` |
-| DELETE `/{invitation_id}` | No body | 204, including an already-revoked accessible row |
+| POST | `{ "expires_at": null, "max_uses": null }`; ambos campos opcionales | 201 con los metadatos de `invitation` y un `invite_url` de un solo uso |
+| GET | `limit` 1–100, 50 por defecto; `cursor` opcional con el UUID de una invitación | 200 con `invitations` y `next_cursor` que puede ser null |
+| DELETE `/{invitation_id}` | Sin body | 204, incluso para una fila accesible ya revocada |
 
-Explicit expiry requires a timezone and must be later than the time checked after
-locking. At the exact deadline the link is expired. A use limit is a strict integer
-from 1 through 2,147,483,647. Null means unlimited; zero is invalid.
+Un vencimiento explícito requiere zona horaria y debe ser posterior al momento verificado después de
+tomar el lock. En el instante exacto del vencimiento el link ya está vencido. Un límite de usos es un entero estricto
+de 1 a 2.147.483.647. Null significa ilimitado; cero es inválido.
 
-Active means `revoked_at` is null, expiry is absent or in the future, and uses remain.
-Pagination orders by `(created_at, id)` using the existing index. The cursor's row may
-be expired/revoked but must still be manageable by the caller. Pages are current reads,
-not a frozen snapshot. Authorization is rechecked for each page; in-flight reads are
-not retroactively cancelled. Invalid input is 422; inaccessible resources/permissions
-share 404. Missing link configuration makes only POST return 503.
+Activa significa que `revoked_at` es null, que el vencimiento no existe o está en el futuro y que quedan usos.
+La paginación ordena por `(created_at, id)` usando el índice existente. La fila del cursor puede
+estar vencida o revocada, pero quien llama todavía tiene que poder gestionarla. Las páginas son lecturas actuales,
+no un snapshot congelado. La autorización se vuelve a verificar en cada página; las lecturas en curso
+no se cancelan retroactivamente. Una entrada inválida da 422; los recursos o permisos inaccesibles
+comparten el 404. Si falta la configuración del link, solo POST devuelve 503.
 
-## Transaction walkthrough
+## Recorrido de la transacción
 
 ```text
 create: Gateway identity → lock server → check current authority
@@ -99,73 +99,73 @@ revoke: Gateway identity → lock server → check current authority
         → lock invitation → set first revoked_at → commit → 204
 ```
 
-The application service owns these steps and commit timing; its repository owns SQL.
-The request dependency closes the database session and rolls back unfinished work.
-Do not publish a link or acknowledge revocation before commit succeeds.
+El servicio de aplicación es dueño de estos pasos y del momento del commit; su repositorio es dueño del SQL.
+La dependencia del request cierra la sesión de base de datos y hace rollback del trabajo sin terminar.
+No publiques un link ni confirmes una revocación antes de que el commit tenga éxito.
 
-Redemption uses the same **server, then invitation** lock order, checks current
-validity after locking, and commits use count plus membership together. A join ordered
-first may succeed; revocation ordered first blocks the join. Revocation never removes
-existing members. Future role, ownership, membership and ban writers must cooperate
-with the server lock for mutation authorization to remain ordered.
+El canje usa el mismo orden de locks **servidor, después invitación**, verifica la
+validez actual después de tomar los locks y commitea juntos el conteo de usos y la membresía. Un join ordenado
+primero puede tener éxito; una revocación ordenada primero bloquea el join. La revocación nunca quita
+miembros existentes. Los futuros escritores de roles, propiedad, membresía y bans deben cooperar
+con el lock del servidor para que la autorización de mutaciones siga ordenada.
 
-RabbitMQ adds no value to this synchronous, single-database decision. A queue could
-only delay revocation. Joining records a separate membership event for Notifications;
-see the [redemption decision](0003-invitation-redemption.md).
+RabbitMQ no aporta valor a esta decisión sincrónica sobre una sola base de datos. Una cola solo podría
+demorar la revocación. Unirse registra un evento de membresía separado para Notifications;
+ver la [decisión sobre el canje](0003-invitation-redemption.md).
 
-## Verification and boundaries
+## Verificación y límites
 
-The policy and real PostgreSQL tests cover permission changes, scope isolation,
-expiry, limits, pagination, rollback, and both revocation/redemption orderings. The
-older test-only redemption probe establishes lock ordering; the real join endpoint
-and its ban, membership, and event tests are documented in the
-[redemption decision](0003-invitation-redemption.md). Client landing screens remain
-separate work.
+La política y los tests con PostgreSQL real cubren cambios de permisos, aislamiento de alcance,
+vencimiento, límites, paginación, rollback y ambos órdenes de revocación/canje. La
+prueba de canje anterior, solo para tests, establece el orden de locks; el endpoint real de join
+y sus tests de ban, membresía y eventos están documentados en la
+[decisión sobre el canje](0003-invitation-redemption.md). Las pantallas de llegada de los clientes siguen
+siendo trabajo aparte.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión anterior no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento enlazado ya rechaza;
+el motivo se toma de ahí. **Comparable** marca una opción técnicamente comparable
+descartada por la restricción citada; el repositorio no registra que se haya
+evaluado cuando se tomó la decisión.
 
-- **Recorded — a signed JWT as the invitation link.** Expiry, use counts and
-  revocation need current database state on every attempt, so a self-contained
-  token adds nothing ("Link and storage choices").
-- **Recorded — storing the bearer in a recoverable form so a lost creation
-  response can be replayed.** Only the SHA-256 of the decoded bytes is stored. A
-  retry creates another link, and the unused one is listed and revoked. The
-  record accepts that cost instead of keeping recoverable secrets.
-- **Recorded — a slow password hash for the token.** The token is 32 random
-  bytes, which resists guessing; slower hashes exist for secrets that people
-  choose.
-- **Recorded — a new `manage_invites` permission.** Creation reuses
-  `create_invites`. Listing and revoking are scoped by owner or `administrator`
-  authority, or else to the caller's own links, so ordinary members cannot revoke
-  each other's invitations ("Permission policy").
-- **Recorded — building the link from the request `Host` header.** The link uses
-  the configured `INVITATIONS_LANDING_URL`. HTTP is accepted only for loopback or
-  the exact local-testing opt-in, which is forbidden in production.
-- **Recorded — revoking through RabbitMQ.** Revocation is a synchronous decision
-  in one database; a queue could only delay it ("Transaction walkthrough").
-- **Comparable — carrying the bearer in the URL path or query string.** The
-  record puts it in the fragment because a fragment is not sent in the initial
-  frontend HTTP request, and it requires redemption in a request body with no
-  analytics or log capture. A path or query value would reach the web origin on
-  the first load.
+- **Registrada — un JWT firmado como link de invitación.** El vencimiento, la cantidad de usos y
+  la revocación necesitan el estado actual de la base de datos en cada intento, así que un token
+  autocontenido no agrega nada ("Decisiones sobre el link y el almacenamiento").
+- **Registrada — guardar el bearer en una forma recuperable para poder reproducir una respuesta
+  de creación perdida.** Solo se guarda el SHA-256 de los bytes decodificados. Un
+  reintento crea otro link, y el que no se usa se lista y se revoca. El
+  registro acepta ese costo en lugar de conservar secretos recuperables.
+- **Registrada — un hash lento de contraseñas para el token.** El token son 32 bytes
+  aleatorios, que resisten que los adivinen; los hashes más lentos existen para secretos que eligen
+  las personas.
+- **Registrada — un nuevo permiso `manage_invites`.** La creación reutiliza
+  `create_invites`. El listado y la revocación se limitan por la autoridad de owner o de `administrator`,
+  o si no a los propios links de quien llama, así que los miembros comunes no pueden revocar
+  las invitaciones de otros ("Política de permisos").
+- **Registrada — armar el link a partir del header `Host` del request.** El link usa
+  el `INVITATIONS_LANDING_URL` configurado. Se acepta HTTP solo para loopback o
+  el opt-in exacto de pruebas locales, que está prohibido en producción.
+- **Registrada — revocar a través de RabbitMQ.** La revocación es una decisión sincrónica
+  en una sola base de datos; una cola solo podría demorarla ("Recorrido de la transacción").
+- **Comparable — llevar el bearer en el path de la URL o en el query string.** El
+  registro lo pone en el fragmento porque un fragmento no se envía en el request HTTP inicial
+  al frontend, y exige el canje en el body de un request sin captura en
+  analytics ni logs. Un valor en el path o en la query llegaría al origen web en
+  la primera carga.
 
-## Consequences
+## Consecuencias
 
-- The bearer is revealed once, after commit. A lost creation response cannot be
-  replayed; the caller creates another link and revokes the unused one.
-- Invitations outlive logout and their creator's departure; only expiry,
-  exhaustion, or revocation ends them. A creator who leaves loses management
-  access because every request rechecks current authority.
-- Revocation never removes members who already joined; a join ordered before the
-  revocation may succeed.
-- Future role, ownership, membership, and ban writers must take the same server
-  lock for mutation authorization to stay ordered.
-- Without link configuration only POST is unavailable (`503`); listing and
-  revocation keep working. Client landing screens remain separate work.
+- El bearer se revela una sola vez, después del commit. Una respuesta de creación perdida no puede
+  reproducirse; quien llama crea otro link y revoca el que no se usa.
+- Las invitaciones sobreviven al logout y a la salida de quien las creó; solo el vencimiento,
+  el agotamiento o la revocación las terminan. Quien las creó y se va pierde el acceso
+  de gestión porque cada request vuelve a verificar la autoridad actual.
+- La revocación nunca quita a los miembros que ya se unieron; un join ordenado antes de la
+  revocación puede tener éxito.
+- Los futuros escritores de roles, propiedad, membresía y bans deben tomar el mismo lock
+  del servidor para que la autorización de mutaciones siga ordenada.
+- Sin configuración del link solo POST queda no disponible (`503`); el listado y la
+  revocación siguen funcionando. Las pantallas de llegada de los clientes siguen siendo trabajo aparte.
