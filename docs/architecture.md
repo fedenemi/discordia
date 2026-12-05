@@ -1,39 +1,39 @@
-# Backoffice architecture
+# Arquitectura del Backoffice
 
-## Purpose and ownership
+## Propósito y propiedad
 
-Backoffice is the React application for Discordia staff. It consumes backend APIs
-only through Gateway. Users owns accounts and sessions; the service that owns an
-administrative operation must authorize it against current trusted staff identity.
+El Backoffice es la aplicación React para el staff de Discordia. Consume las APIs del backend
+solo a través del Gateway. Users es dueño de las cuentas y las sesiones; el servicio dueño de una
+operación administrativa tiene que autorizarla contra la identidad de staff actual y confiable.
 
-## Code boundaries
+## Fronteras del código
 
-- `src/app`: router and global composition. `/login` is public; administrative routes
-  live under `SessionGate`. The overview, `/servers`, `/users` and the dossiers at
-  `/servers/:serverId` and `/users/:userId` reuse the administrative layout.
-- `src/pages`: route composition and UI. No page sends raw HTTP requests.
-- `src/features/auth`: session subscription, route guard and safe UI messages.
-- `src/lib/auth`: session lifecycle and runtime validation of Users responses.
-- `src/lib/api/http.ts`: bounded Gateway transport and stable `ApiError` categories.
-- `src/lib/api/client.ts`: the authenticated client future administrative features use.
-- `src/lib/config`: validated public configuration; never service credentials.
-- `src/components/ui`: shared Backoffice chrome, including the header reused by
-  login, session feedback and administration. Its monochrome styles are independent
-  of the public clients. `AdministrationLayout` shares navigation, logout and session
-  feedback between the overview and administrative directories.
-- `src/features/users`: staff account directory, cursor/filter state, runtime response
-  validation and confirmed suspension and reactivation. It reuses the authenticated client without
-  owning auth. UUID selection remains available from the overview.
-- `src/features/servers`: staff directory adapter, runtime response validation,
-  cursor/search state, display, and confirmed suspension and deletion. It never owns
-  authentication, membership counts, access enforcement or cross-service cleanup.
-- `src/features/investigations`: user and server dossiers composed from independent
-  Users, Servers and Communications reads, with runtime validation and reused
-  suspension/deletion panels; no authorization, aggregation or persistence.
-- `src/features/metrics`: independent metric reads, UTC period selection, runtime
-  contract validation and optional signed Datadog iframe; no auth or aggregation ownership.
+- `src/app`: router y composición global. `/login` es pública; las rutas administrativas
+  viven bajo `SessionGate`. La vista general, `/servers`, `/users` y los expedientes en
+  `/servers/:serverId` y `/users/:userId` reutilizan el layout administrativo.
+- `src/pages`: composición de rutas y UI. Ninguna página envía solicitudes HTTP crudas.
+- `src/features/auth`: suscripción a la sesión, guard de rutas y mensajes seguros para la UI.
+- `src/lib/auth`: ciclo de vida de la sesión y validación en runtime de las respuestas de Users.
+- `src/lib/api/http.ts`: transporte acotado hacia el Gateway y categorías estables de `ApiError`.
+- `src/lib/api/client.ts`: el cliente autenticado que usan las futuras funcionalidades administrativas.
+- `src/lib/config`: configuración pública validada; nunca credenciales de servicios.
+- `src/components/ui`: el marco compartido del Backoffice, incluido el header reutilizado por
+  el login, el feedback de sesión y la administración. Sus estilos monocromáticos son independientes
+  de los clientes públicos. `AdministrationLayout` comparte la navegación, el logout y el feedback
+  de sesión entre la vista general y los directorios administrativos.
+- `src/features/users`: directorio de cuentas del staff, estado de cursor/filtros, validación en runtime
+  de las respuestas y suspensión y reactivación confirmadas. Reutiliza el cliente autenticado sin
+  ser dueño de la auth. La selección por UUID sigue disponible desde la vista general.
+- `src/features/servers`: adaptador del directorio de staff, validación en runtime de las respuestas,
+  estado de cursor/búsqueda, presentación, y suspensión y eliminación confirmadas. Nunca es dueño de
+  la autenticación, la cantidad de miembros, la aplicación del acceso ni la limpieza entre servicios.
+- `src/features/investigations`: expedientes de usuarios y servidores compuestos a partir de lecturas
+  independientes de Users, Servers y Communications, con validación en runtime y paneles de
+  suspensión/eliminación reutilizados; sin autorización, agregación ni persistencia.
+- `src/features/metrics`: lecturas de métricas independientes, selección de período en UTC, validación
+  en runtime del contrato e iframe firmado opcional de Datadog; sin propiedad de la auth ni de la agregación.
 
-## Session flow
+## Flujo de la sesión
 
 ```mermaid
 sequenceDiagram
@@ -61,211 +61,211 @@ sequenceDiagram
     Users-->>Browser: rotated credentials or confirmed logout
 ```
 
-Reload restores through the cookie before showing protected UI. Non-staff responses
-are denied and their session is revoked. Same-tab refreshes coalesce; browser locks
-serialize same-origin cookie mutations. A non-secret storage marker clears stale
-UI in other tabs. It does not grant permissions. See
-[ADR 0001](adr/0001-browser-staff-session.md) for alternatives and limitations.
+La recarga restaura mediante la cookie antes de mostrar la UI protegida. Las respuestas de quienes no son staff
+se rechazan y su sesión se revoca. Los refrescos en la misma pestaña se agrupan; los locks del navegador
+serializan las mutaciones de cookies del mismo origen. Un marcador no secreto en el almacenamiento limpia la UI
+desactualizada en otras pestañas. No otorga permisos. Consultá el
+[ADR 0001](adr/0001-browser-staff-session.md) para las alternativas y las limitaciones.
 
-## Consumed contract
+## Contrato consumido
 
-| Operation     | Gateway path                             | Result                                                |
-| ------------- | ---------------------------------------- | ----------------------------------------------------- |
-| Login         | `POST /api/v1/users/sessions`            | 201; cookie plus access/expiry/identity JSON          |
-| Login, 2FA    | `POST /api/v1/users/sessions`            | 202; `two_factor_required`, `challenge`, `expires_at` |
-| Second factor | `POST /api/v1/users/sessions/two-factor` | 201; the same session JSON and cookie as a login      |
-| Restore/renew | `POST /api/v1/users/sessions/refresh`    | 200; rotated cookie plus current identity             |
-| Logout        | `DELETE /api/v1/users/sessions/current`  | 204; revokes current cookie session and clears cookie |
+| Operación         | Ruta en el Gateway                       | Resultado                                                   |
+| ----------------- | ---------------------------------------- | ----------------------------------------------------------- |
+| Login             | `POST /api/v1/users/sessions`            | 201; cookie más JSON de acceso/vencimiento/identidad        |
+| Login, 2FA        | `POST /api/v1/users/sessions`            | 202; `two_factor_required`, `challenge`, `expires_at`       |
+| Segundo factor    | `POST /api/v1/users/sessions/two-factor` | 201; el mismo JSON de sesión y la misma cookie que un login |
+| Restaurar/renovar | `POST /api/v1/users/sessions/refresh`    | 200; cookie rotada más la identidad actual                  |
+| Logout            | `DELETE /api/v1/users/sessions/current`  | 204; revoca la sesión de la cookie actual y borra la cookie |
 
-Cookie lifecycle calls include credentials, with no JSON refresh token or access-token
-requirement. Login sends `email`, `password`, `refresh_token_delivery: "cookie"`.
-Users defines the response schema in its session transport; `contract.ts` validates
-that consumed shape, including boolean `is_staff`, IDs, token and expiry metadata.
-The browser never calls Users' internal validation route.
+Las llamadas del ciclo de vida de la cookie incluyen credenciales, sin refresh token en JSON ni requisito de
+access token. El login envía `email`, `password`, `refresh_token_delivery: "cookie"`.
+Users define el esquema de respuesta en su transporte de sesión; `contract.ts` valida
+esa forma consumida, incluidos el booleano `is_staff`, los IDs, el token y los metadatos de vencimiento.
+El navegador nunca llama a la ruta interna de validación de Users.
 
-When the account has two-factor authentication, Users answers the password with a
-challenge instead of a session. `contract.ts` recognizes it by `two_factor_required`
-and rejects one that also carries credentials. The login screen then asks for the
-6-digit authenticator code or, on request, a single-use recovery code, and sends
-`challenge` with exactly one of `totp_code` or `recovery_code`. The challenge keeps
-the cookie delivery chosen at the password step and is held only in the session
-store's memory. The resulting session passes the same staff check as any login.
-Users' [two-factor contract](../../discordia-users/docs/two-factor-authentication.md)
-owns expiry, the five-attempt limit, replay protection and recovery-code consumption.
+Cuando la cuenta tiene autenticación de dos factores, Users responde a la contraseña con un
+challenge en lugar de una sesión. `contract.ts` lo reconoce por `two_factor_required`
+y rechaza uno que además lleve credenciales. Después, la pantalla de login pide el
+código de 6 dígitos del autenticador o, a pedido, un código de recuperación de un solo uso, y envía
+`challenge` con exactamente uno de `totp_code` o `recovery_code`. El challenge conserva
+la entrega por cookie elegida en el paso de la contraseña y se mantiene solo en la memoria del
+store de sesión. La sesión resultante pasa el mismo chequeo de staff que cualquier login.
+El [contrato de dos factores](../../discordia-users/docs/two-factor-authentication.md) de Users
+es dueño del vencimiento, el límite de cinco intentos, la protección contra repeticiones y el consumo de códigos de recuperación.
 
-| Failure                                             | Shared behavior                                                   |
-| --------------------------------------------------- | ----------------------------------------------------------------- |
-| Login 401 `invalid_credentials`                     | Show generic credential rejection                                 |
-| Second factor 401 `invalid_two_factor_code`, 422    | Keep the challenge; ask for another code                          |
-| Second factor 429 from Gateway (no Users code)      | Keep the challenge; ask staff to wait before another attempt      |
-| Second factor 401 `invalid_two_factor_challenge`    | Drop the challenge; return to the password step                   |
-| Second factor 429 `two_factor_attempts_exceeded`    | Drop the challenge; return to the password step                   |
-| Second factor 503, network/timeout, malformed 201   | Drop the challenge, never replay; return to the password step     |
-| Protected 401 `invalid_session`                     | One shared renewal, one replay; clear auth on another rejection   |
-| Refresh 401                                         | Clear local auth; do not replay a single-use refresh              |
-| 403                                                 | Propagate rejection; no automatic renewal or logout               |
-| Refresh 403 `untrusted_origin`                      | Block panel and explain configuration error                       |
-| 503, network/timeout, malformed successful response | Report failure; preserve existing credentials; no mutation replay |
-| Failed logout                                       | Report unconfirmed revocation and allow retry                     |
+| Falla                                                | Comportamiento compartido                                                       |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Login 401 `invalid_credentials`                      | Mostrar un rechazo genérico de credenciales                                     |
+| Segundo factor 401 `invalid_two_factor_code`, 422    | Conservar el challenge; pedir otro código                                       |
+| Segundo factor 429 del Gateway (sin código de Users) | Conservar el challenge; pedirle al staff que espere antes de otro intento       |
+| Segundo factor 401 `invalid_two_factor_challenge`    | Descartar el challenge; volver al paso de la contraseña                         |
+| Segundo factor 429 `two_factor_attempts_exceeded`    | Descartar el challenge; volver al paso de la contraseña                         |
+| Segundo factor 503, red/timeout, 201 mal formado     | Descartar el challenge, nunca repetir; volver al paso de la contraseña          |
+| 401 protegido `invalid_session`                      | Una renovación compartida, una repetición; limpiar la auth ante otro rechazo    |
+| Refresh 401                                          | Limpiar la auth local; no repetir un refresh de un solo uso                     |
+| 403                                                  | Propagar el rechazo; sin renovación ni logout automáticos                       |
+| Refresh 403 `untrusted_origin`                       | Bloquear el panel y explicar el error de configuración                          |
+| 503, red/timeout, respuesta exitosa mal formada      | Informar la falla; conservar las credenciales existentes; no repetir mutaciones |
+| Logout fallido                                       | Informar la revocación no confirmada y permitir reintentar                      |
 
-## User suspension
+## Suspensión de usuarios
 
-Administration accepts a complete UUID and reviews the fixed target before sending
-the bodyless `POST /api/v1/users/admin/{id}/suspensions` through `apiRequest`.
-Users authorizes staff and atomically owns suspension, audit, session revocations
-and outbox events. The empty `204` confirms suspension, including an already-suspended
-target. The UI reports that command result; it does not poll for later state changes.
+La administración acepta un UUID completo y revisa el objetivo fijo antes de enviar
+el `POST /api/v1/users/admin/{id}/suspensions` sin cuerpo a través de `apiRequest`.
+Users autoriza al staff y es dueño de forma atómica de la suspensión, la auditoría, las revocaciones de sesiones
+y los eventos del outbox. El `204` vacío confirma la suspensión, incluso de un objetivo
+ya suspendido. La UI informa el resultado de ese comando; no consulta periódicamente cambios de estado posteriores.
 
-Cancel sends nothing, pending submission disables both actions, and unmount aborts
-client work without claiming to undo a server commit. Safe 401/403/404/422/503 errors
-never display upstream bodies. An uncertain network or malformed-response outcome
-requires deliberate reconfirmation. Session renewal/rejection remains shared policy.
+Cancel no envía nada, un envío pendiente deshabilita ambas acciones y el desmontaje aborta
+el trabajo del cliente sin afirmar que deshace un commit en el servidor. Los errores seguros 401/403/404/422/503
+nunca muestran cuerpos del upstream. Un resultado incierto de red o de respuesta mal formada
+requiere una nueva confirmación deliberada. La renovación/rechazo de la sesión sigue siendo una política compartida.
 
-New protected requests fail synchronously through Users/Gateway. Existing socket
-eviction follows the backend's asynchronous revocation events; the UI does not wait
-for or promise immediate socket closure. See [ADR 0002](adr/0002-confirmed-user-suspension.md).
-The user directory supplies account discovery and reuses this confirmation with
-a fixed UUID and the returned name/email snapshot. The overview still accepts a
-known UUID.
+Las nuevas solicitudes protegidas fallan de forma sincrónica a través de Users/Gateway. La expulsión de los sockets
+existentes sigue los eventos asincrónicos de revocación del backend; la UI no espera
+ni promete el cierre inmediato de los sockets. Consultá el [ADR 0002](adr/0002-confirmed-user-suspension.md).
+El directorio de usuarios provee el descubrimiento de cuentas y reutiliza esta confirmación con
+un UUID fijo y el snapshot de nombre/email devuelto. La vista general sigue aceptando un
+UUID conocido.
 
-## User reactivation
+## Reactivación de usuarios
 
-A suspended row in the user directory, or a suspended account in its dossier, offers
-Reactivate. `UserReactivation` shows the fixed name, email and UUID snapshot and sends
-the bodyless `POST /api/v1/users/admin/{id}/reactivations` through `apiRequest` only
-after explicit confirmation. Users authorizes staff and owns the status transition
-and its audit entry. The empty `204` confirms that the account may sign in, including
-an account that was already active. Sessions revoked by the suspension stay invalid,
-so the confirmation tells staff that the user must sign in again.
+Una fila suspendida en el directorio de usuarios, o una cuenta suspendida en su expediente, ofrece
+Reactivate. `UserReactivation` muestra el snapshot fijo de nombre, email y UUID y envía
+el `POST /api/v1/users/admin/{id}/reactivations` sin cuerpo a través de `apiRequest` solo
+después de una confirmación explícita. Users autoriza al staff y es dueño de la transición de estado
+y de su entrada de auditoría. El `204` vacío confirma que la cuenta puede iniciar sesión, incluso
+una cuenta que ya estaba activa. Las sesiones revocadas por la suspensión siguen siendo inválidas,
+así que la confirmación le indica al staff que el usuario tiene que volver a iniciar sesión.
 
-The command follows the suspension rules: Cancel sends nothing, a synchronous guard
-and disabled controls prevent duplicate submission, unmount aborts client work without
-claiming to undo a server commit, safe 401/403/404/422/503 messages never display
-upstream bodies, and an uncertain outcome requires deliberate reconfirmation. There is
-no UUID entry step, because only an account already read as suspended can be selected.
+El comando sigue las reglas de la suspensión: Cancel no envía nada, una guarda sincrónica
+y los controles deshabilitados evitan los envíos duplicados, el desmontaje aborta el trabajo del cliente sin
+afirmar que deshace un commit en el servidor, los mensajes seguros 401/403/404/422/503 nunca muestran
+cuerpos del upstream, y un resultado incierto requiere una nueva confirmación deliberada. No hay
+paso de ingreso de UUID, porque solo se puede seleccionar una cuenta ya leída como suspendida.
 
-## Staff user directory
+## Directorio de usuarios del staff
 
-`/users` is staff-gated and reads `GET /api/v1/users/admin` through `apiRequest`.
-`directory.ts` validates the consumed `id`, `email`, `name`, `status`, timezone-bearing
-`created_at` and `next_cursor`. Registration dates display in UTC. Users owns the
-literal email-or-name prefix, combined state filter and descending creation/UUID
-order; see its [contract](../../discordia-users/README.md#administrative-user-listing).
+`/users` está restringida al staff y lee `GET /api/v1/users/admin` a través de `apiRequest`.
+`directory.ts` valida los campos consumidos `id`, `email`, `name`, `status`, `created_at`
+con zona horaria y `next_cursor`. Las fechas de registro se muestran en UTC. Users es dueño del
+prefijo literal de email o nombre, del filtro de estado combinado y del orden descendente por
+creación/UUID; consultá su [contrato](../../discordia-users/README.md#listado-administrativo-de-usuarios).
 
-Search submits explicitly. Each request reads at most 50 rows; Next/Previous keeps
-cursor history rather than cached pages or a total. Query changes immediately hide
-previous rows, abort superseded reads and ignore late results. Failed continuation
-offers a first-page restart; other failures offer deliberate retry with safe messages.
-A 403 never independently clears auth or renews credentials.
+La búsqueda se envía explícitamente. Cada solicitud lee como máximo 50 filas; Next/Previous conserva
+el historial de cursores en lugar de páginas cacheadas o un total. Los cambios en la consulta ocultan de inmediato
+las filas anteriores, abortan las lecturas reemplazadas e ignoran los resultados tardíos. Una continuación fallida
+ofrece un reinicio en la primera página; las otras fallas ofrecen un reintento deliberado con mensajes seguros.
+Un 403 nunca limpia la auth ni renueva las credenciales por sí solo.
 
-Selecting an active row reuses suspension confirmation, and selecting a suspended
-row opens reactivation confirmation; either disables directory selection until
-cancel/completion. A confirmed command refetches page one with the applied filters:
-a changed account may disappear from the filtered state or invalidate an anchor. A
-refresh failure cannot change a confirmed command into a failed one. Changes made by
-other staff sessions arrive through [live updates](#live-updates). No polling or
-optimistic account copy is added. See [ADR 0004](adr/0004-staff-user-directory.md).
+Seleccionar una fila activa reutiliza la confirmación de suspensión, y seleccionar una fila suspendida
+abre la confirmación de reactivación; cualquiera de las dos deshabilita la selección en el directorio hasta
+la cancelación/finalización. Un comando confirmado vuelve a consultar la página uno con los filtros aplicados:
+una cuenta cambiada puede desaparecer del estado filtrado o invalidar un ancla. Una
+falla en el refresco no puede convertir un comando confirmado en uno fallido. Los cambios hechos por
+otras sesiones de staff llegan mediante las [actualizaciones en vivo](#actualizaciones-en-vivo). No se agrega consulta periódica ni
+copia optimista de la cuenta. Consultá el [ADR 0004](adr/0004-staff-user-directory.md).
 
-## Staff server directory
+## Directorio de servidores del staff
 
-`/servers` lives under the existing `SessionGate`. `features/servers/servers.ts`
-uses `apiRequest` for `GET /api/v1/servers/admin?q=...&limit=20&cursor=...`.
-Servers authorizes the current staff identity from Gateway before reading data.
-This is the global directory, not the current user's server navigation.
+`/servers` vive bajo el `SessionGate` existente. `features/servers/servers.ts`
+usa `apiRequest` para `GET /api/v1/servers/admin?q=...&limit=20&cursor=...`.
+Servers autoriza la identidad de staff actual que provee el Gateway antes de leer los datos.
+Este es el directorio global, no la navegación de servidores del usuario actual.
 
-The adapter validates consumed IDs, names, nonnegative counts, timezone-bearing
-creation/suspension dates and continuation before rendering. The interface displays dates in
-UTC and membership counts supplied by Servers, including the owner. It does not
-infer online presence or account status. See the [Servers contract](../../discordia-servers/README.md#administrative-server-listing)
-for authoritative prefix, ordering and count semantics.
+El adaptador valida los IDs, los nombres, los conteos no negativos, las fechas de creación/suspensión
+con zona horaria y la continuación consumidos antes de renderizar. La interfaz muestra las fechas en
+UTC y la cantidad de miembros provista por Servers, incluido el owner. No
+infiere presencia en línea ni el estado de la cuenta. Consultá el [contrato de Servers](../../discordia-servers/README.md#listado-administrativo-de-servidores)
+para la semántica autoritativa del prefijo, el orden y los conteos.
 
-Search is submitted explicitly and starts a fresh cursor history. Previous pages
-are refetched, not cached as snapshots. Superseded/unmounted reads are aborted;
-late results are ignored and old rows are hidden as soon as the query changes.
-A `422` offers a first-page restart with the applied prefix. Other expected errors
-use safe messages and deliberate retry; shared session renewal and `403` behavior
-remain unchanged. See [ADR 0003](adr/0003-staff-server-directory.md).
-No new backend, event, production setting, dependency or migration is introduced.
+La búsqueda se envía explícitamente e inicia un historial de cursores nuevo. Las páginas anteriores
+se vuelven a consultar, no se cachean como snapshots. Las lecturas reemplazadas/desmontadas se abortan;
+los resultados tardíos se ignoran y las filas viejas se ocultan apenas cambia la consulta.
+Un `422` ofrece un reinicio en la primera página con el prefijo aplicado. Los otros errores esperados
+usan mensajes seguros y reintento deliberado; la renovación compartida de la sesión y el comportamiento ante `403`
+no cambian. Consultá el [ADR 0003](adr/0003-staff-server-directory.md).
+No se introduce ningún backend, evento, variable de producción, dependencia ni migración nuevos.
 
-## Server suspension
+## Suspensión de servidores
 
-The directory consumes nullable `suspended_at` to show Active/Suspended and the matching
-Suspend/Reactivate action. `ServerSuspension` keeps the selected row as a fixed review
-snapshot, showing name and UUID before sending a command. That snapshot never authorizes
-the operation: Servers rechecks the current global staff identity supplied by Gateway.
+El directorio consume el campo anulable `suspended_at` para mostrar Active/Suspended y la acción
+Suspend/Reactivate correspondiente. `ServerSuspension` conserva la fila seleccionada como un snapshot fijo
+de revisión, mostrando el nombre y el UUID antes de enviar un comando. Ese snapshot nunca autoriza
+la operación: Servers vuelve a verificar la identidad global de staff actual que provee el Gateway.
 
-`features/servers/suspension.ts` uses the shared `apiRequest` for these existing routes:
+`features/servers/suspension.ts` usa el `apiRequest` compartido para estas rutas existentes:
 
-| Operation  | Gateway path                             | Request                                           |
-| ---------- | ---------------------------------------- | ------------------------------------------------- |
-| Suspend    | `POST /api/v1/servers/{id}/suspension`   | JSON `{}` or `{"reason":"Pending investigation"}` |
-| Reactivate | `DELETE /api/v1/servers/{id}/suspension` | No body                                           |
+| Operación | Ruta en el Gateway                       | Solicitud                                        |
+| --------- | ---------------------------------------- | ------------------------------------------------ |
+| Suspender | `POST /api/v1/servers/{id}/suspension`   | JSON `{}` o `{"reason":"Pending investigation"}` |
+| Reactivar | `DELETE /api/v1/servers/{id}/suspension` | Sin cuerpo                                       |
 
-The optional reason is trimmed and limited to printable, single-line text of at most
-500 characters. Both commands return the existing JSON acknowledgement; the adapter
-checks matching `server_id`, requested `suspended`, positive safe-integer `access_version`
-and timezone-aware `acted_at`. A missing or malformed acknowledgement never produces
-success feedback. The [Servers suspension contract](../../discordia-servers/README.md#staff-suspension-and-reactivation)
-owns idempotency, persistence, audit, access fencing and content preservation.
+El motivo opcional se recorta y se limita a texto imprimible de una sola línea de como máximo
+500 caracteres. Ambos comandos devuelven la confirmación JSON existente; el adaptador
+verifica que `server_id` coincida, el `suspended` solicitado, un `access_version` entero seguro y positivo
+y un `acted_at` con zona horaria. Una confirmación ausente o mal formada nunca produce un
+mensaje de éxito. El [contrato de suspensión de Servers](../../discordia-servers/README.md#suspensión-y-reactivación-por-el-staff)
+es dueño de la idempotencia, la persistencia, la auditoría, el bloqueo del acceso y la preservación del contenido.
 
-Cancel sends nothing. A synchronous request guard prevents duplicate submissions;
-pending commands lock search, pagination, reason and action controls. Unmount aborts
-client work without promising to reverse a server commit. The shared client alone owns
-renewal/replay after Gateway's `invalid_session`; arbitrary 401s and 403s do not renew.
-Safe errors never display upstream bodies. An uncertain outcome keeps the reviewed
-target and requires another explicit confirmation, or Refresh status closes the review
-and refetches without resending the mutation.
+Cancel no envía nada. Una guarda sincrónica de solicitudes evita los envíos duplicados;
+los comandos pendientes bloquean la búsqueda, la paginación, el motivo y los controles de acción. El desmontaje aborta
+el trabajo del cliente sin prometer revertir un commit en el servidor. Solo el cliente compartido es dueño de
+la renovación/repetición después del `invalid_session` del Gateway; los 401 y 403 arbitrarios no renuevan.
+Los errores seguros nunca muestran cuerpos del upstream. Un resultado incierto conserva el objetivo
+revisado y requiere otra confirmación explícita, o Refresh status cierra la revisión
+y vuelve a consultar sin reenviar la mutación.
 
-Confirmed success remains visible while the directory refetches the current search and
-cursor. A refresh failure is shown separately, and the existing invalid-cursor restart
-remains available. No optimistic state, polling or cross-page snapshot is introduced.
-Later staff changes can supersede the last observed result. Servers preserves community
-content and immediately fences new member access; Communications owns asynchronous
-invalidation of existing sockets, which this panel neither awaits nor guarantees.
+El éxito confirmado sigue visible mientras el directorio vuelve a consultar la búsqueda y el
+cursor actuales. Una falla en el refresco se muestra por separado, y el reinicio existente por cursor inválido
+sigue disponible. No se introduce estado optimista, consulta periódica ni snapshot entre páginas.
+Cambios posteriores del staff pueden reemplazar el último resultado observado. Servers preserva el contenido
+de la comunidad y bloquea de inmediato el nuevo acceso de miembros; Communications es dueño de la
+invalidación asincrónica de los sockets existentes, que este panel no espera ni garantiza.
 
-## Confirmed administrative server deletion
+## Eliminación administrativa confirmada de servidores
 
-The directory supplies a fixed name/UUID snapshot to the deletion panel. It requires
-trimmed, case-sensitive name confirmation and sends
-`DELETE /api/v1/servers/{id}` with `confirm_server_name` through `apiRequest`.
-Servers owns current staff authorization, the terminal transaction and cleanup
-receipts; the browser never invokes Communications or Notifications directly.
-The [Servers deletion contract](../../discordia-servers/README.md#administrative-server-deletion)
-and its canonical sequence diagram in Servers' architecture remain authoritative.
+El directorio le provee al panel de eliminación un snapshot fijo de nombre/UUID. Exige una
+confirmación del nombre recortado y que distingue mayúsculas de minúsculas, y envía
+`DELETE /api/v1/servers/{id}` con `confirm_server_name` a través de `apiRequest`.
+Servers es dueño de la autorización de staff actual, la transacción terminal y los receipts
+de limpieza; el navegador nunca invoca directamente a Communications ni a Notifications.
+El [contrato de eliminación de Servers](../../discordia-servers/README.md#eliminación-administrativa-de-servidores)
+y su diagrama de secuencia canónico en la arquitectura de Servers siguen siendo la autoridad.
 
-The adapter validates server/event identity, positive access version, aware timestamps
-and pending/completed consistency. After acceptance it restarts the applied directory
-search from page one and keeps the operation separately. An explicit status check
-repeats the same confirmed, idempotent DELETE and must retain the original operation
-identity, access version and request time. Pending means inaccessible with remote
-cleanup outstanding; completed means both owners have acknowledged. Failed checks
-preserve the latest confirmed state. No polling or optimistic completion is used.
+El adaptador valida la identidad del servidor/evento, la versión de acceso positiva, los timestamps con zona horaria
+y la consistencia entre pendiente/completado. Después de la aceptación reinicia la búsqueda aplicada
+del directorio desde la página uno y guarda la operación por separado. Un chequeo explícito de estado
+repite el mismo DELETE confirmado e idempotente y tiene que conservar la identidad original de la
+operación, la versión de acceso y la hora de la solicitud. Pendiente significa inaccesible con la limpieza
+remota todavía en curso; completado significa que ambos dueños confirmaron. Los chequeos fallidos
+conservan el último estado confirmado. No se usa consulta periódica ni finalización optimista.
 
-Initial network, service or malformed-response failures can have an unknown outcome:
-the panel clears the typed name and requires deliberate reconfirmation. Shared
-`invalid_session` renewal/replay still applies only after Gateway rejection; other
-failures are never automatically replayed. Errors use fixed messages without raw
-upstream bodies. Requests and the target are locked during submission; unmount aborts
-client work and ignores late responses without implying a backend rollback.
+Las fallas iniciales de red, del servicio o de respuesta mal formada pueden tener un resultado desconocido:
+el panel borra el nombre escrito y exige una nueva confirmación deliberada. La renovación/repetición
+compartida ante `invalid_session` sigue aplicándose solo después de un rechazo del Gateway; las otras
+fallas nunca se repiten automáticamente. Los errores usan mensajes fijos sin cuerpos crudos del
+upstream. Las solicitudes y el objetivo quedan bloqueados durante el envío; el desmontaje aborta
+el trabajo del cliente e ignora las respuestas tardías sin implicar un rollback en el backend.
 
-Operation display is page-local memory. Leaving/dismissing does not cancel cleanup;
-reload does not recover this view. No new backend recovery endpoint, persistent
-browser storage, dependency or production setting is introduced. README documents
-the full disposable integration command, which uses actual broker delivery and
-consumer-owned data removal rather than synthetic receipts.
+La visualización de la operación es memoria local de la página. Salir/descartar no cancela la limpieza;
+recargar no recupera esta vista. No se introduce ningún endpoint nuevo de recuperación en el backend, almacenamiento
+persistente en el navegador, dependencia ni variable de producción. El README documenta
+el comando completo de integración descartable, que usa la entrega real del broker y la
+eliminación de datos a cargo de los consumers en lugar de receipts sintéticos.
 
-## Investigation dossiers
+## Expedientes de investigación
 
-Dossiers combine owner reads in the browser; Gateway routes them and no backend
-aggregates them. Each read uses `apiRequest`, so session renewal and `403` handling
-stay shared.
+Los expedientes combinan en el navegador las lecturas de los dueños; el Gateway las enruta y ningún backend
+las agrega. Cada lectura usa `apiRequest`, así que la renovación de la sesión y el manejo de `403`
+siguen siendo compartidos.
 
-| Section                                  | Owner          | Gateway path                                              |
-| ---------------------------------------- | -------------- | --------------------------------------------------------- |
-| User account, activity, platform actions | Users          | `GET /api/v1/users/admin/{user_id}`                       |
-| User memberships, reports, moderation    | Servers        | `GET /api/v1/servers/admin/users/{user_id}/investigation` |
-| Server facts, reports, moderation        | Servers        | `GET /api/v1/servers/admin/{server_id}/investigation`     |
-| Server messaging activity (30 UTC days)  | Communications | `GET /api/v1/messages/admin/servers/{server_id}/metrics`  |
+| Sección                                               | Dueño          | Ruta en el Gateway                                        |
+| ----------------------------------------------------- | -------------- | --------------------------------------------------------- |
+| Cuenta del usuario, actividad, acciones de plataforma | Users          | `GET /api/v1/users/admin/{user_id}`                       |
+| Membresías del usuario, reportes, moderación          | Servers        | `GET /api/v1/servers/admin/users/{user_id}/investigation` |
+| Datos del servidor, reportes, moderación              | Servers        | `GET /api/v1/servers/admin/{server_id}/investigation`     |
+| Actividad de mensajería del servidor (30 días UTC)    | Communications | `GET /api/v1/messages/admin/servers/{server_id}/metrics`  |
 
 ```mermaid
 sequenceDiagram
@@ -286,82 +286,82 @@ sequenceDiagram
     Communications-->>Browser: content-free daily counts
 ```
 
-`investigations.ts` validates every consumed field (UUIDs, aware timestamps, report
-resolution consistency, the audit/action vocabularies, list bounds and that each
-response names the requested target) and keeps nothing else. `useOwnerRead` aborts a
-superseded read and ignores late results, so a slow answer about one target never
-renders on another. Each section has its own loading, safe error and retry; a Servers
-failure never hides the Users part. Unknown history stays "unavailable", not zero.
+`investigations.ts` valida cada campo consumido (UUIDs, timestamps con zona horaria, la consistencia de la
+resolución de los reportes, los vocabularios de auditoría/acciones, los límites de las listas y que cada
+respuesta nombre el objetivo solicitado) y no conserva nada más. `useOwnerRead` aborta una
+lectura reemplazada e ignora los resultados tardíos, así que una respuesta lenta sobre un objetivo nunca
+se renderiza en otro. Cada sección tiene su propia carga, error seguro y reintento; una falla de Servers
+nunca oculta la parte de Users. El historial desconocido queda como "unavailable", no como cero.
 
-Suspension, reactivation and deletion reuse `UserSuspension`, `UserReactivation`,
-`ServerSuspension` and `ServerDeletion` with a fixed snapshot of the reviewed target;
-owners recheck staff authority for each command. A confirmed suspension or
-reactivation rereads the owning section; accepted
-deletion does not reread, because the server is no longer readable. No polling,
-persistent browser storage, new configuration or dependency is introduced.
+La suspensión, la reactivación y la eliminación reutilizan `UserSuspension`, `UserReactivation`,
+`ServerSuspension` y `ServerDeletion` con un snapshot fijo del objetivo revisado;
+los dueños vuelven a verificar la autoridad de staff en cada comando. Una suspensión o
+reactivación confirmada vuelve a leer la sección dueña; una eliminación
+aceptada no vuelve a leer, porque el servidor ya no se puede leer. No se introduce consulta periódica,
+almacenamiento persistente en el navegador, configuración nueva ni dependencias.
 
-## Configuration and verification
+## Configuración y verificación
 
-See [README](../README.md) for Gateway proxy/base URL, origin allowlist, cookie isolation
-and the full local validation and isolated integration commands.
+Consultá el [README](../README.md) para el proxy/URL base del Gateway, la lista de orígenes permitidos, el aislamiento de cookies
+y los comandos completos de validación local y de integración aislada.
 
-## Metrics and observability
+## Métricas y observabilidad
 
-Datadog owns operational logs, metrics and traces. Discordia does not need an Analytics
-service. Any business indicators shown here come from owning services through Gateway.
-The approved global-usage Datadog dashboard may be securely embedded; browser builds
-must never contain Datadog credentials or call its privileged APIs. The optional integration is configured on the owning backends; live provider setup
-remains a team configuration step.
+Datadog es dueño de los logs, las métricas y las trazas operativas. Discordia no necesita un servicio de
+Analytics. Cualquier indicador de negocio que se muestre acá proviene de los servicios dueños a través del Gateway.
+El dashboard aprobado de Datadog de uso global se puede embeber de forma segura; los builds del navegador
+nunca deben contener credenciales de Datadog ni llamar a sus APIs privilegiadas. La integración opcional se configura en los backends dueños; la configuración del proveedor en vivo
+sigue siendo un paso de configuración del equipo.
 
-`/metrics` lives under SessionGate and uses the three owner-specific administrative
-reads through `apiRequest`. The page composes per-owner loading/error/coverage state,
-not a backend aggregation contract. Replacing a period remounts each card, aborts its
-read and ignores late completion; retries affect only that owner. Shared renewal and
-403 policy remain with the existing authenticated client.
+`/metrics` vive bajo SessionGate y usa las tres lecturas administrativas específicas de cada dueño
+a través de `apiRequest`. La página compone el estado de carga/error/cobertura por dueño,
+no un contrato de agregación del backend. Reemplazar un período vuelve a montar cada tarjeta, aborta su
+lectura e ignora la finalización tardía; los reintentos afectan solo a ese dueño. La renovación compartida y la
+política ante 403 siguen en el cliente autenticado existente.
 
-The graph grant comes from the staff-only Users endpoint, with explicit disabled
-state or a runtime-validated HTTPS Datadog URL and expiry. Only mounted memory holds
-the grant; reload discards it before fetching another and unmount aborts outstanding
-work. The provider's session lifecycle and preset time controls are independent of
-custom business-total periods. The [global metric contract](../../discordia-infra/docs/contracts/global-metrics-v1.md)
-is the authority for measurement, coverage, authorization and provider limitations.
+La concesión de gráficos proviene del endpoint de Users exclusivo para staff, con un estado explícito de
+deshabilitado o una URL HTTPS de Datadog validada en runtime y un vencimiento. Solo la memoria montada guarda
+la concesión; recargar la descarta antes de obtener otra y el desmontaje aborta el trabajo
+pendiente. El ciclo de vida de la sesión del proveedor y sus controles de tiempo predefinidos son independientes de
+los períodos personalizados de los totales de negocio. El [contrato de métricas globales](../../discordia-infra/docs/contracts/global-metrics-v1.md)
+es la autoridad sobre la medición, la cobertura, la autorización y las limitaciones del proveedor.
 
-The optional Infra local Datadog emulator uses the exact
-`http://127.0.0.1:18007/dash/local` iframe destination. It is accepted only in Vite
-development; production builds retain the official HTTPS Datadog destination check.
-The URL still comes from Users after staff authorization and HMAC signing. No new
-client configuration, credential, metrics calculation or persistence is introduced.
+El emulador local opcional de Datadog de Infra usa el destino exacto de iframe
+`http://127.0.0.1:18007/dash/local`. Se acepta solo en el desarrollo con Vite;
+los builds de producción conservan el chequeo oficial del destino HTTPS de Datadog.
+La URL igual proviene de Users después de la autorización de staff y la firma HMAC. No se introduce
+configuración nueva del cliente, credenciales, cálculo de métricas ni persistencia.
 
-## Live updates
+## Actualizaciones en vivo
 
-`src/lib/live/liveGateway.ts` keeps one session socket per signed-in tab on the
-Gateway's `/ws`, derived from the API prefix, following
-`discordia-infra/docs/contracts/realtime-gateway-v1.md`. `SessionGate` starts it;
-it reconnects with backoff, follows token renewal and closes on logout. The
-client is intentionally smaller than the one in `discordia-app` (no shared code):
-the Backoffice receives only content-free cues, so it keeps no sequences.
+`src/lib/live/liveGateway.ts` mantiene un socket de sesión por pestaña con sesión iniciada en el
+`/ws` del Gateway, derivado del prefijo de la API, siguiendo
+`discordia-infra/docs/contracts/realtime-gateway-v1.md`. `SessionGate` lo inicia;
+se reconecta con backoff, acompaña la renovación del token y se cierra en el logout. El
+cliente es intencionalmente más chico que el de `discordia-app` (sin código compartido):
+el Backoffice recibe solo señales sin contenido, así que no guarda secuencias.
 
-| Event                     | Sent by                                          | Screen that reads again         |
-| ------------------------- | ------------------------------------------------ | ------------------------------- |
-| `staff.accounts.changed`  | Users, on suspension or reactivation             | User directory (current page)   |
-| `staff.servers.changed`   | Servers, on suspension or reactivation           | Server directory (current page) |
-| `platform.status.changed` | Users, when an incident is published or resolved | Platform status (current page)  |
+| Evento                    | Enviado por                                      | Pantalla que vuelve a leer               |
+| ------------------------- | ------------------------------------------------ | ---------------------------------------- |
+| `staff.accounts.changed`  | Users, ante una suspensión o reactivación        | Directorio de usuarios (página actual)   |
+| `staff.servers.changed`   | Servers, ante una suspensión o reactivación      | Directorio de servidores (página actual) |
+| `platform.status.changed` | Users, cuando se publica o resuelve un incidente | Estado de la plataforma (página actual)  |
 
-Screens subscribe with `useLiveRefresh`; they also read again when the socket
-reports ready after a reconnection. Nothing is read on a timer or on focus. A
-directory does not reload while a review dialog is open or a command is in
-flight; confirming or closing the review reloads it. The "Refresh users" and
-"Refresh status" buttons are gone; a failed status read shows "Retry". After an
-unconfirmed incident command the status is read again automatically so staff can
-judge whether to retry. `staff.*` events reach only sessions whose staff flag
-Gateway asserted at the socket handshake.
+Las pantallas se suscriben con `useLiveRefresh`; también vuelven a leer cuando el socket
+informa que está listo después de una reconexión. Nada se lee por temporizador ni al recibir el foco. Un
+directorio no se recarga mientras hay un diálogo de revisión abierto o un comando en
+curso; confirmar o cerrar la revisión lo recarga. Los botones "Refresh users" y
+"Refresh status" ya no existen; una lectura de estado fallida muestra "Retry". Después de un
+comando de incidente no confirmado, el estado se vuelve a leer automáticamente para que el staff pueda
+juzgar si reintentar. Los eventos `staff.*` llegan solo a las sesiones cuyo flag de staff
+el Gateway afirmó en el handshake del socket.
 
-## Declared platform status
+## Estado declarado de la plataforma
 
-The Platform status page publishes and resolves staff notices through Gateway.
-Publication requires review and freezes its UUID/payload for explicit retries after
-an uncertain result. Resolution requires confirmation. Command success is reported
-separately from a later failed list refresh. The existing staff session owns renewal.
+La página Platform status publica y resuelve avisos del staff a través del Gateway.
+La publicación requiere revisión y congela su UUID/payload para reintentos explícitos después de
+un resultado incierto. La resolución requiere confirmación. El éxito del comando se informa
+por separado de un refresco posterior fallido de la lista. La sesión de staff existente es dueña de la renovación.
 
-The [shared contract](../../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
-status precedence and coordinated rollout. No environment variables are added.
+El [contrato compartido](../../discordia-infra/docs/contracts/platform-status-v1.md) registra el flujo, la semántica de reintentos,
+la precedencia de estados y el despliegue coordinado. No se agregan variables de entorno.

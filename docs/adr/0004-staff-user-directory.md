@@ -1,40 +1,40 @@
-# ADR 0004: Live staff user directory and confirmed suspension
+# ADR 0004: Directorio de usuarios en vivo para el staff y suspensión confirmada
 
-- Status: Accepted
-- Date: 2026-10-20
+- Estado: aceptada
+- Fecha: 2026-10-20
 
-## Context
+## Contexto
 
-Users already owns staff account discovery and suspension. Its listing accepts
-one literal email-or-name prefix, optional account state and a continuation cursor.
-Pages are current reads: changing an anchor's name or state can invalidate a cursor.
+Users ya es dueño del descubrimiento y la suspensión de cuentas por parte del staff. Su listado acepta
+un único prefijo literal de email o nombre, un estado de cuenta opcional y un cursor de continuación.
+Las páginas son lecturas actuales: cambiar el nombre o el estado de un ancla puede invalidar un cursor.
 
-## Decision
+## Decisión
 
-- Submit one search field plus state explicitly. Use the existing shared session,
-  protected route and Gateway client; Users authorizes every request. Validate only
-  the consumed account projection before rendering. No added dependency.
-- Request 50 rows with Next/Previous. Keep cursor history, refetch previous pages
-  and restart on filter changes. A local page number describes navigation, not a
-  total or frozen snapshot. A failed continuation offers an explicit first-page restart.
-- Hide rows as soon as the applied query changes. Abort superseded/unmounted reads
-  and ignore late responses so old filters cannot overwrite the current results.
-- Reuse confirmed suspension with the selected UUID and the name/email snapshot.
-  Lock directory selection until cancel or completion. Only confirmed success
-  restarts the applied search from page one; do not optimistically patch account state.
-- Offer manual refresh for external changes, including reactivation. Keep reads
-  independent of mutation events and preserve shared 401/403 and uncertain-command
-  behavior. Suspended rows offer the matching confirmed reactivation under the same
-  rules; see [Architecture](../architecture.md#user-reactivation).
+- Enviar explícitamente un único campo de búsqueda más el estado. Usar la sesión compartida existente,
+  la ruta protegida y el cliente del Gateway; Users autoriza cada solicitud. Validar solo
+  la proyección de cuenta consumida antes de renderizar. Sin dependencias agregadas.
+- Solicitar 50 filas con Next/Previous. Conservar el historial de cursores, volver a consultar las páginas anteriores
+  y reiniciar ante cambios de filtros. Un número de página local describe la navegación, no un
+  total ni un snapshot congelado. Una continuación fallida ofrece un reinicio explícito en la primera página.
+- Ocultar las filas apenas cambia la consulta aplicada. Abortar las lecturas reemplazadas/desmontadas
+  e ignorar las respuestas tardías para que los filtros viejos no puedan sobrescribir los resultados actuales.
+- Reutilizar la suspensión confirmada con el UUID seleccionado y el snapshot de nombre/email.
+  Bloquear la selección del directorio hasta la cancelación o la finalización. Solo un éxito confirmado
+  reinicia la búsqueda aplicada desde la página uno; no actualizar de forma optimista el estado de la cuenta.
+- Ofrecer un refresco manual para los cambios externos, incluida la reactivación. Mantener las lecturas
+  independientes de los eventos de mutación y preservar el comportamiento compartido ante 401/403 y comandos
+  inciertos. Las filas suspendidas ofrecen la reactivación confirmada correspondiente bajo las mismas
+  reglas; consultá [Arquitectura](../architecture.md#reactivación-de-usuarios).
 
-## Alternatives and consequences
+## Alternativas y consecuencias
 
-Client-side filtering would search only a partial page. Separate email/name filters,
-random page jumps and totals would promise a backend contract that does not exist.
-Optimistic row updates would miss changes to filter membership and cursor validity.
-Refetching costs another bounded request, but Users remains the source of truth.
-There is no polling, live subscription or cross-page snapshot guarantee.
+El filtrado del lado del cliente buscaría solo en una página parcial. Los filtros separados de email/nombre,
+los saltos aleatorios de página y los totales prometerían un contrato de backend que no existe.
+Las actualizaciones optimistas de filas se perderían los cambios en la pertenencia al filtro y en la validez del cursor.
+Volver a consultar cuesta otra solicitud acotada, pero Users sigue siendo la fuente de verdad.
+No hay consulta periódica, suscripción en vivo ni garantía de snapshot entre páginas.
 
-Session and suspension decisions remain in [ADR 0001](0001-browser-staff-session.md)
-and [ADR 0002](0002-confirmed-user-suspension.md). The authoritative listing contract
-is in [Users](../../../discordia-users/README.md#administrative-user-listing).
+Las decisiones de sesión y de suspensión siguen en el [ADR 0001](0001-browser-staff-session.md)
+y en el [ADR 0002](0002-confirmed-user-suspension.md). El contrato autoritativo del listado
+está en [Users](../../../discordia-users/README.md#listado-administrativo-de-usuarios).

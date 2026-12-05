@@ -1,58 +1,58 @@
-# ADR 0001: Browser staff session and shared Gateway client
+# ADR 0001: Sesión de staff en el navegador y cliente compartido del Gateway
 
-- Status: Accepted
-- Date: 2026-10-19
+- Estado: aceptada
+- Fecha: 2026-10-19
 
-## Context
+## Contexto
 
-Backoffice needs staff access using the existing Users/Gateway session contract.
-The browser must renew single-use refresh credentials without creating competing
-rotations, persisting readable credentials, or confusing permission failures with logout.
+El Backoffice necesita acceso de staff usando el contrato de sesión existente de Users/Gateway.
+El navegador tiene que renovar credenciales de refresh de un solo uso sin crear rotaciones
+en competencia, sin persistir credenciales legibles y sin confundir fallas de permisos con un logout.
 
-## Decision
+## Decisión
 
-- Keep a separate monochrome admin theme: black surfaces, gray borders, white
-  actions and system fonts. Public-client theme changes should not restyle staff
-  controls. The shared Backoffice header belongs to this application.
-- Keep the access token and Users-returned identity in memory. Request cookie delivery
-  for refresh credentials; recover memory through refresh after a reload. Never store
-  tokens in Web Storage. HttpOnly prevents reading the refresh cookie, but does not
-  make an application with script injection safe.
-- Use one direct session store with React's external-store subscription and native
-  `fetch`. No state-management dependency, second auth server, or BFF is needed for
-  the current contract. Staff is read from validated login/refresh responses, never
-  decoded from the JWT or accepted from local storage.
-- Deny non-staff UI access and revoke the session just created/restored. Backend
-  owners must still authorize every administrative operation; route guards are UX.
-- Share one refresh promise inside a tab and a Web Lock around every cookie mutation
-  across same-origin tabs. Require browser storage and Web Locks over HTTPS or local
-  loopback. Do not silently fall back to uncoordinated rotations.
-- Store only a non-secret session ID/change marker to clear stale tabs after login,
-  logout or invalid refresh. Other tabs must explicitly restore or sign in. This
-  marker never grants access. Generation checks discard superseded auth responses.
-- Features use `src/lib/api/client.ts`. Refresh shortly before access expiry or once
-  after `401 invalid_session`, then replay only that rejected request. Never replay
-  after a network failure, arbitrary 401, or 403. Reject streaming request bodies and
-  discard results/retries when the local session changes to another identity.
-- Bound HTTP requests to ten seconds, disable caching and redirects, and validate
-  session responses at runtime. Keep upstream messages out of UI errors. A second
-  invalid-session rejection clears local auth; 403/503 and network errors do not
-  prove credentials are invalid. Failed refresh blocks the panel until recovery;
-  failed logout offers retry without claiming confirmed revocation.
+- Mantener un tema de administración monocromático aparte: superficies negras, bordes grises, acciones
+  blancas y fuentes del sistema. Los cambios de tema del cliente público no deben cambiar el estilo de los
+  controles de staff. El header compartido del Backoffice pertenece a esta aplicación.
+- Mantener en memoria el access token y la identidad devuelta por Users. Solicitar la entrega por cookie
+  para las credenciales de refresh; recuperar la memoria mediante refresh después de una recarga. Nunca guardar
+  tokens en Web Storage. HttpOnly impide leer la cookie de refresh, pero no
+  vuelve segura a una aplicación con inyección de scripts.
+- Usar un único store de sesión directo con la suscripción a store externo de React y `fetch`
+  nativo. No se necesita ninguna dependencia de manejo de estado, segundo servidor de auth ni BFF para
+  el contrato actual. El staff se lee de las respuestas validadas de login/refresh, nunca se
+  decodifica del JWT ni se acepta desde el almacenamiento local.
+- Negar el acceso a la UI a quienes no son staff y revocar la sesión recién creada/restaurada. Los dueños
+  del backend igual tienen que autorizar cada operación administrativa; los guards de rutas son UX.
+- Compartir una única promesa de refresh dentro de una pestaña y un Web Lock alrededor de cada mutación de cookies
+  entre pestañas del mismo origen. Exigir almacenamiento del navegador y Web Locks sobre HTTPS o loopback
+  local. No volver silenciosamente a rotaciones no coordinadas.
+- Guardar solo un ID de sesión/marcador de cambio no secreto para limpiar pestañas desactualizadas después de un login,
+  un logout o un refresh inválido. Las otras pestañas tienen que restaurar o iniciar sesión explícitamente. Este
+  marcador nunca otorga acceso. Los chequeos de generación descartan las respuestas de auth reemplazadas.
+- Las funcionalidades usan `src/lib/api/client.ts`. Refrescar poco antes del vencimiento del access token o una vez
+  después de `401 invalid_session`, y luego repetir solo esa solicitud rechazada. Nunca repetir
+  después de una falla de red, un 401 arbitrario o un 403. Rechazar cuerpos de solicitud en streaming y
+  descartar resultados/reintentos cuando la sesión local cambia a otra identidad.
+- Limitar las solicitudes HTTP a diez segundos, deshabilitar el cache y las redirecciones, y validar
+  las respuestas de sesión en runtime. Mantener los mensajes del upstream fuera de los errores de la UI. Un segundo
+  rechazo por sesión inválida limpia la auth local; los 403/503 y los errores de red no
+  prueban que las credenciales sean inválidas. Un refresh fallido bloquea el panel hasta la recuperación;
+  un logout fallido ofrece reintentar sin afirmar una revocación confirmada.
 
-## Alternatives and consequences
+## Alternativas y consecuencias
 
-Persisting access tokens in localStorage would simplify reloads but extend their
-exposure to script-readable storage. A new BFF could move access tokens server-side,
-but adds a runtime and cookie/CSRF contract without a current requirement.
-Uncoordinated refresh or blind retries conflict with Users' single-use rotation.
+Persistir los access tokens en localStorage simplificaría las recargas, pero extendería su
+exposición a un almacenamiento legible por scripts. Un nuevo BFF podría mover los access tokens al servidor,
+pero agrega un runtime y un contrato de cookies/CSRF sin un requisito actual.
+El refresh no coordinado o los reintentos a ciegas entran en conflicto con la rotación de un solo uso de Users.
 
-The existing cookie belongs to a host/path, not a port. Web and Backoffice should
-use different loopback hosts locally to avoid sharing it. Web Locks and change
-markers cannot coordinate different origins. HTTPS deployments retain Users'
-Secure/Partitioned cookie policy and exact origin allowlist; host topology and
-browser compatibility must be verified when deployment is implemented.
+La cookie existente pertenece a un host/ruta, no a un puerto. Web y el Backoffice deberían
+usar distintos hosts de loopback en local para no compartirla. Los Web Locks y los marcadores
+de cambio no pueden coordinar orígenes distintos. Los despliegues HTTPS conservan la política de cookies
+Secure/Partitioned de Users y la lista exacta de orígenes permitidos; la topología de hosts y la
+compatibilidad con navegadores se tienen que verificar cuando se implemente el despliegue.
 
-No backend API, database migration, role-management feature, or new dependency is
-introduced. Users' [session ADR](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md)
-remains authoritative for rotation, absolute expiry, cookies and revocation.
+No se introduce ninguna API de backend, migración de base de datos, funcionalidad de administración de roles ni dependencia
+nueva. El [ADR de sesión](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md) de Users
+sigue siendo la autoridad sobre la rotación, el vencimiento absoluto, las cookies y la revocación.
