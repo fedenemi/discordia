@@ -1,30 +1,30 @@
 # discordia-backoffice
 
-Internal web dashboard for administering the Discordia platform.
+Panel web interno para administrar la plataforma Discordia.
 
-The foundation uses **React 19**, **TypeScript 6**, **Vite 8**, and **React Router**. It implements staff login, protected routes, session restoration/renewal and logout.
-Staff can suspend accounts by UUID or from the staff user directory, reactivate
-suspended accounts from that directory or a dossier, browse and search the platform
-server directory, and suspend or reactivate servers with explicit confirmation.
-Staff can also permanently delete a selected server after explicit confirmation.
-Staff can open an investigation dossier for any user or server.
-Deployment remains separate work.
-Staff can also view global usage totals and optional private Datadog daily graphs.
+La base usa **React 19**, **TypeScript 6**, **Vite 8** y **React Router**. Implementa el login de staff, rutas protegidas, la restauración/renovación de la sesión y el logout.
+El staff puede suspender cuentas por UUID o desde el directorio de usuarios del staff, reactivar
+cuentas suspendidas desde ese directorio o desde un expediente, recorrer y buscar en el directorio de
+servidores de la plataforma, y suspender o reactivar servidores con confirmación explícita.
+El staff también puede eliminar permanentemente un servidor seleccionado después de una confirmación explícita.
+El staff puede abrir un expediente de investigación para cualquier usuario o servidor.
+El despliegue sigue siendo un trabajo aparte.
+El staff también puede ver totales globales de uso y gráficos diarios privados opcionales de Datadog.
 
-## Requirements
+## Requisitos
 
 - Node.js 22 LTS
-- npm 10 or later
+- npm 10 o superior
 - Git
 
-Using `nvm` is recommended:
+Se recomienda usar `nvm`:
 
 ```bash
 nvm install
 nvm use
 ```
 
-## Getting started
+## Primeros pasos
 
 ```bash
 npm install
@@ -32,32 +32,32 @@ cp .env.example .env
 npm run dev
 ```
 
-Vite will display the local address, usually `http://localhost:5173`.
+Vite va a mostrar la dirección local, normalmente `http://localhost:5173`.
 
-## Commands
+## Comandos
 
-| Command                | Purpose                                  |
+| Comando                | Propósito                                |
 | ---------------------- | ---------------------------------------- |
-| `npm run dev`          | Starts the local server                  |
-| `npm run build`        | Generates the production site in `dist/` |
-| `npm run preview`      | Serves the contents of `dist/` locally   |
-| `npm run format:check` | Checks formatting                        |
-| `npm run lint`         | Runs Oxlint                              |
-| `npm run typecheck`    | Checks TypeScript                        |
-| `npm test`             | Runs tests once                          |
-| `npm run validate`     | Runs all of the checks above             |
+| `npm run dev`          | Inicia el servidor local                 |
+| `npm run build`        | Genera el sitio de producción en `dist/` |
+| `npm run preview`      | Sirve localmente el contenido de `dist/` |
+| `npm run format:check` | Verifica el formato                      |
+| `npm run lint`         | Ejecuta Oxlint                           |
+| `npm run typecheck`    | Verifica TypeScript                      |
+| `npm test`             | Ejecuta los tests una vez                |
+| `npm run validate`     | Ejecuta todos los chequeos anteriores    |
 
-Before opening a pull request:
+Antes de abrir un pull request:
 
 ```bash
 npm run validate
 ```
 
-The Quality workflow runs the same command on pull requests into `dev` and `main` and
-on every push to those branches, so a commit on `main` carries a check result that a
-deployment can wait for.
+El workflow Quality ejecuta el mismo comando en los pull requests hacia `dev` y `main` y
+en cada push a esas branches, de modo que un commit en `main` lleva un resultado de chequeo que un
+deploy puede esperar.
 
-## Structure
+## Estructura
 
 ```text
 src/
@@ -78,70 +78,70 @@ src/
 └── main.tsx              # Browser entry point
 ```
 
-The responsibilities and rules for extending these folders are detailed in
+Las responsabilidades y las reglas para extender estas carpetas se detallan en
 [`docs/architecture.md`](docs/architecture.md).
-Visual style, contrast and text sizes: [`docs/ux/design-system.md`](docs/ux/design-system.md).
+Estilo visual, contraste y tamaños de texto: [`docs/ux/design-system.md`](docs/ux/design-system.md).
 
-## Environment variables
+## Variables de entorno
 
 ```text
 VITE_API_BASE_URL=/api
 VITE_API_PROXY_TARGET=http://127.0.0.1:18006
 ```
 
-- `VITE_API_BASE_URL` is the path used by the browser.
-- `VITE_API_PROXY_TARGET` is the local Gateway origin used by Vite’s `/api` proxy and
-  by its `/ws` proxy for the live-update socket.
-  The example targets `http://127.0.0.1:18006`. Production builds do not use this proxy.
-- For a separate HTTPS Gateway, set `VITE_API_BASE_URL=https://<gateway-host>/api`.
-  Gateway must allow the exact Backoffice origin in CORS; Users must allow it for cookie mutations.
+- `VITE_API_BASE_URL` es la ruta que usa el navegador.
+- `VITE_API_PROXY_TARGET` es el origen local del Gateway que usan el proxy `/api` de Vite y
+  su proxy `/ws` para el socket de actualizaciones en vivo.
+  El ejemplo apunta a `http://127.0.0.1:18006`. Los builds de producción no usan este proxy.
+- Para un Gateway HTTPS separado, definí `VITE_API_BASE_URL=https://<gateway-host>/api`.
+  El Gateway tiene que permitir en CORS el origen exacto del Backoffice; Users tiene que permitirlo para las mutaciones de cookies.
 
-`VITE_*` variables are included in the browser. They must never contain secrets, tokens, or
-passwords.
+Las variables `VITE_*` se incluyen en el navegador. Nunca deben contener secretos, tokens ni
+contraseñas.
 
-## Session setup
+## Configuración de la sesión
 
-Open **http://localhost:5173** for Backoffice. Vite keeps port 5173 fixed so its
-origin cannot silently drift. In Infra's ignored `.env`, add that exact origin to
-`USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`, preserving existing Web origins:
+Abrí **http://localhost:5173** para el Backoffice. Vite mantiene fijo el puerto 5173 para que su
+origen no pueda cambiar silenciosamente. En el `.env` ignorado de Infra, agregá ese origen exacto a
+`USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS`, conservando los orígenes existentes de Web:
 
 ```text
 USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS=["http://127.0.0.1:18008","http://localhost:5173"]
 ```
 
-Recreate Users through the normal local Compose workflow after changing its
-configuration. Gateway's maintained local CORS list already permits port 5173.
-An allowed CORS origin does not replace Users' separate cookie-origin check.
-Use an existing staff account; ordinary registration deliberately creates non-staff.
-Backoffice does not grant roles or provide a staff-bootstrap endpoint.
+Recreá Users mediante el flujo normal de Compose local después de cambiar su
+configuración. La lista local de CORS mantenida del Gateway ya permite el puerto 5173.
+Un origen CORS permitido no reemplaza el chequeo aparte de origen de cookies de Users.
+Usá una cuenta de staff existente; el registro común deliberadamente crea cuentas que no son de staff.
+El Backoffice no otorga roles ni provee un endpoint de arranque de staff.
 
-Use Web at `http://127.0.0.1:18008` and Backoffice at `http://localhost:5173` to keep
-local refresh cookies on different hosts. Cookies ignore ports, while Web Locks
-coordinate only same-origin tabs. Opening both applications under the same host
-can replace or revoke their shared cookie session. HTTPS deployments need their
-own verified origin, Secure/Partitioned cookie and browser-compatibility setup.
-The browser must support Web Locks and storage; credentials are never stored in
-localStorage. Reload recovers the in-memory access token through the HttpOnly cookie.
+Usá Web en `http://127.0.0.1:18008` y el Backoffice en `http://localhost:5173` para mantener
+las cookies de refresh locales en hosts distintos. Las cookies ignoran los puertos, mientras que Web Locks
+coordina solo pestañas del mismo origen. Abrir ambas aplicaciones bajo el mismo host
+puede reemplazar o revocar su sesión de cookie compartida. Los despliegues HTTPS necesitan su
+propio origen verificado, cookie Secure/Partitioned y configuración de compatibilidad con navegadores.
+El navegador tiene que soportar Web Locks y almacenamiento; las credenciales nunca se guardan en
+localStorage. Al recargar se recupera el access token en memoria a través de la cookie HttpOnly.
 
-### Two-factor sign-in
+### Inicio de sesión con dos factores
 
-A staff account with two-factor authentication enabled gets a second step after the
-password: the 6-digit code from the authenticator app, or **Use a recovery code** for
-one of the single-use codes saved at enrollment. A wrong code can be corrected in
-place. After five wrong codes, or five minutes, Users retires the step and the
-password must be entered again; **Back to sign in** does the same on request.
-Gateway also limits each address to 10 verification attempts per minute. Two-factor
-enrollment and recovery codes are managed from the Discordia clients, not here.
+Una cuenta de staff con autenticación de dos factores habilitada tiene un segundo paso después de la
+contraseña: el código de 6 dígitos de la app autenticadora, o **Use a recovery code** para
+usar uno de los códigos de un solo uso guardados en el enrolamiento. Un código incorrecto se puede corregir ahí
+mismo. Después de cinco códigos incorrectos, o de cinco minutos, Users da de baja el paso y hay que
+volver a ingresar la contraseña; **Back to sign in** hace lo mismo a pedido.
+El Gateway además limita cada dirección a 10 intentos de verificación por minuto. El enrolamiento
+de dos factores y los códigos de recuperación se administran desde los clientes de Discordia, no desde acá.
 
-## Getting staff access
+## Cómo obtener acceso de staff
 
-Backoffice only admits accounts with the global platform staff role; any other
-account sees "This account does not have staff access." and is signed out again.
-Staff is a Users-owned flag and is granted by an operator command, not from this
-interface:
+El Backoffice solo admite cuentas con el rol global de staff de la plataforma; cualquier otra
+cuenta ve "This account does not have staff access." y se le vuelve a cerrar la sesión.
+Staff es un flag propiedad de Users y se otorga mediante un comando de operador, no desde esta
+interfaz:
 
-1. Register an ordinary account, for example in Web at `http://localhost:18008`.
-2. Grant it staff with the Users command. Against the local Compose stack, from
+1. Registrá una cuenta común, por ejemplo en Web en `http://localhost:18008`.
+2. Otorgale staff con el comando de Users. Contra el stack de Compose local, desde
    `discordia-infra`:
 
    ```bash
@@ -149,263 +149,263 @@ interface:
      python -m app.modules.identity.administration.grant_staff learner@example.com
    ```
 
-   The command prints the account UUID on success and exits `1` when no account
-   has that email. Local-process and production usage, the database identity it
-   uses and the exit codes are in the
-   [Users README](../discordia-users/README.md#granting-platform-staff).
+   El comando imprime el UUID de la cuenta si tiene éxito y termina con `1` cuando ninguna cuenta
+   tiene ese email. El uso como proceso local y en producción, la identidad de base de datos que
+   usa y los códigos de salida están en el
+   [README de Users](../discordia-users/README.md#otorgamiento-de-staff-de-plataforma).
 
-3. Sign in to Backoffice with that account. The grant ends the account's open
-   sessions, so sign in again in Web as well.
+3. Iniciá sesión en el Backoffice con esa cuenta. El otorgamiento cierra las sesiones abiertas de la cuenta,
+   así que volvé a iniciar sesión también en Web.
 
-The command is safe to repeat: an account that is already staff is left unchanged.
+Es seguro repetir el comando: una cuenta que ya es staff queda sin cambios.
 
-## Real Gateway integration
+## Integración con el Gateway real
 
-With Docker, Python 3, Node 22, npm dependencies and sibling Users, Servers, Gateway
-and Infra checkouts:
+Con Docker, Python 3, Node 22, las dependencias de npm y checkouts hermanos de Users, Servers, Gateway
+e Infra:
 
 ```bash
 npm run test:integration
 ```
 
-This builds isolated Users/Servers PostgreSQL databases, Users, Servers and Kong
-with temporary signing keys and staff/non-staff test accounts. It exercises the real session store/client with a
-cookie/origin transport harness; it is not a browser/CORS test. The runner cleans
-only its own disposable containers and volumes. Default Users DB, Users API and
-Gateway ports are 55523, 18120 and 18126; override with `BACKOFFICE_TEST_DB_PORT`,
-`BACKOFFICE_TEST_USERS_PORT` and `BACKOFFICE_TEST_GATEWAY_PORT` if occupied. Servers
-uses an available database port; all fixture images have unique tags. No production
-credentials are used.
+Esto construye bases de datos PostgreSQL aisladas de Users/Servers, Users, Servers y Kong
+con claves de firma temporales y cuentas de prueba de staff y no staff. Ejercita el store/cliente de sesión real con un
+arnés de transporte de cookie/origen; no es un test de navegador/CORS. El ejecutor limpia
+solo sus propios contenedores y volúmenes descartables. Los puertos por defecto de la base de datos de Users, la API de Users y el
+Gateway son 55523, 18120 y 18126; sobrescribilos con `BACKOFFICE_TEST_DB_PORT`,
+`BACKOFFICE_TEST_USERS_PORT` y `BACKOFFICE_TEST_GATEWAY_PORT` si están ocupados. Servers
+usa un puerto de base de datos disponible; todas las imágenes del fixture tienen tags únicos. No se usan
+credenciales de producción.
 
-The Users source must include administrative listing, suspension and reactivation
-(as in Users `dev`). To use a separate checkout without switching the active sibling
-branch:
+El código fuente de Users tiene que incluir el listado administrativo, la suspensión y la reactivación
+(como en `dev` de Users). Para usar un checkout separado sin cambiar la branch activa del
+repositorio hermano:
 
 ```bash
 npm run test:integration -- /absolute/path/to/users-checkout
 ```
 
-The runner resolves sibling sources from the shared Git directory, including from
-issue worktrees. To select an explicit workspace root and source checkouts, pass the
-Users checkout first, the workspace root second, and optional Servers and Infra
-checkouts third and fourth:
+El ejecutor resuelve las fuentes hermanas a partir del directorio Git compartido, incluso desde
+worktrees de issues. Para seleccionar una raíz de workspace y checkouts de fuentes explícitos, pasá el
+checkout de Users primero, la raíz del workspace segunda, y los checkouts opcionales de Servers e Infra
+tercero y cuarto:
 
 ```bash
 npm run test:integration -- /absolute/path/to/discordia-users /absolute/path/to/discordia /absolute/path/to/discordia-servers /absolute/path/to/discordia-infra
 ```
 
-The previous three-path form with Users, Servers and Infra checkouts remains supported.
+La forma anterior de tres rutas con los checkouts de Users, Servers e Infra sigue soportada.
 
-The fixture builds Users and its migrations from that same source. Suspension checks
-cover staff authorization, forged headers, repeated commands, audit/outbox intent,
-and rejection of previous access/refresh credentials and future login. The publisher
-is disabled here: this fixture verifies synchronous blocking, not socket eviction.
+El fixture construye Users y sus migraciones a partir de esa misma fuente. Los chequeos de suspensión
+cubren la autorización de staff, los headers falsificados, los comandos repetidos, la intención de auditoría/outbox
+y el rechazo de las credenciales de access/refresh anteriores y de futuros logins. El publisher
+está deshabilitado acá: este fixture verifica el bloqueo sincrónico, no la expulsión de sockets.
 
-For manual browser verification against that same disposable fixture:
+Para la verificación manual en el navegador contra ese mismo fixture descartable:
 
 ```bash
 BACKOFFICE_TEST_REVIEW=1 npm run test:integration
 ```
 
-After tests pass, open `http://localhost:5173`, sign in as `staff@example.test` or
-`member@example.test` with the test-only password `backoffice test password`, and
-check reload, protected routes and logout. Press Enter in the runner terminal to
-stop Vite and remove the fixture. This does not create a production staff account.
+Una vez que los tests pasen, abrí `http://localhost:5173`, iniciá sesión como `staff@example.test` o
+`member@example.test` con la contraseña exclusiva de prueba `backoffice test password`, y
+verificá la recarga, las rutas protegidas y el logout. Presioná Enter en la terminal del ejecutor para
+detener Vite y eliminar el fixture. Esto no crea una cuenta de staff de producción.
 
-Client decisions and consumed contract: [Architecture](docs/architecture.md) and
+Decisiones del cliente y contrato consumido: [Arquitectura](docs/architecture.md) y
 [ADR 0001](docs/adr/0001-browser-staff-session.md).
-Suspension selection, confirmation and uncertain outcomes: [ADR 0002](docs/adr/0002-confirmed-user-suspension.md).
+Selección de la suspensión, confirmación y resultados inciertos: [ADR 0002](docs/adr/0002-confirmed-user-suspension.md).
 
-## Server directory
+## Directorio de servidores
 
-Open **Servers** in the sidebar or visit `/servers` after staff login. Submit a
-name prefix with **Search**; an empty prefix lists all existing servers, including
-suspended communities and those you have not joined. Matching ignores case and
-uses literal characters: `dis` matches `Discordia`, while `cord` does not.
+Abrí **Servers** en la barra lateral o visitá `/servers` después del login de staff. Enviá un
+prefijo de nombre con **Search**; un prefijo vacío lista todos los servidores existentes, incluidas
+las comunidades suspendidas y aquellas a las que no te uniste. La coincidencia ignora mayúsculas y minúsculas y
+usa caracteres literales: `dis` coincide con `Discordia`, mientras que `cord` no.
 
-Each page shows up to 20 names/IDs, current membership counts and UTC creation
-dates, newest first. **Next** and **Previous** refetch through Gateway; there is
-no page total or frozen snapshot. Changing search starts over. If a cursor becomes
-invalid, **Back to first page** retains the search and restarts. Safe error messages
-and explicit retries never display upstream bodies.
+Cada página muestra hasta 20 nombres/IDs, la cantidad actual de miembros y las fechas de creación
+en UTC, de la más nueva a la más vieja. **Next** y **Previous** vuelven a consultar a través del Gateway; no hay
+total de páginas ni snapshot congelado. Cambiar la búsqueda vuelve a empezar. Si un cursor pasa a ser
+inválido, **Back to first page** conserva la búsqueda y reinicia. Los mensajes de error seguros
+y los reintentos explícitos nunca muestran cuerpos del upstream.
 
-The real integration checks 21 servers created by a non-staff owner, search,
-pagination, unknown cursors, forged staff headers and removal of staff authority.
-It uses the actual feature adapter; manual browser review uses the same fixture.
-Client decisions: [ADR 0003](docs/adr/0003-staff-server-directory.md).
+La integración real verifica 21 servidores creados por un owner que no es staff, la búsqueda,
+la paginación, los cursores desconocidos, los headers de staff falsificados y la remoción de la autoridad de staff.
+Usa el adaptador real de la funcionalidad; la revisión manual en el navegador usa el mismo fixture.
+Decisiones del cliente: [ADR 0003](docs/adr/0003-staff-server-directory.md).
 
-## User directory
+## Directorio de usuarios
 
-Open **Users** in the sidebar or visit `/users` after staff login. Enter an email
-or name prefix and choose All statuses, Active or Suspended, then **Search users**.
-An empty prefix lists all accounts in the chosen state. Search is literal and
-case-insensitive: `ada` matches `Ada Lovelace` or `ada@example.test`, while
-`lovelace` does not match that name. There are no separate email/name predicates.
+Abrí **Users** en la barra lateral o visitá `/users` después del login de staff. Ingresá un prefijo de email
+o de nombre y elegí All statuses, Active o Suspended, y luego **Search users**.
+Un prefijo vacío lista todas las cuentas en el estado elegido. La búsqueda es literal y
+no distingue mayúsculas de minúsculas: `ada` coincide con `Ada Lovelace` o con `ada@example.test`, mientras que
+`lovelace` no coincide con ese nombre. No hay predicados separados para email/nombre.
 
-Each page shows up to 50 names, emails, UUIDs, account states and UTC registration
-dates. **Next** and **Previous** refetch current data; there is no total count.
-Changing filters starts from page one. A failed continuation offers **Restart from
-first page** with the applied filters. **Refresh users** also starts over and
-observes account changes made elsewhere, including reactivation.
+Cada página muestra hasta 50 nombres, emails, UUIDs, estados de cuenta y fechas de registro
+en UTC. **Next** y **Previous** vuelven a consultar los datos actuales; no hay un total. Cambiar
+los filtros empieza desde la página uno. Una continuación fallida ofrece **Restart from
+first page** con los filtros aplicados. **Refresh users** también vuelve a empezar y
+observa los cambios de cuentas hechos en otro lado, incluida la reactivación.
 
-**Suspend** reviews the fixed account before the existing confirmation. Cancel
-sends nothing. Confirmed suspension refetches the first page with the same filters;
-an active-only list will no longer include that account. An uncertain command
-still requires deliberate reconfirmation. The overview's UUID action remains available.
+**Suspend** revisa la cuenta fija antes de la confirmación existente. Cancel
+no envía nada. Una suspensión confirmada vuelve a consultar la primera página con los mismos filtros;
+una lista de solo activas ya no va a incluir esa cuenta. Un comando incierto
+sigue requiriendo una nueva confirmación deliberada. La acción por UUID de la vista general sigue disponible.
 
-**Reactivate** appears on suspended rows. Review the fixed name, email and UUID,
-then choose **Confirm reactivation**; Cancel sends nothing. Confirmation means the
-account may sign in again. Sessions revoked by the suspension stay invalid, so the
-user must sign in again. The directory then refetches the first page with the same
-filters, and a suspended-only list will no longer include that account. An uncertain
-result may have succeeded and needs another explicit confirmation.
+**Reactivate** aparece en las filas suspendidas. Revisá el nombre, el email y el UUID fijos,
+y luego elegí **Confirm reactivation**; Cancel no envía nada. La confirmación significa que la
+cuenta puede volver a iniciar sesión. Las sesiones revocadas por la suspensión siguen siendo inválidas, así que el
+usuario tiene que volver a iniciar sesión. Después, el directorio vuelve a consultar la primera página con los mismos
+filtros, y una lista de solo suspendidas ya no va a incluir esa cuenta. Un resultado incierto
+pudo haber tenido éxito y necesita otra confirmación explícita.
 
-The real integration uses 52 account/profile fixtures to verify combined filters,
-pagination, stale cursors after suspension, reactivation visibility, forged identity
-and current staff permission through the actual feature adapter and Gateway.
-Client decisions: [ADR 0004](docs/adr/0004-staff-user-directory.md).
+La integración real usa 52 fixtures de cuenta/perfil para verificar los filtros combinados,
+la paginación, los cursores desactualizados después de una suspensión, la visibilidad de la reactivación, la identidad falsificada
+y el permiso de staff actual a través del adaptador real de la funcionalidad y del Gateway.
+Decisiones del cliente: [ADR 0004](docs/adr/0004-staff-user-directory.md).
 
-## Server suspension and reactivation
+## Suspensión y reactivación de servidores
 
-Each directory row shows **Active** or **Suspended**, with **Suspend** or **Reactivate**
-as appropriate. Review the fixed server name and UUID before confirming. Suspension
-blocks member access and preserves channels, roles and memberships. Its optional audit
-reason accepts up to 500 printable, single-line characters; reactivation needs no reason.
-Cancel sends nothing. Pending commands disable search, paging and action controls.
+Cada fila del directorio muestra **Active** o **Suspended**, con **Suspend** o **Reactivate**
+según corresponda. Revisá el nombre y el UUID fijos del servidor antes de confirmar. La suspensión
+bloquea el acceso de los miembros y conserva los canales, los roles y las membresías. Su motivo de auditoría opcional
+acepta hasta 500 caracteres imprimibles en una sola línea; la reactivación no necesita motivo.
+Cancel no envía nada. Los comandos pendientes deshabilitan la búsqueda, la paginación y los controles de acción.
 
-Success feedback confirms the command, then refreshes the same search and page. A
-failed refresh does not undo a confirmed command. Network failures or unexpected
-responses can leave the outcome unknown: use **Refresh status** before deciding whether
-to confirm again. No uncertain command is retried automatically. Status is a current
-read, not a live subscription, and another staff action may change it later.
+El mensaje de éxito confirma el comando y luego refresca la misma búsqueda y página. Un
+refresco fallido no deshace un comando confirmado. Las fallas de red o las respuestas
+inesperadas pueden dejar el resultado desconocido: usá **Refresh status** antes de decidir si
+confirmar de nuevo. Ningún comando incierto se reintenta automáticamente. El estado es una lectura
+actual, no una suscripción en vivo, y otra acción de staff puede cambiarlo después.
 
-Servers authorizes both commands through Gateway and enforces member access. Existing
-socket eviction depends on asynchronous backend event delivery; the panel does not
-promise every socket has closed when confirmation appears. The integration fixture
-verifies suspension/reactivation, denied/restored owner access with the same credentials,
-retained channels/roles/membership, repeated commands and staff authorization. It does
-not exercise broker delivery or socket eviction. During browser review, open **Servers**,
-cancel a confirmation, then suspend and reactivate **Suspension fixture** and check the
-refreshed status and keyboard controls.
+Servers autoriza ambos comandos a través del Gateway y aplica el acceso de los miembros. La expulsión
+de sockets existentes depende de la entrega asincrónica de eventos del backend; el panel no
+promete que todos los sockets se hayan cerrado cuando aparece la confirmación. El fixture de integración
+verifica la suspensión/reactivación, el acceso del owner denegado/restaurado con las mismas credenciales,
+los canales/roles/membresías conservados, los comandos repetidos y la autorización de staff. No
+ejercita la entrega del broker ni la expulsión de sockets. Durante la revisión en el navegador, abrí **Servers**,
+cancelá una confirmación, luego suspendé y reactivá **Suspension fixture** y verificá el
+estado refrescado y los controles de teclado.
 
-## Confirmed server deletion
+## Eliminación confirmada de servidores
 
-In **Servers**, choose **Delete** beside the target. Verify its displayed name and
-UUID, type the exact name (case-sensitive, surrounding whitespace ignored), and
-choose **Confirm deletion**. **Cancel** sends no command. This action is permanent;
-Servers rechecks current staff authority for every request.
+En **Servers**, elegí **Delete** al lado del objetivo. Verificá su nombre y su
+UUID mostrados, escribí el nombre exacto (distingue mayúsculas de minúsculas, se ignoran los espacios alrededor) y
+elegí **Confirm deletion**. **Cancel** no envía ningún comando. Esta acción es permanente;
+Servers vuelve a verificar la autoridad de staff actual en cada solicitud.
 
-After acceptance the server is inaccessible and the directory restarts at page one
-with the applied search. **Cleanup pending** means Communications and Notifications
-have not both confirmed removal. Choose **Check deletion status** to read the same
-idempotent operation. Only **Cleanup is complete** confirms those receipts. A failed
-check keeps the last confirmed state. There is no automatic polling.
+Después de la aceptación, el servidor queda inaccesible y el directorio reinicia en la página uno
+con la búsqueda aplicada. **Cleanup pending** significa que Communications y Notifications
+todavía no confirmaron ambos la eliminación. Elegí **Check deletion status** para leer la misma
+operación idempotente. Solo **Cleanup is complete** confirma esos receipts. Un chequeo
+fallido conserva el último estado confirmado. No hay consulta periódica automática.
 
-An uncertain initial result may have committed: another attempt requires typing
-the name and explicitly confirming again. A name conflict requires canceling and
-refreshing the list. Dismissing or leaving this page never cancels backend cleanup;
-the operation panel is held only in memory and is lost on navigation or reload.
-Provider-hosted immutable icon bytes follow the existing backend retention policy.
+Un resultado inicial incierto pudo haber hecho commit: otro intento requiere escribir
+el nombre y volver a confirmar explícitamente. Un conflicto de nombre requiere cancelar y
+refrescar la lista. Descartar o salir de esta página nunca cancela la limpieza en el backend;
+el panel de la operación se mantiene solo en memoria y se pierde al navegar o recargar.
+Los bytes inmutables de íconos alojados en el proveedor siguen la política de retención existente del backend.
 
-Run the real deletion acceptance check separately from the normal session fixture:
+Ejecutá el chequeo de aceptación real de la eliminación por separado del fixture de sesión normal:
 
 ```bash
 npm run test:integration:server-deletion
 ```
 
-It uses Infra's maintained test Compose definition and disposable databases, keys,
-broker and real cleanup consumers. It verifies staff authorization, pending state
-during a broker outage, immediate fencing, stable retries, both receipts, final
-cleanup and preservation of another community. It removes only its own fixture.
-Sibling sources are resolved from Git's common directory, including in worktrees.
-No production environment variables, dependencies or migrations are added.
+Usa la definición de Compose de test mantenida por Infra y bases de datos, claves,
+broker y consumers de limpieza reales descartables. Verifica la autorización de staff, el estado pendiente
+durante una caída del broker, el bloqueo inmediato, los reintentos estables, ambos receipts, la limpieza
+final y la preservación de otra comunidad. Elimina solo su propio fixture.
+Las fuentes hermanas se resuelven a partir del directorio común de Git, incluso en worktrees.
+No se agregan variables de entorno de producción, dependencias ni migraciones.
 
-For a verification container with a different mount layout, pass the absolute
-workspace root as the deletion runner's first argument. The session runner accepts
-the Users checkout first and the workspace root second, followed by optional Servers
-and Infra source checkouts. `TMPDIR` may point to a shared temporary directory when
-Docker needs to mount fixture files from the host.
+Para un contenedor de verificación con una disposición de montajes distinta, pasá la raíz absoluta
+del workspace como primer argumento del ejecutor de eliminación. El ejecutor de sesión acepta
+el checkout de Users primero y la raíz del workspace segunda, seguidos por los checkouts opcionales de fuentes de Servers
+e Infra. `TMPDIR` puede apuntar a un directorio temporal compartido cuando
+Docker necesita montar archivos del fixture desde el host.
 
-For browser review, run `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:server-deletion`.
-After tests pass, sign in at `http://localhost:5173` using the disposable staff or
-member account described above. `Browser review server` remains available for
-confirmation/cancel and deletion review. Press Enter in the runner to remove the stack.
+Para la revisión en el navegador, ejecutá `BACKOFFICE_TEST_REVIEW=1 npm run test:integration:server-deletion`.
+Una vez que los tests pasen, iniciá sesión en `http://localhost:5173` usando la cuenta descartable de staff o de
+miembro descripta arriba. `Browser review server` sigue disponible para la revisión de
+confirmación/cancelación y de eliminación. Presioná Enter en el ejecutor para eliminar el stack.
 
-## Investigation dossiers
+## Expedientes de investigación
 
-Choose **Investigate** in the Users or Servers directory, or open `/users/<UUID>` or
-`/servers/<UUID>` directly. Every user and server ID inside a dossier links to its own
-dossier, so staff can follow a report from the reported user to the server and back.
+Elegí **Investigate** en el directorio de Users o de Servers, o abrí `/users/<UUID>` o
+`/servers/<UUID>` directamente. Cada ID de usuario y de servidor dentro de un expediente enlaza a su propio
+expediente, así que el staff puede seguir un reporte desde el usuario reportado hasta el servidor y volver.
 
-A **user dossier** shows the account (status, registration date, email, UUID), the days
-with validated activity in the last 30 UTC days, the newest platform actions, current
-server memberships (owner and suspended tags), reports received (as reported user or
-message author) and community moderation actions naming the user. **Suspend account**
-or, for a suspended account, **Reactivate account** reuses the directory's confirmation
-and rereads the account afterwards.
+Un **expediente de usuario** muestra la cuenta (estado, fecha de registro, email, UUID), los días
+con actividad validada en los últimos 30 días UTC, las acciones de plataforma más recientes, las membresías
+actuales de servidores (con etiquetas de owner y suspendido), los reportes recibidos (como usuario reportado o
+autor del mensaje) y las acciones de moderación de comunidades que nombran al usuario. **Suspend account**
+o, para una cuenta suspendida, **Reactivate account** reutiliza la confirmación del directorio
+y vuelve a leer la cuenta después.
 
-A **server dossier** shows creation date, member count, status and owner, the newest
-reports of every status with their reasons, moderation audit entries and daily message
-and active-member counts for the last 30 UTC days. **Suspend/Reactivate server** and
-**Delete server** reuse the existing confirmed flows. After an accepted deletion the
-dossier is not reloaded, because the server is intentionally no longer readable.
+Un **expediente de servidor** muestra la fecha de creación, la cantidad de miembros, el estado y el owner, los
+reportes más recientes de todos los estados con sus motivos, las entradas de auditoría de moderación y las cantidades diarias de mensajes
+y de miembros activos de los últimos 30 días UTC. **Suspend/Reactivate server** y
+**Delete server** reutilizan los flujos confirmados existentes. Después de una eliminación aceptada, el
+expediente no se recarga, porque el servidor intencionalmente ya no se puede leer.
 
-Each section belongs to one owner (Users, Servers or Communications) and loads, fails
-and retries independently with fixed safe messages. Lists are newest-first summaries
-(20 entries, 50 memberships) with a note when older entries exist; they do not page.
-Nothing polls: reload a section or the page to observe later changes. Non-staff
-sessions are refused by every owner. No new environment variable, dependency or
-migration is required in Backoffice; Servers adds migration `0019_investigation_indexes`.
+Cada sección pertenece a un dueño (Users, Servers o Communications) y carga, falla
+y reintenta de forma independiente con mensajes seguros fijos. Las listas son resúmenes de lo más nuevo a lo más viejo
+(20 entradas, 50 membresías) con una nota cuando existen entradas más viejas; no se paginan.
+Nada consulta periódicamente: recargá una sección o la página para observar cambios posteriores. Las sesiones
+que no son de staff son rechazadas por todos los dueños. No se requiere ninguna variable de entorno, dependencia ni
+migración nueva en el Backoffice; Servers agrega la migración `0019_investigation_indexes`.
 
-## Global platform metrics
+## Métricas globales de la plataforma
 
-Open **Metrics** or `/metrics` after staff login. Today, Last 7 days, Last 30 days
-and custom dates use inclusive UTC calendar days, with a 90-day maximum per read.
-Users, Servers and Communications provide the three totals independently through
-Gateway. Counts distinguish no activity, partial rollout coverage and unavailable
-history; failures have per-owner retry controls. Changing the applied period hides
-old values and aborts superseded reads. Each total has its own observation time.
+Abrí **Metrics** o `/metrics` después del login de staff. Today, Last 7 days, Last 30 days
+y las fechas personalizadas usan días calendario UTC inclusivos, con un máximo de 90 días por lectura.
+Users, Servers y Communications proveen los tres totales de forma independiente a través del
+Gateway. Los conteos distinguen la ausencia de actividad, la cobertura parcial del despliegue y el historial
+no disponible; las fallas tienen controles de reintento por dueño. Cambiar el período aplicado oculta
+los valores viejos y aborta las lecturas reemplazadas. Cada total tiene su propia hora de observación.
 
-Active users are unique across the entire selected interval, including successful
-sign-ins and validated HTTP requests/WebSocket handshakes. Continuing sockets alone
-do not count. Server creation history includes retained suspended/deleted roots;
-sent-message history survives content deletion and starts at tracking rollout.
+Los usuarios activos son únicos en todo el intervalo seleccionado, incluidos los inicios de sesión
+exitosos y las solicitudes HTTP/handshakes de WebSocket validados. Los sockets que siguen abiertos por sí solos
+no cuentan. El historial de creación de servidores incluye las raíces suspendidas/eliminadas conservadas;
+el historial de mensajes enviados sobrevive a la eliminación de contenido y empieza con el despliegue del seguimiento.
 
-Datadog graphs are optional and have their own timeframe controls. The browser
-receives only a staff-authorized one-use URL from Users and holds it in mounted
-memory; it never receives provider credentials. Reload graphs requests another grant.
-Session loss removes the iframe. Disabled/unavailable graphs leave totals usable.
+Los gráficos de Datadog son opcionales y tienen sus propios controles de período. El navegador
+recibe de Users solo una URL de un solo uso autorizada para staff y la mantiene en memoria
+mientras está montada; nunca recibe credenciales del proveedor. Recargar los gráficos solicita otra concesión.
+La pérdida de la sesión elimina el iframe. Los gráficos deshabilitados/no disponibles dejan los totales utilizables.
 
-Staff also get an optional **Open in Datadog** link to the same dashboard when
-`VITE_DATADOG_DASHBOARD_URL` is set at build time (see `.env.example`). It does not
-depend on the embed grant, so it stays usable when Datadog refuses to serve the
-embed, but each viewer must sign in to the Discordia Datadog organization. Only an
-HTTPS `/dashboard/` page on a Datadog app host is accepted; anything else hides it.
+El staff también obtiene un link opcional **Open in Datadog** al mismo dashboard cuando
+`VITE_DATADOG_DASHBOARD_URL` está definida en tiempo de build (ver `.env.example`). No
+depende de la concesión del embed, así que sigue siendo utilizable cuando Datadog se niega a servir el
+embed, pero cada persona que lo vea tiene que iniciar sesión en la organización de Datadog de Discordia. Solo se acepta una
+página HTTPS `/dashboard/` en un host de la app de Datadog; cualquier otra cosa lo oculta.
 
-Run `bash ../discordia-infra/scripts/assert-global-metrics.sh` for real owner/Gateway
-acceptance, or prefix `METRICS_TEST_REVIEW=1` for the disposable browser fixture.
-See the [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
-[Datadog setup](../discordia-infra/docs/observability/datadog.md), including migrations
-and credentials owned by the backends. Full frontend validation remains `npm run validate`.
+Ejecutá `bash ../discordia-infra/scripts/assert-global-metrics.sh` para la aceptación real de dueños/Gateway,
+o anteponé `METRICS_TEST_REVIEW=1` para el fixture descartable en el navegador.
+Consultá el [contrato compartido](../discordia-infra/docs/contracts/global-metrics-v1.md) y la
+[configuración de Datadog](../discordia-infra/docs/observability/datadog.md), incluidas las migraciones
+y las credenciales propiedad de los backends. La validación completa del frontend sigue siendo `npm run validate`.
 
-While the disposable review fixture is running, `npm run test:integration:metrics`
-renders the actual React page against its Vite proxy and owning APIs. It checks
-counts, UTC/unknown periods, focusable date controls, partial failure/retry and the
-disabled graph grant with an in-memory cookie/origin harness. This is functional
-contract evidence, not browser/CORS or visual acceptance.
+Mientras el fixture descartable de revisión está corriendo, `npm run test:integration:metrics`
+renderiza la página real de React contra su proxy de Vite y las APIs dueñas. Verifica
+los conteos, los períodos UTC/desconocidos, los controles de fecha enfocables, la falla parcial/reintento y la
+concesión de gráficos deshabilitada con un arnés de cookie/origen en memoria. Esto es evidencia funcional
+del contrato, no una aceptación de navegador/CORS ni visual.
 
-For graphs without Datadog, run Infra with `bash scripts/local-up.sh --datadog-local`
-and use this Backoffice's `npm run dev` server. It receives real locally exported
-metrics through a signed iframe. Only the exact loopback emulator URL is allowed
-in development; production builds reject it. See the local emulator section in
-the linked Datadog guide.
+Para gráficos sin Datadog, ejecutá Infra con `bash scripts/local-up.sh --datadog-local`
+y usá el servidor `npm run dev` de este Backoffice. Recibe métricas reales exportadas localmente
+a través de un iframe firmado. Solo se permite la URL exacta del emulador en loopback
+en desarrollo; los builds de producción la rechazan. Consultá la sección del emulador local en
+la guía de Datadog enlazada.
 
-## Declared platform status
+## Estado declarado de la plataforma
 
-The Platform status page publishes and resolves staff notices through Gateway.
-Publication requires review and freezes its UUID/payload for explicit retries after
-an uncertain result. Resolution requires confirmation. Command success is reported
-separately from a later failed list refresh. The existing staff session owns renewal.
+La página Platform status publica y resuelve avisos del staff a través del Gateway.
+La publicación requiere revisión y congela su UUID/payload para reintentos explícitos después de
+un resultado incierto. La resolución requiere confirmación. El éxito del comando se informa
+por separado de un refresco posterior fallido de la lista. La sesión de staff existente es dueña de la renovación.
 
-The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
-status precedence and coordinated rollout. No environment variables are added.
+El [contrato compartido](../discordia-infra/docs/contracts/platform-status-v1.md) registra el flujo, la semántica de reintentos,
+la precedencia de estados y el despliegue coordinado. No se agregan variables de entorno.
