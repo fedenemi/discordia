@@ -1,61 +1,61 @@
-# ADR 0004: Authenticate browser WebSocket handshakes
+# ADR 0004: Autenticar los handshakes de WebSocket del navegador
 
-- Status: Accepted
-- Date: 2026-09-24
+- Estado: aceptada
+- Fecha: 2026-09-24
 - Issue: DIS-199
 
-## Context
+## Contexto
 
-Gateway already validates a Bearer access token and asks Users for current
-session state during every `/ws` handshake. The standard browser `WebSocket`
-constructor cannot set `Authorization`, so Web cannot use that existing path.
-The constructor can offer subprotocols. When it does, the browser requires the
-server to select one of the offered values in its `101` response.
+El Gateway ya valida un Bearer access token y le consulta a Users el estado actual de la
+sesión durante cada handshake de `/ws`. El constructor estándar `WebSocket` del navegador
+no puede definir `Authorization`, así que Web no puede usar ese camino existente.
+El constructor sí puede ofrecer subprotocolos. Cuando lo hace, el navegador exige que el
+servidor seleccione uno de los valores ofrecidos en su respuesta `101`.
 
-## Decision
+## Decisión
 
-Web passes exactly two ordered protocol values to `new WebSocket(gatewayUrl, ...)`:
+Web pasa exactamente dos valores de protocolo ordenados a `new WebSocket(gatewayUrl, ...)`:
 
-1. `discordia.auth.v1`, a public, fixed protocol name.
-2. `discordia.jwt.<access-token>`, where the token is the existing Users access
-   JWT, not a refresh token or a new long-lived credential.
+1. `discordia.auth.v1`, un nombre de protocolo público y fijo.
+2. `discordia.jwt.<access-token>`, donde el token es el access JWT existente de
+   Users, no un refresh token ni una nueva credencial de vida larga.
 
-The values travel in `Sec-WebSocket-Protocol` on `GET /ws`, never in the URL.
-Gateway rejects a malformed list or a request that also supplies `Authorization`.
-It applies the same JWT signature, claims, and Users current-session checks as
-the existing Bearer path. Before proxying, it removes all client subprotocol and
-identity headers. Communications receives only Gateway-confirmed identity.
-Only a successfully proxied `101` response selects `discordia.auth.v1`; the
-credential-bearing value is never returned or forwarded.
+Los valores viajan en `Sec-WebSocket-Protocol` en `GET /ws`, nunca en la URL.
+El Gateway rechaza una lista mal formada o una solicitud que además provea `Authorization`.
+Aplica los mismos chequeos de firma del JWT, de claims y de sesión actual en Users que
+el camino Bearer existente. Antes de hacer de proxy, quita todos los headers de subprotocolo e
+identidad del cliente. Communications recibe solo la identidad confirmada por el Gateway.
+Solo una respuesta `101` reenviada con éxito selecciona `discordia.auth.v1`; el
+valor que lleva la credencial nunca se devuelve ni se reenvía.
 
-Native clients can keep using the existing Bearer handshake without requesting
-these protocols. Domain access remains Communications' responsibility. A Web
-client refreshes its short-lived access token through the existing HTTP session
-flow before a new connection; Gateway does not revalidate an already-open socket.
+Los clientes nativos pueden seguir usando el handshake Bearer existente sin solicitar
+estos protocolos. El acceso de dominio sigue siendo responsabilidad de Communications. Un cliente
+Web refresca su access token de vida corta mediante el flujo de sesión HTTP existente
+antes de una nueva conexión; el Gateway no vuelve a validar un socket ya abierto.
 
-## Alternatives considered
+## Alternativas consideradas
 
-- A token in the URL leaks to common request logs and violates the client
-  contract.
-- Ambient refresh cookies would turn the handshake into a cross-origin request
-  with CSRF and origin-policy questions; refresh credentials also belong only
-  to Users.
-- A one-use ticket requires a new issuance route and shared ticket store even
-  though the current access JWT already proves possession and expires quickly.
-- Echoing the credential-bearing protocol would place the JWT in the response
-  and expose it to additional header logging. The fixed offered value satisfies
-  browser negotiation without doing so.
+- Un token en la URL se filtra a los logs de solicitudes comunes y viola el contrato
+  del cliente.
+- Las cookies de refresh ambientales convertirían el handshake en una solicitud cross-origin
+  con problemas de CSRF y de política de origen; además, las credenciales de refresh pertenecen solo
+  a Users.
+- Un ticket de un solo uso requiere una nueva ruta de emisión y un almacén de tickets compartido aunque
+  el access JWT actual ya prueba la posesión y vence rápido.
+- Devolver el protocolo que lleva la credencial pondría el JWT en la respuesta
+  y lo expondría a registro adicional de headers. El valor fijo ofrecido satisface la
+  negociación del navegador sin hacerlo.
 
-## Consequences and verification
+## Consecuencias y verificación
 
-The JWT appears in a request header at Gateway, so upstream proxies and
-observability tooling must not record `Sec-WebSocket-Protocol`. Gateway itself
-never logs it. TLS is required outside loopback development. A browser gets
-only an error/close event on a rejected handshake; it cannot read the 401/503
-body, so it checks session state through HTTP before retrying or logging out.
+El JWT aparece en un header de la solicitud en el Gateway, así que los proxies aguas arriba y
+las herramientas de observabilidad no deben registrar `Sec-WebSocket-Protocol`. El Gateway en sí
+nunca lo loguea. Se requiere TLS fuera del desarrollo en loopback. Un navegador recibe
+solo un evento de error/cierre ante un handshake rechazado; no puede leer el cuerpo 401/503,
+así que verifica el estado de la sesión por HTTP antes de reintentar o hacer logout.
 
-Unit tests cover accepted, malformed, and ambiguous handshakes, header
-stripping, and constant protocol negotiation. The isolated integration test
-checks browser-formatted handshakes through Gateway to Communications, including
-revoked/expired sessions and forged identity headers. A browser smoke check
-must also confirm that the `WebSocket` constructor accepts the selected protocol.
+Los tests unitarios cubren handshakes aceptados, mal formados y ambiguos, la eliminación de
+headers y la negociación de protocolo constante. El test de integración aislado
+verifica handshakes con formato de navegador a través del Gateway hasta Communications, incluidas
+sesiones revocadas/vencidas y headers de identidad falsificados. Un smoke check en navegador
+también tiene que confirmar que el constructor `WebSocket` acepta el protocolo seleccionado.

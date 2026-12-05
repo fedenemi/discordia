@@ -1,28 +1,28 @@
-# ADR 0001: Run Kong without a database
+# ADR 0001: Ejecutar Kong sin base de datos
 
-## Context
+## Contexto
 
-Discordia needs one entry point for routing, authentication, and rate limiting.
-Gateway configuration should be reproducible and should not add another
-PostgreSQL database to operate.
+Discordia necesita un único punto de entrada para enrutamiento, autenticación y rate limiting.
+La configuración del gateway debe ser reproducible y no debe agregar otra
+base de datos PostgreSQL para operar.
 
-## Decision
+## Decisión
 
-Run Kong in DB-less mode and keep its configuration in `config/kong.yaml`.
-Disable the Admin API and use Kong's `local` rate-limit policy for the single
-gateway instance. Counters stay in memory without an external counter store.
+Ejecutar Kong en modo DB-less y mantener su configuración en `config/kong.yaml`.
+Deshabilitar la Admin API y usar la política de rate limit `local` de Kong para la única
+instancia del gateway. Los contadores quedan en memoria sin un almacén externo de contadores.
 
-## Alternatives
+## Alternativas
 
-Database-backed Kong adds a mutable control plane that the project does not
-need. NGINX or a custom gateway would require more security-sensitive work from
-the team.
+Kong respaldado por una base de datos agrega un plano de control mutable que el proyecto no
+necesita. NGINX o un gateway propio requerirían más trabajo sensible en seguridad por parte
+del equipo.
 
-## Consequences
+## Consecuencias
 
-Gateway changes go through Git and deployment. Runtime administration is not
-available, and authentication policy still needs its own decision once the JWT
-contract is defined. Rate-limit counters reset on restart and are not shared
-between gateway replicas; horizontal scaling requires a new counter-coordination
-decision. Login and recovery limits per IP and account remain separate
-authentication-contract work.
+Los cambios del gateway pasan por Git y por el deploy. La administración en runtime no está
+disponible, y la política de autenticación sigue necesitando su propia decisión una vez que se defina el
+contrato JWT. Los contadores de rate limit se reinician al reiniciar y no se comparten
+entre réplicas del gateway; escalar horizontalmente requiere una nueva decisión de coordinación
+de contadores. Los límites de login y de recuperación por IP y por cuenta siguen siendo trabajo aparte
+del contrato de autenticación.

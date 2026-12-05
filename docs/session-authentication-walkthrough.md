@@ -120,7 +120,7 @@ Domain authorization remains in Communications. Its implemented revocation consu
 closes sockets belonging to the revoked session on each instance after receiving
 `users.session_revoked.v1` through RabbitMQ. That closure is asynchronous; rejecting
 new handshakes uses current Users state and does not wait for the event. See
-[Communications enforcement](../../discordia-communications/docs/architecture.md#access-loss-and-revocation-enforcement).
+[Communications enforcement](../../discordia-communications/docs/architecture.md#pérdida-de-acceso-y-aplicación-de-revocaciones).
 
 Native clients may supply `Authorization` during the handshake. Browsers pass
 `["discordia.auth.v1", "discordia.jwt." + accessToken]` as the second argument to
