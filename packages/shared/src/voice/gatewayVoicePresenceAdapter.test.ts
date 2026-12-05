@@ -175,6 +175,19 @@ describe('Gateway voice observation', () => {
     expect(JSON.parse(fetcher.mock.calls[0][1].body).user_ids).toEqual([id(1)]);
   });
 
+  it('marks names still being looked up instead of calling them nameless', async () => {
+    fetcher.mockImplementation(() => new Promise(() => undefined));
+    const view = watch();
+    view.roster(id(3), [{ participant_id: id(6), user_id: id(1) }]);
+    await flush();
+    const state = view.onChannel.mock.calls.at(-1)?.[1];
+    expect(state?.status).toBe('loading');
+    expect(state?.participants[0]).toMatchObject({
+      displayName: 'Participante',
+      namePending: true,
+    });
+  });
+
   it('cancels late names after permission withdrawal without ending other watches', async () => {
     let resolve!: (value: Response) => void;
     fetcher.mockImplementation(
