@@ -1,50 +1,50 @@
-# Web invitation entry
+# Entrada por invitación en Web
 
-Status: accepted for DIS-128.
+Estado: aceptada para DIS-128.
 
-## Context
+## Contexto
 
-Invitations arrive as an existing `/invite#token=<bearer>` link. The bearer is a shareable secret that adds the person to a server when redeemed, so Web must turn opening the link into a deliberate join. The person may not be signed in yet, may open the link without meaning to join, or may be banned, and Servers intentionally answers a ban and an unusable invitation with the same `404`. Redemption changes membership on the server, so a timeout or lost response can hide a committed join. Android users also need a way to continue from the same link in the app.
+Las invitaciones llegan como un link existente `/invite#token=<bearer>`. El bearer es un secreto compartible que agrega a la persona a un servidor cuando se canjea, así que Web tiene que convertir la apertura del link en una unión deliberada. Puede que la persona todavía no haya iniciado sesión, que abra el link sin intención de unirse o que esté baneada, y Servers responde intencionalmente a un ban y a una invitación inutilizable con el mismo `404`. El canje cambia la membresía en el servidor, así que un timeout o una respuesta perdida pueden ocultar una unión ya confirmada. Los usuarios de Android también necesitan una forma de continuar desde el mismo link en la app.
 
-## Decision
+## Decisión
 
-Web accepts the existing `/invite#token=<bearer>` link, removes its fragment from browser history immediately, and keeps the bearer only in the mounted tab. Opening the link does not join: the person must have a login session and confirm. Login or registration in that tab returns to the confirmation. A reload or new login loses the pending bearer; the person can reopen the original link.
+Web acepta el link existente `/invite#token=<bearer>`, quita su fragmento del historial del navegador de inmediato y conserva el bearer solo en la pestaña montada. Abrir el link no une: la persona tiene que tener una sesión de login y confirmar. El login o el registro en esa pestaña vuelve a la confirmación. Una recarga o un nuevo login pierde el bearer pendiente; la persona puede volver a abrir el link original.
 
-The page also offers an explicit Android handoff through the existing `discordia` scheme. It passes the bearer only after the person chooses to open the app; the native lifecycle is recorded in [the Mobile decision](0005-mobile-invitation-entry.md).
+La página también ofrece un traspaso explícito a Android mediante el esquema existente `discordia`. Pasa el bearer solo después de que la persona elige abrir la app; el ciclo de vida nativo está registrado en [la decisión de Mobile](0005-mobile-invitation-entry.md).
 
-The shared client sends the bearer in the body of `POST /api/v1/servers/invitations/redeem` through Gateway with the current access token. It checks that the same Users login is still active when the response arrives. `201` and `200` both open the returned server; the existing server detail and member list fetch current Servers data. The client does not store or infer membership locally.
+El cliente compartido envía el bearer en el cuerpo de `POST /api/v1/servers/invitations/redeem` a través de Gateway con el access token actual. Verifica que el mismo login de Users siga activo cuando llega la respuesta. Tanto `201` como `200` abren el servidor devuelto; el detalle del servidor y la lista de miembros existentes obtienen los datos actuales de Servers. El cliente no almacena ni infiere la membresía localmente.
 
-Servers intentionally gives the same `404` for an unusable invitation and a ban. Web shows one safe unavailable message, so it cannot identify a ban specifically. A timeout or lost response may follow a committed join; Web reports uncertainty and offers the current server list before another attempt. Cancelling a pending browser request does not undo a committed membership.
+Servers da intencionalmente el mismo `404` para una invitación inutilizable y para un ban. Web muestra un único mensaje seguro de no disponibilidad, así que no puede identificar específicamente un ban. Un timeout o una respuesta perdida pueden venir después de una unión ya confirmada; Web informa la incertidumbre y ofrece la lista actual de servidores antes de otro intento. Cancelar una solicitud pendiente del navegador no deshace una membresía ya confirmada.
 
-## Why
+## Por qué
 
-Persisting the bearer to survive reload would retain a shareable secret beyond this visit. Auto redeeming on page load would change membership just by opening a link. Client-side ban or validity checks would duplicate Servers policy and could reveal protected information. This route adds no dependency, schema, configuration, or Gateway contract.
+Persistir el bearer para que sobreviva a una recarga retendría un secreto compartible más allá de esta visita. Canjear automáticamente al cargar la página cambiaría la membresía con solo abrir un link. Las verificaciones de ban o de validez del lado del cliente duplicarían la política de Servers y podrían revelar información protegida. Esta ruta no agrega ninguna dependencia, esquema, configuración ni contrato de Gateway.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones **registradas** ya están rechazadas en este ADR o en un documento
+enlazado. Las opciones **comparables** quedan descartadas por las restricciones citadas; el repositorio
+no registra que se hayan evaluado cuando se tomó la decisión.
 
-- **Recorded — persisting the bearer so that it survives a reload.** It would retain a
-  shareable secret beyond this visit; the person can reopen the original link.
-- **Recorded — redeeming automatically when the page loads.** It would change
-  membership just by opening a link; a login session and an explicit confirmation are
-  required.
-- **Recorded — ban or validity checks in the client.** They would duplicate Servers
-  policy and could reveal protected information; Servers answers an unusable
-  invitation and a ban with the same `404`.
-- **Comparable — carrying the bearer in the path or query of the landing link, or in
-  the redemption URL.** The link uses the fragment and the redemption sends the bearer
-  in the request body. [ADR 0003](0003-password-recovery-links.md) records, for the
-  recovery proof, that a path or query value is included in the initial HTTP request.
+- **Registrada — persistir el bearer para que sobreviva a una recarga.** Retendría un
+  secreto compartible más allá de esta visita; la persona puede volver a abrir el link original.
+- **Registrada — canjear automáticamente cuando carga la página.** Cambiaría la
+  membresía con solo abrir un link; se requieren una sesión de login y una confirmación
+  explícita.
+- **Registrada — verificaciones de ban o de validez en el cliente.** Duplicarían la política
+  de Servers y podrían revelar información protegida; Servers responde a una invitación
+  inutilizable y a un ban con el mismo `404`.
+- **Comparable — llevar el bearer en el path o la query del link de entrada, o en
+  la URL de canje.** El link usa el fragmento y el canje envía el bearer
+  en el cuerpo de la solicitud. El [ADR 0003](0003-password-recovery-links.md) registra, para la
+  prueba de recuperación, que un valor en el path o la query se incluye en la solicitud HTTP inicial.
 
-## Consequences
+## Consecuencias
 
-- Opening an invitation link never joins by itself: a login session and an explicit confirmation in that tab are required.
-- A reload or new login loses the pending bearer, so the person must reopen the original link; this is the cost of not persisting it.
-- Web cannot tell a ban from an unusable invitation and shows one safe unavailable message.
-- After a timeout or lost response the join may already be committed. Web reports uncertainty and offers the current server list; cancelling a pending browser request does not undo membership.
-- The client neither stores nor infers membership locally; the opened server shows current Servers data.
-- No dependency, schema, configuration or Gateway contract is added.
+- Abrir un link de invitación nunca une por sí solo: se requieren una sesión de login y una confirmación explícita en esa pestaña.
+- Una recarga o un nuevo login pierde el bearer pendiente, así que la persona tiene que volver a abrir el link original; ese es el costo de no persistirlo.
+- Web no puede distinguir un ban de una invitación inutilizable y muestra un único mensaje seguro de no disponibilidad.
+- Después de un timeout o de una respuesta perdida, la unión puede estar ya confirmada. Web informa la incertidumbre y ofrece la lista actual de servidores; cancelar una solicitud pendiente del navegador no deshace la membresía.
+- El cliente no almacena ni infiere la membresía localmente; el servidor abierto muestra los datos actuales de Servers.
+- No se agrega ninguna dependencia, esquema, configuración ni contrato de Gateway.

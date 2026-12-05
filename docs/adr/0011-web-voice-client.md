@@ -1,95 +1,95 @@
-# ADR 0011: Browser voice connection lifecycle
+# ADR 0011: Ciclo de vida de la conexión de voz en el navegador
 
-## Context
+## Contexto
 
-Web needs to take part in voice channels from the browser: authenticate a Gateway
-`/ws` socket, be admitted to the room under Servers' `connect_voice` decision, and
-exchange WebRTC offers and ICE with every other participant. The browser cannot
-attach an `Authorization` header to a `WebSocket`, and a valid login session alone
-grants no channel access. Two peers could send offers at the same time, signals
-can arrive early or repeated, and media must keep running while the person browses
-yet stop completely when the call ends. The backend relays signaling but neither
-carries nor directly stops audio.
+Web necesita participar en canales de voz desde el navegador: autenticar un socket `/ws`
+de Gateway, ser admitido en la sala según la decisión `connect_voice` de Servers, e
+intercambiar ofertas WebRTC e ICE con cada uno de los demás participantes. El navegador no puede
+adjuntar un header `Authorization` a un `WebSocket`, y una sesión de login válida por sí sola
+no otorga acceso a ningún canal. Dos pares podrían enviar ofertas al mismo tiempo, las señales
+pueden llegar antes de tiempo o repetidas, y el audio tiene que seguir funcionando mientras la persona navega
+pero detenerse por completo cuando termina la llamada. El backend retransmite la señalización pero no
+transporta ni detiene directamente el audio.
 
-## Decision
+## Decisión
 
-Web uses the existing in-memory access token to open Gateway `/ws` with the two
-subprotocols specified by Gateway ADR 0004. It refreshes an expired or nearly
-expired token through the existing HTTP session flow before a new handshake.
-The socket's `connected` event means transport readiness; Web sends `voice_join`
-and waits for `voice_joined` before treating the room as joined. Servers remains
-the authority for `connect_voice`.
+Web usa el access token existente en memoria para abrir `/ws` de Gateway con los dos
+subprotocolos especificados por el ADR 0004 de Gateway. Refresca un token vencido o a punto de
+vencer mediante el flujo de sesión HTTP existente antes de un nuevo handshake.
+El evento `connected` del socket significa readiness del transporte; Web envía `voice_join`
+y espera `voice_joined` antes de considerar que se unió a la sala. Servers sigue siendo
+la autoridad para `connect_voice`.
 
-A person explicitly starts voice. Web joins one room before requesting microphone access when speech is allowed,
-and creates one WebRTC connection per remote participant. The smaller temporary
-participant ID sends the offer; the other answers. ICE received before the remote
-description waits in that peer's queue, and repeated signal request IDs are ignored
-for the current participation. A roster replaces the prior roster, including when
-cross-instance discovery is still catching up.
+Una persona inicia la voz de forma explícita. Web se une a una sala antes de pedir acceso al micrófono cuando se permite hablar,
+y crea una conexión WebRTC por cada participante remoto. El ID temporal de
+participante más chico envía la oferta; el otro responde. El ICE recibido antes de la
+descripción remota espera en la cola de ese par, y los IDs de solicitud de señal repetidos se ignoran
+durante la participación actual. Un roster reemplaza al roster anterior, incluso cuando
+el descubrimiento entre instancias todavía se está poniendo al día.
 
-The signed-in Web workspace owns one voice attempt and its playback independently
-of the selected channel screen. Browsing channels or servers and opening Profile
-preserve the call. Explicitly joining another voice channel retires the current
-attempt and stops its media before requesting capture/admission for the new one.
-Both sidebars show the current call with return and hang-up actions.
+El espacio de trabajo de Web con sesión iniciada es dueño de un intento de voz y de su reproducción, independientemente
+de la pantalla de canal seleccionada. Navegar por canales o servidores y abrir el Perfil
+conservan la llamada. Unirse explícitamente a otro canal de voz retira el
+intento actual y detiene su audio antes de pedir la captura/admisión para el nuevo.
+Ambas barras laterales muestran la llamada actual con acciones para volver y colgar.
 
-Workspace/session teardown, explicit hang-up, socket closure, denied admission,
-lost room admission, or a failed peer connection closes every peer connection
-and stops local microphone tracks. Retry opens a new socket and negotiates again; old SDP and ICE are not
-replayed. Remote audio remains available through visible browser audio controls
-if autoplay is blocked.
-An ICE signal rejected because its target just left does not close the remaining
-participant's room; the roster removes that peer.
+El desmontaje del espacio de trabajo/sesión, colgar explícitamente, el cierre del socket, la admisión denegada,
+la pérdida de la admisión a la sala o una conexión fallida con un par cierran todas las conexiones con pares
+y detienen las pistas locales del micrófono. Reintentar abre un nuevo socket y vuelve a negociar; el SDP y el ICE anteriores no se
+reproducen de nuevo. El audio remoto sigue disponible mediante los controles de audio visibles del navegador
+si el autoplay está bloqueado.
+Una señal ICE rechazada porque su destino acaba de irse no cierra la sala del
+participante restante; el roster quita a ese par.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-The browser cannot attach an `Authorization` header to `WebSocket`, and a valid
-login session alone grants no channel access. Temporary participant IDs keep
-voice negotiation separate from private login-session IDs. Deterministic offer
-ownership avoids simultaneous offers without adding another signaling command.
-Closing only `/ws` would leave already connected peer audio running.
+El navegador no puede adjuntar un header `Authorization` a un `WebSocket`, y una
+sesión de login válida por sí sola no otorga acceso a ningún canal. Los IDs temporales de participante mantienen
+la negociación de voz separada de los IDs privados de sesión de login. La asignación determinista de quién
+hace la oferta evita ofertas simultáneas sin agregar otro comando de señalización.
+Cerrar solo `/ws` dejaría funcionando el audio de los pares ya conectados.
 
-The initial peer configuration has no STUN/TURN servers. Two local Chrome
-processes with synthetic microphones exchanged audio packets in both directions,
-and leaving stopped the track and peer connection. Audible playback on physical
-devices remains unverified. This setup avoids choosing a provider or exposing a
-credential in the client build. Connectivity across restrictive networks remains unproven; add
-an approved STUN/TURN configuration only when a real test demonstrates the need.
-The backend neither carries nor directly stops audio. See the Communications
-[room contract](../../../discordia-communications/docs/voice-protocol.md) and
-[transient-room decision](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md).
+La configuración inicial de pares no tiene servidores STUN/TURN. Dos procesos locales de Chrome
+con micrófonos sintéticos intercambiaron paquetes de audio en ambas direcciones,
+y salir detuvo la pista y la conexión con el par. La reproducción audible en
+dispositivos físicos sigue sin verificarse. Esta configuración evita elegir un proveedor o exponer una
+credencial en el build del cliente. La conectividad a través de redes restrictivas sigue sin probarse; agregá
+una configuración STUN/TURN aprobada solo cuando un test real demuestre la necesidad.
+El backend no transporta ni detiene directamente el audio. Ver el
+[contrato de salas](../../../discordia-communications/docs/voice-protocol.md) y la
+[decisión de salas transitorias](../../../discordia-communications/docs/adr/0003-transient-voice-rooms.md) de Communications.
 
-The [listening contract](../../../discordia-infra/docs/contracts/voice-listening-v1.md)
-now separates participation from speech. Role-denied speech joins without capture;
-capability loss stops outgoing tracks while preserving playback. Restoration stays
-muted until explicit action. Native and production audio remain separate evidence.
+El [contrato de escucha](../../../discordia-infra/docs/contracts/voice-listening-v1.md)
+ahora separa la participación del habla. Si el rol niega el habla, se une sin captura;
+la pérdida de la capacidad detiene las pistas salientes y conserva la reproducción. La restauración queda
+silenciada hasta una acción explícita. El audio nativo y el de producción siguen siendo evidencia separada.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — an `Authorization` header on the browser socket.** The browser
-  `WebSocket` cannot attach one.
-- **Recorded in [Gateway ADR 0004](../../../discordia-gateway/docs/adr/0004-browser-websocket-authentication.md)
-  — a token in the URL, ambient refresh cookies or a one-use ticket.** That record
-  rejects them: a URL token leaks to request logs, cookies raise CSRF and origin
-  questions, and a ticket needs a new issuance route and a shared store.
-- **Recorded — treating a valid login session, or `connected`, as room admission.** A
-  session alone grants no channel access; Web waits for `voice_joined` and Servers stays
-  the authority for `connect_voice`.
-- **Recorded — identifying peers by login-session ID.** Temporary participant IDs keep
-  voice negotiation separate from private login-session IDs.
-- **Recorded — another signaling command to resolve simultaneous offers.** Deterministic
-  offer ownership (the smaller participant ID offers) avoids it.
-- **Recorded — closing only `/ws` on departure.** Already connected peer audio would
-  keep running.
-- **Recorded — configuring a STUN/TURN provider in this decision.** The record avoids
-  choosing a provider or exposing a credential in the client build until a real test
-  shows the need. Current source has since changed this point:
-  `packages/shared/src/voice/iceServers.ts` defaults to one public STUN server and
-  accepts a build-time list (`VITE_ICE_SERVERS`); no TURN relay is configured by default.
-- **Recorded in [Communications ADR 0001](../../../discordia-communications/docs/adr/0001-peer-to-peer-webrtc.md)
-  — a media server (LiveKit or a self-hosted SFU).** That record rejects it for its
-  infrastructure and operational cost; here the backend neither carries nor stops audio.
+- **Registrada — un header `Authorization` en el socket del navegador.** El
+  `WebSocket` del navegador no puede adjuntar uno.
+- **Registrada en el [ADR 0004 de Gateway](../../../discordia-gateway/docs/adr/0004-browser-websocket-authentication.md)
+  — un token en la URL, cookies de refresco ambientales o un ticket de un solo uso.** Ese registro
+  los rechaza: un token en la URL se filtra a los logs de solicitudes, las cookies plantean dudas de CSRF y de
+  origen, y un ticket necesita una nueva ruta de emisión y un almacenamiento compartido.
+- **Registrada — tratar una sesión de login válida, o `connected`, como admisión a la sala.** Una
+  sesión por sí sola no otorga acceso a ningún canal; Web espera `voice_joined` y Servers sigue siendo
+  la autoridad para `connect_voice`.
+- **Registrada — identificar a los pares por ID de sesión de login.** Los IDs temporales de participante mantienen
+  la negociación de voz separada de los IDs privados de sesión de login.
+- **Registrada — otro comando de señalización para resolver ofertas simultáneas.** La asignación
+  determinista de quién hace la oferta (ofrece el ID de participante más chico) lo evita.
+- **Registrada — cerrar solo `/ws` al salir.** El audio de los pares ya conectados
+  seguiría funcionando.
+- **Registrada — configurar un proveedor STUN/TURN en esta decisión.** El registro evita
+  elegir un proveedor o exponer una credencial en el build del cliente hasta que un test real
+  muestre la necesidad. El código actual cambió este punto desde entonces:
+  `packages/shared/src/voice/iceServers.ts` usa por defecto un servidor STUN público y
+  acepta una lista en tiempo de build (`VITE_ICE_SERVERS`); por defecto no se configura ningún relay TURN.
+- **Registrada en el [ADR 0001 de Communications](../../../discordia-communications/docs/adr/0001-peer-to-peer-webrtc.md)
+  — un servidor de medios (LiveKit o una SFU autoalojada).** Ese registro lo rechaza por su
+  costo de infraestructura y operativo; acá el backend no transporta ni detiene el audio.

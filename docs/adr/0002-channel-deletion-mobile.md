@@ -1,52 +1,52 @@
-# ADR 0002: Channel deletion confirmation on Mobile
+# ADR 0002: Confirmación de eliminación de canales en Mobile
 
-## Context
+## Contexto
 
-Mobile offers the same channel deletion as Web: the action depends on the Servers
-navigation flag and is confirmed by typing the exact channel name. Android's
-system alert cannot collect that text field. Mobile has no channel route, and a
-deletion result can be uncertain when the network fails. As on Web, Servers
-fences the channel while Communications and Notifications purge their own data
-asynchronously.
+Mobile ofrece la misma eliminación de canales que Web: la acción depende del flag de
+navegación de Servers y se confirma escribiendo el nombre exacto del canal. La alerta
+del sistema de Android no puede recolectar ese campo de texto. Mobile no tiene una ruta de canal, y el
+resultado de una eliminación puede ser incierto cuando falla la red. Igual que en Web, Servers
+aísla (fence) el canal mientras Communications y Notifications purgan sus propios datos
+de forma asíncrona.
 
-## Decision
+## Decisión
 
-Mobile shows deletion only when the current Servers navigation response includes
-`can_delete_channels`. It opens a React Native `Modal` with a text field for the
-exact channel name. Android's system alert cannot collect that field. The shared
-hook sends one confirmed DELETE through the Gateway; Servers remains the authority
-for permission and name matching.
+Mobile muestra la eliminación solo cuando la respuesta actual de navegación de Servers incluye
+`can_delete_channels`. Abre un `Modal` de React Native con un campo de texto para el
+nombre exacto del canal. La alerta del sistema de Android no puede recolectar ese campo. El hook
+compartido envía un único DELETE confirmado a través de Gateway; Servers sigue siendo la autoridad
+para el permiso y la coincidencia del nombre.
 
-On the matching success response, Mobile removes the channel from its visible
-server navigation and reloads it. The server detail remains open because Mobile
-has no channel route. If the result is uncertain, the dialog offers a navigation
-refresh and does not automatically repeat DELETE. A new login remounts the screen
-so an old confirmation or response cannot affect another session.
+Ante la respuesta de éxito correspondiente, Mobile quita el canal de la navegación visible
+del servidor y la recarga. El detalle del servidor queda abierto porque Mobile
+no tiene una ruta de canal. Si el resultado es incierto, el diálogo ofrece refrescar la
+navegación y no repite automáticamente el DELETE. Un nuevo login vuelve a montar la pantalla
+para que una confirmación o respuesta anterior no pueda afectar a otra sesión.
 
-## Consequences
+## Consecuencias
 
-The native dialog must support Android Back, cancellation, progress, and errors.
-The success message says cleanup is in progress: Servers has fenced the channel,
-while Communications and Notifications purge their own data asynchronously.
-The permission flag is a presentation hint, never client-side authorization.
+El diálogo nativo tiene que soportar el botón Atrás de Android, la cancelación, el progreso y los errores.
+El mensaje de éxito dice que la limpieza está en curso: Servers aisló el canal,
+mientras Communications y Notifications purgan sus propios datos de forma asíncrona.
+El flag de permiso es una pista de presentación, nunca una autorización del lado del cliente.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones **registradas** ya están rechazadas en este ADR o en un documento
+enlazado. Las opciones **comparables** quedan descartadas por las restricciones citadas; el repositorio
+no registra que se hayan evaluado cuando se tomó la decisión.
 
-- **Recorded — Android's system alert.** It cannot collect the channel-name field the
-  confirmation contract requires, so the dialog is a React Native `Modal`.
-- **Recorded — client-side authorization from the flag.** The flag is a presentation
-  hint; Servers remains the authority for permission and name matching.
-  [ADR 0001](0001-channel-deletion-ui.md) records why the permission is not derived
-  on the client.
-- **Recorded — automatically repeating DELETE after an uncertain result.** The dialog
-  offers a navigation refresh instead; ADR 0001 records that a retry would meet the
-  `404` of an already fenced channel.
-- **Comparable — a Mobile-specific deletion client.** One confirmed DELETE goes
-  through the shared hook and Gateway. The repository rule in
-  [AGENTS.md](../../AGENTS.md) keeps business rules in `packages/shared` and forbids
-  duplicating them in a platform.
+- **Registrada — la alerta del sistema de Android.** No puede recolectar el campo con el nombre del canal que
+  exige el contrato de confirmación, así que el diálogo es un `Modal` de React Native.
+- **Registrada — autorización del lado del cliente a partir del flag.** El flag es una pista
+  de presentación; Servers sigue siendo la autoridad para el permiso y la coincidencia del nombre.
+  El [ADR 0001](0001-channel-deletion-ui.md) registra por qué el permiso no se deriva
+  en el cliente.
+- **Registrada — repetir automáticamente el DELETE después de un resultado incierto.** El diálogo
+  ofrece en su lugar refrescar la navegación; el ADR 0001 registra que un reintento se encontraría con el
+  `404` de un canal ya aislado.
+- **Comparable — un cliente de eliminación específico de Mobile.** Un único DELETE confirmado pasa
+  por el hook compartido y Gateway. La regla del repositorio en
+  [AGENTS.md](../../AGENTS.md) mantiene las reglas de negocio en `packages/shared` y prohíbe
+  duplicarlas en una plataforma.

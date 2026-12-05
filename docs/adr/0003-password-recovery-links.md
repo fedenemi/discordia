@@ -1,61 +1,61 @@
-# ADR 0003: Recovery links in Web and Mobile
+# ADR 0003: Links de recuperación en Web y Mobile
 
-## Context
+## Contexto
 
-Password recovery emails a one-use proof (`reset_id` and `token`) that must open a
-reset form on Web and, when the app is installed, on Android. The proof works like
-a credential: placing it in HTTP requests, copied URLs, browser history or
-persistent storage widens its exposure. One email link has to serve both clients
-without changing the Notifications contract, and Users decides whether the link is
-valid. Opening the Android app from a link relies on a custom scheme that another
-installed app could also register.
+La recuperación de contraseña envía por email una prueba de un solo uso (`reset_id` y `token`) que tiene que abrir un
+formulario de restablecimiento en Web y, cuando la app está instalada, en Android. La prueba funciona como
+una credencial: ponerla en solicitudes HTTP, URLs copiadas, el historial del navegador o
+almacenamiento persistente amplía su exposición. Un único link de email tiene que servir a ambos clientes
+sin cambiar el contrato de Notifications, y Users decide si el link es
+válido. Abrir la app de Android desde un link depende de un esquema personalizado que otra
+app instalada también podría registrar.
 
-## Decision
+## Decisión
 
-The email carries `reset_id` and `token` in the fragment (`#`) of a Web link.
-Web opens `/password-recovery`, keeps both values in memory, and removes the
-visible fragment. The person can finish there or choose **Abrir en la app de
-Android**; that link passes the proof to `discordia://reset-password#...`.
-Mobile also keeps the proof in memory, clears the initial URL retained by Expo,
-and removes the fragment from its route. The reset sends the proof and new
-password to Gateway by POST. Users decides whether the link is valid.
+El email lleva `reset_id` y `token` en el fragmento (`#`) de un link de Web.
+Web abre `/password-recovery`, conserva ambos valores en memoria y quita el
+fragmento visible. La persona puede terminar ahí o elegir **Abrir en la app de
+Android**; ese link le pasa la prueba a `discordia://reset-password#...`.
+Mobile también conserva la prueba en memoria, limpia la URL inicial retenida por Expo
+y quita el fragmento de su ruta. El restablecimiento envía la prueba y la nueva
+contraseña a Gateway por POST. Users decide si el link es válido.
 
-A successful reset returns to normal login: changing the password does not
-create a session.
+Un restablecimiento exitoso vuelve al login normal: cambiar la contraseña no
+crea una sesión.
 
-## Rationale and consequences
+## Fundamentos y consecuencias
 
-Putting the token in the path or query (`?`) would include it in the initial
-HTTP request. With `#`, the browser does not send it when loading the page.
-Removing it promptly reduces exposure through copied URLs and browser history.
-Persistent storage would extend the lifetime of a one-use proof. Without
-clearing the initial URL in Mobile, replacing the route could read it again and
-repeat navigation.
+Poner el token en el path o en la query (`?`) lo incluiría en la solicitud HTTP
+inicial. Con `#`, el navegador no lo envía al cargar la página.
+Quitarlo enseguida reduce la exposición por URLs copiadas y por el historial del navegador.
+El almacenamiento persistente extendería la vida útil de una prueba de un solo uso. Sin
+limpiar la URL inicial en Mobile, reemplazar la ruta podría volver a leerla y
+repetir la navegación.
 
-One email link serves both clients without changing the Notifications contract.
-The Mobile handoff depends on Android having the app installed and recognizing
-its scheme, so it must be checked on a device. If the app is absent, the Web form
-remains available. Another app can register the custom scheme and intercept the
-token. The custom scheme is therefore limited to local development. Public
-distribution requires a verified Android App Link for the Web domain and the
-published app's signing configuration. Users verifies that the token is valid
-and single-use, but cannot protect it if another app steals it first.
+Un único link de email sirve a ambos clientes sin cambiar el contrato de Notifications.
+El traspaso a Mobile depende de que Android tenga la app instalada y reconozca
+su esquema, así que hay que verificarlo en un dispositivo. Si la app no está, el formulario de Web
+sigue disponible. Otra app puede registrar el esquema personalizado e interceptar el
+token. Por eso el esquema personalizado se limita al desarrollo local. La distribución
+pública requiere un Android App Link verificado para el dominio de Web y la
+configuración de firma de la app publicada. Users verifica que el token sea válido
+y de un solo uso, pero no puede protegerlo si otra app lo roba primero.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — the proof in the path or query of the link.** It would be included in
-  the initial HTTP request; a fragment is not sent when the page loads.
-- **Recorded — persistent storage of the proof.** It would extend the lifetime of a
-  one-use proof, so both clients keep it in memory only.
-- **Recorded — leaving Expo's initial URL in place on Mobile.** Replacing the route
-  could read it again and repeat navigation.
-- **Recorded — a second email link for Mobile.** One Web link serves both clients, so
-  the Notifications contract does not change.
-- **Deferred, not discarded — a verified Android App Link.** The text above limits the
-  custom scheme to local development, because another app can register it, and states
-  that public distribution requires an App Link for the Web domain and the published
-  app's signing configuration. This record does not adopt it.
+- **Registrada — la prueba en el path o la query del link.** Se incluiría en
+  la solicitud HTTP inicial; un fragmento no se envía cuando carga la página.
+- **Registrada — almacenamiento persistente de la prueba.** Extendería la vida útil de una
+  prueba de un solo uso, así que ambos clientes la conservan solo en memoria.
+- **Registrada — dejar la URL inicial de Expo como está en Mobile.** Reemplazar la ruta
+  podría volver a leerla y repetir la navegación.
+- **Registrada — un segundo link de email para Mobile.** Un único link de Web sirve a ambos clientes, así que
+  el contrato de Notifications no cambia.
+- **Postergada, no descartada — un Android App Link verificado.** El texto de arriba limita el
+  esquema personalizado al desarrollo local, porque otra app puede registrarlo, e indica
+  que la distribución pública requiere un App Link para el dominio de Web y la configuración
+  de firma de la app publicada. Este registro no lo adopta.

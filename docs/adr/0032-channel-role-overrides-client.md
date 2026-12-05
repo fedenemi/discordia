@@ -1,78 +1,92 @@
-# Shared channel permission editor
+# Editor compartido de permisos de canal
 
-Status: accepted.
+Estado: aceptada.
 
-Numbering: this record was `0020-channel-role-overrides-client.md` until 2026-12-04. It
-became 0030 because the number 0020 was already taken by the older
-[Web voice activity record](0020-web-voice-activity.md); the decision is unchanged.
-On the same date it became 0032, because 0030 had already been given to the
-[session expiry record](0030-session-expiry-during-use.md) before this renumbering.
+Numeración: este registro fue `0020-channel-role-overrides-client.md` hasta el
+2026-12-04. Pasó a ser 0030 porque el número 0020 ya lo ocupaba el
+[registro de actividad de voz de Web](0020-web-voice-activity.md), más antiguo; la
+decisión no cambia. En la misma fecha pasó a ser 0032, porque 0030 ya se le había
+asignado al [registro de vencimiento de la sesión](0030-session-expiry-during-use.md)
+antes de esta renumeración.
 
-## Context
+## Contexto
 
-Servers supports per-channel role overrides with three states (inherit, allow and
-deny) and evaluates them under its own precedence and delegation rules. Web and
-Android both edit them, so the model, transport and recovery rules must not
-diverge per platform. A save can conflict with another role's edit in the same
-channel or lose its response, and the channel's edit revision is a server counter
-that can exceed JavaScript's safe integer range. A draft must survive token renewal
-and a hidden dialog, but not logout or a change of scope.
+Servers soporta overrides de rol por canal con tres estados (heredar, permitir y
+denegar) y los evalúa bajo sus propias reglas de precedencia y delegación. Tanto Web
+como Android los editan, así que el modelo, el transporte y las reglas de recuperación
+no deben divergir por plataforma. Un guardado puede entrar en conflicto con la edición
+de otro rol en el mismo canal o perder su respuesta, y la revisión de edición del canal
+es un contador del servidor que puede superar el rango de enteros seguros de
+JavaScript. Un borrador debe sobrevivir a la renovación del token y a un diálogo oculto,
+pero no al logout ni a un cambio de alcance.
 
-## Decision
+## Decisión
 
-Keep one model, Gateway adapter and editor owner in Shared. Web and Android
-provide controls; Servers evaluates access. Inherit, allow and deny stay distinct:
-an unchecked boolean cannot represent both “use the normal rule” and “forbid here.”
+Se mantienen en Shared un único modelo, un adaptador de Gateway y un owner del editor.
+Web y Android proveen los controles; Servers evalúa el acceso. Heredar, permitir y
+denegar se mantienen distintos: un booleano sin marcar no puede representar a la vez
+“usar la regla normal” y “prohibir aquí”.
 
-Send complete allow/deny sets with the channel's observed edit revision. Keep
-revisions as decimal strings because valid server counters can exceed JavaScript's
-safe integer range. Editing another role in the channel can invalidate this form;
-the role's own revision and channel metadata revision are unrelated.
+Se envían los conjuntos completos de permitir/denegar con la revisión de edición del
+canal observada. Las revisiones se mantienen como strings decimales porque los
+contadores válidos del servidor pueden superar el rango de enteros seguros de
+JavaScript. Editar otro rol en el canal puede invalidar este formulario; la revisión
+propia del rol y la revisión de los metadatos del canal no tienen relación.
 
-Reuse the existing authenticated role transport, including its deadline, session
-checks and single-attempt writes. Reset inheritance with an empty PUT; implementing
-a second DELETE client would add no behavior to this editor.
+Se reutiliza el transporte autenticado de roles existente, incluidos su plazo, las
+verificaciones de sesión y las escrituras de un solo intento. La herencia se restablece
+con un PUT vacío; implementar un segundo cliente de DELETE no agregaría ningún
+comportamiento a este editor.
 
-After conflict or an uncertain save, preserve the draft, read again, and require
-explicit adoption before another save. Automatic replay could overwrite a later
-edit. Discarding a draft is not evidence that an uncertain server write rolled back.
-An acknowledged save remains successful if follow-up navigation refresh fails.
+Después de un conflicto o de un guardado incierto, se preserva el borrador, se vuelve a
+leer y se exige una adopción explícita antes de otro guardado. Una repetición automática
+podría sobrescribir una edición posterior. Descartar un borrador no es evidencia de que
+una escritura incierta en el servidor se haya revertido. Un guardado reconocido sigue
+siendo exitoso aunque falle el refresco posterior de la navegación.
 
-Own state by server, channel, role, adapter and logical login. Token renewal keeps
-the draft; logout or scope replacement retires requests and late results. Keep the
-owner mounted while its dialog is hidden so closing it does not erase recovery.
+El estado se organiza por servidor, canal, rol, adaptador y login lógico. La renovación
+del token conserva el borrador; el logout o el reemplazo del alcance retiran las
+solicitudes y los resultados tardíos. Se mantiene montado el owner mientras su diálogo
+está oculto para que cerrarlo no borre la recuperación.
 
-## Consequences
+## Consecuencias
 
-Recovery needs an explicit review step. Canceling local work cannot undo a remote
-commit. Navigation's management flag is a presentation hint, never authorization.
-Visible channels may have gaps in their saved positions after access filtering.
-Preserve those positions and sort them; renumbering would misrepresent saved order.
-No client login protocol, dependency, environment variable or migration changes.
+La recuperación necesita un paso de revisión explícito. Cancelar el trabajo local no
+puede deshacer un commit remoto. El indicador de administración de la navegación es una
+indicación de presentación, nunca una autorización. Los canales visibles pueden tener
+huecos en sus posiciones guardadas después del filtrado por acceso. Esas posiciones se
+preservan y se ordenan; renumerarlas tergiversaría el orden guardado. No cambia ningún
+protocolo de login del cliente, dependencia, variable de entorno ni migración.
 
-The [Servers contract](../../../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
-and [policy ADR](../../../discordia-servers/docs/adr/0011-channel-role-overrides.md)
-own precedence, delegation and event delivery. The [client guide](../channel-role-overrides.md)
-defines the exported interface and verification path.
+El [contrato de Servers](../../../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
+y el [ADR de la política](../../../discordia-servers/docs/adr/0011-channel-role-overrides.md)
+son dueños de la precedencia, la delegación y la entrega de eventos. La
+[guía del cliente](../channel-role-overrides.md) define la interfaz exportada y el camino
+de verificación.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones **registradas** ya están rechazadas en
+este ADR o en un documento enlazado. Las opciones **comparables** quedan descartadas por
+las restricciones citadas; el repositorio no registra que se hayan evaluado cuando se
+tomó la decisión.
 
-- **Recorded — one boolean per permission.** An unchecked box cannot represent both "use
-  the normal rule" and "forbid here"; inherit, allow and deny stay distinct.
-- **Recorded — numeric revisions.** Valid server counters can exceed JavaScript's safe
-  integer range, so revisions stay decimal strings.
-- **Recorded — a second DELETE client to reset inheritance.** It would add no behavior to
-  this editor; an empty PUT resets.
-- **Recorded — automatic replay after a conflict or an uncertain save.** It could
-  overwrite a later edit; the draft is preserved, read again and adopted explicitly.
-- **Recorded — unmounting the owner when its dialog is hidden.** Closing would erase
-  recovery.
-- **Recorded — renumbering saved channel positions after access filtering.** It would
-  misrepresent the saved order.
-- **Comparable — one model and adapter per platform.** The model, Gateway adapter and
-  editor owner live in Shared; Web and Android only provide controls.
+- **Registrada — un booleano por permiso.** Una casilla sin marcar no puede representar
+  a la vez "usar la regla normal" y "prohibir aquí"; heredar, permitir y denegar se
+  mantienen distintos.
+- **Registrada — revisiones numéricas.** Los contadores válidos del servidor pueden
+  superar el rango de enteros seguros de JavaScript, así que las revisiones se mantienen
+  como strings decimales.
+- **Registrada — un segundo cliente de DELETE para restablecer la herencia.** No
+  agregaría ningún comportamiento a este editor; un PUT vacío la restablece.
+- **Registrada — repetición automática después de un conflicto o de un guardado
+  incierto.** Podría sobrescribir una edición posterior; el borrador se preserva, se
+  vuelve a leer y se adopta explícitamente.
+- **Registrada — desmontar el owner cuando su diálogo está oculto.** Cerrar borraría la
+  recuperación.
+- **Registrada — renumerar las posiciones guardadas de los canales después del filtrado
+  por acceso.** Tergiversaría el orden guardado.
+- **Comparable — un modelo y un adaptador por plataforma.** El modelo, el adaptador de
+  Gateway y el owner del editor viven en Shared; Web y Android solo proveen los
+  controles.

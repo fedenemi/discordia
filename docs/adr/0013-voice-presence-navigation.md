@@ -1,63 +1,63 @@
-# ADR 0013: Voice presence belongs to visible server navigation
+# ADR 0013: La presencia de voz pertenece a la navegación visible del servidor
 
-- Status: Accepted
-- Date: 2026-10-03
+- Estado: aceptada
+- Fecha: 2026-10-03
 
-## Context
+## Contexto
 
-Server navigation should show who is in each voice channel without the viewer
-joining the call or using the microphone. Communications publishes complete
-`voice_presence` replacements in which each connection has a temporary
-`participant_id`, while names and avatars belong to Users and are looked up by
-stable `user_id`. The published watch limit caps how many voice channels one watch
-covers, and presence must be cleared or refreshed when login, access, navigation or
-connectivity changes. Existing chat, call and unread sockets each have their own
-lifetimes.
+La navegación del servidor debería mostrar quién está en cada canal de voz sin que quien mira
+se una a la llamada ni use el micrófono. Communications publica reemplazos completos de
+`voice_presence` en los que cada conexión tiene un `participant_id` temporal,
+mientras que los nombres y avatares pertenecen a Users y se buscan por el
+`user_id` estable. El límite de observación publicado acota cuántos canales de voz cubre una
+observación, y la presencia tiene que limpiarse o refrescarse cuando cambian el login, el acceso, la navegación o
+la conectividad. Los sockets existentes de chat, llamadas y no leídos tienen cada uno sus propios
+ciclos de vida.
 
-## Decision
+## Decisión
 
-Web and Android share one observer adapter and state hook. Each visible server
-navigation owns a separate authenticated `/ws` socket; it never joins voice or
-uses microphone/WebRTC APIs. Reuse each platform's existing Gateway constructor
-and HTTP session lifecycle. Access-token renewal keeps the login identity;
-changing that identity disposes the watch and its pending requests.
+Web y Android comparten un único adaptador observador y un hook de estado. Cada navegación visible
+de servidor es dueña de un socket `/ws` autenticado separado; nunca se une a la voz ni
+usa APIs de micrófono/WebRTC. Se reutilizan el constructor de Gateway existente de cada plataforma
+y el ciclo de vida de la sesión HTTP. La renovación del access token conserva la identidad de login;
+cambiar esa identidad descarta la observación y sus solicitudes pendientes.
 
-Consume Communications' complete `voice_presence` replacements. Resolve Users
-profile summaries by `user_id` in deduplicated batches of at most 50, while retaining each
-`participant_id` as a distinct connection. Missing profiles get a neutral label;
-profile lookup failures retain anonymous participants with separate retry feedback.
-Identical roster renewals do not repeat HTTP lookups. Summaries live only in this
-watch; new roster accounts resolve unchecked IDs, and unused identities are removed.
-Manual retry and reconnection read current metadata again. Web also refreshes
-profiles on focus, channel re-entry and own-profile save through the metadata-only
-watch handle, retaining the existing socket. See the [freshness contract](../voice-presence.md#profile-summaries-and-web-freshness).
+Se consumen los reemplazos completos de `voice_presence` de Communications. Se resuelven los resúmenes
+de perfil de Users por `user_id` en lotes deduplicados de como máximo 50, conservando cada
+`participant_id` como una conexión distinta. Los perfiles faltantes reciben una etiqueta neutral;
+los fallos en la búsqueda de perfiles conservan participantes anónimos con un aviso de reintento separado.
+Las renovaciones idénticas del roster no repiten las búsquedas HTTP. Los resúmenes viven solo en esta
+observación; las cuentas nuevas del roster resuelven los IDs no verificados, y las identidades sin usar se quitan.
+El reintento manual y la reconexión vuelven a leer los metadatos actuales. Web también refresca
+los perfiles al recuperar el foco, al volver a entrar en un canal y al guardar el propio perfil mediante el handle de
+observación solo de metadatos, conservando el socket existente. Ver el [contrato de frescura](../voice-presence.md#profile-summaries-and-web-freshness).
 
-Cancel name reads on roster replacement or withdrawal and fence late completions
-by attempt and roster. Clear presence on disconnect, withdrawn access, logout,
-navigation or channel removal. Reconnect with fresh watches and bounded backoff;
-there is no polling or replay cursor. Android additionally suspends observation
-on route blur and backgrounding, then watches again on foreground focus.
+Se cancelan las lecturas de nombres al reemplazar o retirar el roster y se aíslan (fence) las finalizaciones tardías
+por intento y por roster. Se limpia la presencia al desconectarse, al retirarse el acceso, en el logout, en la
+navegación o al eliminarse el canal. Se reconecta con observaciones nuevas y un backoff acotado;
+no hay polling ni cursor de replay. Android además suspende la observación
+cuando la ruta pierde el foco y al pasar a segundo plano, y vuelve a observar al recuperar el foco en primer plano.
 
-Group voice channels into navigable pages of 50 to respect the published watch
-limit. Text channels remain available on every page. An initial empty roster is
-the currently known state, not proof of globally complete distributed discovery.
+Los canales de voz se agrupan en páginas navegables de 50 para respetar el límite de observación
+publicado. Los canales de texto siguen disponibles en todas las páginas. Un roster inicial vacío es
+el estado conocido actualmente, no una prueba de que el descubrimiento distribuido global esté completo.
 
-## Alternative and consequences
+## Alternativa y consecuencias
 
-Reusing the call client would request a microphone merely to display navigation.
-Multiplexing all features into one socket would require changing existing chat,
-call and unread lifetimes. A dedicated observer is smaller for this contract,
-at the cost of another socket while server navigation is visible.
+Reutilizar el cliente de llamadas pediría un micrófono solo para mostrar la navegación.
+Multiplexar todas las funcionalidades en un solo socket requeriría cambiar los ciclos de vida existentes del chat,
+las llamadas y los no leídos. Un observador dedicado es más chico para este contrato,
+al costo de otro socket mientras la navegación del servidor está visible.
 
-Joining by name would conflate mutable, non-unique labels; joining by participant
-ID would request profiles for temporary connections. Stable user IDs resolve
-names correctly without copying profile ownership into presence.
+Unir por nombre mezclaría etiquetas mutables y no únicas; unir por ID de participante
+pediría perfiles para conexiones temporales. Los IDs de usuario estables resuelven
+los nombres correctamente sin copiar la propiedad de los perfiles en la presencia.
 
-The Communications observer/media wire contracts, dependencies, configuration
-and migrations are unchanged.
-Users adds a nullable `avatar` to its existing lookup; name-only clients remain
-compatible and Android presentation remains unchanged.
-Rolling back the client removes these lists; existing chat and voice remain usable.
-Backend permission and distribution choices remain in
-[Communications ADR 0004](../../../discordia-communications/docs/adr/0004-authorized-voice-observers.md)
-and [Users ADR 0009](../../../discordia-users/docs/adr/0009-authenticated-profile-name-lookup.md).
+Los contratos de protocolo de observador/medios de Communications, las dependencias, la configuración
+y las migraciones no cambian.
+Users agrega un `avatar` nullable a su búsqueda existente; los clientes que solo usan el nombre siguen siendo
+compatibles y la presentación en Android no cambia.
+Revertir el cliente quita estas listas; el chat y la voz existentes siguen siendo utilizables.
+Las decisiones de permisos y de distribución del backend siguen estando en el
+[ADR 0004 de Communications](../../../discordia-communications/docs/adr/0004-authorized-voice-observers.md)
+y el [ADR 0009 de Users](../../../discordia-users/docs/adr/0009-authenticated-profile-name-lookup.md).

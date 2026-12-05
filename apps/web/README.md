@@ -1,7 +1,7 @@
 # Discordia Web
 
-Platform UI for the [Discordia workspace](../../README.md). Run installation and commands from the repository root. Business logic lives in `@discordia/shared`.
+UI de plataforma del [espacio de trabajo de Discordia](../../README.md). Ejecutá la instalación y los comandos desde la raíz del repositorio. La lógica de negocio vive en `@discordia/shared`.
 
-See [docs/design.md](docs/design.md) for the visual language, layout and keyboard controls, and [docs/product-coverage.md](docs/product-coverage.md) for what is and is not built.
+Ver [docs/design.md](docs/design.md) para el lenguaje visual, el diseño y los controles de teclado, y [docs/product-coverage.md](docs/product-coverage.md) para lo que está construido y lo que no.
 
-Read [AGENTS.md](AGENTS.md) for the context documents and shared engineering policies.
+Leé [AGENTS.md](AGENTS.md) para los documentos de contexto y las políticas de ingeniería compartidas.

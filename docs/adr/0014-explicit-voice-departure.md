@@ -1,60 +1,60 @@
-# ADR 0014: Explicit voice departure stops local media immediately
+# ADR 0014: La salida explícita de la voz detiene los medios locales de inmediato
 
-## Context
+## Contexto
 
-People need to leave a voice call, or cancel a pending join, without navigating
-away. Leaving involves local media (peer connections, microphone capture and
-playback) as well as the room roster that Communications keeps, and the network
-can fail between the two. Established WebRTC media does not stop when its socket
-closes. Pending capture, refresh, roster or SDP work from the departed attempt can
-still complete afterwards.
+Las personas necesitan salir de una llamada de voz, o cancelar una unión pendiente, sin
+navegar a otro lado. Salir involucra los medios locales (conexiones con pares, captura del micrófono y
+reproducción) además del roster de la sala que mantiene Communications, y la red
+puede fallar entre ambas cosas. Los medios WebRTC ya establecidos no se detienen cuando se cierra su socket.
+El trabajo pendiente de captura, refresco, roster o SDP del intento del que se salió todavía
+puede completarse después.
 
-## Decision
+## Decisión
 
-Web and Android offer explicit leave without navigating away, plus cancellation
-while joining. A departed attempt is terminal; joining again creates a new one.
-Close peer connections and stop microphone capture before notifying the backend.
-Web also stops received tracks and detaches playback; Android releases native capture.
+Web y Android ofrecen una salida explícita sin navegar a otro lado, además de la cancelación
+mientras se une. Un intento del que se salió es terminal; volver a unirse crea uno nuevo.
+Se cierran las conexiones con pares y se detiene la captura del micrófono antes de notificar al backend.
+Web además detiene las pistas recibidas y desacopla la reproducción; Android libera la captura nativa.
 
-Send the existing `voice_leave` when the participant and open socket are available,
-then close that attempt's dedicated voice socket. Disconnect cleanup is the fallback
-if the command does not arrive. The visible confirmation describes local audio
-shutdown, not acknowledged removal at every remote observer.
+Se envía el `voice_leave` existente cuando el participante y el socket abierto están disponibles,
+y después se cierra el socket de voz dedicado de ese intento. La limpieza por desconexión es la alternativa
+si el comando no llega. La confirmación visible describe el apagado del audio
+local, no la eliminación confirmada en cada observador remoto.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-Waiting for `voice_left` would keep the microphone live during a network failure.
-Closing only the socket would leave established WebRTC media running. Keeping the
-voice socket open after explicit leave is unnecessary for these clients: messaging,
-voice observation and unread feeds own separate sockets.
+Esperar `voice_left` mantendría el micrófono activo durante una falla de red.
+Cerrar solo el socket dejaría funcionando los medios WebRTC ya establecidos. Mantener abierto el
+socket de voz después de una salida explícita es innecesario para estos clientes: la mensajería,
+la observación de voz y los feeds de no leídos son dueños de sockets separados.
 
-Login remains active: a temporary voice participant is not the login session.
-Remote rosters converge through Communications' existing announcements and leases;
-leaving the last participant makes the roster empty, without deleting the channel.
-Observers may keep broker room resources alive even while no participant remains.
+El login sigue activo: un participante de voz temporal no es la sesión de login.
+Los rosters remotos convergen mediante los anuncios y leases existentes de Communications;
+la salida del último participante deja el roster vacío, sin eliminar el canal.
+Los observadores pueden mantener vivos los recursos de sala del broker aunque no quede ningún participante.
 
-Pending capture, refresh, roster and SDP work must check attempt/peer ownership
-before continuing; late callbacks cannot restore media or overwrite a newer UI.
-No new acknowledgement protocol, retry queue, endpoint, dependency, configuration
-or migration is introduced. Retry negotiates fresh participation and never replays
-old SDP/ICE. See the [room protocol](../../../discordia-communications/docs/voice-protocol.md)
-and [verification](../voice-departure.md).
+El trabajo pendiente de captura, refresco, roster y SDP tiene que verificar la propiedad del intento/par
+antes de continuar; los callbacks tardíos no pueden restaurar los medios ni sobrescribir una UI más nueva.
+No se introduce ningún protocolo de acuse nuevo, cola de reintentos, endpoint, dependencia, configuración
+ni migración. Reintentar negocia una participación nueva y nunca reproduce de nuevo
+el SDP/ICE anterior. Ver el [protocolo de salas](../../../discordia-communications/docs/voice-protocol.md)
+y la [verificación](../voice-departure.md).
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — waiting for `voice_left` before stopping media.** It would keep the
-  microphone live during a network failure.
-- **Recorded — closing only the socket.** Established WebRTC media would keep running.
-- **Recorded — keeping the voice socket open after an explicit leave.** It is
-  unnecessary for these clients: messaging, voice observation and unread feeds own
-  separate sockets.
-- **Recorded — a new acknowledgement protocol or retry queue for leaving.** None is
-  introduced; disconnect cleanup is the fallback, and the visible confirmation describes
-  local audio shutdown only.
-- **Recorded — reusing a departed attempt to rejoin.** A departed attempt is terminal;
-  retry negotiates fresh participation and never replays old SDP or ICE, so late
-  callbacks cannot restore media.
+- **Registrada — esperar `voice_left` antes de detener los medios.** Mantendría el
+  micrófono activo durante una falla de red.
+- **Registrada — cerrar solo el socket.** Los medios WebRTC ya establecidos seguirían funcionando.
+- **Registrada — mantener abierto el socket de voz después de una salida explícita.** Es
+  innecesario para estos clientes: la mensajería, la observación de voz y los feeds de no leídos son dueños de
+  sockets separados.
+- **Registrada — un protocolo de acuse nuevo o una cola de reintentos para salir.** No se
+  introduce ninguno; la limpieza por desconexión es la alternativa, y la confirmación visible describe
+  solo el apagado del audio local.
+- **Registrada — reutilizar un intento del que se salió para volver a unirse.** Un intento del que se salió es terminal;
+  reintentar negocia una participación nueva y nunca reproduce de nuevo el SDP o ICE anterior, así que los callbacks
+  tardíos no pueden restaurar los medios.

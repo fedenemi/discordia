@@ -1,70 +1,70 @@
-# ADR 0008: Web read progress
+# ADR 0008: Progreso de lectura en Web
 
-## Context
+## Contexto
 
-Notifications stores how far each person has read in each channel, and that
-progress decides which unread badges remain. Web must choose when messages count
-as read: opening a channel or receiving a background message does not prove the
-person saw it, and received sequences can contain gaps. "Mark all as read" spans
-many channels at once and can partially fail. Browser visibility is the practical
-signal Web has, and it is not human confirmation of reading.
+Notifications guarda hasta dónde leyó cada persona en cada canal, y ese
+progreso decide qué badges de no leídos quedan. Web tiene que elegir cuándo los mensajes cuentan
+como leídos: abrir un canal o recibir un mensaje en segundo plano no prueba que la
+persona lo haya visto, y las secuencias recibidas pueden tener huecos. "Marcar todo como leído" abarca
+muchos canales a la vez y puede fallar parcialmente. La visibilidad del navegador es la señal práctica
+que tiene Web, y no es una confirmación humana de lectura.
 
-## Decision
+## Decisión
 
-Web proposes the last **contiguous** sequence visible within the channel view
-while the tab and window are active. It waits for the first history page; one
-isolated live event is not proof that earlier messages were seen. Notifications
-validates access and the sequence, stores progress that never moves backward,
-and returns the effective progress.
+Web propone la última secuencia **contigua** visible dentro de la vista del canal
+mientras la pestaña y la ventana están activas. Espera la primera página del historial; un único
+evento en vivo aislado no es prueba de que se hayan visto los mensajes anteriores. Notifications
+valida el acceso y la secuencia, guarda un progreso que nunca retrocede
+y devuelve el progreso efectivo.
 
-“Mark all as read” does not send a sequence chosen by Web: Notifications captures
-the accessible activity in each channel. After the request, the shared unread
-session owner reconciles snapshots for every represented server whether the
-command succeeds or partially fails. A failed request is shown and can be retried;
-the client does not clear badges optimistically or erase the command error.
+“Marcar todo como leído” no envía una secuencia elegida por Web: Notifications captura
+la actividad accesible en cada canal. Después de la solicitud, el dueño compartido de la sesión
+de no leídos reconcilia los snapshots de cada servidor representado, ya sea que el
+comando tenga éxito o falle parcialmente. Una solicitud fallida se muestra y se puede reintentar;
+el cliente no limpia los badges de forma optimista ni borra el error del comando.
 
-## Reason and limit
+## Motivo y límite
 
-Opening a channel or receiving a background message does not prove the person
-saw it. Marking the highest received sequence could hide an unseen gap. Browser
-visibility is a practical signal, not human confirmation of reading.
+Abrir un canal o recibir un mensaje en segundo plano no prueba que la persona
+lo haya visto. Marcar la secuencia recibida más alta podría ocultar un hueco no visto. La
+visibilidad del navegador es una señal práctica, no una confirmación humana de lectura.
 
-After a successful visibility-based progress write, Web invalidates the affected
-server in the shared unread session owner, which fetches a fresh authoritative
-snapshot. The live notification feed does not alter the visible contiguous-sequence
-rule above. The DIS-272 feed contract and App client are implemented, but
-automated client tests do not prove integrated delivery. DIS-273 owns the real-stack
-Web and Android acceptance and the parent badge-latency measurement.
+Después de una escritura de progreso exitosa basada en visibilidad, Web invalida el
+servidor afectado en el dueño compartido de la sesión de no leídos, que obtiene un snapshot
+autoritativo nuevo. El feed de notificaciones en vivo no altera la regla de secuencia contigua visible
+de arriba. El contrato del feed de DIS-272 y el cliente de App están implementados, pero
+los tests automatizados del cliente no prueban la entrega integrada. DIS-273 es dueño de la aceptación
+en el stack real de Web y Android y de la medición de latencia de badges del padre.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones **registradas** ya están rechazadas en este ADR o en un documento
+enlazado. Las opciones **comparables** quedan descartadas por las restricciones citadas; el repositorio
+no registra que se hayan evaluado cuando se tomó la decisión.
 
-- **Recorded — marking a channel read when it is opened or when a background message
-  arrives.** Neither proves that the person saw the message.
-- **Recorded — marking the highest received sequence.** It could hide an unseen gap; Web
-  proposes the last contiguous visible sequence, after the first history page.
-- **Recorded — a sequence chosen by Web for "mark all as read".** Notifications captures
-  the accessible activity in each channel itself.
-- **Recorded — clearing badges optimistically.** The client does not; the shared unread
-  owner reconciles snapshots whether the command succeeds or partially fails, and a
-  failed request stays visible and retryable.
-- **Comparable — advancing read progress from the live notification feed.** The feed
-  does not alter the visible contiguous-sequence rule;
-  [ADR 0006](0006-web-unread-indicators.md) limits it to invalidation and recovery
-  controls.
+- **Registrada — marcar un canal como leído cuando se abre o cuando llega un mensaje
+  en segundo plano.** Ninguna de las dos cosas prueba que la persona haya visto el mensaje.
+- **Registrada — marcar la secuencia recibida más alta.** Podría ocultar un hueco no visto; Web
+  propone la última secuencia contigua visible, después de la primera página del historial.
+- **Registrada — una secuencia elegida por Web para "marcar todo como leído".** Notifications captura
+  por sí mismo la actividad accesible en cada canal.
+- **Registrada — limpiar los badges de forma optimista.** El cliente no lo hace; el dueño compartido de no leídos
+  reconcilia los snapshots ya sea que el comando tenga éxito o falle parcialmente, y una
+  solicitud fallida queda visible y se puede reintentar.
+- **Comparable — avanzar el progreso de lectura a partir del feed de notificaciones en vivo.** El feed
+  no altera la regla de secuencia contigua visible;
+  el [ADR 0006](0006-web-unread-indicators.md) lo limita a controles de invalidación y
+  recuperación.
 
-## Consequences
+## Consecuencias
 
-- Progress only advances to the last contiguous sequence visible while the tab and
-  window are active, and only after the first history page, so it can lag behind
-  what has arrived.
-- Web proposes progress; Notifications validates it, never moves it backward and
-  returns the effective value.
-- Badges never clear optimistically. A failed "mark all as read" stays visible and
-  retryable, and the shared unread owner reconciles every represented server.
-- Automated client tests do not prove integrated delivery; DIS-273 owns the
-  real-stack Web and Android acceptance and the badge-latency measurement.
+- El progreso solo avanza hasta la última secuencia contigua visible mientras la pestaña y la
+  ventana están activas, y solo después de la primera página del historial, así que puede quedar atrasado respecto de
+  lo que ya llegó.
+- Web propone el progreso; Notifications lo valida, nunca lo hace retroceder y
+  devuelve el valor efectivo.
+- Los badges nunca se limpian de forma optimista. Un "marcar todo como leído" fallido queda visible y
+  se puede reintentar, y el dueño compartido de no leídos reconcilia cada servidor representado.
+- Los tests automatizados del cliente no prueban la entrega integrada; DIS-273 es dueño de la
+  aceptación en el stack real de Web y Android y de la medición de latencia de badges.

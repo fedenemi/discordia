@@ -1,61 +1,65 @@
-# Keyboard focus during member-role changes
+# Foco del teclado durante los cambios de rol de miembros
 
-> **Status note (DIS-395).** The client implementation this decision describes
-> was replaced when both UIs were rebuilt; files and components named here no
-> longer exist. The decision is kept as history. Current behavior is in the
-> [Web](../../apps/web/docs/architecture.md) and
-> [Android](../../apps/mobile/docs/architecture.md) documents.
+> **Nota de estado (DIS-395).** La implementación de cliente que describe esta decisión
+> se reemplazó cuando se reconstruyeron ambas UI; los archivos y componentes nombrados
+> aquí ya no existen. La decisión se conserva como historial. El comportamiento actual
+> está en los documentos de [Web](../../apps/web/docs/architecture.md) y
+> [Android](../../apps/mobile/docs/architecture.md).
 
-Status: accepted.
+Estado: aceptada.
 
-## Context
+## Contexto
 
-In the inline Members directory, assigning or removing a role disables controls
-while the change is pending; these disabled controls are the existing mutation
-guards. A disabled button can lose browser focus, and removing a role deletes its
-button entirely, so keyboard users can lose their place. Escape has competing
-meanings: closing an open role picker, collapsing a member, or closing the retained
-standalone modal.
+En el directorio de Miembros en línea, asignar o quitar un rol deshabilita los controles
+mientras el cambio está pendiente; estos controles deshabilitados son las protecciones
+de mutación existentes. Un botón deshabilitado puede perder el foco del navegador, y
+quitar un rol elimina su botón por completo, así que los usuarios de teclado pueden
+perder su lugar. Escape tiene significados que compiten entre sí: cerrar un selector de
+roles abierto, contraer un miembro o cerrar el modal independiente que se conserva.
 
-## Decision
+## Decisión
 
-Keep the current inline Members directory. Before assigning or removing a role,
-focus its stable **Roles del miembro** section. A disabled button can lose browser
-focus, and a removed role can delete its button entirely. Escape collapses the
-settled member and focuses their name; while the write or its follow-up read is
-pending, it does neither. An open role picker consumes Escape first.
+Se mantiene el directorio de Miembros en línea actual. Antes de asignar o quitar un rol,
+se pone el foco en su sección estable **Roles del miembro**. Un botón deshabilitado puede
+perder el foco del navegador, y un rol quitado puede eliminar su botón por completo.
+Escape contrae el miembro ya resuelto y pone el foco en su nombre; mientras la escritura
+o su lectura de seguimiento están pendientes, no hace ninguna de las dos cosas. Un
+selector de roles abierto consume Escape primero.
 
-The retained standalone modal restores focus to its surface when a pending-state
-transition leaves focus outside it or on a disabled control. Usable focus already
-inside stays put. Escape closes only when settled and the entry restores focus.
+El modal independiente que se conserva restaura el foco en su superficie cuando una
+transición del estado pendiente deja el foco fuera de él o sobre un control
+deshabilitado. Un foco utilizable que ya está adentro se queda donde está. Escape cierra
+solo cuando todo está resuelto, y la entrada restaura el foco.
 
-## Why and consequences
+## Por qué y consecuencias
 
-Keeping disabled controls preserves the existing mutation guards. Replacing them
-with `aria-disabled` alone would require rebuilding activation protection. A
-stable focus target handles both disabled and removed buttons directly.
+Mantener los controles deshabilitados preserva las protecciones de mutación existentes.
+Reemplazarlos solo con `aria-disabled` requeriría reconstruir la protección contra la
+activación. Un destino de foco estable maneja directamente tanto los botones
+deshabilitados como los quitados.
 
-Inline content keeps ordinary Tab navigation; only the modal traps Tab/Shift+Tab.
-No completion callback focuses an old member after navigation. Focus never sends
-requests, retries a write, or changes Shared's login and membership lifecycle.
-No dependency, backend contract, environment variable or migration changes.
+El contenido en línea mantiene la navegación ordinaria con Tab; solo el modal atrapa
+Tab/Shift+Tab. Ningún callback de finalización pone el foco en un miembro viejo después
+de la navegación. El foco nunca envía solicitudes, no reintenta una escritura ni cambia
+el ciclo de vida de login y membresía de Shared. No cambia ninguna dependencia, contrato
+de backend, variable de entorno ni migración.
 
-The [role guide](../roles-ui.md#member-role-keyboard-verification) describes the
-real-browser regression and its limits.
+La [guía de roles](../roles-ui.md#member-role-keyboard-verification) describe la
+regresión en un navegador real y sus límites.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones siguientes se toman de este ADR o de un
+documento enlazado; esta sección solo las reúne.
 
-- **Recorded — `aria-disabled` instead of disabled controls.** It would require
-  rebuilding activation protection; disabled controls preserve the existing mutation
-  guards.
-- **Recorded — leaving focus on the button that started the change.** A disabled button
-  can lose browser focus, and a removed role deletes its button; the stable
-  **Roles del miembro** section handles both cases.
-- **Recorded — a completion callback that refocuses the member.** None focuses an old
-  member after navigation.
-- **Recorded — trapping Tab in the inline directory.** Inline content keeps ordinary Tab
-  navigation; only the modal traps Tab and Shift+Tab.
+- **Registrada — `aria-disabled` en lugar de controles deshabilitados.** Requeriría
+  reconstruir la protección contra la activación; los controles deshabilitados preservan
+  las protecciones de mutación existentes.
+- **Registrada — dejar el foco en el botón que inició el cambio.** Un botón deshabilitado
+  puede perder el foco del navegador, y un rol quitado elimina su botón; la sección
+  estable **Roles del miembro** maneja ambos casos.
+- **Registrada — un callback de finalización que vuelva a poner el foco en el
+  miembro.** Ninguno pone el foco en un miembro viejo después de la navegación.
+- **Registrada — atrapar Tab en el directorio en línea.** El contenido en línea mantiene
+  la navegación ordinaria con Tab; solo el modal atrapa Tab y Shift+Tab.
