@@ -195,7 +195,7 @@ class VoicePresenceAttempt {
         channel.namesError
           ? 'ready'
           : 'loading',
-      participants: namedRoster(channel.roster, this.profiles),
+      participants: namedRoster(channel.roster, this.profiles, this.checked),
       namesError: channel.namesError,
     });
   }
@@ -304,19 +304,32 @@ function sameRoster(
   );
 }
 
+/**
+ * Attach Users metadata to a roster. A participant whose lookup has not
+ * finished is marked `namePending` with a neutral label, so clients can show a
+ * placeholder instead of a name that looks final; "sin nombre" is kept for an
+ * account the lookup completed without finding.
+ */
 function namedRoster(
   roster: readonly VoiceParticipant[],
-  names?: ReadonlyMap<string, ProfileSummary>,
+  names: ReadonlyMap<string, ProfileSummary>,
+  checked: ReadonlySet<string>,
 ) {
-  return roster.map((p) => ({
-    ...p,
-    displayName:
-      names?.get(p.user_id)?.displayName ?? 'Participante sin nombre',
-    avatarUrl: names?.get(p.user_id)?.avatarUrl ?? null,
-    ...(names?.get(p.user_id)?.customStatus !== undefined
-      ? { customStatus: names?.get(p.user_id)?.customStatus }
-      : {}),
-  }));
+  return roster.map((p) => {
+    const profile = names.get(p.user_id);
+    const pending = !profile && !checked.has(p.user_id);
+    return {
+      ...p,
+      displayName:
+        profile?.displayName ??
+        (pending ? 'Participante' : 'Participante sin nombre'),
+      avatarUrl: profile?.avatarUrl ?? null,
+      ...(pending ? { namePending: true } : {}),
+      ...(profile?.customStatus !== undefined
+        ? { customStatus: profile.customStatus }
+        : {}),
+    };
+  });
 }
 
 /** DM/private-call consumers share the authenticated socket. Their ready and

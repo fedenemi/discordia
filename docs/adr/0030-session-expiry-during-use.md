@@ -31,6 +31,31 @@ sign-in screen gave no reason and forgot where the user was.
   same `fetch`, which tells a revoked session from a network cut without spending
   a refresh token on every disconnect.
 
+## Alternatives discarded
+
+_Added on 2026-12-04 (WP-46) to complete this record; the decision above is
+unchanged._ **Recorded** options are the ones this record already rejects.
+**Comparable** options are ruled out by constraints stated in this record; it does
+not record that they were evaluated when the decision was made.
+
+- **Recorded — patching the global `fetch`.** It would also wrap login and renewal,
+  and it hides the dependency; the Shared `fetch` is injected into each adapter
+  instead.
+- **Recorded — handling `401` in each adapter.** It would copy one rule into about
+  thirty places.
+- **Recorded — persisting the remembered place in browser storage or SecureStore.**
+  It would need its own expiry and cleanup and would leave message text on the
+  device after sign-out.
+- **Comparable — waiting for the scheduled renewal to notice the expiry.** That was
+  the previous behavior: up to fourteen minutes of failing feature calls, then a
+  sign-in screen with no reason and no remembered place.
+- **Comparable — treating every `401` as an expired session.** Users also answers a
+  wrong current password or second-factor code with `401`, and those must reach
+  their form.
+- **Comparable — renewing on every socket disconnect.** It would spend a single-use
+  refresh token on each network cut; one platform-status read through the same
+  `fetch` tells a revoked session from a network cut.
+
 ## Consequences
 
 A page reload or an app restart at the sign-in screen forgets the place; so does

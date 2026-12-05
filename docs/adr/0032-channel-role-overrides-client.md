@@ -5,6 +5,18 @@ Status: accepted.
 Numbering: this record was `0020-channel-role-overrides-client.md` until 2026-12-04. It
 became 0030 because the number 0020 was already taken by the older
 [Web voice activity record](0020-web-voice-activity.md); the decision is unchanged.
+On the same date it became 0032, because 0030 had already been given to the
+[session expiry record](0030-session-expiry-during-use.md) before this renumbering.
+
+## Context
+
+Servers supports per-channel role overrides with three states (inherit, allow and
+deny) and evaluates them under its own precedence and delegation rules. Web and
+Android both edit them, so the model, transport and recovery rules must not
+diverge per platform. A save can conflict with another role's edit in the same
+channel or lose its response, and the channel's edit revision is a server counter
+that can exceed JavaScript's safe integer range. A draft must survive token renewal
+and a hidden dialog, but not logout or a change of scope.
 
 ## Decision
 

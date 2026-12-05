@@ -3,6 +3,17 @@
 - Status: Accepted
 - Date: 2026-10-03
 
+## Context
+
+Server navigation should show who is in each voice channel without the viewer
+joining the call or using the microphone. Communications publishes complete
+`voice_presence` replacements in which each connection has a temporary
+`participant_id`, while names and avatars belong to Users and are looked up by
+stable `user_id`. The published watch limit caps how many voice channels one watch
+covers, and presence must be cleared or refreshed when login, access, navigation or
+connectivity changes. Existing chat, call and unread sockets each have their own
+lifetimes.
+
 ## Decision
 
 Web and Android share one observer adapter and state hook. Each visible server

@@ -3,6 +3,16 @@
 - Status: Accepted
 - Date: 2026-10-20
 
+## Context
+
+People should be able to sign in to Discordia with a Google account on Web and
+Android. The clients only need proof of Google identity, bound to a server
+challenge: Users verifies it and returns a normal Discordia session, so Discordia
+owns renewal and logout. Each platform has its own supported way to obtain a Google
+ID token, and Android's legacy Google sign-in SDK is deprecated. Linking Google to
+an existing local account needs care because local registration does not verify
+mailbox ownership.
+
 ## Decision and reason
 
 Web obtains ID tokens using Google's official Identity Services button and popup.

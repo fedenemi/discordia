@@ -6,6 +6,15 @@
 > [Web](../../apps/web/docs/architecture.md) and
 > [Android](../../apps/mobile/docs/architecture.md) documents.
 
+## Context
+
+Web call participants need to show their screen, possibly while their camera is
+on. [ADR 0022](0022-independent-video-sources.md) already reserves a screen lane
+beside the camera lane. The browser picker opens only on the user's action, can be
+cancelled or denied, and has its own "Stop sharing" control that the app must
+follow. Shared screens often contain text, which the camera's cropping and
+mirroring would cut off or reverse.
+
 ## Decision
 
 Reuse the screen lane and source lifecycle from [ADR 0022](0022-independent-video-sources.md).

@@ -2,6 +2,10 @@
 
 Status: accepted for DIS-128.
 
+## Context
+
+Invitations arrive as an existing `/invite#token=<bearer>` link. The bearer is a shareable secret that adds the person to a server when redeemed, so Web must turn opening the link into a deliberate join. The person may not be signed in yet, may open the link without meaning to join, or may be banned, and Servers intentionally answers a ban and an unusable invitation with the same `404`. Redemption changes membership on the server, so a timeout or lost response can hide a committed join. Android users also need a way to continue from the same link in the app.
+
 ## Decision
 
 Web accepts the existing `/invite#token=<bearer>` link, removes its fragment from browser history immediately, and keeps the bearer only in the mounted tab. Opening the link does not join: the person must have a login session and confirm. Login or registration in that tab returns to the confirmation. A reload or new login loses the pending bearer; the person can reopen the original link.
@@ -35,3 +39,12 @@ does not record that they were evaluated when the decision was made.
   the redemption URL.** The link uses the fragment and the redemption sends the bearer
   in the request body. [ADR 0003](0003-password-recovery-links.md) records, for the
   recovery proof, that a path or query value is included in the initial HTTP request.
+
+## Consequences
+
+- Opening an invitation link never joins by itself: a login session and an explicit confirmation in that tab are required.
+- A reload or new login loses the pending bearer, so the person must reopen the original link; this is the cost of not persisting it.
+- Web cannot tell a ban from an unusable invitation and shows one safe unavailable message.
+- After a timeout or lost response the join may already be committed. Web reports uncertainty and offers the current server list; cancelling a pending browser request does not undo membership.
+- The client neither stores nor infers membership locally; the opened server shows current Servers data.
+- No dependency, schema, configuration or Gateway contract is added.

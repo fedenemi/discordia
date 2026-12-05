@@ -1,5 +1,16 @@
 # ADR 0017: Confirm one membership and reconcile departure before navigation
 
+## Context
+
+Leaving a server deletes the person's membership in Servers, which rechecks
+authorization and ownership when the DELETE arrives; an owner hint can only explain
+the restriction in advance. Servers intentionally acknowledges a DELETE that
+targets an obsolete membership ID, so a `204` does not prove the person is absent
+now: they may have rejoined concurrently. A failed write or lost response leaves
+the outcome uncertain. Once departure is confirmed, that server's list entry,
+route, notification scope, chat, presence and Web voice call must be retired
+without disturbing the login or other servers.
+
 ## Decision
 
 Web and Android share membership transport and confirmation state. Read the

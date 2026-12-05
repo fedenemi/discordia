@@ -1,5 +1,9 @@
 # ADR 0010: Mobile advances read progress from visible messages
 
+## Context
+
+Notifications stores per-channel read progress, and Mobile must decide which sequence to propose for the active conversation. Receiving a WebSocket event or loading history does not mean a person viewed a message, and a later event can arrive before an earlier sequence. Web detects visibility with a DOM observer that native screens cannot reuse. Progress writes and mark-all can fail, and the client must not guess the resulting unread state.
+
 ## Decision
 
 Mobile proposes the highest message sequence actually visible in the active conversation viewport, capped by the uninterrupted sequence from the recent history page. It sends that sequence through the shared Gateway adapter. Notifications validates access and stores the effective progress. A failed write stays visible with a manual retry; a successful write invalidates that server in the shared unread session owner, which obtains a fresh authoritative snapshot. Mark-all uses the server command and reconciles every represented server even if the request fails.

@@ -1,5 +1,16 @@
 # ADR 0011: Browser voice connection lifecycle
 
+## Context
+
+Web needs to take part in voice channels from the browser: authenticate a Gateway
+`/ws` socket, be admitted to the room under Servers' `connect_voice` decision, and
+exchange WebRTC offers and ICE with every other participant. The browser cannot
+attach an `Authorization` header to a `WebSocket`, and a valid login session alone
+grants no channel access. Two peers could send offers at the same time, signals
+can arrive early or repeated, and media must keep running while the person browses
+yet stop completely when the call ends. The backend relays signaling but neither
+carries nor directly stops audio.
+
 ## Decision
 
 Web uses the existing in-memory access token to open Gateway `/ws` with the two

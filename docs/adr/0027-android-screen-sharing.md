@@ -6,6 +6,17 @@
 > [Web](../../apps/web/docs/architecture.md) and
 > [Android](../../apps/mobile/docs/architecture.md) documents.
 
+## Context
+
+Android participants need to share their screen, but
+[ADR 0012](0012-android-voice-client.md) ends a call whenever the app is hidden, and
+opening the app someone wants to show hides Discordia. Android requires consent and
+a foreground service for screen capture, and new native permission and service
+declarations require rebuilding the APK. Keeping the camera running while
+Discordia is hidden would mean unseen camera capture. Android's app-only capture
+uses a separate app-selection task that can change the call's visibility while
+consent is pending.
+
 ## Decision
 
 Reuse the camera/screen lanes from [ADR 0022](0022-independent-video-sources.md).

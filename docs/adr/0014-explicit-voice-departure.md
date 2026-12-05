@@ -1,5 +1,14 @@
 # ADR 0014: Explicit voice departure stops local media immediately
 
+## Context
+
+People need to leave a voice call, or cancel a pending join, without navigating
+away. Leaving involves local media (peer connections, microphone capture and
+playback) as well as the room roster that Communications keeps, and the network
+can fail between the two. Established WebRTC media does not stop when its socket
+closes. Pending capture, refresh, roster or SDP work from the departed attempt can
+still complete afterwards.
+
 ## Decision
 
 Web and Android offer explicit leave without navigating away, plus cancellation

@@ -1,5 +1,14 @@
 # ADR 0020: Measure Web voice activity in the browser
 
+## Context
+
+Call participants should see who is speaking, shown by a green ring on cards and
+sidebar rows. The Web call already holds the authorized microphone stream and every
+received WebRTC stream, and the browser can analyze them with Web Audio. Activity
+must follow capture changes such as muting, revoked speaking permission and ended
+tracks, and its analysis must be released when the call ends but not merely on
+navigation. Raw sound levels flicker between words.
+
 ## Decision
 
 Reuse the call's authorized microphone and received WebRTC streams to measure

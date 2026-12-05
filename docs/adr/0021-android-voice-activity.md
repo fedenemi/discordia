@@ -1,5 +1,14 @@
 # ADR 0021: Measure Android voice activity from native RTP statistics
 
+## Context
+
+Android call tiles should show the same speaking indicator as Web
+([ADR 0020](0020-web-voice-activity.md)), but React Native has no browser Web Audio
+context. `react-native-webrtc` exposes sender and receiver `getStats()` reports,
+which include the standard WebRTC audio measurements. Every reading crosses the
+native bridge, so polling frequency has a cost. Each temporary participant needs
+its own meter, and readings must stop when tracks are muted, replaced or released.
+
 ## Decision
 
 Use `react-native-webrtc` 124.0.8's existing sender/receiver `getStats()` APIs.

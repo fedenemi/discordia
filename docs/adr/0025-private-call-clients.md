@@ -1,5 +1,15 @@
 # ADR 0025: Private calls belong to the signed-in client
 
+## Context
+
+Two people can call each other privately, outside any server voice channel, under
+the Communications private-call contract. A person may be signed in on several tabs
+and devices, and the backend reserves one live private call per user across them.
+The call has to survive navigation and token renewal, coordinate with a server
+voice call on the same client, and stop media on hang-up, transport loss or logout.
+A reconnecting socket gets a new temporary endpoint, separate from the private
+login-session ID, and commands whose outcome is uncertain cannot simply be repeated.
+
 ## Decision
 
 Keep one Shared call owner and Gateway socket for each logical login, above

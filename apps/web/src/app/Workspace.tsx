@@ -535,6 +535,7 @@ function Main({ state, focusChannelId, ...frame }: MainProps) {
           rail={frame.rail}
           dock={frame.dock}
           focusChannelId={focusChannelId}
+          self={{ name: frame.name, avatarUrl: frame.ownAvatarUrl }}
           onChannels={state.reportChannels}
           onLeft={(id) => {
             list.remove(id);

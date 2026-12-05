@@ -53,7 +53,12 @@ avatar URLs, keyed by `user_id`. One attempt deduplicates account IDs across its
 watched channels; HTTP batches contain at most 50 unique IDs. Sidebar rows and
 pre-join/joined Web cards reuse those summaries. Temporary `participant_id` still
 owns each connection and local audio controls; metadata cannot create participation.
-Names fall back to `Participante sin nombre`; absent/failed photos use the shared
+While an account's lookup has not answered, its entry carries `namePending` and
+the neutral label `Participante`; Web shows a name placeholder instead of a
+label that reads as final. `Participante sin nombre` is kept for an account the
+lookup completed without finding. Web names the user's own entries from the
+profile the dock already loaded, so the user never waits for their own name,
+even before presence lists them. Absent/failed photos use the shared
 user-outline icon. The local participant has a separate `Vos` marker.
 
 Web refreshes represented profiles on tab focus, view re-entry, reconnect and a

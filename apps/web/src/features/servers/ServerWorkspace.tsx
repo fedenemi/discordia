@@ -5,6 +5,7 @@ import {
   useNotificationSession,
   useReorderNavigation,
   useServerDetail,
+  useAuthSession,
   useVoicePresence,
   type VoiceChannelPresence,
   type ServerChannel,
@@ -49,7 +50,7 @@ import { ServerSettings } from '../admin/ServerSettings';
 import { Conversation } from '../messages/Conversation';
 import { PeoplePanel, usePeoplePanelPreference } from '../messages/PeoplePanel';
 import { SearchPanel } from '../messages/SearchPanel';
-import { VoiceRoomPanel } from '../voice/Voice';
+import { VoiceRoomPanel, withSelf, type VoiceSelf } from '../voice/Voice';
 import { LeaveServerDialog } from './ServerDialogs';
 
 type OpenMenu = { label: string; anchor: MenuAnchor; items: MenuItem[] };
@@ -336,6 +337,8 @@ export type ServerWorkspaceProps = {
   dock: ReactNode;
   /** Channel to show first, e.g. the one a notification points at. */
   focusChannelId?: string;
+  /** The signed-in user's own profile, already loaded for the dock. */
+  self: VoiceSelf;
   /** Called after the user leaves or loses the server. */
   onLeft: (serverId: string) => void;
   /** Reports the visible channels, for the quick switcher. */
@@ -364,13 +367,22 @@ function withVoices(
       participants: rosters[channel.id]?.participants.map((item) => ({
         id: item.participant_id,
         name: item.displayName,
+        pending: item.namePending,
       })),
     })),
   }));
 }
 
-/** Who is in each of the server's voice channels, watched live. */
-function useVoiceRosters(serverId: string, detail: ServerDetail | undefined) {
+/**
+ * Who is in each of the server's voice channels, watched live. The user's own
+ * entries take the profile the dock already shows, so they never wait for the
+ * Users lookup that names everybody else.
+ */
+function useVoiceRosters(
+  serverId: string,
+  detail: ServerDetail | undefined,
+  self: VoiceSelf,
+) {
   const { social } = useServices();
   const voiceIds = useMemo(
     () =>
@@ -379,12 +391,24 @@ function useVoiceRosters(serverId: string, detail: ServerDetail | undefined) {
         .map((item) => item.id),
     [detail],
   );
-  return useVoicePresence(serverId, voiceIds, social?.voicePresence).channels;
+  const { channels } = useVoicePresence(
+    serverId,
+    voiceIds,
+    social?.voicePresence,
+  );
+  const userId = useAuthSession().session?.identity.userId;
+  const { name, avatarUrl } = self;
+  return useMemo(() => {
+    const own = userId ? { userId, name, avatarUrl } : undefined;
+    return Object.fromEntries(
+      Object.entries(channels).map(([id, state]) => [id, withSelf(state, own)]),
+    );
+  }, [channels, userId, name, avatarUrl]);
 }
 
 /** Live navigation, unread state and the menu context for one server. */
 function useServerModel(
-  { server, onChannels, focusChannelId }: ServerWorkspaceProps,
+  { server, onChannels, focusChannelId, self }: ServerWorkspaceProps,
   openDialog: (dialog: ServerDialog) => void,
 ) {
   const { servers } = useServices();
@@ -399,7 +423,7 @@ function useServerModel(
   }, [focusChannelId]);
   useActionToastMessage(reorder.error || mutes.error || session.markAllError);
 
-  const rosters = useVoiceRosters(server.id, detail.data);
+  const rosters = useVoiceRosters(server.id, detail.data, self);
   const categories = useMemo(
     () =>
       detail.data
@@ -429,6 +453,7 @@ function useServerModel(
     setChannelId,
     channel: detail.data?.channels.find((item) => item.id === channelId),
     title: detail.data?.name ?? server.name,
+    self,
   };
 }
 
@@ -449,6 +474,7 @@ function MainColumn({ model }: { model: Model }) {
       serverId={detail.data.id}
       channel={channel}
       presence={model.rosters[channel.id]}
+      self={model.self}
     />
   ) : (
     <Intro channel={channel} title={title} />

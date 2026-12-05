@@ -1,6 +1,7 @@
 import {
   sampleVoiceActivity,
   useActionToastMessage,
+  useAuthSession,
   useVoiceRoom,
   useVoiceRoomOwner,
   voiceMicrophoneFeedback,
@@ -18,7 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { Icon } from '../../design/icons';
 import { popIn, spring } from '../../design/motion';
-import { Avatar, Button, IconButton } from '../../design/primitives';
+import { Avatar, Button, IconButton, Skeleton } from '../../design/primitives';
 import { readVoiceLevel, SELF_LEVEL } from '../../platform/webrtc';
 import { callVideoError, CallVideoToggles } from './CallVideo';
 import { RoomVideoStage, useRoomVideo } from './RoomVideo';
@@ -58,14 +59,52 @@ export type Names = ReadonlyMap<
   { name: string; avatarUrl?: string | null }
 >;
 
-/** Display names from the channel's presence watch, by user id. */
-function namesFrom(presence: VoiceChannelPresence | undefined): Names {
-  return new Map(
-    (presence?.participants ?? []).map((item) => [
-      item.user_id,
-      { name: item.displayName, avatarUrl: item.avatarUrl },
-    ]),
+/** The signed-in user's own profile, which voice views never look up again. */
+export type VoiceSelf = Readonly<{ name: string; avatarUrl?: string | null }>;
+type OwnEntry = VoiceSelf & Readonly<{ userId: string }>;
+
+/** Name the user's own presence entries from their profile, not the lookup. */
+export function withSelf(
+  presence: VoiceChannelPresence,
+  own: OwnEntry | undefined,
+): VoiceChannelPresence {
+  if (!own || !presence.participants.some((p) => p.user_id === own.userId))
+    return presence;
+  return {
+    ...presence,
+    participants: presence.participants.map((item) =>
+      item.user_id === own.userId
+        ? {
+            ...item,
+            displayName: own.name,
+            avatarUrl: own.avatarUrl,
+            namePending: false,
+          }
+        : item,
+    ),
+  };
+}
+
+/**
+ * Display names by user id: the presence watch's resolved names, plus the
+ * user's own, which is known before presence lists them. A name still being
+ * looked up is left out, so its tile shows a placeholder rather than a label
+ * that reads like a real name.
+ */
+function namesFrom(
+  presence: VoiceChannelPresence | undefined,
+  own: OwnEntry | undefined,
+): Names {
+  const names = new Map(
+    (presence?.participants ?? [])
+      .filter((item) => !item.namePending)
+      .map((item) => [
+        item.user_id,
+        { name: item.displayName, avatarUrl: item.avatarUrl },
+      ]),
   );
+  if (own) names.set(own.userId, { name: own.name, avatarUrl: own.avatarUrl });
+  return names;
 }
 
 type TileProps = {
@@ -88,10 +127,17 @@ function Tile({ participant, names, speaking, own }: TileProps) {
       layout
     >
       <Avatar name={name} src={person?.avatarUrl} size={56} />
-      <strong>
-        {name}
-        {own ? ' (vos)' : ''}
-      </strong>
+      {person ? (
+        <strong>
+          {name}
+          {own ? ' (vos)' : ''}
+        </strong>
+      ) : (
+        <strong className="voice-tile__name-pending">
+          <Skeleton width={88} height={14} />
+          <span className="visually-hidden">Cargando nombre…</span>
+        </strong>
+      )}
       <small>
         {participant.can_speak === false
           ? 'Solo escucha'
@@ -141,6 +187,7 @@ type PanelProps = {
   serverId: string;
   channel: ServerChannel;
   presence: VoiceChannelPresence | undefined;
+  self: VoiceSelf;
 };
 
 function Lobby({ serverId, channel, presence }: PanelProps) {
@@ -152,7 +199,9 @@ function Lobby({ serverId, channel, presence }: PanelProps) {
       <h2>{channel.name}</h2>
       <p>
         {people.length > 0
-          ? `En el canal: ${people.map((item) => item.displayName).join(', ')}`
+          ? `En el canal: ${people
+              .map((item) => (item.namePending ? '…' : item.displayName))
+              .join(', ')}`
           : voicePresenceFeedback(presence) || 'Canal de voz'}
       </p>
       <Button
@@ -174,6 +223,7 @@ export function VoiceRoomPanel(props: PanelProps) {
   const owner = useVoiceRoomOwner();
   const room = useVoiceRoom();
   const speaking = useSpeaking(room);
+  const userId = useAuthSession().session?.identity.userId;
   const here = room.channelId === props.channel.id && room.status !== 'idle';
   // Listen-only members cannot speak, so they are not offered video either.
   const video = useRoomVideo(
@@ -181,7 +231,10 @@ export function VoiceRoomPanel(props: PanelProps) {
     here && room.status === 'joined' && room.microphone?.canSpeak !== false,
   );
   if (!owner || !here) return <Lobby {...props} />;
-  const names = namesFrom(props.presence);
+  const names = namesFrom(
+    props.presence,
+    userId ? { userId, ...props.self } : undefined,
+  );
   return (
     <div className="voice-room">
       <RoomVideoStage view={video.view} room={room} names={names} />
