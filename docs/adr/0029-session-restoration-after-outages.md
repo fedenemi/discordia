@@ -1,53 +1,64 @@
-# Session restoration after an outage
+# Restauración de la sesión después de una caída
 
-Status: Accepted
+Estado: aceptada
 
-## Context
+## Contexto
 
-A reload clears the access token held in memory. Web restores through its HttpOnly
-refresh cookie; Android uses its SecureStore refresh record. Previously, a failed
-startup refresh discarded the saved data even when the server could not be reached.
-Web then stopped trying the still-valid cookie on later reloads.
+Una recarga limpia el token de acceso guardado en memoria. Web restaura a través de su
+cookie de refresh HttpOnly; Android usa su registro de refresh en SecureStore.
+Anteriormente, un refresh fallido al iniciar descartaba los datos guardados incluso
+cuando no se podía llegar al servidor. Web entonces dejaba de intentar con la cookie,
+todavía válida, en las recargas siguientes.
 
-## Decision
+## Decisión
 
-- Keep login and protected routes behind the startup check.
-- A successful refresh restores the session. A rejected credential (`401` or
-  malformed-request `422`) clears the saved record and allows login.
-- Network, service, malformed-response and storage failures leave validity unknown.
-  Keep saved data, clear active in-memory authentication, and show an explicit retry.
-- Reuse one Shared startup hook on both platforms. React effect replay observes
-  the same promise; it must not issue duplicate one-use refresh requests.
-- Do not automatically retry. A lost response may have consumed the refresh token;
-  if Users rejects it on the next attempt, the person must sign in again.
+- Se mantienen el login y las rutas protegidas detrás de la verificación de inicio.
+- Un refresh exitoso restaura la sesión. Una credencial rechazada (`401` o `422` por
+  solicitud malformada) limpia el registro guardado y permite el login.
+- Las fallas de red, de servicio, de respuesta malformada y de almacenamiento dejan la
+  validez como desconocida. Se conservan los datos guardados, se limpia la autenticación
+  activa en memoria y se muestra un reintento explícito.
+- Se reutiliza un único hook de inicio de Shared en ambas plataformas. La repetición de
+  efectos de React observa la misma promesa; no debe emitir solicitudes de refresh de un
+  solo uso duplicadas.
+- No se reintenta automáticamente. Una respuesta perdida puede haber consumido el
+  refresh token; si Users lo rechaza en el siguiente intento, la persona debe volver a
+  iniciar sesión.
 
-## Consequences
+## Consecuencias
 
-An outage no longer destroys startup recovery, but it grants no offline access.
-There is no refresh-token grace period or coordination between browser tabs.
-Web still needs its saved presentation label; clearing that label requires login.
-Ordinary in-session renewal and explicit logout retain their existing behavior.
+Una caída ya no destruye la recuperación al iniciar, pero no otorga acceso offline. No
+hay período de gracia para el refresh token ni coordinación entre pestañas del
+navegador. Web igual necesita su etiqueta de presentación guardada; limpiar esa etiqueta
+requiere login. La renovación ordinaria dentro de la sesión y el logout explícito
+conservan su comportamiento existente.
 
-The rejected alternative was treating every failed check as logout: simpler, but
-it confused “not reachable” with “not authenticated.” HTTP remains the session-check
-transport; RabbitMQ still handles asynchronous revocation of existing sockets.
+La alternativa rechazada fue tratar cada verificación fallida como logout: más simple,
+pero confundía “no alcanzable” con “no autenticado”. HTTP sigue siendo el transporte de
+la verificación de sesión; RabbitMQ sigue manejando la revocación asíncrona de los
+sockets existentes.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones **registradas** ya están rechazadas en
+este ADR o en un documento enlazado. Las opciones **comparables** quedan descartadas por
+las restricciones citadas; el repositorio no registra que se hayan evaluado cuando se
+tomó la decisión.
 
-- **Recorded — treating every failed check as logout.** Simpler, but it confused "not
-  reachable" with "not authenticated" and discarded data that was still valid.
-- **Recorded — retrying the startup refresh automatically.** A lost response may have
-  consumed the one-use refresh token; the person chooses **Reintentar**.
-- **Recorded — opening protected screens from saved data during an outage.** The
-  decision grants no offline access; login and protected routes stay behind the startup
-  check.
-- **Recorded — a startup check per platform.** One Shared hook serves both, and React
-  effect replay observes the same promise instead of issuing a second refresh.
-- **Comparable — a refresh-token grace period or coordination between browser tabs.**
-  The consequences state that neither exists. A grace period would change the refresh
-  contract that Users owns; tab coordination is client work this decision does not add.
+- **Registrada — tratar cada verificación fallida como logout.** Más simple, pero
+  confundía "no alcanzable" con "no autenticado" y descartaba datos que todavía eran
+  válidos.
+- **Registrada — reintentar automáticamente el refresh de inicio.** Una respuesta
+  perdida puede haber consumido el refresh token de un solo uso; la persona elige
+  **Reintentar**.
+- **Registrada — abrir pantallas protegidas a partir de datos guardados durante una
+  caída.** La decisión no otorga acceso offline; el login y las rutas protegidas siguen
+  detrás de la verificación de inicio.
+- **Registrada — una verificación de inicio por plataforma.** Un único hook de Shared
+  sirve a ambas, y la repetición de efectos de React observa la misma promesa en lugar
+  de emitir un segundo refresh.
+- **Comparable — un período de gracia para el refresh token o coordinación entre
+  pestañas del navegador.** Las consecuencias establecen que no existe ninguno de los
+  dos. Un período de gracia cambiaría el contrato de refresh del que Users es dueño; la
+  coordinación entre pestañas es trabajo de cliente que esta decisión no agrega.

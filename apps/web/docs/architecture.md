@@ -1,12 +1,12 @@
-# Web architecture
+# Arquitectura de Web
 
-The Web client is a React 19 + Vite single-page app. It was rebuilt from scratch
-in DIS-395; nothing of the previous UI remains. Business rules, validation, form
-state, session state and every Gateway adapter live in `packages/shared`
-(`@discordia/shared`). This app owns only presentation, browser integration and
-the wiring between the two.
+El cliente Web es una single-page app de React 19 + Vite. Se reconstruyó desde cero
+en DIS-395; no queda nada de la UI anterior. Las reglas de negocio, la validación, el
+estado de los formularios, el estado de la sesión y cada adaptador del Gateway viven
+en `packages/shared` (`@discordia/shared`). Esta app es owner solo de la
+presentación, la integración con el navegador y la conexión entre ambas.
 
-## Folder structure
+## Estructura de carpetas
 
 ```text
 apps/web/src/
@@ -26,39 +26,38 @@ apps/web/src/
   test/           Vitest setup and the gesture helper
 ```
 
-Rules that keep this shape:
+Reglas que mantienen esta forma:
 
-- `platform/` is the only place that reads `import.meta.env`, creates Gateway
-  adapters or touches WebRTC, `navigator.mediaDevices` and the Google script.
-- `design/` and `shell/` know nothing about features. `shell/` owns geometry
-  only; every pane's content is passed in as a prop.
-- A feature may import `design/`, `shell/`, `platform/` types and
-  `@discordia/shared`. Cross-feature navigation goes through
-  `features/social/people.tsx` (`usePeople()`), not through direct imports of
-  another feature's owner.
+- `platform/` es el único lugar que lee `import.meta.env`, crea adaptadores del
+  Gateway o toca WebRTC, `navigator.mediaDevices` y el script de Google.
+- `design/` y `shell/` no saben nada de las funcionalidades. `shell/` es owner solo de
+  la geometría; el contenido de cada panel se pasa como prop.
+- Una funcionalidad puede importar `design/`, `shell/`, los tipos de `platform/` y
+  `@discordia/shared`. La navegación entre funcionalidades pasa por
+  `features/social/people.tsx` (`usePeople()`), no por imports directos del owner de
+  otra funcionalidad.
 
-## Root gate
+## Control raíz
 
-`app/App.tsx` switches between three screens on the shared session store:
+`app/App.tsx` alterna entre tres pantallas según el store compartido de la sesión:
 
-1. `Splash` while `useSessionRestoration` is running (skipped when the page was
-   opened from a password-recovery link).
-2. `AuthScreen` when there is no session.
-3. `SignedIn` + `Workspace` when there is one.
+1. `Splash` mientras se ejecuta `useSessionRestoration` (se omite cuando la página se
+   abrió desde un link de recuperación de contraseña).
+2. `AuthScreen` cuando no hay sesión.
+3. `SignedIn` + `Workspace` cuando hay una.
 
-Because the switch reads the shared store, a login, a logout or a rejected
-refresh in any feature changes the screen without an explicit navigation call.
-`MotionConfig reducedMotion="user"` wraps everything.
+Como la alternancia lee el store compartido, un login, un logout o un refresh
+rechazado en cualquier funcionalidad cambia la pantalla sin una llamada explícita de
+navegación. `MotionConfig reducedMotion="user"` envuelve todo.
 
-`main.tsx` reads two URL fragments before rendering and erases them with
-`history.replaceState`, so the secret never stays in the address bar or history:
-the recovery proof (`#reset_id=…&token=…`) and an invitation token
-(`#token=…`). See `platform/recoveryLink.ts`.
+`main.tsx` lee dos fragmentos de la URL antes de renderizar y los borra con
+`history.replaceState`, para que el secreto nunca quede en la barra de direcciones ni
+en el historial: la prueba de recuperación (`#reset_id=…&token=…`) y un token de
+invitación (`#token=…`). Ver `platform/recoveryLink.ts`.
 
-## Signed-in provider tree
+## Árbol de providers con sesión iniciada
 
-`app/SignedIn.tsx` mounts everything that lives for one login, in dependency
-order:
+`app/SignedIn.tsx` monta todo lo que vive durante un login, en orden de dependencia:
 
 ```text
 ServicesContext                     backend services (real or in-memory)
@@ -76,63 +75,68 @@ ServicesContext                     backend services (real or in-memory)
       └ ToastHost
 ```
 
-These sit above navigation on purpose: switching server, channel or DM must not
-drop a toast, a live connection, an unread baseline, the voice room or a ringing
-call. `bindLifecycle` callbacks and option objects are module-level constants;
-the shared providers recreate their owner when they receive a new reference,
-which would close the connection it owns.
+Están por encima de la navegación a propósito: cambiar de servidor, canal o mensaje
+directo no debe descartar un toast, una conexión en vivo, una línea de base de no
+leídos, la sala de voz ni una llamada que está sonando. Los callbacks de
+`bindLifecycle` y los objetos de opciones son constantes de nivel de módulo; los
+providers compartidos recrean su owner cuando reciben una referencia nueva, lo que
+cerraría la conexión de la que es owner.
 
-Lifecycle bindings:
+Bindings del ciclo de vida:
 
-- Notifications: stay connected while the tab is hidden; returning to the tab
-  only lets an unhealthy unread session retry.
-- Presence: `pointerdown`, `keydown` and `wheel` record activity; visibility sets
-  foreground.
-- Direct messages: stay connected while the tab is hidden; restarted when the
-  network comes back.
-- Private calls: never suspended (a call is what a user leaves in the
-  background). `bindCalls` calls `owner.resume()` because mounting only
-  subscribes; `resume` is what opens the call socket.
+- Notificaciones: siguen conectadas mientras la pestaña está oculta; volver a la
+  pestaña solo permite que una sesión de no leídos no sana reintente.
+- Presencia: `pointerdown`, `keydown` y `wheel` registran actividad; la visibilidad
+  establece el primer plano.
+- Mensajes directos: siguen conectados mientras la pestaña está oculta; se reinician
+  cuando vuelve la red.
+- Llamadas privadas: nunca se suspenden (una llamada es lo que un usuario deja en
+  segundo plano). `bindCalls` llama a `owner.resume()` porque el montaje solo se
+  suscribe; `resume` es lo que abre el socket de la llamada.
 
-## Workspace
+## Espacio de trabajo
 
-`app/Workspace.tsx` owns the server rail, the selected destination and the
-overlays that belong to no single server (add server, quick switcher, account
-settings, notification centre, profile card). It renders either:
+`app/Workspace.tsx` es owner del riel de servidores, el destino seleccionado y los
+overlays que no pertenecen a ningún servidor en particular (agregar servidor, selector
+rápido, configuración de la cuenta, centro de notificaciones, tarjeta de perfil).
+Renderiza una de estas opciones:
 
-- `features/servers/ServerWorkspace` keyed by server id, so nothing leaks between
-  servers. It owns the live navigation (`useServerDetail`), voice rosters, the
-  channel selection, the context menus and the server dialogs, and renders a
-  text `Conversation`, a `VoiceRoomPanel` or an intro in the main column.
-- `Home`: the direct-message list and the open conversation.
+- `features/servers/ServerWorkspace` con el id del servidor como key, para que nada
+  se filtre entre servidores. Es owner de la navegación en vivo (`useServerDetail`),
+  los rosters de voz, la selección de canal, los menús contextuales y los diálogos del
+  servidor, y renderiza una `Conversation` de texto, un `VoiceRoomPanel` o una
+  introducción en la columna principal.
+- `Home`: la lista de mensajes directos y la conversación abierta.
 
-`ServerWorkspace` reports its visible channels upward so the quick switcher can
-list them. The report is ignored when nothing changed: server navigation data is
-rebuilt on every render, and an unconditional state update would loop.
+`ServerWorkspace` informa hacia arriba sus canales visibles para que el selector
+rápido pueda listarlos. El informe se ignora cuando nada cambió: los datos de
+navegación del servidor se reconstruyen en cada render, y una actualización de estado
+incondicional entraría en un loop.
 
-## Services and how they are replaced
+## Servicios y cómo se reemplazan
 
-`platform/services.ts` defines `WorkspaceServices` and two factories:
+`platform/services.ts` define `WorkspaceServices` y dos factories:
 
-- `createGatewayWorkspaceServices(apiBaseUrl, refresh)` — real adapters.
-- `createLocalWorkspaceServices()` — the shared in-memory servers and channel
-  adapters, quiet unread state, and no social or admin services.
+- `createGatewayWorkspaceServices(apiBaseUrl, refresh)` — adaptadores reales.
+- `createLocalWorkspaceServices()` — los adaptadores compartidos en memoria de
+  servidores y canales, un estado de no leídos inactivo y ningún servicio social ni de
+  administración.
 
-`useServices()` reads them from context. `social` (direct messages, presence,
-profiles, blocks, history, 2FA, voice, calls) and `admin` (roles,
-overrides, ownership transfers, invitations) are optional; components that need
-them render nothing or hide their entry point when they are absent. This is how
-tests and the development preview run without a Gateway.
+`useServices()` los lee del contexto. `social` (mensajes directos, presencia,
+perfiles, bloqueos, historial, 2FA, voz, llamadas) y `admin` (roles, overrides,
+transferencias de propiedad, invitaciones) son opcionales; los componentes que los
+necesitan no renderizan nada u ocultan su punto de entrada cuando no están. Así es
+como los tests y la vista previa de desarrollo se ejecutan sin un Gateway.
 
-## Development preview
+## Vista previa de desarrollo
 
-`/#preview` (development builds only) mounts `app/Preview.tsx`: a fake session
-plus the in-memory services. Servers, categories, channels and messages created
-there live in memory. It exists to review layout and motion without a backend
-and is not shipped: the branch is behind `import.meta.env.DEV`.
+`/#preview` (solo en builds de desarrollo) monta `app/Preview.tsx`: una sesión falsa
+más los servicios en memoria. Los servidores, categorías, canales y mensajes creados
+ahí viven en memoria. Existe para revisar el diseño y las animaciones sin un backend
+y no se distribuye: esa rama está detrás de `import.meta.env.DEV`.
 
-## Build and delivery
+## Build y entrega
 
-`apps/web/Dockerfile` builds the static bundle and serves it with the
-configuration in `deploy/nginx.conf`. The app ships no service worker. Public
-build values are listed in `.env.example`; none of them is a secret.
+`apps/web/Dockerfile` compila el bundle estático y lo sirve con la configuración de
+`deploy/nginx.conf`. La app no distribuye ningún service worker. Los valores públicos
+de build se listan en `.env.example`; ninguno de ellos es un secreto.

@@ -1,13 +1,13 @@
-# Android architecture
+# Arquitectura de Android
 
-The Android client is a React Native app on Expo with Expo Router, Reanimated,
-Gesture Handler and the React Compiler. It was rebuilt from scratch in DIS-395;
-nothing of the previous UI remains. Business rules, validation, form state,
-session state and every Gateway adapter live in `packages/shared`
-(`@discordia/shared`). This app owns presentation, native integration and the
-wiring between the two.
+El cliente Android es una app de React Native sobre Expo con Expo Router, Reanimated,
+Gesture Handler y el React Compiler. Se reconstruyó desde cero en DIS-395; no queda
+nada de la UI anterior. Las reglas de negocio, la validación, el estado de los
+formularios, el estado de la sesión y cada adaptador del Gateway viven en
+`packages/shared` (`@discordia/shared`). Esta app es owner de la presentación, la
+integración nativa y la conexión entre ambas.
 
-## Folder structure
+## Estructura de carpetas
 
 ```text
 apps/mobile/
@@ -33,39 +33,41 @@ apps/mobile/
       admin/          full-screen server administration and its sections
 ```
 
-Rules that keep this shape:
+Reglas que mantienen esta forma:
 
-- `platform/` is the only place that reads Expo config and environment values,
-  creates Gateway adapters or imports a native module.
-- `design/` and `shell/` do not import features, except `shell/Workspace.tsx`,
-  which composes the tabs.
-- Files named `*Model.ts` (and `shell/paneMath.ts`) hold pure logic with no
-  React Native import. They are the only code the test runner can load.
+- `platform/` es el único lugar que lee la configuración de Expo y los valores del
+  entorno, crea adaptadores del Gateway o importa un módulo nativo.
+- `design/` y `shell/` no importan funcionalidades, salvo `shell/Workspace.tsx`,
+  que compone las pestañas.
+- Los archivos llamados `*Model.ts` (y `shell/paneMath.ts`) contienen lógica pura sin
+  ningún import de React Native. Son el único código que puede cargar el runner de
+  tests.
 
-There is one route. `src/app/index.tsx` renders either the access screens or the
-workspace from the shared session store; navigation inside the workspace is
-component state (tabs, panes, sheets), not router paths.
+Hay una sola ruta. `src/app/index.tsx` renderiza las pantallas de acceso o el espacio
+de trabajo a partir del store compartido de la sesión; la navegación dentro del
+espacio de trabajo es estado de componentes (pestañas, paneles, hojas), no rutas del
+router.
 
-## Root layout and session gate
+## Layout raíz y control de sesión
 
-`app/_layout.tsx` imports the crypto polyfill first, then mounts
-`GestureHandlerRootView → SafeAreaProvider → ThemeProvider → Stack` and starts
-the scheduled session refresh.
+`app/_layout.tsx` importa primero el polyfill de crypto, después monta
+`GestureHandlerRootView → SafeAreaProvider → ThemeProvider → Stack` e inicia el
+refresco programado de la sesión.
 
-`app/index.tsx` restores the saved session before choosing a screen. It
-distinguishes three outcomes, because the refresh token is readable here:
+`app/index.tsx` restaura la sesión guardada antes de elegir una pantalla. Distingue
+tres resultados, porque acá el refresh token se puede leer:
 
-- restored → workspace;
-- no saved login or rejected credential → access screens;
-- service unavailable → an "unavailable, retry" screen, with the saved
-  credentials kept.
+- restaurada → espacio de trabajo;
+- sin login guardado o credencial rechazada → pantallas de acceso;
+- servicio no disponible → una pantalla de "no disponible, reintentar", conservando
+  las credenciales guardadas.
 
-It also looks up the PIN-linked account and reads reset and invitation deep
-links through `expo-linking`.
+También busca la cuenta vinculada al PIN y lee los deep links de restablecimiento y
+de invitación mediante `expo-linking`.
 
-## Signed-in provider tree
+## Árbol de providers con sesión iniciada
 
-`shell/Providers.tsx` (`WorkspaceProviders`), in dependency order:
+`shell/Providers.tsx` (`WorkspaceProviders`), en orden de dependencia:
 
 ```text
 ActionToastProvider
@@ -80,68 +82,70 @@ ActionToastProvider
 ToastHost (above the tab bar)
 ```
 
-They sit above the tabs so that changing tab, pane or sheet never drops a
-connection, the voice room or a ringing call. Adapters and option objects are
-module-level in `platform/services.ts`; the shared providers recreate their
-owner on a new reference.
+Están por encima de las pestañas para que cambiar de pestaña, panel u hoja nunca
+corte una conexión, la sala de voz ni una llamada que está sonando. Los adaptadores y
+los objetos de opciones son de nivel de módulo en `platform/services.ts`; los
+providers compartidos recrean su owner ante una referencia nueva.
 
-Lifecycle bindings:
+Bindings del ciclo de vida:
 
-- `AppState` suspends and resumes notifications, presence and direct messages.
-- Live audio follows the native "host hidden" signal from
-  `platform/voiceVisibility.ts`, not `AppState`: the microphone permission
-  dialog makes `AppState` report inactive, and that must not hang up a call.
-- While a voice room or an own private call is live, `platform/audioSession.ts`
-  holds Android's foreground audio session (the module's `AudioSessionService`,
-  with an ongoing notification), requested when the join or the call starts.
-  With it held, hiding the app or locking the screen keeps the room or the
-  call; without it (no native module, or Android refused the service) the room
-  is left and calls are suspended, as before. A destroyed activity always ends
-  both.
-- A touch-capture wrapper reports presence activity.
+- `AppState` suspende y reanuda las notificaciones, la presencia y los mensajes
+  directos.
+- El audio en vivo sigue la señal nativa de "host oculto" de
+  `platform/voiceVisibility.ts`, no `AppState`: el diálogo de permiso de micrófono
+  hace que `AppState` informe inactive, y eso no debe cortar una llamada.
+- Mientras una sala de voz o una llamada privada propia está activa,
+  `platform/audioSession.ts` mantiene la sesión de audio en primer plano de Android
+  (el `AudioSessionService` del módulo, con una notificación persistente), solicitada
+  cuando empieza la unión o la llamada. Mientras se mantiene, ocultar la app o
+  bloquear la pantalla conserva la sala o la llamada; sin ella (sin módulo nativo, o si
+  Android rechazó el servicio) se sale de la sala y las llamadas se suspenden, como
+  antes. Una activity destruida siempre termina ambas.
+- Un wrapper de captura de toques informa la actividad de presencia.
 
-## Workspace frame
+## Marco del espacio de trabajo
 
-`shell/Workspace.tsx` renders four bottom tabs from `shell/navigation.tsx`:
-Servidores, Mensajes, Notificaciones, Vos. The servers tab stays mounted and
-hidden while another tab is shown, so its live navigation and voice room
-survive. `NavigationContext` exposes `openProfile`, `openDirect` and
-`openChannel` for cross-feature navigation. The frame also hosts the status
-banner, the call layer, the profile sheet and the push registration and
-navigation hooks.
+`shell/Workspace.tsx` renderiza cuatro pestañas inferiores desde
+`shell/navigation.tsx`: Servidores, Mensajes, Notificaciones, Vos. La pestaña de
+servidores queda montada y oculta mientras se muestra otra pestaña, así que su
+navegación en vivo y su sala de voz sobreviven. `NavigationContext` expone
+`openProfile`, `openDirect` y `openChannel` para la navegación entre funcionalidades.
+El marco también aloja el banner de estado, la capa de llamadas, la hoja de perfil y
+los hooks de registro de push y de navegación.
 
-The servers tab uses `shell/PaneDeck.tsx`: a left drawer (server rail and
-channel list), the centre (text conversation or voice room) and a right pane
-(search). See [design](design.md).
+La pestaña de servidores usa `shell/PaneDeck.tsx`: un drawer izquierdo (riel de
+servidores y lista de canales), el centro (conversación de texto o sala de voz) y un
+panel derecho (búsqueda). Ver [diseño](design.md).
 
-Server administration is a full-screen modal with its own level stack
-(`features/admin/ServerAdmin.tsx`).
+La administración del servidor es un modal de pantalla completa con su propia pila de
+niveles (`features/admin/ServerAdmin.tsx`).
 
-## Native pieces
+## Piezas nativas
 
-| Module                                         | Purpose                                                                                    |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `platform/webrtc.ts`                           | `react-native-webrtc` media for rooms and calls; levels from `getStats` (`webrtcModel.ts`) |
-| `platform/voiceVisibility.ts`                  | Kotlin module `DiscordiaVoiceVisibility`; degrades to no-ops when the module is absent     |
-| `platform/push.ts`                             | Device registration and notification taps, only when `extra.pushNotifications` is set      |
-| `platform/googleProof.ts`                      | Native Google sign-in for the server-issued nonce                                          |
-| `platform/attachmentFiles.ts`, `adminFiles.ts` | Pickers and file reads for attachments, icons, banners, emojis                             |
-| `platform/deletionRecovery.ts`                 | SecureStore locator for pending server deletions                                           |
-| `platform/haptics.ts`                          | `expo-haptics` cues; every failure is swallowed                                            |
-| `platform/cryptoPolyfill.ts`                   | `crypto` functions the shared package expects                                              |
+| Módulo                                         | Propósito                                                                                                |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `platform/webrtc.ts`                           | Medios de `react-native-webrtc` para salas y llamadas; niveles a partir de `getStats` (`webrtcModel.ts`) |
+| `platform/voiceVisibility.ts`                  | Módulo Kotlin `DiscordiaVoiceVisibility`; se degrada a no-ops cuando el módulo no está                   |
+| `platform/push.ts`                             | Registro del dispositivo y toques en notificaciones, solo cuando `extra.pushNotifications` está definido |
+| `platform/googleProof.ts`                      | Inicio de sesión nativo con Google para el nonce emitido por el servidor                                 |
+| `platform/attachmentFiles.ts`, `adminFiles.ts` | Selectores y lectura de archivos para adjuntos, íconos, banners y emojis                                 |
+| `platform/deletionRecovery.ts`                 | Localizador en SecureStore para las eliminaciones de servidores pendientes                               |
+| `platform/haptics.ts`                          | Señales de `expo-haptics`; toda falla se descarta en silencio                                            |
+| `platform/cryptoPolyfill.ts`                   | Funciones de `crypto` que espera el paquete compartido                                                   |
 
-Expo Go cannot load the native modules; use a development or release build.
-`scripts/build-local-android.mjs` at the repository root builds the standalone APK
-inside `Dockerfile.local`, both for the local stack and for the `Android APK`
-workflow that attaches it to GitHub releases. Every APK bundles an HTTPS deployed
-Gateway origin and an HTTP `localhost` origin, and permits cleartext traffic to
-`localhost` only. Both builds carry the generated project's debug signature; see
-[Android APK](../../../README.md#android-apk) for the variables and limits.
+Expo Go no puede cargar los módulos nativos; usá un development build o un build de
+release. `scripts/build-local-android.mjs`, en la raíz del repositorio, compila el APK
+autónomo dentro de `Dockerfile.local`, tanto para el stack local como para el workflow
+`Android APK` que lo adjunta a los releases de GitHub. Cada APK incluye un origen
+HTTPS del Gateway deployado y un origen HTTP `localhost`, y permite tráfico en texto
+plano solo hacia `localhost`. Ambos builds llevan la firma de debug del proyecto
+generado; ver [APK de Android](../../../README.md#apk-de-android) para las variables y
+los límites.
 
-## Services and tests
+## Servicios y tests
 
-Services are module-level singletons in `platform/services.ts` rather than a
-context: there is one Gateway and no in-memory mode on Android. Components are
-not rendered in tests, so nothing needs to replace them; logic that needs a test
-is extracted to a `*Model.ts` file that takes plain data. See
-[implementation conventions](implementation-conventions.md).
+Los servicios son singletons de nivel de módulo en `platform/services.ts` en lugar de
+un contexto: hay un único Gateway y no existe un modo en memoria en Android. Los
+componentes no se renderizan en los tests, así que no hace falta reemplazar nada; la
+lógica que necesita un test se extrae a un archivo `*Model.ts` que recibe datos
+planos. Ver [convenciones de implementación](implementation-conventions.md).

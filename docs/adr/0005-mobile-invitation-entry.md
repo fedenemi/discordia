@@ -1,51 +1,51 @@
-# Mobile invitation entry
+# Entrada por invitación en Mobile
 
-Status: accepted for DIS-129.
+Estado: aceptada para DIS-129.
 
-## Context
+## Contexto
 
-Servers emits one HTTPS invitation link that opens the Web landing page, but Android users should be able to redeem an invitation in the app. Opening the app from a link needs either the `discordia` scheme that Android already owns or verified Android App Links, which require domain configuration. On Mobile the bearer has to survive a login or registration in the same process without being written to storage or sent to Gateway as a URL. As on Web, Servers gives the same `404` for an unusable invitation and a ban, and a lost response may hide a committed join.
+Servers emite un único link de invitación HTTPS que abre la página de entrada de Web, pero los usuarios de Android tendrían que poder canjear una invitación en la app. Abrir la app desde un link necesita o bien el esquema `discordia` que Android ya tiene registrado, o bien Android App Links verificados, que requieren configuración de dominio. En Mobile, el bearer tiene que sobrevivir a un login o registro en el mismo proceso sin escribirse en almacenamiento ni enviarse a Gateway como URL. Igual que en Web, Servers da el mismo `404` para una invitación inutilizable y para un ban, y una respuesta perdida puede ocultar una unión ya confirmada.
 
-## Decision
+## Decisión
 
-Servers still emits one HTTPS landing link for Web. That page offers an explicit `discordia://invite#token=…` Android handoff. Android already owns the `discordia` scheme; this avoids adding verified Android App Links and domain configuration for this issue. The browser does not launch the app automatically.
+Servers sigue emitiendo un único link HTTPS de entrada para Web. Esa página ofrece un traspaso explícito a Android mediante `discordia://invite#token=…`. Android ya tiene registrado el esquema `discordia`; esto evita agregar Android App Links verificados y configuración de dominio para este issue. El navegador no lanza la app automáticamente.
 
-Expo Router receives the native fragment, copies the bearer to process memory, clears the cached initial URL, and replaces the visible route. The bearer survives a same-process login or registration, then binds to that Users login. Logout, a different login, cancellation, success, or process restart discards it. It is never stored in SecureStore or sent as a URL to Gateway.
+Expo Router recibe el fragmento nativo, copia el bearer a la memoria del proceso, limpia la URL inicial cacheada y reemplaza la ruta visible. El bearer sobrevive a un login o registro en el mismo proceso y después queda asociado a ese login de Users. El logout, un login distinto, la cancelación, el éxito o el reinicio del proceso lo descartan. Nunca se guarda en SecureStore ni se envía como URL a Gateway.
 
-Mobile reuses the shared DIS-128 redemption adapter. It asks for confirmation, sends the bearer in the protected request body, and opens the returned server on either `200` or `201`. The existing detail and list screens reload Servers data. An unavailable invitation and a ban share Servers' safe `404`; a lost response is reported as uncertain because membership may already have committed.
+Mobile reutiliza el adaptador compartido de canje de DIS-128. Pide confirmación, envía el bearer en el cuerpo de la solicitud protegida y abre el servidor devuelto tanto con `200` como con `201`. Las pantallas existentes de detalle y de lista recargan los datos de Servers. Una invitación no disponible y un ban comparten el `404` seguro de Servers; una respuesta perdida se informa como incierta porque la membresía puede estar ya confirmada.
 
-Physical Android link acceptance and a live Gateway run remain required before claiming integrated device delivery. No new dependency, schema, or configuration is introduced.
+Todavía se requieren la aceptación del link en un Android físico y una ejecución con Gateway en vivo antes de afirmar la entrega integrada en el dispositivo. No se introduce ninguna dependencia, esquema ni configuración nuevos.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones **registradas** ya están rechazadas en este ADR o en un documento
+enlazado. Las opciones **comparables** quedan descartadas por las restricciones citadas; el repositorio
+no registra que se hayan evaluado cuando se tomó la decisión.
 
-- **Recorded — verified Android App Links with domain configuration.** The decision
-  avoids adding them for this issue because Android already owns the `discordia`
-  scheme. [ADR 0003](0003-password-recovery-links.md) records the limit of that
-  choice: another app can register a custom scheme, and public distribution requires
-  an App Link.
-- **Recorded — storing the bearer in SecureStore.** It stays in process memory and is
-  discarded on logout, a different login, cancellation, success or restart.
-  [ADR 0004](0004-web-invitation-entry.md) records that persisting it would retain a
-  shareable secret beyond the visit.
-- **Recorded — launching the app automatically from the browser.** The handoff is
-  explicit: the landing page passes the bearer only after the person chooses to open
-  the app (ADR 0004).
-- **Comparable — a second, native link emitted by Servers.** Servers still emits one
-  HTTPS landing link for Web, and this decision introduces no new dependency, schema
-  or configuration.
-- **Comparable — a Mobile-specific redemption client.** Mobile reuses the shared
-  DIS-128 redemption adapter, so both clients send the bearer the same way and treat
-  `200`, `201`, the shared `404` and a lost response alike.
+- **Registrada — Android App Links verificados con configuración de dominio.** La decisión
+  evita agregarlos para este issue porque Android ya tiene registrado el esquema
+  `discordia`. El [ADR 0003](0003-password-recovery-links.md) registra el límite de esa
+  elección: otra app puede registrar un esquema personalizado, y la distribución pública requiere
+  un App Link.
+- **Registrada — guardar el bearer en SecureStore.** Se queda en la memoria del proceso y se
+  descarta con el logout, un login distinto, la cancelación, el éxito o el reinicio.
+  El [ADR 0004](0004-web-invitation-entry.md) registra que persistirlo retendría un
+  secreto compartible más allá de la visita.
+- **Registrada — lanzar la app automáticamente desde el navegador.** El traspaso es
+  explícito: la página de entrada pasa el bearer solo después de que la persona elige abrir
+  la app (ADR 0004).
+- **Comparable — un segundo link nativo emitido por Servers.** Servers sigue emitiendo un único
+  link HTTPS de entrada para Web, y esta decisión no introduce ninguna dependencia, esquema
+  ni configuración nuevos.
+- **Comparable — un cliente de canje específico de Mobile.** Mobile reutiliza el adaptador
+  compartido de canje de DIS-128, así que ambos clientes envían el bearer de la misma forma y tratan
+  igual `200`, `201`, el `404` compartido y una respuesta perdida.
 
-## Consequences
+## Consecuencias
 
-- Android redemption depends on the explicit handoff from the Web landing page; the browser never launches the app by itself.
-- The pending bearer lives only in process memory: logout, a different login, cancellation, success or a process restart discard it.
-- Using the existing custom scheme avoids App Link domain configuration, with the limit ADR 0003 records: another app can register the same scheme.
-- Web and Mobile share one redemption adapter, so both treat `200`, `201`, the shared `404` and a lost response the same way.
-- Physical Android link acceptance and a live Gateway run are still required before claiming integrated device delivery. No dependency, schema or configuration is added.
+- El canje en Android depende del traspaso explícito desde la página de entrada de Web; el navegador nunca lanza la app por sí solo.
+- El bearer pendiente vive solo en la memoria del proceso: el logout, un login distinto, la cancelación, el éxito o un reinicio del proceso lo descartan.
+- Usar el esquema personalizado existente evita la configuración de dominio de App Link, con el límite que registra el ADR 0003: otra app puede registrar el mismo esquema.
+- Web y Mobile comparten un único adaptador de canje, así que ambos tratan de la misma forma `200`, `201`, el `404` compartido y una respuesta perdida.
+- Todavía se requieren la aceptación del link en un Android físico y una ejecución con Gateway en vivo antes de afirmar la entrega integrada en el dispositivo. No se agrega ninguna dependencia, esquema ni configuración.

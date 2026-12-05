@@ -1,36 +1,36 @@
-# ADR 0010: Mobile advances read progress from visible messages
+# ADR 0010: Mobile avanza el progreso de lectura a partir de los mensajes visibles
 
-## Context
+## Contexto
 
-Notifications stores per-channel read progress, and Mobile must decide which sequence to propose for the active conversation. Receiving a WebSocket event or loading history does not mean a person viewed a message, and a later event can arrive before an earlier sequence. Web detects visibility with a DOM observer that native screens cannot reuse. Progress writes and mark-all can fail, and the client must not guess the resulting unread state.
+Notifications guarda el progreso de lectura por canal, y Mobile tiene que decidir qué secuencia proponer para la conversación activa. Recibir un evento de WebSocket o cargar el historial no significa que una persona haya visto un mensaje, y un evento posterior puede llegar antes que una secuencia anterior. Web detecta la visibilidad con un observador del DOM que las pantallas nativas no pueden reutilizar. Las escrituras de progreso y el marcado de todo como leído pueden fallar, y el cliente no tiene que adivinar el estado de no leído resultante.
 
-## Decision
+## Decisión
 
-Mobile proposes the highest message sequence actually visible in the active conversation viewport, capped by the uninterrupted sequence from the recent history page. It sends that sequence through the shared Gateway adapter. Notifications validates access and stores the effective progress. A failed write stays visible with a manual retry; a successful write invalidates that server in the shared unread session owner, which obtains a fresh authoritative snapshot. Mark-all uses the server command and reconciles every represented server even if the request fails.
+Mobile propone la secuencia de mensaje más alta efectivamente visible en el viewport de la conversación activa, con un tope dado por la secuencia ininterrumpida de la página reciente del historial. Envía esa secuencia a través del adaptador compartido de Gateway. Notifications valida el acceso y guarda el progreso efectivo. Una escritura fallida queda visible con un reintento manual; una escritura exitosa invalida ese servidor en el dueño compartido de la sesión de no leídos, que obtiene un snapshot autoritativo nuevo. Marcar todo como leído usa el comando del servidor y reconcilia cada servidor representado aunque la solicitud falle.
 
-## Why
+## Por qué
 
-Receiving a WebSocket event or loading history does not mean a person viewed it. A later event can arrive before an earlier sequence, so marking the highest received number would clear activity the client has not recovered. Native layout and scroll events give Mobile its own observation boundary; the Web DOM observer cannot be reused. Notifications remains the only authority for read state, including concurrent arrivals and partial mark-all updates.
+Recibir un evento de WebSocket o cargar el historial no significa que una persona lo haya visto. Un evento posterior puede llegar antes que una secuencia anterior, así que marcar el número recibido más alto limpiaría actividad que el cliente no recuperó. Los eventos nativos de layout y de scroll le dan a Mobile su propio límite de observación; el observador del DOM de Web no se puede reutilizar. Notifications sigue siendo la única autoridad sobre el estado de lectura, incluidas las llegadas concurrentes y las actualizaciones parciales de marcar todo como leído.
 
-## Consequences
+## Consecuencias
 
-Read progress may lag until a layout or scroll event and a successful request. Backgrounded Mobile does not propose new progress; its separate unread feed suspends while backgrounded and resubscribes with a fresh baseline on foreground. The client does not silently retry failed writes or guess that all indicators disappeared after mark-all. Physical Android verification remains necessary for viewport behavior and DIS-273's integrated unread delivery acceptance.
+El progreso de lectura puede quedar atrasado hasta que haya un evento de layout o de scroll y una solicitud exitosa. Mobile en segundo plano no propone progreso nuevo; su feed de no leídos separado se suspende mientras está en segundo plano y se vuelve a suscribir con una línea base nueva al pasar a primer plano. El cliente no reintenta en silencio las escrituras fallidas ni supone que todos los indicadores desaparecieron después de marcar todo como leído. La verificación en un Android físico sigue siendo necesaria para el comportamiento del viewport y para la aceptación de la entrega integrada de no leídos de DIS-273.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — marking messages read when a WebSocket event arrives or history loads.**
-  Neither means a person viewed them.
-- **Recorded — marking the highest received number.** A later event can arrive before an
-  earlier sequence, so it would clear activity the client has not recovered.
-- **Recorded — reusing the Web DOM observer.** It cannot be reused; native layout and
-  scroll events give Mobile its own observation boundary.
-- **Recorded — silently retrying failed writes, or assuming every indicator disappeared
-  after mark-all.** Notifications remains the only authority for read state; a failed
-  write stays visible with a manual retry and mark-all reconciles every represented
-  server.
-- **Recorded — proposing progress while backgrounded.** Backgrounded Mobile proposes
-  none; its unread feed suspends and resubscribes with a fresh baseline on foreground.
+- **Registrada — marcar los mensajes como leídos cuando llega un evento de WebSocket o se carga el historial.**
+  Ninguna de las dos cosas significa que una persona los haya visto.
+- **Registrada — marcar el número recibido más alto.** Un evento posterior puede llegar antes que una
+  secuencia anterior, así que limpiaría actividad que el cliente no recuperó.
+- **Registrada — reutilizar el observador del DOM de Web.** No se puede reutilizar; los eventos nativos de layout y
+  de scroll le dan a Mobile su propio límite de observación.
+- **Registrada — reintentar en silencio las escrituras fallidas, o suponer que todos los indicadores desaparecieron
+  después de marcar todo como leído.** Notifications sigue siendo la única autoridad sobre el estado de lectura; una escritura
+  fallida queda visible con un reintento manual y marcar todo como leído reconcilia cada servidor
+  representado.
+- **Registrada — proponer progreso mientras está en segundo plano.** Mobile en segundo plano no propone
+  ninguno; su feed de no leídos se suspende y se vuelve a suscribir con una línea base nueva al pasar a primer plano.

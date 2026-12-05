@@ -1,76 +1,84 @@
-# ADR 0026: Web screen sharing is an independent call source
+# ADR 0026: Compartir pantalla en Web es una fuente independiente de la llamada
 
-> **Status note (DIS-395).** The client implementation this decision describes
-> was replaced when both UIs were rebuilt; files and components named here no
-> longer exist. The decision is kept as history. Current behavior is in the
-> [Web](../../apps/web/docs/architecture.md) and
-> [Android](../../apps/mobile/docs/architecture.md) documents.
+> **Nota de estado (DIS-395).** La implementación de cliente que describe esta decisión
+> se reemplazó cuando se reconstruyeron ambas UI; los archivos y componentes nombrados
+> aquí ya no existen. La decisión se conserva como historial. El comportamiento actual
+> está en los documentos de [Web](../../apps/web/docs/architecture.md) y
+> [Android](../../apps/mobile/docs/architecture.md).
 
-## Context
+## Contexto
 
-Web call participants need to show their screen, possibly while their camera is
-on. [ADR 0022](0022-independent-video-sources.md) already reserves a screen lane
-beside the camera lane. The browser picker opens only on the user's action, can be
-cancelled or denied, and has its own "Stop sharing" control that the app must
-follow. Shared screens often contain text, which the camera's cropping and
-mirroring would cut off or reverse.
+Los participantes de llamadas en Web necesitan mostrar su pantalla, posiblemente con la
+cámara encendida. El [ADR 0022](0022-independent-video-sources.md) ya reserva un carril
+de pantalla junto al carril de cámara. El selector del navegador se abre solo por una
+acción del usuario, puede cancelarse o denegarse, y tiene su propio control "Dejar de
+compartir" que la app debe seguir. Las pantallas compartidas suelen contener texto, que
+el recorte y el espejado de la cámara cortarían o invertirían.
 
-## Decision
+## Decisión
 
-Reuse the screen lane and source lifecycle from [ADR 0022](0022-independent-video-sources.md).
-An admitted participant explicitly opens the browser picker with
-`getDisplayMedia({ video: true, audio: false })`. Microphone mute and camera
-state do not control sharing. Change the source by stopping and sharing again;
-there is no automatic capture, system audio, recording or persistence.
+Se reutilizan el carril de pantalla y el ciclo de vida de la fuente del [ADR 0022](0022-independent-video-sources.md).
+Un participante admitido abre explícitamente el selector del navegador con
+`getDisplayMedia({ video: true, audio: false })`. El silencio del micrófono y el estado
+de la cámara no controlan el compartir. Para cambiar la fuente se detiene y se vuelve a
+compartir; no hay captura automática, audio del sistema, grabación ni persistencia.
 
-`VoiceVideo` owns camera and screen independently for the workspace call.
-Each source replaces only its negotiated sender and publishes its own on/off
-state. New peers receive both active sources after negotiation and state-channel
-readiness. A source failure stops only that source; losing their shared state
-channel stops both video sources because receivers can no longer track on/off.
-Audio remains connected. No new offer or backend command is introduced.
+`VoiceVideo` es dueño de la cámara y de la pantalla de forma independiente para la
+llamada del espacio de trabajo. Cada fuente reemplaza solo su sender negociado y publica
+su propio estado de encendido/apagado. Los peers nuevos reciben ambas fuentes activas
+después de la negociación y de que el canal de estado esté listo. Una falla de una
+fuente detiene solo esa fuente; perder su canal de estado compartido detiene ambas
+fuentes de video porque los receptores ya no pueden seguir el encendido/apagado. El
+audio sigue conectado. No se introduce ninguna oferta nueva ni comando de backend.
 
-The call footer and both sidebars expose share/stop. Navigation retains capture;
-leaving, switching calls, logout or connection failure releases it. Browser
-“Stop sharing” uses the same source cleanup. A cancelled or denied picker leaves
-audio/camera running; a result arriving after cancellation or teardown is released.
-The app cannot dismiss an already-open browser picker on the user's behalf.
+El pie de la llamada y ambas barras laterales exponen compartir/detener. La navegación
+conserva la captura; salir, cambiar de llamada, el logout o una falla de conexión la
+liberan. El “Dejar de compartir” del navegador usa la misma limpieza de la fuente. Un
+selector cancelado o denegado deja corriendo el audio/la cámara; un resultado que llega
+después de la cancelación o del desmontaje se libera. La app no puede cerrar en nombre
+del usuario un selector del navegador ya abierto.
 
-Screen has a separate, silent tile alongside camera. Show the whole image without
-cropping or mirroring; those camera presentation choices would cut off or reverse
-shared text. Removing the tile clears its displayed frame without owning capture.
+La pantalla tiene un tile separado y silencioso junto a la cámara. Se muestra la imagen
+completa sin recortar ni espejar; esas decisiones de presentación de la cámara cortarían
+o invertirían el texto compartido. Quitar el tile limpia su frame mostrado sin ser dueño
+de la captura.
 
-## Why and consequences
+## Por qué y consecuencias
 
-Replacing the camera with screen was rejected: participants may use both.
-Adding renegotiation was rejected: the existing reserved lane already supports
-start/stop without offer collisions. An in-place source-switch workflow adds
-capture replacement states without a requirement; explicit stop/share keeps the
-privacy boundary visible.
+Se rechazó reemplazar la cámara por la pantalla: los participantes pueden usar ambas. Se
+rechazó agregar renegociación: el carril reservado existente ya soporta iniciar/detener
+sin colisiones de ofertas. Un flujo de cambio de fuente en el lugar agrega estados de
+reemplazo de captura sin un requisito que lo pida; detener/compartir explícitamente
+mantiene visible el límite de privacidad.
 
-This creates no login session. Users still owns login, Servers authorizes room
-participation, and the temporary participant ID identifies the media peer.
-RabbitMQ relays existing connection instructions across Communications instances;
-screen pixels and display hints travel over WebRTC.
+Esto no crea ninguna sesión de login. Users sigue siendo dueño del login, Servers
+autoriza la participación en la sala y el ID de participante temporal identifica al
+peer de medios. RabbitMQ retransmite las instrucciones de conexión existentes entre
+instancias de Communications; los píxeles de la pantalla y las indicaciones de
+visualización viajan por WebRTC.
 
-No dependency, environment variable or migration is added. Existing STUN/TURN
-limitations remain. Android screen reception belongs to its platform implementation;
-reserving a lane alone does not display it. Rolling back removes Web controls and
-screen views; compatible clients need a fresh call to negotiate the shared layout.
+No se agrega ninguna dependencia, variable de entorno ni migración. Las limitaciones
+existentes de STUN/TURN se mantienen. La recepción de pantalla en Android pertenece a la
+implementación de esa plataforma; reservar un carril por sí solo no la muestra. Hacer
+rollback quita los controles de Web y las vistas de pantalla; los clientes compatibles
+necesitan una llamada nueva para negociar la disposición compartida.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones siguientes se toman de este ADR o de un
+documento enlazado; esta sección solo las reúne.
 
-- **Recorded — replacing the camera with the screen.** Participants may use both.
-- **Recorded — renegotiation to start or stop sharing.** The reserved lane already
-  supports both without offer collisions.
-- **Recorded — an in-place source switch.** It adds capture replacement states without a
-  requirement; explicit stop and share keeps the privacy boundary visible.
-- **Recorded — cropping or mirroring the screen tile like the camera.** It would cut off
-  or reverse shared text.
-- **Recorded as excluded — system audio, automatic capture, recording or persistence.**
-  The picker is opened with `audio: false` and only on an explicit action.
-- **Recorded — a new offer or backend command.** None is introduced.
+- **Registrada — reemplazar la cámara por la pantalla.** Los participantes pueden usar
+  ambas.
+- **Registrada — renegociación para iniciar o detener el compartir.** El carril
+  reservado ya soporta ambas cosas sin colisiones de ofertas.
+- **Registrada — un cambio de fuente en el lugar.** Agrega estados de reemplazo de
+  captura sin un requisito que lo pida; detener y compartir explícitamente mantiene
+  visible el límite de privacidad.
+- **Registrada — recortar o espejar el tile de pantalla como el de la cámara.** Cortaría
+  o invertiría el texto compartido.
+- **Registrada como excluida — audio del sistema, captura automática, grabación o
+  persistencia.** El selector se abre con `audio: false` y solo ante una acción
+  explícita.
+- **Registrada — una oferta nueva o un comando de backend.** No se introduce ninguno.

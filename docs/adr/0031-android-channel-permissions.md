@@ -1,68 +1,75 @@
-# Android channel permission editing
+# Edición de permisos de canal en Android
 
-Status: accepted.
+Estado: aceptada.
 
-Numbering: this record was `0023-android-channel-permissions.md` until 2026-12-04. It
-became 0031 because the number 0023 was already taken by the older
-[Web camera record](0023-web-camera.md); the decision is unchanged.
+Numeración: este registro fue `0023-android-channel-permissions.md` hasta el 2026-12-04.
+Pasó a ser 0031 porque el número 0023 ya lo ocupaba el
+[registro de la cámara de Web](0023-web-camera.md), más antiguo; la decisión no cambia.
 
-## Context
+## Contexto
 
-Android administrators need the same per-channel role overrides as Web, edited
-through Shared's editor and Gateway adapter, whose revisions and recovery are
-defined by the [Shared decision](0032-channel-role-overrides-client.md). On Android
-the controls live in a native Sheet that Back, Close and management navigation can
-hide, which must not erase an uncertain save. Channel permission management and
-channel deletion are separate powers with different owners and eligible actors.
-Consent given for one draft must not carry over to a changed choice, target or
-login.
+Los administradores de Android necesitan los mismos overrides de rol por canal que Web,
+editados a través del editor y el adaptador de Gateway de Shared, cuyas revisiones y
+recuperación están definidas por la [decisión de Shared](0032-channel-role-overrides-client.md).
+En Android, los controles viven en un Sheet nativo que Atrás, Cerrar y la navegación de
+administración pueden ocultar, lo que no debe borrar un guardado incierto. La
+administración de permisos de canal y la eliminación de canales son poderes separados,
+con owners y actores habilitados distintos. El consentimiento dado para un borrador no
+debe trasladarse a una opción, un destino o un login que cambiaron.
 
-## Decision and reason
+## Decisión y motivo
 
-- Reuse Shared's editor and Gateway adapter. Android presents choices; Servers
-  evaluates access. Reimplementing the policy in native controls would create a
-  second rulebook.
-- Open from Channels management using the permission-management hint, independent
-  of channel deletion. These powers have different owners and eligible actors.
-- Keep the editor owner outside the native Sheet and mounted after first use.
-  Back/Close and management navigation hide presentation; unmounting on close
-  would erase an uncertain save and invite an accidental repeat.
-- Keep selection fixed while a draft or unresolved save exists. Explicit discard
-  or adoption precedes choosing another target, avoiding silent loss of work.
-- Separate review from confirmation and bind consent to the current draft. A
-  changed choice, target or login cannot reuse consent for another replacement.
-- Show only text/voice-applicable radio choices. Three states distinguish ordinary
-  inheritance from an explicit restriction; a checkbox cannot express that.
+- Se reutilizan el editor y el adaptador de Gateway de Shared. Android presenta las
+  opciones; Servers evalúa el acceso. Reimplementar la política en controles nativos
+  crearía un segundo reglamento.
+- Se abre desde la administración de Canales usando la indicación de administración de
+  permisos, independiente de la eliminación de canales. Estos poderes tienen owners y
+  actores habilitados distintos.
+- Se mantiene el owner del editor fuera del Sheet nativo y montado después del primer
+  uso. Atrás/Cerrar y la navegación de administración ocultan la presentación; desmontar
+  al cerrar borraría un guardado incierto e invitaría a una repetición accidental.
+- Se mantiene fija la selección mientras existe un borrador o un guardado sin resolver.
+  El descarte o la adopción explícitos preceden a elegir otro destino, lo que evita la
+  pérdida silenciosa de trabajo.
+- Se separa la revisión de la confirmación y se liga el consentimiento al borrador
+  actual. Una opción, un destino o un login que cambiaron no pueden reutilizar el
+  consentimiento para otro reemplazo.
+- Se muestran solo las opciones de radio aplicables a texto/voz. Tres estados distinguen
+  la herencia ordinaria de una restricción explícita; una casilla de verificación no
+  puede expresar eso.
 
-## Consequences
+## Consecuencias
 
-Closing is not undo. Restoring inheritance is a draft edit until confirmed.
-Conflicts and lost replies require a fresh read and explicit adoption. Renewing a
-token preserves the logical login's draft; logout or login replacement retires it.
-Drafts live in memory. A new process restores the ordinary session and reads saved
-rules; it does not restore unsaved edits.
-No new backend contract, dependency, migration or application variable is needed.
-Native test-renderer integration does not establish installed-device acceptance.
+Cerrar no es deshacer. Restaurar la herencia es una edición del borrador hasta que se
+confirma. Los conflictos y las respuestas perdidas requieren una lectura nueva y una
+adopción explícita. Renovar un token preserva el borrador del login lógico; el logout o
+el reemplazo del login lo retiran. Los borradores viven en memoria. Un proceso nuevo
+restaura la sesión ordinaria y lee las reglas guardadas; no restaura ediciones sin
+guardar. No se necesita ningún contrato de backend, dependencia, migración ni variable
+de aplicación nueva. La integración con el test renderer nativo no establece la
+aceptación en un dispositivo instalado.
 
-The [Shared decision](0032-channel-role-overrides-client.md) owns revisions and
-recovery; the [client guide](../channel-role-overrides.md) owns the walkthrough
-and verification commands.
+La [decisión de Shared](0032-channel-role-overrides-client.md) es dueña de las
+revisiones y la recuperación; la [guía del cliente](../channel-role-overrides.md) es
+dueña del recorrido y de los comandos de verificación.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones siguientes se toman de este ADR o de un
+documento enlazado; esta sección solo las reúne.
 
-- **Recorded — reimplementing the policy in native controls.** It would create a second
-  rulebook; Android reuses Shared's editor and Gateway adapter.
-- **Recorded — tying the entry to channel-deletion authority.** The two powers have
-  different owners and eligible actors.
-- **Recorded — an editor owner inside the Sheet, unmounted on close.** It would erase an
-  uncertain save and invite an accidental repeat.
-- **Recorded — choosing another target while a draft or unresolved save exists.** It
-  would lose work silently; explicit discard or adoption comes first.
-- **Recorded — one confirmation reused across changes.** Consent is bound to the current
-  draft, so a changed choice, target or login cannot reuse it.
-- **Recorded — a checkbox per permission.** It cannot distinguish ordinary inheritance
-  from an explicit restriction.
+- **Registrada — reimplementar la política en controles nativos.** Crearía un segundo
+  reglamento; Android reutiliza el editor y el adaptador de Gateway de Shared.
+- **Registrada — ligar la entrada a la autoridad de eliminación de canales.** Los dos
+  poderes tienen owners y actores habilitados distintos.
+- **Registrada — un owner del editor dentro del Sheet, desmontado al cerrar.** Borraría
+  un guardado incierto e invitaría a una repetición accidental.
+- **Registrada — elegir otro destino mientras existe un borrador o un guardado sin
+  resolver.** Perdería trabajo en silencio; primero va el descarte o la adopción
+  explícitos.
+- **Registrada — una única confirmación reutilizada entre cambios.** El consentimiento
+  está ligado al borrador actual, así que una opción, un destino o un login que
+  cambiaron no pueden reutilizarlo.
+- **Registrada — una casilla de verificación por permiso.** No puede distinguir la
+  herencia ordinaria de una restricción explícita.

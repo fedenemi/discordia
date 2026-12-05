@@ -1,67 +1,67 @@
-# ADR 0007: Web channel history and reconnect
+# ADR 0007: Historial de canales y reconexión en Web
 
-## Context
+## Contexto
 
-A Web channel view combines persisted history, read over HTTP, with new messages
-delivered over a live connection. The two sources can overlap or leave a gap
-between them, events can arrive out of order, and the connection can drop and
-reconnect. Paging older history and catching up after a reconnect read in opposite
-directions from the messages already shown. Messages can also be edited or deleted
-while the view is disconnected.
+Una vista de canal en Web combina el historial persistido, leído por HTTP, con los mensajes nuevos
+entregados por una conexión en vivo. Las dos fuentes pueden superponerse o dejar un hueco
+entre ellas, los eventos pueden llegar desordenados, y la conexión puede caerse y
+reconectarse. Paginar el historial más antiguo y ponerse al día después de una reconexión leen en direcciones
+opuestas respecto de los mensajes ya mostrados. Los mensajes también pueden editarse o eliminarse
+mientras la vista está desconectada.
 
-## Decision
+## Decisión
 
-Web loads persisted history through the read adapter and receives new messages
-through the live connection. It opens the subscription before requesting the
-first page, so messages arriving during that read merge with history without
-leaving a gap.
+Web carga el historial persistido a través del adaptador de lectura y recibe los mensajes nuevos
+a través de la conexión en vivo. Abre la suscripción antes de pedir la
+primera página, así que los mensajes que llegan durante esa lectura se combinan con el historial sin
+dejar un hueco.
 
-Pagination requests sequences **before** the oldest one on the page. On
-reconnect, Web requests sequences **after** the last known contiguous sequence.
-It merges history, replay, and live events by message identity and channel
-sequence. If the first page fails, it does not establish a recovery cursor and
-offers to retry the read.
+La paginación pide las secuencias **anteriores** a la más antigua de la página. Al
+reconectar, Web pide las secuencias **posteriores** a la última secuencia contigua conocida.
+Combina el historial, el replay y los eventos en vivo por identidad de mensaje y secuencia
+del canal. Si la primera página falla, no establece un cursor de recuperación y
+ofrece reintentar la lectura.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-Using only the last received event could skip a message when events arrive out
-of order. Loading history before subscribing would also leave a gap between the
-HTTP response and the live connection. Separate cursors make both reading
-directions explicit.
+Usar solo el último evento recibido podría saltear un mensaje cuando los eventos llegan
+desordenados. Cargar el historial antes de suscribirse también dejaría un hueco entre la
+respuesta HTTP y la conexión en vivo. Los cursores separados hacen explícitas ambas
+direcciones de lectura.
 
-Web defaults to the real browser adapter. Tests can explicitly inject a fixture.
-The Gateway browser handshake carries the short-lived access token in the
-approved subprotocol list. The shared socket adapter distinguishes `connected`
-(socket readiness) from `subscribed` (channel admission and replay complete),
-and resolves the connection only after the latter. The history hook therefore
-cannot start its first HTTP read during pending channel admission. Authorization,
-persistence, and delivery still require integrated runtime verification.
+Web usa por defecto el adaptador real del navegador. Los tests pueden inyectar explícitamente un fixture.
+El handshake de navegador de Gateway lleva el access token de corta duración en la
+lista de subprotocolos aprobados. El adaptador de socket compartido distingue `connected`
+(readiness del socket) de `subscribed` (admisión al canal y replay completos),
+y resuelve la conexión solo después de lo segundo. Por eso el hook de historial
+no puede iniciar su primera lectura HTTP mientras la admisión al canal está pendiente. La autorización,
+la persistencia y la entrega todavía requieren verificación integrada en ejecución.
 
-## Mutation recovery
+## Recuperación de mutaciones
 
-Message edits retain their original creation sequence. After every new channel
-admission, Shared refreshes HTTP history through the oldest represented message,
-including pages loaded before disconnection. Results merge by message ID and
-highest revision, retaining newer live events. Refresh cancellation and readiness
-are tied to the current connection; failure cannot unlock an uncertain edit.
-Received deletion tombstones stay in internal cursor tracking without rendering
-removed content. See the [message editing guide](../message-editing.md).
+Las ediciones de mensajes conservan su secuencia de creación original. Después de cada nueva
+admisión al canal, Shared refresca el historial HTTP hasta el mensaje representado más antiguo,
+incluidas las páginas cargadas antes de la desconexión. Los resultados se combinan por ID de mensaje y
+revisión más alta, conservando los eventos en vivo más nuevos. La cancelación y la readiness del refresco
+están atadas a la conexión actual; un fallo no puede desbloquear una edición incierta.
+Los tombstones de eliminación recibidos quedan en el seguimiento interno del cursor sin renderizar
+el contenido eliminado. Ver la [guía de edición de mensajes](../message-editing.md).
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ The options below are taken from this ADR or a linked document; this
-section only gathers them.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión
+de arriba no cambia._ Las opciones de abajo se toman de este ADR o de un documento enlazado; esta
+sección solo las reúne.
 
-- **Recorded — using the last received event as the reconnect cursor.** It could skip a
-  message when events arrive out of order; Web requests sequences after the last
-  contiguous one.
-- **Recorded — loading history before subscribing.** It would leave a gap between the
-  HTTP response and the live connection.
-- **Recorded — one cursor for both directions.** Separate "before the oldest" and
-  "after the last contiguous" cursors make both reading directions explicit.
-- **Recorded — starting the first history read at `connected`.** That event reports
-  socket readiness only. The shared adapter resolves after `subscribed`, so the read
-  cannot start while channel admission is pending.
-- **Recorded — establishing a recovery cursor when the first page fails.** Without that
-  page there is nothing contiguous to resume from; Web offers to retry the read.
+- **Registrada — usar el último evento recibido como cursor de reconexión.** Podría saltear un
+  mensaje cuando los eventos llegan desordenados; Web pide las secuencias posteriores a la última
+  contigua.
+- **Registrada — cargar el historial antes de suscribirse.** Dejaría un hueco entre la
+  respuesta HTTP y la conexión en vivo.
+- **Registrada — un solo cursor para ambas direcciones.** Los cursores separados "anterior a la más antigua" y
+  "posterior a la última contigua" hacen explícitas ambas direcciones de lectura.
+- **Registrada — iniciar la primera lectura del historial en `connected`.** Ese evento informa
+  solo la readiness del socket. El adaptador compartido resuelve después de `subscribed`, así que la lectura
+  no puede empezar mientras la admisión al canal está pendiente.
+- **Registrada — establecer un cursor de recuperación cuando falla la primera página.** Sin esa
+  página no hay nada contiguo desde donde retomar; Web ofrece reintentar la lectura.

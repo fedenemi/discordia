@@ -1,7 +1,7 @@
 # Shared forbidden-word integration
 
 Shared consumes Servers' [forbidden-word contract](../../discordia-servers/docs/forbidden-words.md)
-and Communications' [channel filter errors](../../discordia-communications/README.md#channel-forbidden-word-filtering).
+and Communications' [channel filter errors](../../discordia-communications/README.md#filtrado-de-palabras-prohibidas-en-canales).
 Clients call Gateway only. Servers authorizes list management for current owners
 and administrators; `canManageServerSettings` offers the editor, independently
 of member-ban permissions. Communications applies the policy to sends and edits,

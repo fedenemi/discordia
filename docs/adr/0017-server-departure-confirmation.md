@@ -1,65 +1,75 @@
-# ADR 0017: Confirm one membership and reconcile departure before navigation
+# ADR 0017: Confirmar una membresía y reconciliar la salida antes de la navegación
 
-## Context
+## Contexto
 
-Leaving a server deletes the person's membership in Servers, which rechecks
-authorization and ownership when the DELETE arrives; an owner hint can only explain
-the restriction in advance. Servers intentionally acknowledges a DELETE that
-targets an obsolete membership ID, so a `204` does not prove the person is absent
-now: they may have rejoined concurrently. A failed write or lost response leaves
-the outcome uncertain. Once departure is confirmed, that server's list entry,
-route, notification scope, chat, presence and Web voice call must be retired
-without disturbing the login or other servers.
+Salir de un servidor elimina la membresía de la persona en Servers, que vuelve a
+verificar la autorización y la titularidad cuando llega el DELETE; una indicación de
+owner solo puede explicar la restricción de antemano. Servers reconoce intencionalmente
+un DELETE dirigido a un ID de membresía obsoleto, así que un `204` no prueba que la
+persona esté ausente ahora: puede haber vuelto a unirse de forma concurrente. Una
+escritura fallida o una respuesta perdida deja el resultado incierto. Una vez
+confirmada la salida, la entrada de la lista de ese servidor, la ruta, el alcance de
+notificaciones, el chat, la presencia y la llamada de voz de Web deben retirarse sin
+alterar el login ni los otros servidores.
 
-## Decision
+## Decisión
 
-Web and Android share membership transport and confirmation state. Read the
-current membership through Gateway before offering confirmation; DELETE targets
-that exact membership ID. The owner hint explains the restriction, while Servers
-rechecks authorization and ownership at write time.
+Web y Android comparten el transporte de membresía y el estado de confirmación. Se lee
+la membresía actual a través de Gateway antes de ofrecer la confirmación; el DELETE
+apunta a ese ID de membresía exacto. La indicación de owner explica la restricción,
+mientras que Servers vuelve a verificar la autorización y la titularidad al momento de
+la escritura.
 
-After 204, read membership again. Only authoritative absence withdraws the server
-from navigation. A replacement membership requires fresh confirmation. A failed
-write or follow-up read preserves context and offers a read-only membership check;
-never automatically replay DELETE or retarget a replacement membership.
+Después del 204, se lee la membresía otra vez. Solo una ausencia autoritativa retira el
+servidor de la navegación. Una membresía de reemplazo requiere una confirmación nueva.
+Una escritura o una lectura de seguimiento fallida preserva el contexto y ofrece una
+verificación de membresía de solo lectura; nunca se repite automáticamente el DELETE
+ni se redirige a una membresía de reemplazo.
 
-The operation belongs to the stable user/session identity and selected server.
-Token renewal preserves it; another login, server or unmount aborts its I/O and
-retires callbacks. Requests have a 15-second bound, including response decoding.
+La operación pertenece a la identidad estable de usuario/sesión y al servidor
+seleccionado. La renovación del token la preserva; otro login, otro servidor o el
+desmontaje abortan su E/S y retiran sus callbacks. Las solicitudes tienen un límite de
+15 segundos, incluida la decodificación de la respuesta.
 
-## Reason and consequences
+## Motivo y consecuencias
 
-Optimistically hiding the server would mistake an uncertain response for success.
-Treating 204 as proof of current absence would also hide a concurrent rejoin:
-Servers intentionally acknowledges requests targeting obsolete membership IDs.
-The extra read costs a round trip but keeps this distinction visible and testable.
+Ocultar el servidor de forma optimista confundiría una respuesta incierta con un
+éxito. Tratar el 204 como prueba de ausencia actual también ocultaría una reincorporación
+concurrente: Servers reconoce intencionalmente solicitudes dirigidas a IDs de membresía
+obsoletos. La lectura extra cuesta un viaje de ida y vuelta, pero mantiene esta
+distinción visible y testeable.
 
-On confirmed absence, retire pending list pages, refresh from page one, clear the
-selected route and remembered channel, and remove the notification scope. Mounted
-chat, navigation and presence owners clean up on unmount. Web must additionally
-leave its matching persistent voice call; Android voice already follows route focus.
-Login and resources belonging to other servers retain their existing lifetimes.
+Ante una ausencia confirmada, se retiran las páginas pendientes de la lista, se refresca
+desde la página uno, se limpian la ruta seleccionada y el canal recordado, y se quita el
+alcance de notificaciones. Los owners montados de chat, navegación y presencia limpian al
+desmontarse. Web además debe salir de su llamada de voz persistente correspondiente;
+la voz de Android ya sigue el foco de la ruta. El login y los recursos que pertenecen a
+otros servidores conservan sus tiempos de vida existentes.
 
-This local cleanup does not acknowledge broker delivery or remote socket closure.
-Reuse the existing server membership contract and resource owners; no endpoint,
-dependency, configuration, schema or background retry queue is added.
+Esta limpieza local no confirma la entrega del broker ni el cierre del socket remoto.
+Se reutilizan el contrato existente de membresía de servidores y los owners de recursos;
+no se agrega ningún endpoint, dependencia, configuración, esquema ni cola de reintentos
+en segundo plano.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision
-above is unchanged._ **Recorded** options are already rejected in this ADR or in a linked
-document. **Comparable** options are ruled out by the constraints cited; the repository
-does not record that they were evaluated when the decision was made.
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro;
+la decisión anterior no cambia._ Las opciones **registradas** ya están rechazadas en
+este ADR o en un documento enlazado. Las opciones **comparables** quedan descartadas por
+las restricciones citadas; el repositorio no registra que se hayan evaluado cuando se
+tomó la decisión.
 
-- **Recorded — optimistically hiding the server.** It would mistake an uncertain
-  response for success.
-- **Recorded — treating `204` as proof of current absence.** It would hide a concurrent
-  rejoin, because Servers acknowledges requests that target obsolete membership IDs; the
-  extra read costs one round trip.
-- **Recorded — automatically replaying DELETE or retargeting a replacement membership.**
-  Neither happens; a replacement membership requires fresh confirmation.
-- **Recorded — a background retry queue.** None is added; a failed write or follow-up
-  read preserves context and offers a read-only membership check.
-- **Comparable — deleting "my membership of this server" without reading it first.**
-  DELETE targets the exact membership ID read before confirmation, which is what allows
-  a replacement membership to be told apart from the confirmed one.
+- **Registrada — ocultar el servidor de forma optimista.** Confundiría una respuesta
+  incierta con un éxito.
+- **Registrada — tratar el `204` como prueba de ausencia actual.** Ocultaría una
+  reincorporación concurrente, porque Servers reconoce solicitudes dirigidas a IDs de
+  membresía obsoletos; la lectura extra cuesta un viaje de ida y vuelta.
+- **Registrada — repetir automáticamente el DELETE o redirigirlo a una membresía de
+  reemplazo.** Ninguna de las dos cosas ocurre; una membresía de reemplazo requiere una
+  confirmación nueva.
+- **Registrada — una cola de reintentos en segundo plano.** No se agrega ninguna; una
+  escritura o una lectura de seguimiento fallida preserva el contexto y ofrece una
+  verificación de membresía de solo lectura.
+- **Comparable — eliminar "mi membresía de este servidor" sin leerla antes.** El DELETE
+  apunta al ID de membresía exacto leído antes de la confirmación, que es lo que permite
+  distinguir una membresía de reemplazo de la confirmada.
