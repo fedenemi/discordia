@@ -1,80 +1,80 @@
-# ADR 0010: Structured logs, request correlation and tracing
+# ADR 0010: Logs estructurados, correlación de solicitudes y trazas
 
-- Status: Accepted
-- Date: 2026-12-04
-- Work package: WP-11 of the 2026-12-03 requirements audit
+- Estado: aceptada
+- Fecha: 2026-12-04
+- Paquete de trabajo: WP-11 de la auditoría de requisitos del 2026-12-03
 
-## Context
+## Contexto
 
-The course requires structured logs with a configurable level (Error, Warn, Info,
-Debug), and an APM tool that traces a request across services.
+La materia exige logs estructurados con un nivel configurable (Error, Warn, Info,
+Debug), y una herramienta de APM que trace una solicitud a través de los servicios.
 
-Before this decision the four backend services logged free text in four formats,
-none had a level setting, and nothing tied a line in one service to the request
-that caused it in another. The only telemetry was the optional Datadog export of
-business gauges ([datadog.md](../observability/datadog.md)), which carries no
-request data.
+Antes de esta decisión, los cuatro servicios de backend logueaban texto libre en cuatro formatos,
+ninguno tenía una configuración de nivel, y nada vinculaba una línea de un servicio con la solicitud
+que la causó en otro. La única telemetría era la exportación opcional a Datadog de
+gauges de negocio ([datadog.md](../observability/datadog.md)), que no lleva
+datos de las solicitudes.
 
-Three facts constrain the choice:
+Tres hechos restringen la elección:
 
-- Kong already sets `X-Request-ID` on every proxied request.
-- Several consumers validate an exact four-member event envelope (`id`, `type`,
-  `occurred_at`, `payload`), so a new envelope field is a breaking change.
-- No tracing backend account exists, and the project owner has not chosen one.
+- Kong ya define `X-Request-ID` en cada solicitud que pasa por el proxy.
+- Varios consumers validan un envelope de evento de exactamente cuatro miembros (`id`, `type`,
+  `occurred_at`, `payload`), así que un campo nuevo en el envelope es un cambio incompatible.
+- No existe ninguna cuenta de backend de trazas, y el owner del proyecto no eligió una.
 
-## Decision
+## Decisión
 
-All four services follow one contract, described for operators in
-[logs and tracing](../observability/logs-and-tracing.md).
+Los cuatro servicios siguen un único contrato, descripto para operadores en
+[logs y trazas](../observability/logs-and-tracing.md).
 
-1. **Logs are one JSON object per line on stdout**, with the same member names
-   in every service, and a validated `LOG_LEVEL` setting (default `INFO`).
-   Framework and access logs use the same formatter. Personal data, credentials
-   and message bodies are not logged; identifiers and outcomes are.
-2. **The request id is the correlation key.** Each service reads `X-Request-ID`,
-   generates one when it is absent or malformed, binds it to every log line of
-   the request, returns it in the response and forwards it on calls to other
-   Discordia services. A WebSocket keeps the id of its handshake.
-3. **Events carry the id as the AMQP `correlation_id` property**, not in the
-   envelope. Consumers bind it when it is present.
-4. **Tracing uses OpenTelemetry with OTLP over HTTP and is off by default.** A
-   service starts an exporter only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set;
-   otherwise it makes no network call. Only the standard `OTEL_*` variable
-   names are used. When a span is active, its `trace_id` and `span_id` are added
-   to the log line.
-5. **Each service wires it with its own stack**: the OpenTelemetry SDK and
-   instrumentation packages in the Python services, Micrometer Tracing bridged
-   to OpenTelemetry in Notifications. There is no shared library.
+1. **Los logs son un objeto JSON por línea en stdout**, con los mismos nombres de miembros
+   en todos los servicios, y una configuración `LOG_LEVEL` validada (por defecto `INFO`).
+   Los logs del framework y de acceso usan el mismo formateador. No se loguean datos personales, credenciales
+   ni cuerpos de mensajes; sí se loguean identificadores y resultados.
+2. **El request id es la clave de correlación.** Cada servicio lee `X-Request-ID`,
+   genera uno cuando falta o está mal formado, lo asocia a cada línea de log de
+   la solicitud, lo devuelve en la respuesta y lo reenvía en las llamadas a otros
+   servicios de Discordia. Un WebSocket conserva el id de su handshake.
+3. **Los eventos llevan el id como la propiedad AMQP `correlation_id`**, no en el
+   envelope. Los consumers lo asocian cuando está presente.
+4. **Las trazas usan OpenTelemetry con OTLP sobre HTTP y están apagadas por defecto.** Un
+   servicio arranca un exportador solo cuando `OTEL_EXPORTER_OTLP_ENDPOINT` está definida;
+   si no, no hace ninguna llamada de red. Solo se usan los nombres de variables estándar `OTEL_*`.
+   Cuando hay un span activo, su `trace_id` y su `span_id` se agregan
+   a la línea de log.
+5. **Cada servicio lo cablea con su propio stack**: el SDK de OpenTelemetry y los
+   paquetes de instrumentación en los servicios Python, Micrometer Tracing con puente
+   a OpenTelemetry en Notifications. No hay una biblioteca compartida.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-This comparison was written with the decision, on 2026-12-04.
+Esta comparación se escribió junto con la decisión, el 2026-12-04.
 
-| Option | Why it was not chosen |
+| Opción | Por qué no se eligió |
 | --- | --- |
-| Datadog APM (agent and `ddtrace`) | The services already export gauges to Datadog, but tracing needs an agent beside every instance or agentless intake with an API key in each service, and it binds the code to one vendor before the owner has chosen a backend. Datadog accepts OTLP, so this decision does not rule it out. |
-| New Relic or another vendor agent | The same binding to one vendor, with no existing integration to build on. |
-| A self-hosted collector and backend (Jaeger, Tempo) in the deployment | A new operated component on a platform chosen for having none ([ADR 0011](0011-cloud-deployment.md)). The local stack can still point `OTEL_EXPORTER_OTLP_ENDPOINT` at one. |
-| W3C `traceparent` alone as the correlation key | It exists only while tracing is on. The request id works with tracing off and is already set by the Gateway. |
-| A `request_id` field in the event envelope | It breaks every consumer that validates the envelope and would need a versioned event migration. |
-| A shared logging library for the three Python services | The services share no package today, and the formatter is about a hundred lines. A shared package would add a release and versioning process for that. |
-| Keep text logs and parse them downstream | Parsing rules would be per service and per framework, and a level setting would still be missing. |
+| Datadog APM (agente y `ddtrace`) | Los servicios ya exportan gauges a Datadog, pero las trazas necesitan un agente al lado de cada instancia o una ingesta sin agente con una API key en cada servicio, y atan el código a un proveedor antes de que el owner haya elegido un backend. Datadog acepta OTLP, así que esta decisión no lo descarta. |
+| New Relic u otro agente de un proveedor | La misma atadura a un proveedor, sin ninguna integración existente sobre la cual construir. |
+| Un collector y un backend autoalojados (Jaeger, Tempo) en el deploy | Un componente operado nuevo en una plataforma elegida justamente por no tener ninguno ([ADR 0011](0011-cloud-deployment.md)). El stack local igual puede apuntar `OTEL_EXPORTER_OTLP_ENDPOINT` a uno. |
+| W3C `traceparent` solo, como clave de correlación | Existe solo mientras las trazas están encendidas. El request id funciona con las trazas apagadas y ya lo define el Gateway. |
+| Un campo `request_id` en el envelope del evento | Rompe a todos los consumers que validan el envelope y necesitaría una migración de eventos versionada. |
+| Una biblioteca de logging compartida para los tres servicios Python | Hoy los servicios no comparten ningún paquete, y el formateador tiene unas cien líneas. Un paquete compartido agregaría un proceso de release y de versionado para eso. |
+| Mantener los logs de texto y parsearlos aguas abajo | Las reglas de parseo serían por servicio y por framework, y la configuración de nivel seguiría faltando. |
 
-## Consequences
+## Consecuencias
 
-- A request can be followed across services by one id with no tracing backend.
-- Logs change format. Anything that parsed the previous text lines must read
-  JSON instead.
-- With tracing off the services behave as before, apart from the log format and
-  the `X-Request-ID` response header.
-- The contract is kept by convention in four codebases. A new member name must
-  be added in each.
+- Una solicitud se puede seguir a través de los servicios con un único id, sin backend de trazas.
+- Los logs cambian de formato. Cualquier cosa que parseaba las líneas de texto anteriores debe leer
+  JSON en su lugar.
+- Con las trazas apagadas, los servicios se comportan como antes, salvo por el formato de log y
+  el header de respuesta `X-Request-ID`.
+- El contrato se mantiene por convención en cuatro bases de código. Un nombre de miembro nuevo debe
+  agregarse en cada una.
 
-Not covered by this decision:
+No cubierto por esta decisión:
 
-- No tracing backend is chosen or configured. Until the owner sets the `OTEL_*`
-  variables in the deployment, the APM requirement is met in code only.
-- Events published from an outbox after the request has ended do not carry the
-  request id where storing it would need a schema migration.
-- Kong, dashboards and alerts are unchanged. The Compose files do not map the
-  new variables, so local stacks run with the defaults.
+- No se elige ni se configura ningún backend de trazas. Hasta que el owner defina las variables `OTEL_*`
+  en el deploy, el requisito de APM se cumple solo en el código.
+- Los eventos publicados desde un outbox después de que terminó la solicitud no llevan el
+  request id cuando guardarlo requeriría una migración de esquema.
+- Kong, los dashboards y las alertas no cambian. Los archivos de Compose no mapean las
+  variables nuevas, así que los stacks locales corren con los valores por defecto.

@@ -1,152 +1,152 @@
-# ADR 0014: Synchronous internal calls between services
+# ADR 0014: Llamadas internas sincrónicas entre servicios
 
-- Status: Accepted
-- Date: 2026-12-04
-- Recorded after the fact: every call below already exists in source. This record
-  lists them and states, for each one, the reason the repositories support. It does
-  not describe a discussion held at the time, and it changes no behavior.
+- Estado: aceptada
+- Fecha: 2026-12-04
+- Registrada a posteriori: cada llamada de abajo ya existe en el código fuente. Este registro
+  las enumera e indica, para cada una, el motivo que respaldan los repositorios. No
+  describe una discusión mantenida en ese momento, y no cambia ningún comportamiento.
 
-## Context
+## Contexto
 
-The course makes communication between backend services asynchronous by default. A
-synchronous call is allowed when the flow needs an immediate answer to complete the
-operation the user requested, and each such call must be justified in an ADR.
-[System architecture](../system-architecture.md) states the same rule: synchronous
-HTTP only when an immediate user-facing decision or result is required.
+La materia hace que la comunicación entre servicios de backend sea asincrónica por defecto. Una
+llamada sincrónica se permite cuando el flujo necesita una respuesta inmediata para completar la
+operación que pidió el usuario, y cada una de esas llamadas debe justificarse en un ADR.
+La [arquitectura del sistema](../system-architecture.md) enuncia la misma regla: HTTP sincrónico
+solo cuando se requiere una decisión o un resultado inmediato de cara al usuario.
 
-Asynchronous flows are covered by [ADR 0013](0013-cross-service-consistency.md). This
-record covers the other side: every `/internal/v1/*` endpoint in Users, Servers,
-Communications and Notifications as of `origin/main` on 2026-12-04. There are fourteen
-endpoints and fifteen caller and callee pairs. Notifications exposes none.
+Los flujos asincrónicos están cubiertos por el [ADR 0013](0013-cross-service-consistency.md). Este
+registro cubre el otro lado: cada endpoint `/internal/v1/*` de Users, Servers,
+Communications y Notifications según `origin/main` al 2026-12-04. Hay catorce
+endpoints y quince pares de llamador y llamado. Notifications no expone ninguno.
 
-Earlier records already justify some of them one at a time; the table cites them.
+Registros anteriores ya justifican algunos de ellos de a uno; la tabla los cita.
 
-## Decision
+## Decisión
 
-A synchronous internal call is accepted when both conditions hold:
+Una llamada interna sincrónica se acepta cuando se cumplen las dos condiciones:
 
-1. The caller cannot complete a request a user is waiting on without the answer.
-2. The answer is a current decision that only the owner can give, and acting on an
-   older copy would let someone do or see what they are no longer allowed to.
+1. El llamador no puede completar una solicitud que un usuario está esperando sin la respuesta.
+2. La respuesta es una decisión actual que solo puede dar el dueño, y actuar sobre una
+   copia más vieja permitiría que alguien haga o vea algo que ya no tiene permitido.
 
-Calls that meet both are **justified**. Calls made while delivering an event, with no
-user waiting, are listed as **delivery-time** with the reason the source gives. Calls
-that meet the first condition but return slowly changing reference data, for which an
-event-fed copy is a comparable design, are listed as **candidates** to become
-asynchronous. They are recorded as they are; nothing is reclassified to look justified.
+Las llamadas que cumplen ambas son **justificadas**. Las llamadas que se hacen mientras se entrega un evento, sin
+ningún usuario esperando, se enumeran como **de momento de entrega**, con el motivo que da el código fuente. Las llamadas
+que cumplen la primera condición pero devuelven datos de referencia que cambian lentamente, para los que una
+copia alimentada por eventos es un diseño comparable, se enumeran como **candidatas** a volverse
+asincrónicas. Se registran tal como son; nada se reclasifica para que parezca justificado.
 
-All fourteen share these properties, verified in source:
+Las catorce comparten estas propiedades, verificadas en el código fuente:
 
-- None is routed by the Gateway. Kong only declares `/api/v1/*`, `/ws`, `/livez` and
-  `/readyz` routes (`discordia-gateway/config/kong.yaml`).
-- The session-validation call carries the Gateway service credential. The other
-  thirteen carry the shared internal service credential in a configured header.
-  Requests carry identifiers only: no end-user token and no message content.
-- Each client sets a bounded timeout and fails closed: a timeout, an error status or a
-  malformed body is treated as "unavailable", never as permission.
-- None asks the callee to change business data for the caller. The caller commits its
-  own write only after the answer ([ADR 0013](0013-cross-service-consistency.md)).
+- Ninguna la rutea el Gateway. Kong solo declara las rutas `/api/v1/*`, `/ws`, `/livez` y
+  `/readyz` (`discordia-gateway/config/kong.yaml`).
+- La llamada de validación de sesión lleva la credencial de servicio del Gateway. Las otras
+  trece llevan la credencial de servicio interna compartida en un header configurado.
+  Las solicitudes llevan solo identificadores: ningún token de usuario final y ningún contenido de mensajes.
+- Cada cliente define un timeout acotado y falla de forma cerrada: un timeout, un estado de error o un
+  cuerpo mal formado se trata como "no disponible", nunca como permiso.
+- Ninguna le pide al llamado que cambie datos de negocio en nombre del llamador. El llamador commitea su
+  propia escritura solo después de la respuesta ([ADR 0013](0013-cross-service-consistency.md)).
 
-### Inventory
+### Inventario
 
-Callers: **G** Gateway, **C** Communications, **N** Notifications, **S** Servers.
+Llamadores: **G** Gateway, **C** Communications, **N** Notifications, **S** Servers.
 
-#### Provided by Users
+#### Provistos por Users
 
-| # | Endpoint | Caller | When it is called | Why the caller needs the answer now | Verdict |
+| # | Endpoint | Llamador | Cuándo se llama | Por qué el llamador necesita la respuesta ya | Veredicto |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `POST /internal/v1/session-validations` | G | Every protected HTTP request and WebSocket handshake | A logout, suspension or password reset must reject the very next request. The token alone cannot show that. Users also records its own daily activity fact here. Recorded in Gateway [ADR 0002](../../../discordia-gateway/docs/adr/0002-session-enforcement.md) and Users [ADR 0002](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md) | Justified |
-| 2 | `POST /internal/v1/contact-decisions` | C | Sending a direct message or attachment; starting or answering a private call | A block must apply to the next contact attempt across messages and calls. Recorded in Users [ADR 0010](../../../discordia-users/docs/adr/0010-directed-user-blocks.md), which also rejects copying blocks into Communications | Justified |
-| 3 | `POST /internal/v1/account-existence` | C | A direct message to a recipient with no existing conversation; a private attachment upload | Communications must not create durable private history for an identifier that is not an account. The answer is a boolean and changes only when an account is created | Candidate |
-| 4 | `POST /internal/v1/activity-preferences` | C | A presence subscription, and each later refresh of that observation | An invisible user must never be shown as active, so Communications reads the current choice instead of trusting an event. The refreshes have no user waiting | Candidate |
+| 1 | `POST /internal/v1/session-validations` | G | Cada solicitud HTTP protegida y cada handshake de WebSocket | Un logout, una suspensión o un reseteo de contraseña deben rechazar la solicitud inmediatamente siguiente. El token por sí solo no puede mostrar eso. Users además registra acá su propio hecho de actividad diaria. Registrado en el [ADR 0002](../../../discordia-gateway/docs/adr/0002-session-enforcement.md) de Gateway y en el [ADR 0002](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md) de Users | Justificada |
+| 2 | `POST /internal/v1/contact-decisions` | C | Enviar un mensaje directo o un adjunto; iniciar o atender una llamada privada | Un bloqueo debe aplicarse al siguiente intento de contacto, tanto en mensajes como en llamadas. Registrado en el [ADR 0010](../../../discordia-users/docs/adr/0010-directed-user-blocks.md) de Users, que además rechaza copiar los bloqueos a Communications | Justificada |
+| 3 | `POST /internal/v1/account-existence` | C | Un mensaje directo a un destinatario sin conversación existente; una subida de adjunto privado | Communications no debe crear historial privado durable para un identificador que no es una cuenta. La respuesta es un booleano y cambia solo cuando se crea una cuenta | Candidata |
+| 4 | `POST /internal/v1/activity-preferences` | C | Una suscripción de presencia, y cada actualización posterior de esa observación | Un usuario invisible nunca debe mostrarse como activo, así que Communications lee la elección actual en lugar de confiar en un evento. Las actualizaciones no tienen ningún usuario esperando | Candidata |
 
-#### Provided by Servers
+#### Provistos por Servers
 
-| # | Endpoint | Caller | When it is called | Why the caller needs the answer now | Verdict |
+| # | Endpoint | Llamador | Cuándo se llama | Por qué el llamador necesita la respuesta ya | Veredicto |
 | --- | --- | --- | --- | --- | --- |
-| 5 | `POST /internal/v1/channel-access-decisions` | C | Subscribing to a channel, sending, editing and moderating messages, reacting, searching, joining and speaking in voice, opening the unread feed | The course requires channel access to be validated against the user's roles before admission. Servers owns membership, roles, overrides, mutes and suspension. Recorded for voice in Servers [ADR 0004](../../../discordia-servers/docs/adr/0004-voice-channel-admission.md) | Justified |
-| 5 | Same endpoint | C | Before each protected live delivery to an open subscription | A revocation event can lag; the recheck keeps a message from reaching someone who has just lost access. No user is waiting, and it costs one request per local subscriber per delivery | Delivery-time |
-| 5 | Same endpoint | N | Marking a channel read; reading the server unread snapshot; marking all read | Read state must not be written or disclosed for a channel the user cannot currently see. Notifications holds no permission data | Justified |
-| 6 | `POST /internal/v1/server-navigation-access-decisions` | C | Opening a navigation or settings watch; recording a foreground activity observation | Only current members may watch a server or be counted as active in it. Contract: [server navigation v1](../contracts/server-navigation-v1.md); extended by Servers [ADR 0010](../../../discordia-servers/docs/adr/0010-server-settings-contract.md). The same check is repeated at delivery time when an invalidation arrives | Justified |
-| 7 | `POST /internal/v1/channel-mention-decisions` | C | Sending a message that contains mention tokens | Servers decides which mentions the author may use and which members receive them. The allowed mentions are stored with the message, so the answer cannot arrive after the send | Justified |
-| 8 | `POST /internal/v1/server-metrics-access-decisions` | C | Reading a server's activity metrics | Only a current owner or administrator may read them; Communications holds the counts but not the roles | Justified |
-| 9 | `POST /internal/v1/user-server-scopes` | C | A session socket identifies itself | The socket cannot be marked ready before Communications knows which servers it may receive events for. After that, the list is kept current from `servers.membership_changed.v1` | Justified |
-| 10 | `POST /internal/v1/server-audience-decisions` | C | Relaying a live event restricted to a permission or a channel | Authorization is decided when the event is delivered, so a member demoted after publication is denied. No user is waiting. On failure nobody receives the payload and clients re-read. Recorded in [ADR 0008](0008-payload-dispatch-live-updates.md) | Delivery-time |
-| 11 | `POST /internal/v1/custom-emoji-decisions` | C | Adding a reaction that uses a custom emoji | A deleted emoji must not be used in a new reaction, and Communications stores the returned name with the reaction. The catalog changes only when it is edited | Candidate |
-| 12 | `GET /internal/v1/servers/{server_id}/forbidden-words` | C | Every channel message send and edit | The filter must use the list as it was last saved. The list is versioned and changes only when it is edited | Candidate |
+| 5 | `POST /internal/v1/channel-access-decisions` | C | Suscribirse a un canal, enviar, editar y moderar mensajes, reaccionar, buscar, unirse y hablar en voz, abrir el feed de no leídos | La materia exige que el acceso a los canales se valide contra los roles del usuario antes de la admisión. Servers es dueño de la membresía, los roles, los overrides, los silenciamientos y la suspensión. Registrado para voz en el [ADR 0004](../../../discordia-servers/docs/adr/0004-voice-channel-admission.md) de Servers | Justificada |
+| 5 | El mismo endpoint | C | Antes de cada entrega en vivo protegida a una suscripción abierta | Un evento de revocación puede atrasarse; la reverificación evita que un mensaje llegue a alguien que acaba de perder el acceso. No hay ningún usuario esperando, y cuesta una solicitud por suscriptor local por entrega | De momento de entrega |
+| 5 | El mismo endpoint | N | Marcar un canal como leído; leer el snapshot de no leídos del servidor; marcar todo como leído | El estado de lectura no debe escribirse ni revelarse para un canal que el usuario no puede ver actualmente. Notifications no tiene datos de permisos | Justificada |
+| 6 | `POST /internal/v1/server-navigation-access-decisions` | C | Abrir una observación de navegación o de configuración; registrar una observación de actividad en primer plano | Solo los miembros actuales pueden observar un servidor o ser contados como activos en él. Contrato: [navegación de servidores v1](../contracts/server-navigation-v1.md); extendido por el [ADR 0010](../../../discordia-servers/docs/adr/0010-server-settings-contract.md) de Servers. La misma verificación se repite en el momento de la entrega cuando llega una invalidación | Justificada |
+| 7 | `POST /internal/v1/channel-mention-decisions` | C | Enviar un mensaje que contiene tokens de mención | Servers decide qué menciones puede usar el autor y qué miembros las reciben. Las menciones permitidas se guardan con el mensaje, así que la respuesta no puede llegar después del envío | Justificada |
+| 8 | `POST /internal/v1/server-metrics-access-decisions` | C | Leer las métricas de actividad de un servidor | Solo un owner o administrador actual puede leerlas; Communications tiene los conteos pero no los roles | Justificada |
+| 9 | `POST /internal/v1/user-server-scopes` | C | Un socket de sesión se identifica | El socket no puede marcarse como listo antes de que Communications sepa de qué servidores puede recibir eventos. Después, la lista se mantiene actualizada a partir de `servers.membership_changed.v1` | Justificada |
+| 10 | `POST /internal/v1/server-audience-decisions` | C | Retransmitir un evento en vivo restringido a un permiso o a un canal | La autorización se decide cuando se entrega el evento, así que a un miembro degradado después de la publicación se le deniega. No hay ningún usuario esperando. Ante una falla, nadie recibe el payload y los clientes releen. Registrado en el [ADR 0008](0008-payload-dispatch-live-updates.md) | De momento de entrega |
+| 11 | `POST /internal/v1/custom-emoji-decisions` | C | Agregar una reacción que usa un emoji personalizado | Un emoji borrado no debe usarse en una reacción nueva, y Communications guarda el nombre devuelto junto con la reacción. El catálogo cambia solo cuando se edita | Candidata |
+| 12 | `GET /internal/v1/servers/{server_id}/forbidden-words` | C | Cada envío y edición de un mensaje de canal | El filtro debe usar la lista tal como se guardó por última vez. La lista está versionada y cambia solo cuando se edita | Candidata |
 
-#### Provided by Communications
+#### Provistos por Communications
 
-| # | Endpoint | Caller | When it is called | Why the caller needs the answer now | Verdict |
+| # | Endpoint | Llamador | Cuándo se llama | Por qué el llamador necesita la respuesta ya | Veredicto |
 | --- | --- | --- | --- | --- | --- |
-| 13 | `POST /internal/v1/channel-sequence-validations` | N | Marking a channel read up to a sequence | Notifications learns of messages through events and can be behind. Without the answer it would either refuse to mark a message the user is looking at or accept a sequence that does not exist | Justified |
-| 14 | `POST /internal/v1/message-report-target-decisions` | S | Creating a moderation report about a message | The report is stored with the message's author and creation time, which only Communications holds, and an unknown message must be refused in the same response | Justified |
+| 13 | `POST /internal/v1/channel-sequence-validations` | N | Marcar un canal como leído hasta una secuencia | Notifications se entera de los mensajes a través de eventos y puede estar atrasado. Sin la respuesta, se negaría a marcar un mensaje que el usuario está mirando o aceptaría una secuencia que no existe | Justificada |
+| 14 | `POST /internal/v1/message-report-target-decisions` | S | Crear un reporte de moderación sobre un mensaje | El reporte se guarda con el autor y la fecha de creación del mensaje, que solo tiene Communications, y un mensaje desconocido debe rechazarse en la misma respuesta | Justificada |
 
-### Delivery-time calls
+### Llamadas de momento de entrega
 
-Rows 5 (second use), 6 (repeat) and 10 run while Communications handles an event, not
-a request. They do not meet the course's condition of a waiting user. The source
-justifies them by confidentiality: the alternative is to deliver on the strength of an
-event that may be late. Their cost is a request to Servers during fan-out, and for
-row 5 one request per local subscriber per delivered message, which
-[engineering standards](../engineering-standards.md) warn against as a chatty chain.
-They are accepted as they are and recorded as the first place to look if Servers load
-or delivery latency becomes a problem.
+Las filas 5 (segundo uso), 6 (repetición) y 10 se ejecutan mientras Communications maneja un evento, no
+una solicitud. No cumplen la condición de la materia de un usuario esperando. El código fuente
+las justifica por confidencialidad: la alternativa es entregar confiando en un
+evento que puede llegar tarde. Su costo es una solicitud a Servers durante el fan-out, y para
+la fila 5 una solicitud por suscriptor local por mensaje entregado, algo contra lo que los
+[estándares de ingeniería](../engineering-standards.md) advierten como una cadena conversadora.
+Se aceptan tal como son y se registran como el primer lugar a mirar si la carga de Servers
+o la latencia de entrega se vuelven un problema.
 
-### Candidates to become asynchronous
+### Candidatas a volverse asincrónicas
 
-For these four the caller does need the value during a user's request, but the value
-is reference data rather than a current authorization decision. The source documents
-why the call exists; it does not document why an event-fed copy would be insufficient.
-No justification is added here beyond what the source states.
+Para estas cuatro, el llamador sí necesita el valor durante la solicitud de un usuario, pero el valor
+es un dato de referencia y no una decisión de autorización actual. El código fuente documenta
+por qué existe la llamada; no documenta por qué una copia alimentada por eventos sería insuficiente.
+No se agrega acá ninguna justificación más allá de lo que indica el código fuente.
 
-| # | Call | What an asynchronous design would need | What it would cost |
+| # | Llamada | Qué necesitaría un diseño asincrónico | Qué costaría |
 | --- | --- | --- | --- |
-| 12 | Forbidden words | A Servers event carrying the list and its `forbidden_words_version`, and a per-server copy in Communications | A message sent just after an edit could be checked against the previous list until the event arrives |
-| 11 | Custom emoji decision | A Servers event carrying catalog changes, and a per-server copy in Communications | A reaction could use an emoji for a moment after its deletion |
-| 4 | Activity preferences | Applying the value that `users.activity_preference_changed.v1` already carries, with a durable copy and an initial load | A stale copy could show an invisible user as active, which the current design refuses to risk |
-| 3 | Account existence | A new Users event for account creation, and a copy of account identifiers in Communications | A first message to an account created moments earlier could be refused |
+| 12 | Palabras prohibidas | Un evento de Servers que lleve la lista y su `forbidden_words_version`, y una copia por servidor en Communications | Un mensaje enviado justo después de una edición podría verificarse contra la lista anterior hasta que llegue el evento |
+| 11 | Decisión de emoji personalizado | Un evento de Servers que lleve los cambios del catálogo, y una copia por servidor en Communications | Una reacción podría usar un emoji durante un momento después de su borrado |
+| 4 | Preferencias de actividad | Aplicar el valor que `users.activity_preference_changed.v1` ya lleva, con una copia durable y una carga inicial | Una copia desactualizada podría mostrar como activo a un usuario invisible, un riesgo que el diseño actual se niega a correr |
+| 3 | Existencia de cuenta | Un evento nuevo de Users para la creación de cuentas, y una copia de los identificadores de cuentas en Communications | Un primer mensaje a una cuenta creada momentos antes podría rechazarse |
 
-Until one of these is redesigned, a Servers or Users outage stops the operation in the
-"When it is called" column, with an unavailable error and no partial write.
+Hasta que se rediseñe alguna de estas, una caída de Servers o de Users detiene la operación de la
+columna "Cuándo se llama", con un error de no disponibilidad y sin escritura parcial.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-These are the technically comparable designs for the justified calls and the reason
-each is not the choice. They are not a record of options evaluated at a past date.
+Estos son los diseños técnicamente comparables para las llamadas justificadas y el motivo por el que
+cada uno no es el elegido. No son el registro de opciones evaluadas en una fecha pasada.
 
-- **Replicating permissions and membership into each consumer through events.**
-  Communications and Notifications would decide access from their own copy. A copy
-  that lags a revocation admits or discloses after access was removed, and the
-  permission model (roles, hierarchy, channel overrides, mutes, suspension) would be
-  implemented in three services. System architecture keeps permission truth in
-  Servers only.
-- **Caching positive decisions for a short time.** It trades the same staleness for
-  fewer requests. Gateway [ADR 0002](../../../discordia-gateway/docs/adr/0002-session-enforcement.md)
-  rejects it for session validation, and system architecture states that
-  `access_version` is not an authorization lease.
-- **Putting authorization claims in the access token.** The Gateway already verifies
-  the token offline; roles in it would stay valid until the token expires, and the
-  token would grow with every server a user joins.
-- **Letting the Gateway aggregate or authorize.** Kong cannot inspect commands after
-  a WebSocket upgrade and system architecture excludes domain authorization and
-  response aggregation from it.
-- **Reading another service's database.** Excluded by the persistence contract.
-- **Accepting the command and validating it later through events.** For a message
-  send, a report or a read marker, the user would get a success that a later event
-  takes back. The current flows refuse before writing instead.
+- **Replicar los permisos y la membresía en cada consumer mediante eventos.**
+  Communications y Notifications decidirían el acceso a partir de su propia copia. Una copia
+  que se atrasa respecto de una revocación admite o revela después de que se quitó el acceso, y el
+  modelo de permisos (roles, jerarquía, overrides de canal, silenciamientos, suspensión) se
+  implementaría en tres servicios. La arquitectura del sistema mantiene la verdad sobre los permisos solo en
+  Servers.
+- **Cachear las decisiones positivas por un tiempo corto.** Cambia la misma desactualización por
+  menos solicitudes. El [ADR 0002](../../../discordia-gateway/docs/adr/0002-session-enforcement.md) de Gateway
+  lo rechaza para la validación de sesiones, y la arquitectura del sistema indica que
+  `access_version` no es un lease de autorización.
+- **Poner claims de autorización en el token de acceso.** El Gateway ya verifica
+  el token offline; los roles que contenga seguirían siendo válidos hasta que el token venza, y el
+  token crecería con cada servidor al que se une un usuario.
+- **Dejar que el Gateway agregue o autorice.** Kong no puede inspeccionar comandos después de
+  un upgrade de WebSocket, y la arquitectura del sistema excluye de él la autorización de dominio y la
+  agregación de respuestas.
+- **Leer la base de datos de otro servicio.** Excluido por el contrato de persistencia.
+- **Aceptar el comando y validarlo después mediante eventos.** Para un envío de
+  mensaje, un reporte o un marcador de lectura, el usuario recibiría un éxito que un evento posterior
+  revierte. Los flujos actuales, en cambio, rechazan antes de escribir.
 
-## Consequences
+## Consecuencias
 
-- Communications depends on Servers at runtime for every channel operation, and on
-  Users for private contact. When the owner is unreachable those operations return an
-  unavailable error; channel messaging and direct messaging fail independently.
-- Gateway depends on Users for every protected request.
-- Each internal endpoint is a contract between two repositories and must be deployed
-  provider first. The shared internal credential must be configured in every caller
-  and provider.
-- A new synchronous call needs a row in this table with its verdict, or its own ADR.
-  A call that returns reference data should start as an event-fed projection.
-- Retry and circuit-breaker behavior for these calls is outside this record.
-- This inventory is a snapshot. It goes stale when an endpoint is added or removed;
-  the search that produced it is `/internal/v1` in each service's source.
+- Communications depende de Servers en runtime para cada operación de canal, y de
+  Users para el contacto privado. Cuando el dueño no es alcanzable, esas operaciones devuelven un
+  error de no disponibilidad; la mensajería de canales y los mensajes directos fallan de forma independiente.
+- El Gateway depende de Users para cada solicitud protegida.
+- Cada endpoint interno es un contrato entre dos repositorios y debe deployarse
+  primero en el proveedor. La credencial interna compartida debe configurarse en cada llamador
+  y en cada proveedor.
+- Una llamada sincrónica nueva necesita una fila en esta tabla con su veredicto, o su propio ADR.
+  Una llamada que devuelve datos de referencia debería empezar como una proyección alimentada por eventos.
+- El comportamiento de reintentos y circuit breaker de estas llamadas queda fuera de este registro.
+- Este inventario es un snapshot. Queda desactualizado cuando se agrega o se quita un endpoint;
+  la búsqueda que lo produjo es `/internal/v1` en el código fuente de cada servicio.

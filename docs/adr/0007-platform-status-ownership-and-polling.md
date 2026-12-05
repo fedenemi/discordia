@@ -1,53 +1,63 @@
-# Platform status ownership and updates
+# Ownership del estado de la plataforma y actualizaciones
 
-Status: accepted; the polling choice is superseded by
-[ADR 0008](0008-payload-dispatch-live-updates.md) and was removed from Web and
-Android in DIS-391, which also added the `platform.status.changed` live event.
-Users ownership stands. The Backoffice status page is unchanged until DIS-392.
+Estado: aceptada; la elección de polling fue reemplazada por el
+[ADR 0008](0008-payload-dispatch-live-updates.md) y se quitó de Web y
+Android en DIS-391, que además agregó el evento en vivo `platform.status.changed`.
+El ownership de Users se mantiene. La página de estado de Backoffice no cambia hasta DIS-392.
 
-## Decision
+## Contexto
 
-Keep staff-declared incidents in a separate Users module and its PostgreSQL database.
-Reuse current sessions and staff authorization. Backoffice writes; Web and Android
-read through Gateway. Do not add another service for this small capability.
+El staff de la plataforma necesita declarar incidentes, cada uno con un título, una descripción, un tipo y una lista de
+servicios afectados, y Web y Android necesitan mostrarlos. El
+[contrato](../contracts/platform-status-v1.md) define el estado como estado declarado,
+no como el resultado de sondeos de salud. La capacidad necesita un servicio dueño y una forma
+de que los clientes se enteren de los cambios. El [ADR 0001](0001-consolidate-service-boundaries.md)
+evita nuevos servicios sin una necesidad de escalado o de ownership, y la autorización del staff
+ya vive en Users.
 
-Clients poll on login, foreground return and every 30 seconds after a completed read.
-No RabbitMQ event is added: rare announcements tolerate this delay. Live chat still
-needs broker fan-out because connected sockets belong to different processes.
+## Decisión
 
-## Alternatives discarded
+Mantener los incidentes declarados por el staff en un módulo separado de Users y en su base de datos PostgreSQL.
+Reutilizar las sesiones actuales y la autorización del staff. Backoffice escribe; Web y Android
+leen a través del Gateway. No agregar otro servicio para esta capacidad pequeña.
 
-This section was added on 2026-12-04, after the decision. It lists the technically
-comparable options and why the decision above is preferred under constraints the
-repository documents. It is not a record of a discussion held when the decision was
-made, except where it quotes the Decision text.
+Los clientes hacen polling al hacer login, al volver al primer plano y cada 30 segundos después de una lectura completada.
+No se agrega ningún evento de RabbitMQ: los anuncios infrecuentes toleran esta demora. El chat en vivo sigue
+necesitando fan-out por el broker porque los sockets conectados pertenecen a procesos distintos.
 
-- **A dedicated status service with its own database.** It would add a deployment, a
-  database and a Gateway upstream for one small capability, which
-  [ADR 0001](0001-consolidate-service-boundaries.md) rejects when there is no scaling
-  or ownership need. It would keep incidents readable while Users is down, but not
-  while Gateway is down, so it would still not be an independent outage page.
-- **Servers or Notifications as the owner.** Incidents are platform-wide and are
-  written by platform staff. Users owns global staff state
-  ([system architecture](../system-architecture.md)); Servers owns community-scoped
-  data, and Notifications owns notification state and delivery. Either would hold a
-  fact outside its ownership, with the same Gateway dependency.
-- **Status computed from health probes.** A probe reports whether an endpoint answered
-  from where the probe ran. An incident is a staff-written title, description, kind
-  and list of affected services, and the [contract](../contracts/platform-status-v1.md)
-  defines the status as declared state. Probe-driven suggestions are not included.
-- **Pushing changes over RabbitMQ and the existing WebSocket instead of polling.** The
-  Decision records the reason it was not chosen then: rare announcements tolerate a
-  30-second delay. [ADR 0008](0008-payload-dispatch-live-updates.md) later adopted
-  this option for all live updates, as the status line above states.
+## Alternativas descartadas
 
-## Consequences
+Esta sección se agregó el 2026-12-04, después de la decisión. Enumera las opciones técnicamente
+comparables y por qué se prefiere la decisión de arriba bajo restricciones que el
+repositorio documenta. No es el registro de una discusión mantenida cuando se tomó la decisión,
+salvo donde cita el texto de la Decisión.
 
-Users deliberately owns a small operational capability beyond identity. Its failure,
-or Gateway failure, also prevents status reads; this is not an independent outage page.
-“Operational” means no declared incident, not passing health probes. Failed reads
-show unavailable/stale data. Degradation takes precedence over maintenance.
+- **Un servicio de estado dedicado con su propia base de datos.** Agregaría un deploy, una
+  base de datos y un upstream en el Gateway para una sola capacidad pequeña, algo que el
+  [ADR 0001](0001-consolidate-service-boundaries.md) rechaza cuando no hay necesidad de escalado
+  ni de ownership. Mantendría los incidentes legibles mientras Users está caído, pero no
+  mientras el Gateway está caído, así que tampoco sería una página de caídas independiente.
+- **Servers o Notifications como dueño.** Los incidentes abarcan toda la plataforma y los
+  escribe el staff de la plataforma. Users es dueño del estado global del staff
+  ([arquitectura del sistema](../system-architecture.md)); Servers es dueño de los datos con alcance de comunidad,
+  y Notifications es dueño del estado y la entrega de notificaciones. Cualquiera de los dos tendría un
+  hecho fuera de su ownership, con la misma dependencia del Gateway.
+- **Estado calculado a partir de sondeos de salud.** Un sondeo informa si un endpoint respondió
+  desde donde corrió el sondeo. Un incidente es un título, una descripción, un tipo
+  y una lista de servicios afectados escritos por el staff, y el [contrato](../contracts/platform-status-v1.md)
+  define el estado como estado declarado. No se incluyen sugerencias basadas en sondeos.
+- **Enviar los cambios por RabbitMQ y el WebSocket existente en lugar de hacer polling.** La
+  Decisión registra el motivo por el que no se eligió en su momento: los anuncios infrecuentes toleran una
+  demora de 30 segundos. El [ADR 0008](0008-payload-dispatch-live-updates.md) adoptó después
+  esta opción para todas las actualizaciones en vivo, como indica la línea de estado de arriba.
 
-Publication UUIDs make explicit retries safe. Keep original content and author;
-resolution retains the first resolver/time. No editing, deletion or automatic probe
-suggestions are included. See the [contract](../contracts/platform-status-v1.md).
+## Consecuencias
+
+Users es, deliberadamente, dueño de una capacidad operativa pequeña más allá de la identidad. Su falla,
+o una falla del Gateway, también impide leer el estado; esta no es una página de caídas independiente.
+“Operativo” significa que no hay ningún incidente declarado, no que los sondeos de salud pasen. Las lecturas fallidas
+muestran datos no disponibles/desactualizados. La degradación tiene prioridad sobre el mantenimiento.
+
+Los UUID de publicación hacen que los reintentos explícitos sean seguros. Se conservan el contenido y el autor originales;
+la resolución conserva el primer resolutor/momento. No se incluyen edición, borrado ni sugerencias
+automáticas basadas en sondeos. Ver el [contrato](../contracts/platform-status-v1.md).

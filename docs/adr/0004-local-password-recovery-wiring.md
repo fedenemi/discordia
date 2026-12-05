@@ -1,29 +1,29 @@
-# ADR 0004: Local password-recovery wiring
+# ADR 0004: Cableado local de la recuperación de contraseña
 
-- Status: Accepted
-- Date: 2026-09-18
+- Estado: aceptada
+- Fecha: 2026-09-18
 - Issue: DIS-114
-- Related: DIS-20, DIS-112, DIS-113, DIS-115, DIS-147, DIS-148
+- Relacionadas: DIS-20, DIS-112, DIS-113, DIS-115, DIS-147, DIS-148
 
-## Context
+## Contexto
 
-Users already accepts password-recovery requests, stores only a reset-token hash, and
-publishes protected email work from a durable outbox. Notifications already validates,
-deduplicates, decrypts, retries, and delivers that work. The local environment already
-provides PostgreSQL, RabbitMQ, and Mailpit, but it did not map the feature switches,
-shared recovery key, publisher settings, sender, link, or retry lease into both
-processes. The isolated environment also lacked a real Notifications runtime with which
-to prove the cross-repository composition.
+Users ya acepta solicitudes de recuperación de contraseña, guarda solo un hash del token de reseteo y
+publica trabajo de email protegido desde un outbox durable. Notifications ya valida,
+deduplica, descifra, reintenta y entrega ese trabajo. El entorno local ya
+provee PostgreSQL, RabbitMQ y Mailpit, pero no mapeaba en ambos procesos los switches de la funcionalidad,
+la clave de recuperación compartida, la configuración del publisher, el remitente, el link ni el lease de reintentos.
+Al entorno aislado también le faltaba un runtime real de Notifications con el cual
+demostrar la composición entre repositorios.
 
-This record explains only Infra's wiring decisions. The Users authentication/session
-ADRs and the Notifications recovery-delivery ADR remain authoritative for business and
-security behavior.
+Este registro explica solo las decisiones de cableado de Infra. Los ADR de autenticación/sesión de Users
+y el ADR de entrega de recuperación de Notifications siguen siendo la autoridad sobre el comportamiento
+de negocio y de seguridad.
 
-## Decision
+## Decisión
 
-### Preserve ownership boundaries
+### Preservar los límites de ownership
 
-The local flow is:
+El flujo local es:
 
 ```mermaid
 flowchart LR
@@ -36,104 +36,104 @@ flowchart LR
     notifications --> mailpit[Mailpit SMTP]
 ```
 
-Users remains authoritative for account eligibility, reset-token validity, password
-replacement, security-version advancement, and session revocation. Notifications uses
-expiry only as a send guard; it does not validate or consume the bearer. RabbitMQ does
-not own retry policy, and Mailpit accepting a message does not prove inbox delivery.
+Users sigue siendo la autoridad sobre la elegibilidad de la cuenta, la validez del token de reseteo, el reemplazo
+de la contraseña, el avance de la versión de seguridad y la revocación de sesiones. Notifications usa
+la expiración solo como guarda de envío; no valida ni consume el bearer. RabbitMQ no es
+dueño de la política de reintentos, y que Mailpit acepte un mensaje no prueba la entrega en la bandeja de entrada.
 
-The Gateway recovery route and edge rate limit are not added here. DIS-114 proves the
-backend delivery path through the direct Users diagnostic endpoint without expanding an
-Infra issue into a public API-policy change.
+La ruta de recuperación del Gateway y el rate limiting en el borde no se agregan acá. DIS-114 demuestra el
+camino de entrega del backend a través del endpoint de diagnóstico directo de Users, sin convertir un
+issue de Infra en un cambio de política de la API pública.
 
-### Use explicit opt-in switches
+### Usar switches explícitos de opt-in
 
-Committed examples keep recovery disabled. Local operators enable:
+Los ejemplos commiteados mantienen la recuperación deshabilitada. Los operadores locales habilitan:
 
-- `USERS_RECOVERY_ENABLED` to accept and persist new recovery work;
-- `USERS_RECOVERY_PUBLISHER_ENABLED` to drain accepted Users outbox work; and
-- `NOTIFICATIONS_RECOVERY_EMAIL_ENABLED` to create the queue consumer and in-process
-  PostgreSQL retry worker.
+- `USERS_RECOVERY_ENABLED` para aceptar y persistir nuevo trabajo de recuperación;
+- `USERS_RECOVERY_PUBLISHER_ENABLED` para drenar el trabajo aceptado del outbox de Users; y
+- `NOTIFICATIONS_RECOVERY_EMAIL_ENABLED` para crear el consumer de la cola y el worker de reintentos
+  de PostgreSQL dentro del proceso.
 
-Acceptance and publication are separate because stopping new token issuance must not
-strand already accepted work. Notifications needs no separate retry-process switch: the
-bounded scheduled worker belongs to the same process and database state as its consumer.
+La aceptación y la publicación están separadas porque detener la emisión de nuevos tokens no debe
+dejar varado el trabajo ya aceptado. Notifications no necesita un switch separado para el proceso de reintentos: el
+worker programado y acotado pertenece al mismo proceso y al mismo estado de base de datos que su consumer.
 
-### Share only the dedicated protected-envelope key
+### Compartir solo la clave dedicada del sobre protegido
 
-Infra maps one `RECOVERY_ENVELOPE_KEY_ID` and `RECOVERY_ENVELOPE_KEY` into Users and
-Notifications. The key is exactly 32 random bytes in canonical unpadded Base64URL form.
-It is stored only in ignored runtime configuration and is never the Users RSA signing
-key. A single configured key matches the current version-one application contract; a
-rotation ring is deferred until either application owns that requirement.
+Infra mapea un único `RECOVERY_ENVELOPE_KEY_ID` y `RECOVERY_ENVELOPE_KEY` en Users y
+Notifications. La clave es exactamente de 32 bytes aleatorios en forma canónica Base64URL sin padding.
+Se guarda solo en configuración de runtime ignorada y nunca es la clave de firma RSA de Users.
+Una única clave configurada coincide con el contrato actual de la aplicación, versión uno; un
+anillo de rotación queda diferido hasta que alguna de las aplicaciones asuma ese requisito.
 
-The local RabbitMQ instance retains its existing single development credential and both
-services reuse it. Adding broker-user provisioning solely for local separation would
-expand this issue into broker authorization administration. Production must instead
-grant separate least-privileged producer and consumer permissions.
+La instancia local de RabbitMQ conserva su única credencial de desarrollo existente y ambos
+servicios la reutilizan. Agregar aprovisionamiento de usuarios del broker solo para la separación local
+ampliaría este issue a la administración de autorización del broker. En cambio, producción debe
+otorgar permisos separados de mínimo privilegio para producer y consumer.
 
-### Keep authentication available during broker failure
+### Mantener la autenticación disponible durante fallas del broker
 
-Users receives the internal RabbitMQ address but does not gain a Compose dependency on
-RabbitMQ health. Its durable outbox makes broker availability asynchronous: recovery can
-return the generic accepted result and login/session operations remain available while
-publication retries. Notifications waits for RabbitMQ and Mailpit at initial local
-startup because those dependencies are required for its enabled delivery responsibility.
+Users recibe la dirección interna de RabbitMQ pero no obtiene una dependencia de Compose sobre
+la salud de RabbitMQ. Su outbox durable hace que la disponibilidad del broker sea asincrónica: la recuperación puede
+devolver el resultado genérico de aceptación y las operaciones de login/sesión siguen disponibles mientras
+la publicación se reintenta. Notifications espera a RabbitMQ y Mailpit en el arranque local
+inicial porque esas dependencias son necesarias para su responsabilidad de entrega habilitada.
 
-### Exercise real failure boundaries
+### Ejercitar límites de falla reales
 
-The isolated Compose file now includes Notifications migrations and runtime, while all
-databases, RabbitMQ data, keys, envelope material, and published ports remain temporary
-for the assertion. The assertion proves:
+El archivo de Compose aislado ahora incluye las migraciones y el runtime de Notifications, mientras que todas
+las bases de datos, los datos de RabbitMQ, las claves, el material de sobres y los puertos publicados siguen siendo temporales
+para la aserción. La aserción demuestra:
 
-1. A real Users request reaches Mailpit through both service databases and RabbitMQ.
-2. Publishing the exact event twice creates one current job, one attempt, and one email.
-3. A structured SMTP `451` response records a transient attempt and retains protected
-   work; after the injected fault is removed, a later numbered attempt succeeds and
-   terminal state erases it.
-4. RabbitMQ unavailability leaves unpublished Users outbox work; after the broker
-   returns, the same work is delivered.
+1. Una solicitud real de Users llega a Mailpit pasando por las bases de datos de ambos servicios y por RabbitMQ.
+2. Publicar exactamente el mismo evento dos veces crea un job actual, un intento y un email.
+3. Una respuesta SMTP `451` estructurada registra un intento transitorio y conserva el
+   trabajo protegido; una vez quitada la falla inyectada, un intento numerado posterior tiene éxito y
+   el estado terminal lo borra.
+4. La falta de disponibilidad de RabbitMQ deja trabajo sin publicar en el outbox de Users; cuando el broker
+   vuelve, ese mismo trabajo se entrega.
 
-The test does not assert exactly-once email across an expired Notifications lease. SMTP
-may have accepted a message before a worker crash, and a later lease recovery can send it
-again. Stable event-derived `Message-ID` values help downstream deduplication without
-turning that ambiguity into a false guarantee.
+El test no afirma que el email se entregue exactamente una vez a través de un lease vencido de Notifications. SMTP
+puede haber aceptado un mensaje antes de una caída del worker, y una recuperación posterior del lease puede enviarlo
+de nuevo. Los valores estables de `Message-ID` derivados del evento ayudan a la deduplicación aguas abajo sin
+convertir esa ambigüedad en una garantía falsa.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Enable recovery by default with a committed key:** would commit a usable secret and
-  make unrelated local startup depend on coordinated sensitive configuration.
-- **Reuse the Users RSA key:** crosses signing and payload-encryption purposes and would
-  spread the private authentication key to Notifications.
-- **Make Users depend on RabbitMQ health:** would turn an asynchronous delivery outage
-  into authentication/session downtime and contradict the outbox guarantee.
-- **Add another retry container:** duplicates the Notifications in-process scheduled
-  worker and introduces an unowned deployment boundary.
-- **Test only with fabricated events:** misses the cross-language AES-GCM contract, Users
-  outbox reconstruction, and the deployed environment mappings owned by this issue.
-- **Claim exactly-once delivery:** neither broker confirmation nor SMTP acceptance can
-  atomically commit with the owning PostgreSQL transaction.
+- **Habilitar la recuperación por defecto con una clave commiteada:** commitearía un secret utilizable y
+  haría que el arranque local no relacionado dependa de configuración sensible coordinada.
+- **Reutilizar la clave RSA de Users:** mezcla los propósitos de firma y de cifrado de payload y
+  esparciría la clave privada de autenticación hacia Notifications.
+- **Hacer que Users dependa de la salud de RabbitMQ:** convertiría una caída de la entrega asincrónica
+  en una indisponibilidad de autenticación/sesión y contradiría la garantía del outbox.
+- **Agregar otro contenedor de reintentos:** duplica el worker programado dentro del proceso de Notifications
+  e introduce un límite de deploy sin dueño.
+- **Testear solo con eventos fabricados:** no cubre el contrato AES-GCM entre lenguajes, la reconstrucción
+  del outbox de Users ni los mapeos de entorno deployados que son responsabilidad de este issue.
+- **Afirmar entrega exactamente una vez:** ni la confirmación del broker ni la aceptación SMTP pueden
+  commitearse atómicamente con la transacción de PostgreSQL dueña.
 
-## Configuration walkthrough
+## Recorrido por la configuración
 
-- `compose.yaml` maps local runtime values to the generic names expected by Users and
-  Notifications. It reuses the existing RabbitMQ and Mailpit services.
-- `compose.test.yaml` provides real Users and Notifications processes over temporary
-  dependencies. Recovery remains disabled unless the focused assertion opts in.
-- `.env.example` and `.env.test.example` document every switch and secret boundary
-  without providing a usable envelope key.
-- `scripts/assert-compose-contract.sh` prevents the local mappings and safe defaults from
-  drifting.
-- `scripts/assert-password-recovery-flow.sh` generates ephemeral RSA/AES material,
-  performs the three runtime scenarios, and removes its temporary Compose project.
-- `README.md`, `docs/local-infrastructure.md`, and `docs/system-architecture.md` explain
-  setup, ownership, failure behavior, and the implemented communication edges.
+- `compose.yaml` mapea los valores de runtime locales a los nombres genéricos que esperan Users y
+  Notifications. Reutiliza los servicios existentes de RabbitMQ y Mailpit.
+- `compose.test.yaml` provee procesos reales de Users y Notifications sobre dependencias
+  temporales. La recuperación sigue deshabilitada salvo que la aserción específica la active.
+- `.env.example` y `.env.test.example` documentan cada switch y cada límite de secrets
+  sin proveer una clave de sobre utilizable.
+- `scripts/assert-compose-contract.sh` evita que los mapeos locales y los valores por defecto seguros
+  se desvíen.
+- `scripts/assert-password-recovery-flow.sh` genera material RSA/AES efímero,
+  ejecuta los tres escenarios de runtime y elimina su proyecto temporal de Compose.
+- `README.md`, `docs/local-infrastructure.md` y `docs/system-architecture.md` explican
+  la configuración inicial, el ownership, el comportamiento ante fallas y las conexiones de comunicación implementadas.
 
-## Consequences
+## Consecuencias
 
-- Local developers must explicitly generate one recovery key and enable all three
-  switches before manual use.
-- The ordinary session assertion is unaffected because recovery defaults disabled.
-- The focused recovery assertion is slower than a unit test because it builds and runs
-  both applications and their actual dependencies.
-- No application dependency, schema migration, production deployment definition, public
-  Gateway contract, or business rule changes.
+- Los desarrolladores locales deben generar explícitamente una clave de recuperación y habilitar los tres
+  switches antes del uso manual.
+- La aserción de sesión ordinaria no se ve afectada porque la recuperación está deshabilitada por defecto.
+- La aserción específica de recuperación es más lenta que un test unitario porque buildea y ejecuta
+  ambas aplicaciones y sus dependencias reales.
+- No cambia ninguna dependencia de aplicación, migración de esquema, definición del deploy de producción, contrato
+  público del Gateway ni regla de negocio.

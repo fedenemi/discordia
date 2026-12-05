@@ -1,56 +1,56 @@
-# ADR 0003: Hand off the local Users signing key without weakening it
+# ADR 0003: Entregar la clave de firma local de Users sin debilitarla
 
-- Status: Accepted
-- Date: 2026-09-14
-- Issues: DIS-146, discovered while verifying DIS-99
+- Estado: aceptada
+- Fecha: 2026-09-14
+- Issues: DIS-146, descubierto al verificar DIS-99
 
-## Context
+## Contexto
 
-The Users image correctly runs as the non-root `app` user (UID/GID 999), and the
-local RSA private key is correctly generated as mode `0600`. Docker Compose local
-file-backed secrets are implemented as bind mounts. This Compose implementation
-explicitly ignores secret `uid`, `gid`, and `mode`, presenting the file as root-owned
-inside the container. Users therefore cannot read the key and fails closed during
-startup even though both isolated properties are secure.
+La imagen de Users corre correctamente como el usuario no root `app` (UID/GID 999), y la
+clave privada RSA local se genera correctamente con modo `0600`. Los secrets locales
+respaldados por archivo de Docker Compose se implementan como bind mounts. Esta implementación de Compose
+ignora explícitamente los campos `uid`, `gid` y `mode` del secret, y presenta el archivo como propiedad de root
+dentro del contenedor. Por eso Users no puede leer la clave y falla de forma cerrada durante el
+arranque, aunque ambas propiedades, por separado, son seguras.
 
-Changing the host key to `0644` would make the application start but unnecessarily
-expose its signing capability to every local host user. Running Users as root would
-discard the image's least-privilege boundary.
+Cambiar la clave del host a `0644` haría que la aplicación arranque, pero expondría innecesariamente
+su capacidad de firma a todos los usuarios locales del host. Correr Users como root
+descartaría el límite de mínimo privilegio de la imagen.
 
-## Decision
+## Decisión
 
-For the local Compose environment only, start the Users container through
-`scripts/support/run-users-with-private-key.sh` as root. The wrapper:
+Solo para el entorno local de Compose, iniciar el contenedor de Users como root a través de
+`scripts/support/run-users-with-private-key.sh`. El wrapper:
 
-1. copies the read-only Compose secret to `/run/discordia/users-auth-private-key.pem`;
-2. assigns it to `app:app` with mode `0400`;
-3. sets `HOME`, `USER`, and `LOGNAME` to the normal app-user values; and
-4. replaces itself with Uvicorn through `setpriv` as `app` UID/GID 999 with only
-   that user's supplementary groups.
+1. copia el secret de Compose de solo lectura a `/run/discordia/users-auth-private-key.pem`;
+2. se lo asigna a `app:app` con modo `0400`;
+3. define `HOME`, `USER` y `LOGNAME` con los valores normales del usuario de la app; y
+4. se reemplaza a sí mismo por Uvicorn mediante `setpriv` como `app` UID/GID 999, con solo
+   los grupos suplementarios de ese usuario.
 
-The service command is explicit in Compose so the wrapper always has a program
-to execute. Gateway separately mounts only the public key.
+El comando del servicio es explícito en Compose para que el wrapper siempre tenga un programa
+para ejecutar. Gateway, por separado, monta solo la clave pública.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Compose long secret syntax:** tested and rejected because local file sources
-  emit a warning that ownership/mode fields are ignored.
-- **Make the host private key world-readable:** simple but weakens the key at rest.
-- **Run the API as root:** grants permanent privilege for a one-time file operation.
-- **Change the production image around a local Compose limitation:** expands the
-  runtime contract beyond this development-only infrastructure problem.
-- **Persist a copied key in a named volume:** unnecessarily creates another durable
-  copy and cleanup/rotation responsibility.
+- **Sintaxis larga de secrets de Compose:** se probó y se rechazó porque las fuentes de archivos locales
+  emiten una advertencia de que los campos de ownership/modo se ignoran.
+- **Hacer que la clave privada del host sea legible por todos:** simple, pero debilita la clave en reposo.
+- **Correr la API como root:** otorga privilegios permanentes para una operación de archivo única.
+- **Cambiar la imagen de producción alrededor de una limitación local de Compose:** amplía el
+  contrato de runtime más allá de este problema de infraestructura exclusivo de desarrollo.
+- **Persistir una copia de la clave en un volumen con nombre:** crea innecesariamente otra copia
+  durable y una responsabilidad de limpieza/rotación.
 
-## Consequences
+## Consecuencias
 
-- Container configuration temporarily starts as root, so the wrapper is a
-  security-sensitive, read-only mounted file and its behavior is contract-tested.
-- The long-running Users process and private runtime key are verified as UID/GID
-  999 and mode `0400` in the session integration path.
-- Setting the app-user environment matters: leaving `HOME=/root` caused asyncpg's
-  optional client-key probe to fail with `PermissionError`, which readiness exposed
-  as 503 during implementation.
-- Production secret delivery remains a deployment-specific decision and must not
-  copy this local workaround without re-evaluating the platform's native secret
-  ownership support.
+- La configuración del contenedor arranca temporalmente como root, así que el wrapper es un
+  archivo sensible para la seguridad, montado como solo lectura, y su comportamiento tiene tests de contrato.
+- Se verifica, en el camino de integración de sesiones, que el proceso de Users de larga duración y la clave privada de runtime
+  tengan UID/GID 999 y modo `0400`.
+- Definir el entorno del usuario de la app importa: dejar `HOME=/root` hizo que el sondeo opcional
+  de clave de cliente de asyncpg fallara con `PermissionError`, lo que la readiness expuso
+  como 503 durante la implementación.
+- La entrega de secrets en producción sigue siendo una decisión específica del deploy y no debe
+  copiar este workaround local sin reevaluar el soporte nativo de la plataforma para el ownership
+  de secrets.

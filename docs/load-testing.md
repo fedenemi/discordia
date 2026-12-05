@@ -1,22 +1,22 @@
-# Load and stress testing
+# Tests de carga y estrés
 
-`scripts/run-load-test.sh` runs the k6 scenario in `tests/load/chat-load.js`
-against one disposable Compose project built from `compose.test.yaml`: Kong,
-Users, Servers, Notifications, two Communications processes and their data
-stores. k6 reaches the system only through Gateway.
+`scripts/run-load-test.sh` ejecuta el escenario de k6 de `tests/load/chat-load.js`
+contra un proyecto de Compose descartable construido a partir de `compose.test.yaml`: Kong,
+Users, Servers, Notifications, dos procesos de Communications y sus almacenes
+de datos. k6 llega al sistema solo a través de Gateway.
 
-Every figure below was measured on 2026-12-04 on **one developer laptop with
-every service, every database, RabbitMQ and the load generator sharing the same
-Docker engine**. The figures compare runs on that machine and show where this
-stack saturates first. They are not production capacity figures: the deployed
-system has different hardware, network distances and managed data stores, and
-was not tested.
+Cada cifra de abajo se midió el 2026-12-04 en **una única laptop de desarrollo con
+todos los servicios, todas las bases de datos, RabbitMQ y el generador de carga compartiendo el mismo
+motor de Docker**. Las cifras comparan ejecuciones en esa máquina y muestran dónde se satura
+primero este stack. No son cifras de capacidad de producción: el sistema
+deployado tiene otro hardware, otras distancias de red y almacenes de datos gestionados, y
+no se probó.
 
-## Run it
+## Ejecución
 
-Requirements: Docker Compose, `bash`, `jq`, `python3`, and the Users, Servers,
-Communications, Notifications and Gateway repositories checked out beside this
-one (the Compose build contexts are `../discordia-*`).
+Requisitos: Docker Compose, `bash`, `jq`, `python3`, y los repositorios de Users, Servers,
+Communications, Notifications y Gateway clonados junto a este
+(los contextos de build de Compose son `../discordia-*`).
 
 ```bash
 # Smoke: 4 pairs, one 20-second stage.
@@ -35,147 +35,147 @@ LOAD_ABORT_ON_FAIL=1 LOAD_PAIRS=20 LOAD_STAGES=30:0.5:10,45:1:20,45:1.5:30,45:2:
   bash scripts/run-load-test.sh .env.test.example compose.test.yaml /tmp/discordia-load/stress-abort
 ```
 
-The runner creates its own Compose project (`discordia-load-<pid>`), temporary
-signing keys and MongoDB key file, and removes the project, its volumes and the
-temporary files on exit, also after a failure. It publishes no fixed host port
-(every host-port variable of `compose.test.yaml` is set to `0`), so it can run
-beside other Compose projects, and it never addresses another project.
+El runner crea su propio proyecto de Compose (`discordia-load-<pid>`), claves de firma
+temporales y un archivo de clave de MongoDB, y al salir elimina el proyecto, sus volúmenes y los
+archivos temporales, también después de una falla. No publica ningún puerto fijo del host
+(cada variable de puerto del host de `compose.test.yaml` se define en `0`), así que puede ejecutarse
+junto a otros proyectos de Compose, y nunca apunta a otro proyecto.
 
-Exit status: `0` when every threshold held, `99` when k6 reports a crossed
-threshold, another non-zero status when the stack, the run or the
-cross-instance check failed. The results directory then holds:
+Código de salida: `0` cuando se cumplió cada umbral, `99` cuando k6 reporta un umbral
+superado, otro código distinto de cero cuando falló el stack, la ejecución o el
+chequeo entre instancias. Entonces el directorio de resultados contiene:
 
-| File | Content |
+| Archivo | Contenido |
 | --- | --- |
-| `summary.json` | k6 `--summary-export`: every metric, per stage, with threshold results |
-| `k6-output.txt` | k6 console output, including the text of error frames |
-| `run-info.json` | Start time, CPU model, Docker CPUs and memory, image IDs, source revisions, `LOAD_*` settings |
-| `topology.json` | Pairs whose two sockets sit on different Communications processes, and pairs that do not |
-| `container-stats.jsonl`, `container-stats-summary.json` | `docker stats` samples and their per-container average and maximum |
-| `service-logs.txt` | Compose logs of the whole project; the accounts in them are synthetic |
+| `summary.json` | `--summary-export` de k6: cada métrica, por etapa, con los resultados de los umbrales |
+| `k6-output.txt` | Salida de consola de k6, incluido el texto de los frames de error |
+| `run-info.json` | Hora de inicio, modelo de CPU, CPUs y memoria de Docker, IDs de imagen, revisiones de las fuentes, configuración `LOAD_*` |
+| `topology.json` | Pares cuyos dos sockets están en procesos de Communications distintos, y pares que no |
+| `container-stats.jsonl`, `container-stats-summary.json` | Muestras de `docker stats` y su promedio y máximo por contenedor |
+| `service-logs.txt` | Logs de Compose de todo el proyecto; las cuentas que aparecen son sintéticas |
 
-### Settings
+### Configuración
 
-| Variable | Default | Meaning |
+| Variable | Valor por defecto | Significado |
 | --- | --- | --- |
-| `LOAD_PAIRS` | `4` | Chat virtual users. Each is two accounts in their own server |
-| `LOAD_STAGES` | `20:1:2` | Comma-separated `seconds:messages per second per pair:login virtual users` |
-| `LOAD_ABORT_ON_FAIL` | unset | `1` stops the run at the first crossed latency, error or loss limit after the first stage |
-| `LOAD_HISTORY_INTERVAL_SECONDS` | `2` | Pause between history reads of one pair |
-| `LOAD_LOGIN_INTERVAL_SECONDS` | `10` | Pause between logins of one login virtual user |
-| `LOAD_DELIVERY_TIMEOUT_MS` | `5000` | A message not received within this time counts as lost |
-| `LOAD_LOGIN_P95_MS` | `1500` | Limit for login p95 |
-| `LOAD_HISTORY_P95_MS`, `LOAD_ACK_P95_MS`, `LOAD_DELIVERY_P95_MS` | `500` | Limits for history, send acknowledgement and cross-instance delivery p95 |
-| `LOAD_ERROR_RATE` | `0.01` | Limit for failed HTTP requests per endpoint and for lost messages |
-| `LOAD_SOURCE_IPS` | `250` | Source addresses prepared for virtual users |
-| `LOAD_PREP_STAGGER_MS`, `LOAD_PREP_MARGIN_SECONDS`, `LOAD_CONNECT_SLOT_MS` | `250`, `15`, `500` | Pacing of the preparation phase |
-| `LOAD_STATS_INTERVAL_SECONDS` | `5` | Pause between `docker stats` samples |
-| `LOAD_K6_IMAGE` | `grafana/k6:2.4.0` | Load generator image |
-| `LOAD_SERVERS_DATABASE_POOL_SIZE`, `LOAD_SERVERS_DATABASE_MAX_OVERFLOW` | `5`, `5` | Servers connection pool in the load project only (Servers' own defaults) |
-| `LOAD_ACCOUNT_PASSWORD` | built in | Password of the synthetic accounts |
+| `LOAD_PAIRS` | `4` | Usuarios virtuales de chat. Cada uno son dos cuentas en su propio servidor |
+| `LOAD_STAGES` | `20:1:2` | Lista separada por comas de `segundos:mensajes por segundo por par:usuarios virtuales de login` |
+| `LOAD_ABORT_ON_FAIL` | sin definir | `1` detiene la ejecución en el primer límite de latencia, error o pérdida superado después de la primera etapa |
+| `LOAD_HISTORY_INTERVAL_SECONDS` | `2` | Pausa entre lecturas de historial de un par |
+| `LOAD_LOGIN_INTERVAL_SECONDS` | `10` | Pausa entre logins de un usuario virtual de login |
+| `LOAD_DELIVERY_TIMEOUT_MS` | `5000` | Un mensaje que no se recibe dentro de este tiempo cuenta como perdido |
+| `LOAD_LOGIN_P95_MS` | `1500` | Límite para el p95 de login |
+| `LOAD_HISTORY_P95_MS`, `LOAD_ACK_P95_MS`, `LOAD_DELIVERY_P95_MS` | `500` | Límites para el p95 del historial, de la confirmación del envío y de la entrega entre instancias |
+| `LOAD_ERROR_RATE` | `0.01` | Límite para las solicitudes HTTP fallidas por endpoint y para los mensajes perdidos |
+| `LOAD_SOURCE_IPS` | `250` | Direcciones de origen preparadas para los usuarios virtuales |
+| `LOAD_PREP_STAGGER_MS`, `LOAD_PREP_MARGIN_SECONDS`, `LOAD_CONNECT_SLOT_MS` | `250`, `15`, `500` | Ritmo de la fase de preparación |
+| `LOAD_STATS_INTERVAL_SECONDS` | `5` | Pausa entre muestras de `docker stats` |
+| `LOAD_K6_IMAGE` | `grafana/k6:2.4.0` | Imagen del generador de carga |
+| `LOAD_SERVERS_DATABASE_POOL_SIZE`, `LOAD_SERVERS_DATABASE_MAX_OVERFLOW` | `5`, `5` | Pool de conexiones de Servers solo en el proyecto de carga (los valores por defecto propios de Servers) |
+| `LOAD_ACCOUNT_PASSWORD` | incorporada | Contraseña de las cuentas sintéticas |
 
-The limits are the working targets of this scenario. The project has no agreed
-latency objectives yet; when it does, set them through these variables.
+Los límites son los objetivos de trabajo de este escenario. El proyecto todavía no tiene objetivos
+de latencia acordados; cuando los tenga, definilos mediante estas variables.
 
-## Scenario
+## Escenario
 
-One k6 run holds three scenarios.
+Una ejecución de k6 contiene tres escenarios.
 
-- **chat** — each virtual user is a pair of accounts. It registers both, creates
-  a server, invites and joins the second account, and opens one WebSocket per
-  account, all through the public API. During the stages the first account sends
-  `send_message` frames at the stage rate, the second receives them, and the pair
-  reads `GET /api/v1/messages/channels/{channel_id}?limit=50` every
+- **chat** — cada usuario virtual es un par de cuentas. Registra ambas, crea
+  un servidor, invita y hace ingresar a la segunda cuenta, y abre un WebSocket por
+  cuenta, todo a través de la API pública. Durante las etapas, la primera cuenta envía
+  frames `send_message` al ritmo de la etapa, la segunda los recibe, y el par
+  lee `GET /api/v1/messages/channels/{channel_id}?limit=50` cada
   `LOAD_HISTORY_INTERVAL_SECONDS`.
-- **login** — virtual users that repeat `POST /api/v1/users/sessions` with a
-  password every `LOAD_LOGIN_INTERVAL_SECONDS`.
-- **edge_limit** — after the stages, one virtual user sends 21 logins back to
-  back to record the Gateway login limit.
+- **login** — usuarios virtuales que repiten `POST /api/v1/users/sessions` con una
+  contraseña cada `LOAD_LOGIN_INTERVAL_SECONDS`.
+- **edge_limit** — después de las etapas, un usuario virtual envía 21 logins seguidos
+  para registrar el límite de login de Gateway.
 
-Measured: requests and failures per endpoint and stage, p50/p95/p99 per
-endpoint, time from `send_message` to `message_ack`
-(`ws_send_ack_duration`), time from `send_message` to `message_created` on the
-receiver's socket (`ws_delivery_cross_instance_duration`) and on the sender's
-own socket (`ws_delivery_same_instance_duration`), lost messages, error frames
-and unexpected socket closes. Sender and receiver clocks are the same k6
-process.
+Se mide: solicitudes y fallas por endpoint y etapa, p50/p95/p99 por
+endpoint, el tiempo desde `send_message` hasta `message_ack`
+(`ws_send_ack_duration`), el tiempo desde `send_message` hasta `message_created` en el
+socket del receptor (`ws_delivery_cross_instance_duration`) y en el propio
+socket del emisor (`ws_delivery_same_instance_duration`), los mensajes perdidos, los frames de error
+y los cierres inesperados de sockets. Los relojes del emisor y del receptor son el mismo proceso
+de k6.
 
-The first stage is a warm-up: it is measured and judged, but with
-`LOAD_ABORT_ON_FAIL=1` it never stops the run.
+La primera etapa es de calentamiento: se mide y se evalúa, pero con
+`LOAD_ABORT_ON_FAIL=1` nunca detiene la ejecución.
 
-### Rate limits are kept, not bypassed
+### Los rate limits se mantienen, no se esquivan
 
-Gateway limits requests per client address: 10 logins per minute, 10
-registrations per minute, and 120 requests per minute for each service
-(`discordia-gateway/config/kong.yaml`). The load project uses that file
-unchanged. A load generator behind one address would be throttled as a single
-client, so the runner adds one address per virtual user to the k6 container
-(taken from the top of the project subnet; this needs `NET_ADMIN` in that
-container only) and k6 binds each virtual user to its own (`--local-ips`).
+Gateway limita las solicitudes por dirección de cliente: 10 logins por minuto, 10
+registros por minuto y 120 solicitudes por minuto para cada servicio
+(`discordia-gateway/config/kong.yaml`). El proyecto de carga usa ese archivo
+sin cambios. Un generador de carga detrás de una sola dirección sería limitado como un único
+cliente, así que el runner agrega una dirección por usuario virtual al contenedor de k6
+(tomada del extremo superior de la subred del proyecto; esto necesita `NET_ADMIN` solo en ese
+contenedor) y k6 vincula cada usuario virtual a la suya (`--local-ips`).
 
-Each simulated client therefore stays under the limits like a real one: a login
-virtual user signs in 6 times per minute, a pair reads history 30 times per
-minute. Any `429` on these paced requests is counted in
-`rate_limited_responses`, and one such response fails the run. In all runs below
-that count was 0.
+Por lo tanto, cada cliente simulado se mantiene bajo los límites como uno real: un usuario virtual
+de login inicia sesión 6 veces por minuto, un par lee el historial 30 veces por
+minuto. Cualquier `429` en estas solicitudes con ritmo controlado se cuenta en
+`rate_limited_responses`, y una sola de esas respuestas hace fallar la ejecución. En todas las ejecuciones de abajo
+ese conteo fue 0.
 
-The limit itself is measured by `edge_limit`. In the load run: 21 back-to-back
-logins from one address, 10 accepted, 11 answered `429`, `RateLimit-Limit`
-header `10`. With `LOAD_ABORT_ON_FAIL=1` an aborted run never reaches this
-probe, so its two thresholds are reported as crossed.
+El límite en sí lo mide `edge_limit`. En la ejecución de carga: 21 logins seguidos
+desde una dirección, 10 aceptados, 11 respondidos con `429`, header `RateLimit-Limit`
+`10`. Con `LOAD_ABORT_ON_FAIL=1` una ejecución abortada nunca llega a esta
+prueba, así que sus dos umbrales se reportan como superados.
 
-### Sender and receiver on different instances
+### Emisor y receptor en instancias distintas
 
-Kong balances `/ws` handshakes round robin over `communications` and
-`communications-replica` and runs one worker in the test stack. Each pair opens
-its two sockets back to back in a time slot of its own, before any other
-traffic reaches that upstream. The runner then proves the placement instead of
-assuming it: each Communications process binds one queue per subscribed channel
-on the RabbitMQ realtime exchange, so a channel with two subscribed sockets has
-two bindings only when the sockets sit on different processes. The run fails
-unless every pair has two. In every run below `topology.json` reported all pairs
-as cross-instance and none as same-instance.
+Kong balancea los handshakes de `/ws` en round robin entre `communications` y
+`communications-replica` y ejecuta un worker en el stack de test. Cada par abre
+sus dos sockets uno detrás del otro en una franja de tiempo propia, antes de que cualquier otro
+tráfico llegue a ese upstream. Luego el runner comprueba la ubicación en lugar de
+suponerla: cada proceso de Communications vincula una cola por canal suscrito
+en el exchange de tiempo real de RabbitMQ, así que un canal con dos sockets suscritos tiene
+dos bindings solo cuando los sockets están en procesos distintos. La ejecución falla
+salvo que cada par tenga dos. En todas las ejecuciones de abajo, `topology.json` reportó todos los pares
+como entre instancias y ninguno como en la misma instancia.
 
-## Environment of the recorded runs
+## Entorno de las ejecuciones registradas
 
-| Item | Value |
+| Elemento | Valor |
 | --- | --- |
-| CPU | Intel Core i9-14900HX, 32 logical CPUs visible to Docker |
-| Docker | Docker Desktop, engine 29.9.3, 16,610,701,312 bytes of memory |
-| Load generator | `grafana/k6:2.4.0`, image `sha256:d41bb79cd8de` |
+| CPU | Intel Core i9-14900HX, 32 CPUs lógicas visibles para Docker |
+| Docker | Docker Desktop, engine 29.9.3, 16,610,701,312 bytes de memoria |
+| Generador de carga | `grafana/k6:2.4.0`, imagen `sha256:d41bb79cd8de` |
 | discordia-users | `87524b24fd99b2e947e6990f851e04a74a59cba9` |
 | discordia-servers | `ffe59fcaf11c70b5e3f9ce3aa1a6d4ab8e267d89` |
 | discordia-communications | `2be0d22e182315d4b489c73af5813ec05318e59e` |
 | discordia-notifications | `cd012c34ac6ab17d43535a5fb0cc42c4c7130bf3` |
 | discordia-gateway | `3a79764c64c443cdef70672efa237c76eddcfbc7` |
-| discordia-infra | `97d51452c567e8dfe72282dd9400a382b2ea3333` plus this change |
+| discordia-infra | `97d51452c567e8dfe72282dd9400a382b2ea3333` más este cambio |
 
-Service images were built from those revisions by the runner at the start of
-each run. Each service ran as one process; Communications ran as two.
+El runner construyó las imágenes de los servicios a partir de esas revisiones al inicio de
+cada ejecución. Cada servicio corrió como un proceso; Communications corrió como dos.
 
-## Results
+## Resultados
 
-Times are milliseconds, shown as p50 / p95 / p99. "Lost" is the share of sent
-messages not received by the other account within 5 seconds.
+Los tiempos están en milisegundos, expresados como p50 / p95 / p99. "Perdidos" es la proporción de mensajes
+enviados que la otra cuenta no recibió dentro de 5 segundos.
 
-### Load profile
+### Perfil de carga
 
-Command: the load profile above. Started 2026-12-04T17:04:38Z. 20 pairs (40
-accounts, 40 sockets), 10 login virtual users, 20 of 20 pairs cross-instance.
-**Exit 0: every threshold held.**
+Comando: el perfil de carga de arriba. Inició el 2026-12-04T17:04:38Z. 20 pares (40
+cuentas, 40 sockets), 10 usuarios virtuales de login, 20 de 20 pares entre instancias.
+**Salida 0: se cumplió cada umbral.**
 
-| Stage | Messages sent / delivered | Lost | Send to ack | Cross-instance delivery | History reads | History | Logins | Login |
+| Etapa | Mensajes enviados / entregados | Perdidos | Envío a ack | Entrega entre instancias | Lecturas de historial | Historial | Logins | Login |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1, warm-up, 30 s | 308 / 308 | 0% | 44 / 206 / 259 | 69 / 236 / 301 | 303, 0 failed | 28 / 56 / 147 | 33, 0 failed | 70 / 93 / 97 |
-| 2, 120 s | 1,191 / 1,190 | 0.08% | 49 / 184 / 357 | 75 / 217 / 384 | 1,197, 0 failed | 33 / 70 / 144 | 122, 0 failed | 79 / 107 / 118 |
+| 1, calentamiento, 30 s | 308 / 308 | 0% | 44 / 206 / 259 | 69 / 236 / 301 | 303, 0 fallidas | 28 / 56 / 147 | 33, 0 fallidos | 70 / 93 / 97 |
+| 2, 120 s | 1,191 / 1,190 | 0.08% | 49 / 184 / 357 | 75 / 217 / 384 | 1,197, 0 fallidas | 33 / 70 / 144 | 122, 0 fallidos | 79 / 107 / 118 |
 
-Stage 2 is 9.9 messages, 10.0 history reads and 1.0 logins per second. Over the
-whole run: same-instance delivery 74 / 228 / 332, WebSocket handshake to
-`connected` 8.5 / 35 / 44, registration (51 requests) 745 / 3,569 / 4,006, no
-rate-limited response, no unexpected close. The one lost message was rejected
-with an error frame (bottleneck 3).
+La etapa 2 equivale a 9.9 mensajes, 10.0 lecturas de historial y 1.0 logins por segundo. En
+toda la ejecución: entrega en la misma instancia 74 / 228 / 332, handshake de WebSocket hasta
+`connected` 8.5 / 35 / 44, registro (51 solicitudes) 745 / 3,569 / 4,006, ninguna
+respuesta limitada por rate limit, ningún cierre inesperado. El único mensaje perdido fue rechazado
+con un frame de error (cuello de botella 3).
 
-| Container | CPU average | CPU maximum | Memory maximum |
+| Contenedor | CPU promedio | CPU máxima | Memoria máxima |
 | --- | --- | --- | --- |
 | servers | 42% | 110% | 104 MiB |
 | communications-replica | 37% | 62% | 90 MiB |
@@ -183,46 +183,46 @@ with an error frame (bottleneck 3).
 | users | 28% | 79% | 146 MiB |
 | communications | 25% | 46% | 89 MiB |
 
-100% is one CPU. The samples cover the whole run, preparation included.
+100% equivale a una CPU. Las muestras cubren toda la ejecución, incluida la preparación.
 
-### Stress profile
+### Perfil de estrés
 
-Command: the full-ramp stress profile above. Started 2026-12-04T16:58:28Z. 20
-pairs, 20 of 20 cross-instance, six stages that raise the per-pair message rate
-and the login virtual users; history stays at one read per pair every 2 seconds.
-**Exit 99.**
+Comando: el perfil de estrés con rampa completa de arriba. Inició el 2026-12-04T16:58:28Z. 20
+pares, 20 de 20 entre instancias, seis etapas que aumentan la tasa de mensajes por par
+y los usuarios virtuales de login; el historial se mantiene en una lectura por par cada 2 segundos.
+**Salida 99.**
 
-| Stage | Target msg/s | Sent / delivered | Lost | Send to ack | Cross-instance delivery | History | Logins | Login |
+| Etapa | Msg/s objetivo | Enviados / entregados | Perdidos | Envío a ack | Entrega entre instancias | Historial | Logins | Login |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1, warm-up | 10 | 306 / 306 | 0% | 47 / 230 / 388 | 71 / 300 / 446 | 27 / 57 / 108 | 32 | 66 / 98 / 107 |
+| 1, calentamiento | 10 | 306 / 306 | 0% | 47 / 230 / 388 | 71 / 300 / 446 | 27 / 57 / 108 | 32 | 66 / 98 / 107 |
 | 2 | 20 | 888 / 885 | 0.3% | 147 / **529** / 734 | 206 / **659** / 845 | 63 / 265 / 374 | 97 | 81 / 130 / 154 |
 | 3 | 30 | 1,344 / 778 | **42.1%** | 2,189 / 5,229 / 5,651 | 2,344 / 5,146 / 5,665 | 316 / **814** / 1,197 | 139 | 76 / 103 / 110 |
 | 4 | 40 | 1,796 / 6 | 99.7% | 4,839 / 5,602 / 5,728 | 5,095 / 5,347 / 5,410 | 341 / 791 / 1,041 | 185 | 77 / 118 / 194 |
-| 5 | 60 | 1,885 / 0 | 100% | none within 5 s | none within 5 s | 250 / 658 / 911 | 231 | 84 / 118 / 175 |
+| 5 | 60 | 1,885 / 0 | 100% | ninguno dentro de 5 s | ninguno dentro de 5 s | 250 / 658 / 911 | 231 | 84 / 118 / 175 |
 | 6 | 80 | 578 / 184 | 68.2% | 43 / 4,799 / 5,475 | 68 / 4,828 / 5,506 | 77 / 273 / 304 | 269 | 78 / 118 / 164 |
 
-**First threshold to break: send-to-ack p95 and cross-instance delivery p95 in
-stage 2, at 20 messages per second.** Loss and history latency break one stage
-later. No history read and no login failed in any stage, and login latency never
-approached its limit at up to 6 logins per second. From stage 5 on fewer
-messages are sent than the target because sockets had been closed: k6 counted 18
-unexpected closes and Kong logged 15 upstream connection resets on `/ws`. 57
-sends were rejected with an error frame (bottleneck 3).
+**Primer umbral en romperse: el p95 de envío a ack y el p95 de entrega entre instancias en la
+etapa 2, a 20 mensajes por segundo.** La pérdida y la latencia del historial se rompen una etapa
+después. Ninguna lectura de historial ni ningún login fallaron en ninguna etapa, y la latencia de login nunca
+se acercó a su límite con hasta 6 logins por segundo. A partir de la etapa 5 se envían menos
+mensajes que el objetivo porque se habían cerrado sockets: k6 contó 18
+cierres inesperados y Kong registró 15 reinicios de conexión con el upstream en `/ws`. 57
+envíos fueron rechazados con un frame de error (cuello de botella 3).
 
-The same profile was run three more times:
+El mismo perfil se ejecutó tres veces más:
 
-| Run | Stage 2 ack p95 | Stage 2 delivery p95 | Stage 2 lost | Stage 3 lost | Error frames |
+| Ejecución | Ack p95 etapa 2 | Entrega p95 etapa 2 | Perdidos etapa 2 | Perdidos etapa 3 | Frames de error |
 | --- | --- | --- | --- | --- | --- |
-| Full ramp, 16:43:16Z | 742 | 921 | 2.3% | 74.1% | 85 |
-| Full ramp, 16:58:28Z (table above) | 529 | 659 | 0.3% | 42.1% | 57 |
-| Full ramp, Servers pool 20 + 20, 16:52:06Z | 287 | 339 | 0.2% | 42.6% | 22 |
-| `LOAD_ABORT_ON_FAIL=1`, 16:49:58Z | stopped in stage 2 | | | | 0 |
+| Rampa completa, 16:43:16Z | 742 | 921 | 2.3% | 74.1% | 85 |
+| Rampa completa, 16:58:28Z (tabla de arriba) | 529 | 659 | 0.3% | 42.1% | 57 |
+| Rampa completa, pool de Servers 20 + 20, 16:52:06Z | 287 | 339 | 0.2% | 42.6% | 22 |
+| `LOAD_ABORT_ON_FAIL=1`, 16:49:58Z | se detuvo en la etapa 2 | | | | 0 |
 
-The aborting run stopped in the first seconds of stage 2 on the same two
-thresholds (ack p95 619, delivery p95 714 over the 27 messages sent by then), so
-its figures rest on few samples; the full ramps are the reference.
+La ejecución que abortó se detuvo en los primeros segundos de la etapa 2 por los mismos dos
+umbrales (ack p95 619, entrega p95 714 sobre los 27 mensajes enviados hasta ese momento), así que
+sus cifras se basan en pocas muestras; las rampas completas son la referencia.
 
-| Container (16:58:28Z run) | CPU average | CPU maximum | Memory maximum |
+| Contenedor (ejecución 16:58:28Z) | CPU promedio | CPU máxima | Memoria máxima |
 | --- | --- | --- | --- |
 | users | 93% | 277% | 159 MiB |
 | servers | 83% | 138% | 139 MiB |
@@ -230,115 +230,114 @@ its figures rest on few samples; the full ramps are the reference.
 | communications-db-test | 50% | 107% | 579 MiB |
 | communications | 24% | 52% | 91 MiB |
 
-## Bottlenecks
+## Cuellos de botella
 
-1. **Servers answers every message and every history read, in one process.**
-   The Servers access log of the load run holds 6,035
-   `POST /internal/v1/channel-access-decisions` and 1,499
-   `GET /internal/v1/servers/{id}/forbidden-words` for 1,499 messages, 1,500
-   history reads and 40 subscriptions: about three access decisions and one
-   forbidden-words read per message, one decision per history read, none of
-   them cached by Communications. In the stress run Servers handled about 50 of
-   these calls per second in stage 1 and about 90 in stage 2, then stayed
-   between 103 and 113 per second through stages 3 to 5 although the offered
-   message rate kept rising. Its CPU passed 100% during stage 2 and then stayed
-   between 92% and 138% (one Uvicorn process). Messages queue behind it: acknowledgements take
-   seconds and then exceed the 5-second delivery window. This is what breaks
-   first.
-2. **Past that point the failure spreads to reads.** In an exploratory run
-   with more concurrency (50 pairs, 1 message per second per pair, history every
-   second, 25 login users; 2026-12-04T16:14:09Z, made with an earlier revision
-   of this scenario) Servers logged 1,123 errors caused by
+1. **Servers responde a cada mensaje y a cada lectura de historial, en un solo proceso.**
+   El log de accesos de Servers de la ejecución de carga contiene 6,035
+   `POST /internal/v1/channel-access-decisions` y 1,499
+   `GET /internal/v1/servers/{id}/forbidden-words` para 1,499 mensajes, 1,500
+   lecturas de historial y 40 suscripciones: alrededor de tres decisiones de acceso y una
+   lectura de palabras prohibidas por mensaje, una decisión por lectura de historial, ninguna
+   de ellas en cache en Communications. En la ejecución de estrés, Servers atendió alrededor de 50 de
+   estas llamadas por segundo en la etapa 1 y alrededor de 90 en la etapa 2, y luego se mantuvo
+   entre 103 y 113 por segundo durante las etapas 3 a 5, aunque la tasa de mensajes
+   ofrecida siguió subiendo. Su CPU superó el 100% durante la etapa 2 y luego se mantuvo
+   entre 92% y 138% (un proceso de Uvicorn). Los mensajes se encolan detrás: las confirmaciones tardan
+   segundos y después superan la ventana de entrega de 5 segundos. Esto es lo que se rompe
+   primero.
+2. **Pasado ese punto, la falla se extiende a las lecturas.** En una ejecución exploratoria
+   con más concurrencia (50 pares, 1 mensaje por segundo por par, historial cada
+   segundo, 25 usuarios de login; 2026-12-04T16:14:09Z, hecha con una revisión anterior
+   de este escenario) Servers registró 1,123 errores causados por
    `QueuePool limit of size 5 overflow 5 reached, connection timed out, timeout 5.00`,
-   Communications logged 1,844 `Failed to query Servers channel access:
-   ReadTimeout`, and exactly 1,844 of 2,808 history reads returned `403`:
-   Communications treats an unanswered access question as a refusal. 17 of
-   2,816 messages were delivered within 5 seconds. With 20 pairs the pool was
-   never exhausted (0 such errors in every run above).
-3. **Sends rejected under concurrency.** Communications answered some sends
-   with the error frame `validation_error (Failed to allocate sequence for
-   channel … after 5 attempts)`: 1 of 1,499 sends in the load run, 57 and 85 in
-   the full stress ramps. The transaction of such a send did not commit. The send transaction
-   (`discordia-communications/app/modules/messages/repository.py`) retries five
-   times; in the same transaction `metrics.py` increments one per-day document
-   shared by the whole platform and one per server. Each pair here writes to its
-   own channel, so that shared document is the likely point of contention; the
-   runs did not isolate it.
-4. **Cold start.** The first requests after start are slow: registration p95
-   was 3.0 to 3.6 seconds in the runs above, and the first message of each channel is
-   slower than later ones. A run made with 40 pairs at 0.1 messages per second
-   per pair (16:40:17Z) had a warm-up ack p95 of 1,525 ms over 135 messages and
-   477 ms in the next stage. The warm-up stage exists for this reason.
-5. **Login was not a limit in the tested range.** Password verification is the
-   reason for the Users CPU peaks (up to 277% in the stress run), but login p95
-   stayed under 200 ms with 0 failures at up to 6 logins per second.
+   Communications registró 1,844 `Failed to query Servers channel access:
+   ReadTimeout`, y exactamente 1,844 de 2,808 lecturas de historial devolvieron `403`:
+   Communications trata una pregunta de acceso sin respuesta como un rechazo. 17 de
+   2,816 mensajes se entregaron dentro de 5 segundos. Con 20 pares el pool
+   nunca se agotó (0 errores de ese tipo en todas las ejecuciones de arriba).
+3. **Envíos rechazados bajo concurrencia.** Communications respondió algunos envíos
+   con el frame de error `validation_error (Failed to allocate sequence for
+   channel … after 5 attempts)`: 1 de 1,499 envíos en la ejecución de carga, 57 y 85 en
+   las rampas completas de estrés. La transacción de ese envío no se confirmó. La transacción de envío
+   (`discordia-communications/app/modules/messages/repository.py`) reintenta cinco
+   veces; en la misma transacción, `metrics.py` incrementa un documento diario
+   compartido por toda la plataforma y uno por servidor. Acá cada par escribe en su
+   propio canal, así que ese documento compartido es el punto probable de contención; las
+   ejecuciones no lo aislaron.
+4. **Arranque en frío.** Las primeras solicitudes después del arranque son lentas: el p95 de registro
+   fue de 3.0 a 3.6 segundos en las ejecuciones de arriba, y el primer mensaje de cada canal es
+   más lento que los siguientes. Una ejecución hecha con 40 pares a 0.1 mensajes por segundo
+   por par (16:40:17Z) tuvo un ack p95 de calentamiento de 1,525 ms sobre 135 mensajes y
+   477 ms en la etapa siguiente. La etapa de calentamiento existe por este motivo.
+5. **El login no fue un límite en el rango probado.** La verificación de contraseñas es la
+   causa de los picos de CPU de Users (hasta 277% en la ejecución de estrés), pero el p95 de login
+   se mantuvo por debajo de 200 ms con 0 fallas con hasta 6 logins por segundo.
 
-Reading the container figures: `rabbitmq-test` shows CPU peaks between 830% and
-1,440% in the runs above, at every message rate. Its Compose healthcheck starts
-`rabbitmq-diagnostics` every 2 seconds, and the runner polls `rabbitmqctl`
-until all pairs are subscribed, before the measured stages. We attribute the
-peaks to that tooling starting an Erlang runtime on a 32-CPU machine rather
-than to broker load; they still take CPU the services could otherwise use.
+Cómo leer las cifras de los contenedores: `rabbitmq-test` muestra picos de CPU de entre 830% y
+1,440% en las ejecuciones de arriba, con cualquier tasa de mensajes. Su healthcheck de Compose inicia
+`rabbitmq-diagnostics` cada 2 segundos, y el runner consulta `rabbitmqctl`
+hasta que todos los pares están suscritos, antes de las etapas medidas. Atribuimos los
+picos a que esas herramientas inician un runtime de Erlang en una máquina de 32 CPUs, más
+que a la carga del broker; aun así consumen CPU que los servicios podrían usar.
 
-## Actions
+## Acciones
 
-Taken in this change:
+Tomadas en este cambio:
 
-- The scenario, the runner and this record: the project had no load or stress
-  test.
-- The load profile was sized from the measurements. A first attempt at 50
-  pairs collapsed (bottleneck 2); 20 pairs at 10 messages per second is the
-  level the stack sustains with every threshold held, so it is the baseline to
-  compare later runs against.
-- The Servers connection pool was made adjustable for load runs and measured
-  at 20 + 20 instead of 5 + 5. In that single run stage 2 held its limits and
-  Servers handled about 100 to 120 calls per second, but stage 3 collapsed the
-  same way (42.6% lost). The two default runs differ from each other by a
-  similar margin, so one run does not establish the gain, and the default was
-  left unchanged.
-- No service code, Gateway configuration or deployment setting was changed.
+- El escenario, el runner y este registro: el proyecto no tenía tests de carga ni de
+  estrés.
+- El perfil de carga se dimensionó a partir de las mediciones. Un primer intento con 50
+  pares colapsó (cuello de botella 2); 20 pares a 10 mensajes por segundo es el
+  nivel que el stack sostiene cumpliendo cada umbral, así que es la línea de base con la que
+  comparar las ejecuciones posteriores.
+- El pool de conexiones de Servers se hizo ajustable para las ejecuciones de carga y se midió
+  con 20 + 20 en lugar de 5 + 5. En esa única ejecución la etapa 2 se mantuvo dentro de sus límites y
+  Servers atendió alrededor de 100 a 120 llamadas por segundo, pero la etapa 3 colapsó
+  de la misma manera (42.6% perdidos). Las dos ejecuciones con los valores por defecto difieren entre sí por un
+  margen similar, así que una ejecución no establece la mejora, y el valor por defecto
+  quedó sin cambios.
+- No se cambió código de ningún servicio, configuración de Gateway ni configuración de deploy.
 
-Recommended follow-ups, each in its owning repository:
+Seguimientos recomendados, cada uno en su repositorio dueño:
 
-- Communications and Servers: cut the Servers calls on the message path, for
-  example one combined decision per message or a short-lived cache of access
-  decisions and forbidden words, weighed against how quickly a revoked
-  membership must take effect.
-- Servers: run more than one worker process or instance, then repeat the stress
-  profile to find the next limit.
-- Communications: move the per-day counters out of the send transaction, or
-  make a failed allocation retryable for the client instead of a
+- Communications y Servers: reducir las llamadas a Servers en el camino de los mensajes, por
+  ejemplo una decisión combinada por mensaje o un cache de corta duración de las decisiones de
+  acceso y de las palabras prohibidas, sopesado contra la rapidez con la que debe tener efecto
+  una membresía revocada.
+- Servers: ejecutar más de un proceso worker o instancia, y luego repetir el perfil de
+  estrés para encontrar el siguiente límite.
+- Communications: sacar los contadores diarios de la transacción de envío, o
+  hacer que una asignación fallida sea reintentable para el cliente en lugar de un
   `validation_error`.
-- Communications: decide whether an unreachable Servers should surface as `403`
-  on history reads or as a retryable `503`.
-- Infra: lengthen the 2-second healthcheck intervals in `compose.test.yaml` for
-  load runs, and repeat the default and 20 + 20 pool runs several times each
-  before changing the Servers pool anywhere.
-- Repeat the profiles against an environment sized like production before
-  quoting any capacity figure.
+- Communications: decidir si un Servers inalcanzable debe manifestarse como `403`
+  en las lecturas de historial o como un `503` reintentable.
+- Infra: alargar los intervalos de healthcheck de 2 segundos en `compose.test.yaml` para
+  las ejecuciones de carga, y repetir varias veces cada una las ejecuciones con el pool por defecto y con 20 + 20
+  antes de cambiar el pool de Servers en cualquier lugar.
+- Repetir los perfiles contra un entorno dimensionado como producción antes de
+  citar cualquier cifra de capacidad.
 
-## Why this runs on demand and not in CI
+## Por qué esto se ejecuta bajo demanda y no en CI
 
-- Its limits are latencies. CI runs on shared `ubuntu-22.04` GitHub runners
-  whose CPU is neither fixed nor comparable with the machine above, so the same
-  commit would pass or fail by runner. On this laptop two identical stress runs
-  already differ by 40% in stage-2 p95.
-- A run builds every service image and then loads the stack for about 3.5 to 5
-  minutes per profile, inside workflow jobs that are capped at 25 and 30
-  minutes.
-- A result is only meaningful next to the machine and revisions it came from,
-  which is what this document records. Run the load profile before and after a
-  change that touches the message path, Gateway limits or the Servers internal
-  routes, on the same machine, and update the tables when the numbers move.
+- Sus límites son latencias. CI corre en runners compartidos `ubuntu-22.04` de GitHub
+  cuya CPU no es fija ni comparable con la máquina de arriba, así que el mismo
+  commit pasaría o fallaría según el runner. En esta laptop, dos ejecuciones de estrés idénticas
+  ya difieren en un 40% en el p95 de la etapa 2.
+- Una ejecución construye la imagen de cada servicio y luego carga el stack durante unos 3.5 a 5
+  minutos por perfil, dentro de jobs de workflow limitados a 25 y 30
+  minutos.
+- Un resultado solo tiene sentido junto a la máquina y las revisiones de las que proviene,
+  que es lo que registra este documento. Ejecutá el perfil de carga antes y después de un
+  cambio que toque el camino de los mensajes, los límites de Gateway o las rutas internas de Servers,
+  en la misma máquina, y actualizá las tablas cuando cambien los números.
 
-## Limits of this test
+## Límites de este test
 
-- One machine, all services co-located, the load generator included.
-- Access tokens last 900 seconds and the chat accounts do not renew theirs, so
-  the script refuses stage lists longer than about 13 minutes.
-- Every pair has its own server and channel. Large channels with many
-  subscribers, direct messages, attachments, calls and push notifications are
-  not exercised.
-- Loss means "not delivered within 5 seconds"; under overload most of those
-  messages were late or still queued when their socket closed, and the run does
-  not check afterwards which of them were stored.
+- Una sola máquina, todos los servicios en el mismo lugar, incluido el generador de carga.
+- Los access tokens duran 900 segundos y las cuentas de chat no renuevan los suyos, así que
+  el script rechaza listas de etapas de más de unos 13 minutos.
+- Cada par tiene su propio servidor y canal. No se ejercitan canales grandes con muchos
+  suscriptores, mensajes directos, adjuntos, llamadas ni notificaciones push.
+- Pérdida significa "no entregado dentro de 5 segundos"; bajo sobrecarga, la mayoría de esos
+  mensajes llegaron tarde o seguían encolados cuando se cerró su socket, y la ejecución no
+  verifica después cuáles de ellos se guardaron.

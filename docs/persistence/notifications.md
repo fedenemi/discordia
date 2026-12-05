@@ -251,7 +251,7 @@ advisory lock and uses a new epoch after taking ownership. Broker confirmation
 can precede the database status update, so a restart can publish the same ID and
 revision again. Confirmation does not prove Communications or a client received
 the invalidation; snapshots remain authoritative. The service
-[README](../../../discordia-notifications/README.md#live-unread-invalidation-publication)
+[README](../../../discordia-notifications/README.md#publicación-de-invalidaciones-de-no-leídos-en-vivo)
 describes publisher retries, checkpoints, poison scopes, capacity, and
 retention.
 
