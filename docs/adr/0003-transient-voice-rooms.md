@@ -1,90 +1,103 @@
-# ADR 0003: Transient voice rooms
+# ADR 0003: Salas de voz transitorias
 
-## Context
+## Contexto
 
-Voice channels need rooms whose participants can find each other and exchange
-WebRTC signals; media itself travels peer-to-peer under
-[ADR 0001](0001-peer-to-peer-webrtc.md), where seven is the intended group size.
-Communications runs as more than one process, and each socket is held by only
-one of them. Admission depends on Servers' `connect_voice` decision, which can
-change or become unavailable while someone is in a room. Room membership is
-short-lived, and peers must be told apart without exposing the private login
-session ID.
+Los canales de voz necesitan salas cuyos participantes puedan encontrarse entre
+sí e intercambiar señales WebRTC; la media en sí viaja peer-to-peer según
+[ADR 0001](0001-peer-to-peer-webrtc.md), donde siete es el tamaño de grupo
+previsto. Communications corre como más de un proceso, y cada socket lo mantiene
+uno solo de ellos. La admisión depende de la decisión `connect_voice` de
+Servers, que puede cambiar o dejar de estar disponible mientras alguien está en
+una sala. La pertenencia a una sala es de corta duración, y los peers tienen que
+poder distinguirse sin exponer el ID privado de la sesión de login.
 
-## Decision
+## Decisión
 
-Reuse the authenticated `/ws` connection, Servers' `connect_voice` decision, and
-RabbitMQ. Voice uses `voice.<channel>` routes separate from text and does not
-store room history in MongoDB. Each socket occupies one room; tabs and devices
-are independent participants. A new join receives a temporary participant ID,
-never the private login session ID. Rejoining the current room keeps that ID;
-switching rooms replaces it and invalidates old signals. Authorize the
-destination before leaving the current room.
+Reutilizar la conexión autenticada `/ws`, la decisión `connect_voice` de Servers
+y RabbitMQ. La voz usa rutas `voice.<channel>` separadas de las de texto y no
+guarda historial de salas en MongoDB. Cada socket ocupa una sala; las pestañas y
+los dispositivos son participantes independientes. Un nuevo ingreso recibe un ID
+de participante temporal, nunca el ID privado de la sesión de login. Volver a
+unirse a la sala actual conserva ese ID; cambiar de sala lo reemplaza e invalida
+las señales viejas. Autorizar el destino antes de salir de la sala actual.
 
-Each process announces its local room roster when someone joins or leaves,
-including a switch, disconnect, or access revocation. It also announces the
-roster every five seconds. A join asks other processes for their rosters. A
-remote roster expires after fifteen seconds without an update; sequence numbers
-reject older snapshots. `voice_joined` confirms local admission, not complete
-discovery of every participant. Check permission on join, on signaling, and
-periodically. If Servers cannot answer, withdraw voice admission without ending
-the login session. Logout uses the existing session revocation consumer.
+Cada proceso anuncia el roster de su sala local cuando alguien entra o sale,
+incluido un cambio de sala, una desconexión o una revocación de acceso. También
+anuncia el roster cada cinco segundos. Un ingreso les pide a los otros procesos
+sus rosters. Un roster remoto expira después de quince segundos sin
+actualización; los números de secuencia rechazan snapshots más viejos.
+`voice_joined` confirma la admisión local, no el descubrimiento completo de
+todos los participantes. Chequear el permiso al unirse, al señalizar y
+periódicamente. Si Servers no puede responder, retirar la admisión a la voz sin
+terminar la sesión de login. El logout usa el consumer de revocación de sesiones
+existente.
 
-## Reason
+## Motivo
 
-A local dictionary cannot find sockets held by another process. Shared storage
-or a room leader would add coordination to these small calls. Transient rosters
-reuse RabbitMQ. The text connection manager cannot serve this purpose directly:
-it requires persisted sequences and history replay.
+Un diccionario local no puede encontrar sockets que mantiene otro proceso. Un
+almacenamiento compartido o un líder de sala agregarían coordinación a estas
+llamadas chicas. Los rosters transitorios reutilizan RabbitMQ. El administrador
+de conexiones de texto no puede cumplir esta función directamente: requiere
+secuencias persistidas y reproducción de historial.
 
-## Consequences
+## Consecuencias
 
-The next roster repairs a lost presence update. Lost signals are never replayed;
-clients must rejoin and negotiate again. A transport failure withdraws local
-admission. Other processes remove a dead process's participants only after the
-lease expires and their next maintenance pass. Permission checks are sequential
-and have timeouts, so they can delay that pass.
+El siguiente roster repara una actualización de presencia perdida. Las señales
+perdidas nunca se reproducen; los clientes tienen que volver a unirse y negociar
+de nuevo. Una falla de transporte retira la admisión local. Los otros procesos
+quitan a los participantes de un proceso caído recién cuando expira el lease y
+en su siguiente pasada de mantenimiento. Los chequeos de permisos son
+secuenciales y tienen timeouts, así que pueden demorar esa pasada.
 
-Clients must close WebRTC connections when participation ends. The backend
-neither carries nor directly terminates peer-to-peer audio. We do not reserve
-seven places across processes; seven remains the intended group size in ADR 0001.
-Outside observers now reuse these rosters under [ADR 0004](0004-authorized-voice-observers.md).
-Microphone declarations now use the existing snapshots under
-[ADR 0005](0005-own-microphone-state.md); client audio control remains separate. No new
-dependencies, migrations, or secrets are required.
+Los clientes tienen que cerrar las conexiones WebRTC cuando termina la
+participación. El backend ni transporta ni termina directamente el audio
+peer-to-peer. No reservamos siete lugares entre procesos; siete sigue siendo el
+tamaño de grupo previsto en ADR 0001. Los observadores externos ahora reutilizan
+estos rosters según [ADR 0004](0004-authorized-voice-observers.md).
+Las declaraciones de micrófono ahora usan los snapshots existentes según
+[ADR 0005](0005-own-microphone-state.md); el control de audio del cliente
+sigue siendo aparte. No se requieren nuevas dependencias, migraciones ni
+secretos.
 
-The [voice protocol](../voice-protocol.md) defines commands, errors, and limits.
+El [protocolo de voz](../voice-protocol.md) define los comandos, los errores y
+los límites.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión de arriba no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento vinculado ya
+rechaza; el motivo se toma de ahí. **Comparable** marca una opción técnicamente
+comparable descartada por la restricción citada; el repositorio no registra que
+se haya evaluado cuando se tomó la decisión.
 
-- **Recorded — a local dictionary of participants per process.** It cannot find
-  sockets held by another process ("Reason").
-- **Recorded — shared storage for rosters, or a room leader.** Either adds
-  coordination to small calls; transient rosters reuse RabbitMQ ("Reason").
-- **Recorded — reusing the text connection manager.** It requires persisted
-  sequences and history replay, which voice does not have ("Reason").
-- **Recorded — storing room history in MongoDB or replaying lost signals.** Room
-  state is transient; the next roster repairs a lost presence update and clients
-  rejoin and negotiate again after a lost signal.
-- **Recorded — the login session ID as the peer identifier.** A join receives a
-  temporary participant ID and never the private session ID.
-- **Recorded — reserving seven places across processes.** Places are not
-  reserved; seven remains the intended group size of
-  [ADR 0001](0001-peer-to-peer-webrtc.md), which records that no code enforces
-  it.
-- **Comparable — a media server that holds the room state.**
-  [ADR 0001](0001-peer-to-peer-webrtc.md) rejects LiveKit and a self-hosted SFU,
-  so room membership has to be coordinated by Communications itself.
+- **Registrada — un diccionario local de participantes por proceso.** No puede
+  encontrar sockets que mantiene otro proceso ("Motivo").
+- **Registrada — almacenamiento compartido para los rosters, o un líder de
+  sala.** Cualquiera de los dos agrega coordinación a llamadas chicas; los
+  rosters transitorios reutilizan RabbitMQ ("Motivo").
+- **Registrada — reutilizar el administrador de conexiones de texto.** Requiere
+  secuencias persistidas y reproducción de historial, que la voz no tiene
+  ("Motivo").
+- **Registrada — guardar el historial de salas en MongoDB o reproducir señales
+  perdidas.** El estado de la sala es transitorio; el siguiente roster repara
+  una actualización de presencia perdida y los clientes vuelven a unirse y
+  negocian de nuevo después de una señal perdida.
+- **Registrada — el ID de la sesión de login como identificador del peer.** Un
+  ingreso recibe un ID de participante temporal y nunca el ID privado de la
+  sesión.
+- **Registrada — reservar siete lugares entre procesos.** Los lugares no se
+  reservan; siete sigue siendo el tamaño de grupo previsto de
+  [ADR 0001](0001-peer-to-peer-webrtc.md), que registra que ningún código lo
+  hace cumplir.
+- **Comparable — un servidor de media que mantenga el estado de la sala.**
+  [ADR 0001](0001-peer-to-peer-webrtc.md) rechaza LiveKit y una SFU
+  autoalojada, así que la pertenencia a la sala tiene que coordinarla el propio
+  Communications.
 
-Source has moved since this record was written, without changing the decision:
-the five-second maintenance pass no longer asks Servers about permissions.
-Permission changes now arrive as `servers.permissions_changed.v1` and every
-join and signal still checks current access
-([voice protocol](../voice-protocol.md#cross-instance-lifecycle)).
+El código fuente cambió desde que se escribió este registro, sin modificar la
+decisión: la pasada de mantenimiento de cinco segundos ya no le consulta a
+Servers sobre permisos. Los cambios de permisos ahora llegan como
+`servers.permissions_changed.v1` y cada ingreso y cada señal siguen chequeando
+el acceso actual
+([protocolo de voz](../voice-protocol.md#cross-instance-lifecycle)).
