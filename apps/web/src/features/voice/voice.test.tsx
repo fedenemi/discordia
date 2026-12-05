@@ -212,7 +212,7 @@ const presence: VoiceChannelPresence = {
   ],
 };
 
-function mountRoom() {
+function mountRoom(roster: VoiceChannelPresence = presence) {
   const socket = new FakeSocket();
   let next = 0;
   const options: VoiceRoomOptions = {
@@ -230,7 +230,8 @@ function mountRoom() {
         <VoiceRoomPanel
           serverId={SERVER}
           channel={channel}
-          presence={presence}
+          presence={roster}
+          self={{ name: 'Ana', avatarUrl: null }}
         />
         <VoiceDock label="Ajedrez" />
       </VoiceRoomProvider>
@@ -324,6 +325,56 @@ const names = async () =>
       { displayName: 'Beto', avatarUrl: 'https://cdn.example/beto.png' },
     ],
   ]);
+
+describe('voice room names', () => {
+  async function joinWith(roster: VoiceChannelPresence, others: object[]) {
+    const socket = mountRoom(roster);
+    await user.click(screen.getByRole('button', { name: 'Unirme al canal' }));
+    await act(async () => socket.emit({ type: 'connected' }));
+    const join = socket.sent.find((command) => command.type === 'voice_join')!;
+    const own = { participant_id: OWN, user_id: USER, muted: true };
+    await act(async () => {
+      socket.emit({
+        type: 'voice_joined',
+        request_id: join.request_id,
+        server_id: SERVER,
+        channel_id: CHANNEL,
+        participant: own,
+      });
+      socket.emit({
+        type: 'voice_participants',
+        server_id: SERVER,
+        channel_id: CHANNEL,
+        participants: [own, ...others],
+      });
+    });
+  }
+
+  it('names the user from their own profile before presence lists them', async () => {
+    await joinWith({ status: 'ready', participants: [] }, []);
+    expect(screen.getByText('Ana (vos)')).toBeInTheDocument();
+    expect(screen.queryByText(/Participante/)).not.toBeInTheDocument();
+  });
+
+  it('shows a placeholder, not a name, while a name is being looked up', async () => {
+    const other = {
+      participant_id: '40000000-0000-4000-8000-000000000006',
+      user_id: '30000000-0000-4000-8000-000000000002',
+      muted: false,
+    };
+    await joinWith(
+      {
+        status: 'loading',
+        participants: [
+          { ...other, displayName: 'Participante', namePending: true },
+        ],
+      },
+      [other],
+    );
+    expect(screen.getByText('Cargando nombre…')).toBeInTheDocument();
+    expect(screen.queryByText(/Participante/)).not.toBeInTheDocument();
+  });
+});
 
 describe('private calls', () => {
   it('rings with accept and reject and shows the caller avatar', async () => {

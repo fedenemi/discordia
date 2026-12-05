@@ -9,7 +9,7 @@ import {
 import { Icon } from '../design/icons';
 import { riseIn, spring } from '../design/motion';
 import type { MenuAnchor } from '../design/overlays';
-import { MentionBadge } from '../design/primitives';
+import { MentionBadge, Skeleton } from '../design/primitives';
 
 export type ListChannel = {
   id: string;
@@ -19,7 +19,8 @@ export type ListChannel = {
   mentioned?: boolean;
   muted?: boolean;
   /** Who is in a voice channel right now. */
-  participants?: readonly { id: string; name: string }[];
+  /** `pending` while the name is still being looked up. */
+  participants?: readonly { id: string; name: string; pending?: boolean }[];
 };
 
 export type ListCategory = {
@@ -81,7 +82,14 @@ function Voices({ people }: { people: ListChannel['participants'] }) {
       {people.map((person) => (
         <li key={person.id}>
           <Icon name="mic" size={12} />
-          {person.name}
+          {person.pending ? (
+            <>
+              <Skeleton width={72} height={10} />
+              <span className="visually-hidden">Cargando nombre…</span>
+            </>
+          ) : (
+            person.name
+          )}
         </li>
       ))}
     </ul>

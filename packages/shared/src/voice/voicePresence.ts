@@ -7,6 +7,8 @@ export type NamedVoiceParticipant = VoiceParticipant &
     displayName: string;
     avatarUrl?: string | null;
     customStatus?: string;
+    /** The Users lookup has not answered yet; `displayName` is a placeholder. */
+    namePending?: boolean;
   }>;
 export type VoiceChannelPresence = Readonly<{
   status: 'loading' | 'ready' | 'unavailable' | 'error';

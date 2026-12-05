@@ -218,3 +218,12 @@
     animation: none;
   }
 }
+/* Same line box as a name, so the tile does not jump when the name arrives. */
+.voice-tile__name-pending {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
+}
+.channel-row__voices li {
+  min-height: 1lh;
+}
