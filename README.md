@@ -1,30 +1,30 @@
 # discordia-gateway
 
-Kong is the public HTTP and WebSocket entry point for Discordia. The gateway
-runs in DB-less mode and loads its complete routing policy from
+Kong es el punto de entrada público HTTP y WebSocket de Discordia. El gateway
+corre en modo DB-less y carga su política de enrutamiento completa desde
 `config/kong.yaml`.
 
-## Responsibilities
+## Responsabilidades
 
-- Route versioned public paths to the owning backend service.
-- Preserve WebSocket upgrades for Communications.
-- Apply CORS, correlation IDs, security headers, and baseline rate limiting.
-- Validate access-token cryptography and ask Users for current session state on
-  every protected HTTP request and WebSocket handshake.
-- Remove public credentials and forged identity headers before forwarding only
-  Users-confirmed identity context.
+- Enrutar las rutas públicas versionadas al servicio backend dueño.
+- Preservar los upgrades a WebSocket para Communications.
+- Aplicar CORS, IDs de correlación, headers de seguridad y rate limiting base.
+- Validar la criptografía de los access tokens y consultarle a Users el estado actual de la sesión en
+  cada solicitud HTTP protegida y en cada handshake de WebSocket.
+- Quitar las credenciales públicas y los headers de identidad falsificados antes de reenviar solo
+  el contexto de identidad confirmado por Users.
 
-Business authorization remains in the backend that owns the resource. See
-`docs/architecture.md` for the boundary in more detail.
+La autorización de negocio sigue en el backend dueño del recurso. Consultá
+`docs/architecture.md` para ver la frontera con más detalle.
 
-## Requirements
+## Requisitos
 
-- Docker with the Compose plugin.
-- The sibling `discordia-infra` repository for the complete local environment.
+- Docker con el plugin de Compose.
+- El repositorio hermano `discordia-infra` para el entorno local completo.
 
-## Validate
+## Validación
 
-Build the pinned Kong image and parse the declarative configuration:
+Construí la imagen fijada de Kong y parseá la configuración declarativa:
 
 ```bash
 docker build --tag discordia-gateway:local .
@@ -54,56 +54,56 @@ bash tests/assert-two-factor-authentication-contract.sh \
 bash tests/assert-browser-websocket-contract.sh
 ```
 
-The integration commands create isolated key material and temporary databases,
-exercise the real Users and Gateway images, and remove their stacks afterward.
-`assert-registration-recovery-contract.sh` builds the supplied Gateway and Users
-contexts; the local command defaults to their DIS-264 worktrees. It proves both a
-registration response delivered before the dedicated timeout and the recovery path
-when a committed response arrives too late: one subsequent login obtains a distinct
-usable session without replaying registration. It also checks the preserved duplicate
-result and the absence of credential-bearing values in service logs. Gateway CI runs
-the same contract with its checked-out revisions; neither result is evidence that a
-deployment has run it.
+Los comandos de integración crean material de claves aislado y bases de datos temporales,
+ejercitan las imágenes reales de Users y del Gateway y eliminan sus stacks al terminar.
+`assert-registration-recovery-contract.sh` construye los contextos de Gateway y Users
+que se le pasan; el comando local usa por defecto sus worktrees de DIS-264. Prueba tanto una
+respuesta de registro entregada antes del timeout dedicado como el camino de recuperación
+cuando una respuesta commiteada llega demasiado tarde: un login posterior obtiene una sesión distinta
+y utilizable sin repetir el registro. También verifica el resultado de duplicado preservado
+y la ausencia de valores que contengan credenciales en los logs de los servicios. El CI del Gateway ejecuta
+el mismo contrato con sus revisiones descargadas; ninguno de los dos resultados es evidencia de que un
+deploy lo haya ejecutado.
 
-## Render configuration
+## Configuración en Render
 
-The container renders the Kong configuration at startup so local Compose host
-names never leak into a Render deployment. Set `DISCORDIA_ENVIRONMENT=production`
-and provide `DISCORDIA_USERS_BASE_URL`, `DISCORDIA_SERVERS_BASE_URL`,
+El contenedor renderiza la configuración de Kong al arrancar para que los nombres de host
+de Compose local nunca se filtren a un deploy en Render. Definí `DISCORDIA_ENVIRONMENT=production`
+y proveé `DISCORDIA_USERS_BASE_URL`, `DISCORDIA_SERVERS_BASE_URL`,
 `DISCORDIA_COMMUNICATIONS_BASE_URL`, `DISCORDIA_NOTIFICATIONS_BASE_URL`,
 `DISCORDIA_AUTH_PUBLIC_KEY_PATH`, `DISCORDIA_AUTH_KEY_ID`,
-`DISCORDIA_BACKEND_SERVICE_CREDENTIAL`, and the comma-separated
-`DISCORDIA_CORS_ORIGINS`. Mount the Users verification key at the configured
-public-key path; the signing key must remain exclusive to Users. The proxy binds
-to Render's `$PORT` and keeps `/livez` and `/readyz` available.
+`DISCORDIA_BACKEND_SERVICE_CREDENTIAL` y la lista separada por comas
+`DISCORDIA_CORS_ORIGINS`. Montá la clave de verificación de Users en la ruta de clave
+pública configurada; la clave de firma tiene que seguir siendo exclusiva de Users. El proxy se enlaza
+al `$PORT` de Render y mantiene disponibles `/livez` y `/readyz`.
 
-The backend credential is a runtime-only secret shared with Users, Servers,
-Communications, and Notifications. Kong always removes a client-supplied
-`X-Discordia-Gateway-Authorization` header before adding the trusted value. The
-container preserves `DISCORDIA_BACKEND_SERVICE_CREDENTIAL` explicitly in the
-Nginx worker environment so the custom plugin can read it at request time. A
-remote `DISCORDIA_COMMUNICATIONS_BASE_URL` also replaces the local two-instance
-Compose upstream entirely, preventing Compose-only DNS names from reaching a
-Render deployment.
+La credencial de backend es un secreto solo de runtime compartido con Users, Servers,
+Communications y Notifications. Kong siempre quita un header
+`X-Discordia-Gateway-Authorization` enviado por el cliente antes de agregar el valor de confianza. El
+contenedor preserva `DISCORDIA_BACKEND_SERVICE_CREDENTIAL` explícitamente en el
+entorno de los workers de Nginx para que el plugin propio pueda leerla en tiempo de solicitud. Una
+`DISCORDIA_COMMUNICATIONS_BASE_URL` remota también reemplaza por completo el upstream local de Compose
+de dos instancias, lo que evita que nombres DNS exclusivos de Compose lleguen a un
+deploy en Render.
 
-Render reaches the container through its own proxies, so the TCP peer is never the
-client. When `RENDER=true` (set by Render) the entrypoint defaults
-`KONG_TRUSTED_IPS=127.0.0.1,10.0.0.0/8`, `KONG_REAL_IP_HEADER=X-Forwarded-For` and
-`KONG_REAL_IP_RECURSIVE=on`, so per-IP rate limits key on the real client instead of
-putting every user in one bucket. Set any of the three explicitly to override it.
-After deploying, confirm that the first field of a public request in the access log
-is the caller's public address. If it is a CDN edge address, add that provider's
-ranges to `KONG_TRUSTED_IPS`. See
+Render llega al contenedor a través de sus propios proxies, así que el peer TCP nunca es el
+cliente. Cuando `RENDER=true` (lo define Render), el entrypoint usa por defecto
+`KONG_TRUSTED_IPS=127.0.0.1,10.0.0.0/8`, `KONG_REAL_IP_HEADER=X-Forwarded-For` y
+`KONG_REAL_IP_RECURSIVE=on`, de modo que los rate limits por IP se basan en el cliente real en lugar de
+poner a todos los usuarios en un mismo bucket. Definí cualquiera de las tres explícitamente para sobrescribirlo.
+Después de deployar, confirmá que el primer campo de una solicitud pública en el log de acceso
+sea la dirección pública del llamador. Si es la dirección de un edge de CDN, agregá los
+rangos de ese proveedor a `KONG_TRUSTED_IPS`. Consultá el
 [ADR 0008](docs/adr/0008-client-address-behind-render.md).
 
-`DISCORDIA_USERS_BASE_URL` replaces every Users upstream, including the dedicated
-registration service. The registration timeout policy therefore adds no environment
-variable and cannot leave that service pointed at the local Compose hostname in a
-Render configuration.
+`DISCORDIA_USERS_BASE_URL` reemplaza todos los upstreams de Users, incluido el servicio
+dedicado de registro. Por lo tanto, la política de timeout del registro no agrega ninguna variable
+de entorno y no puede dejar ese servicio apuntando al hostname local de Compose en una
+configuración de Render.
 
-## Run
+## Ejecución
 
-Use the central Compose project so Kong can resolve the backend service names:
+Usá el proyecto central de Compose para que Kong pueda resolver los nombres de los servicios backend:
 
 ```bash
 cd ../discordia-infra
@@ -111,24 +111,24 @@ docker compose build gateway
 docker compose up -d gateway
 ```
 
-The proxy is available at `http://127.0.0.1:18006`. Its health probes are:
+El proxy está disponible en `http://127.0.0.1:18006`. Sus sondas de salud son:
 
 - `http://127.0.0.1:18006/livez`
 - `http://127.0.0.1:18006/readyz`
 
-The Admin API is disabled. The status listener is internal to the container.
+La Admin API está deshabilitada. El listener de estado es interno al contenedor.
 
-Read [Gateway architecture](docs/architecture.md), [ADR 0002](docs/adr/0002-session-enforcement.md),
-the [browser WebSocket decision](docs/adr/0004-browser-websocket-authentication.md),
-the [PIN edge-policy decision](docs/adr/0006-pin-authentication-edge-policy.md),
-the [TOTP edge-policy decision](docs/adr/0007-two-factor-authentication-edge-policy.md),
-and the [session walkthrough](docs/session-authentication-walkthrough.md) before
-changing the authentication boundary.
+Leé la [arquitectura del Gateway](docs/architecture.md), el [ADR 0002](docs/adr/0002-session-enforcement.md),
+la [decisión sobre WebSocket en el navegador](docs/adr/0004-browser-websocket-authentication.md),
+la [decisión de política de borde para PIN](docs/adr/0006-pin-authentication-edge-policy.md),
+la [decisión de política de borde para TOTP](docs/adr/0007-two-factor-authentication-edge-policy.md)
+y el [recorrido de la sesión](docs/session-authentication-walkthrough.md) antes de
+cambiar la frontera de autenticación.
 
-## Browser WebSocket authentication
+## Autenticación WebSocket en el navegador
 
-The browser cannot set `Authorization` in a WebSocket handshake. After obtaining
-the usual short-lived access token, Web opens the existing Gateway `/ws` route:
+El navegador no puede definir `Authorization` en un handshake de WebSocket. Después de obtener
+el access token habitual de vida corta, Web abre la ruta `/ws` existente del Gateway:
 
 ```js
 const socket = new WebSocket('wss://gateway.example.com/ws', [
@@ -137,18 +137,18 @@ const socket = new WebSocket('wss://gateway.example.com/ws', [
 ]);
 ```
 
-Gateway accepts these two protocols in this order only for `GET /ws`, validates
-the JWT and current session in Users, removes the credential-bearing protocol
-before proxying, and selects only `discordia.auth.v1` in the `101` response.
-Native clients may continue to use `Authorization: Bearer <access-token>`.
-Supply exactly one credential source. Do not put tokens in URLs or configure
-proxies to log `Sec-WebSocket-Protocol`. A rejected handshake has HTTP status
-401 or 503, but the browser WebSocket API exposes only an error/close event;
-use the existing HTTP session flow to decide whether to refresh or retry.
+El Gateway acepta estos dos protocolos en este orden solo para `GET /ws`, valida
+el JWT y la sesión actual en Users, quita el protocolo que lleva la credencial
+antes de hacer de proxy y selecciona solo `discordia.auth.v1` en la respuesta `101`.
+Los clientes nativos pueden seguir usando `Authorization: Bearer <access-token>`.
+Proveé exactamente una fuente de credencial. No pongas tokens en URLs ni configures
+proxies para loguear `Sec-WebSocket-Protocol`. Un handshake rechazado tiene status HTTP
+401 o 503, pero la API WebSocket del navegador expone solo un evento de error/cierre;
+usá el flujo de sesión HTTP existente para decidir si refrescar o reintentar.
 
-## Password recovery through Gateway
+## Recuperación de contraseña a través del Gateway
 
-Clients use the same Gateway boundary for both recovery operations:
+Los clientes usan la misma frontera del Gateway para las dos operaciones de recuperación:
 
 ```bash
 curl --request POST http://127.0.0.1:18006/api/v1/users/password-recovery-requests \
@@ -160,58 +160,58 @@ curl --request POST http://127.0.0.1:18006/api/v1/users/password-resets \
   --data '{"reset_id":"<reset-id>","token":"<recovery-token>","new_password":"<new-password>","new_password_confirmation":"<new-password>"}'
 ```
 
-Neither route requires an access token. Gateway strips forged identity, applies the
-edge policy from [ADR 0003](docs/adr/0003-password-recovery-edge-policy.md), and
-preserves Users' response contract.
+Ninguna de las dos rutas requiere un access token. El Gateway quita la identidad falsificada, aplica la
+política de borde del [ADR 0003](docs/adr/0003-password-recovery-edge-policy.md) y
+preserva el contrato de respuesta de Users.
 
-## Device PIN authentication through Gateway
+## Autenticación con PIN de dispositivo a través del Gateway
 
-Android configures a device PIN through the protected
-`POST /api/v1/users/me/pin-credentials` route. Only the exact
-`POST /api/v1/users/sessions/pin` login is public: neighboring paths and other methods
-still require an access token. Gateway strips client credentials and identity, injects
-its trusted backend credential, limits the login to 10 requests per minute per IP,
-rejects bodies larger than 8 KiB, and never retries the session-creating upstream
-request. Users remains responsible for PIN validation and persistent device lockout.
+Android configura un PIN de dispositivo mediante la ruta protegida
+`POST /api/v1/users/me/pin-credentials`. Solo el login exacto
+`POST /api/v1/users/sessions/pin` es público: las rutas vecinas y los otros métodos
+siguen requiriendo un access token. El Gateway quita las credenciales y la identidad del cliente, inyecta
+su credencial de backend de confianza, limita el login a 10 solicitudes por minuto por IP,
+rechaza cuerpos de más de 8 KiB y nunca reintenta la solicitud al upstream que crea la
+sesión. Users sigue siendo responsable de la validación del PIN y del bloqueo persistente del dispositivo.
 
-## TOTP two-factor authentication through Gateway
+## Autenticación de dos factores TOTP a través del Gateway
 
-TOTP enrollment, state, confirmation, and disable operations under
-`/api/v1/users/me/two-factor` remain protected by the normal access-token and current
-session checks. Password login remains public and may now return Users' non-cacheable
-`202` challenge without creating a session. Only the exact
-`POST /api/v1/users/sessions/two-factor` completion route is additionally public;
-neighboring paths and other methods still require a session.
+Las operaciones de enrolamiento, estado, confirmación y desactivación de TOTP bajo
+`/api/v1/users/me/two-factor` siguen protegidas por los chequeos normales de access token y de
+sesión actual. El login con contraseña sigue siendo público y ahora puede devolver el challenge `202`
+no cacheable de Users sin crear una sesión. Solo la ruta exacta de finalización
+`POST /api/v1/users/sessions/two-factor` es además pública;
+las rutas vecinas y los otros métodos siguen requiriendo una sesión.
 
-Password login and challenge completion each allow 10 requests per minute per IP,
-reject bodies larger than 8 KiB, strip client identity and credentials, and use a
-no-retry Users service. Gateway never parses passwords, challenges, TOTP codes, or
-recovery codes. Users owns their validation, persistent attempt limits, one-time
-consumption, and final session creation.
+El login con contraseña y la finalización del challenge permiten cada uno 10 solicitudes por minuto por IP,
+rechazan cuerpos de más de 8 KiB, quitan la identidad y las credenciales del cliente y usan un
+servicio de Users sin reintentos. El Gateway nunca parsea contraseñas, challenges, códigos TOTP ni
+códigos de recuperación. Users es dueño de su validación, de los límites persistentes de intentos, del consumo
+de un solo uso y de la creación final de la sesión.
 
-## Stop
+## Detención
 
 ```bash
 cd ../discordia-infra
 docker compose down
 ```
 
-This command does not delete named volumes.
+Este comando no elimina los volúmenes con nombre.
 
-## Declared platform status
+## Estado declarado de la plataforma
 
-`/api/v1/platform-status` routes to Users through the existing session-auth plugin.
-It is not a public bootstrap route. Users owns staff authorization, incident data
-and aggregation; Gateway adds no status business logic or cache.
+`/api/v1/platform-status` enruta a Users a través del plugin existente de autenticación de sesión.
+No es una ruta pública de arranque. Users es dueño de la autorización de staff, de los datos de incidentes
+y de la agregación; el Gateway no agrega lógica de negocio de estado ni cache.
 
-The [shared contract](../discordia-infra/docs/contracts/platform-status-v1.md) records the flow, retry semantics,
-status precedence and coordinated rollout. No environment variables are added.
+El [contrato compartido](../discordia-infra/docs/contracts/platform-status-v1.md) registra el flujo, la semántica de reintentos,
+la precedencia de estados y el despliegue coordinado. No se agregan variables de entorno.
 
 
-## Message attachments
+## Adjuntos de mensajes
 
-The authenticated `/api/v1/messages/attachments` prefix has a 10 MiB request cap,
-60-second upload/read deadlines and no automatic retries. It uses the same local
-Communications round-robin upstream and production URL substitution. No new Gateway
-variables or migrations are required. See the
-[Communications contract](../discordia-communications/docs/message-attachments.md).
+El prefijo autenticado `/api/v1/messages/attachments` tiene un tope de 10 MiB por solicitud,
+plazos de subida/lectura de 60 segundos y ningún reintento automático. Usa el mismo upstream
+round-robin local de Communications y la misma sustitución de URL de producción. No se requieren nuevas variables
+ni migraciones del Gateway. Consultá el
+[contrato de Communications](../discordia-communications/docs/message-attachments.md).

@@ -1,109 +1,109 @@
-# ADR 0002: Enforce current sessions at Gateway
+# ADR 0002: Exigir sesiones vigentes en el Gateway
 
-- Status: Accepted
-- Date: 2026-09-14
+- Estado: aceptada
+- Fecha: 2026-09-14
 - Issue: DIS-99
 
-## Context
+## Contexto
 
-Users issues short-lived RS256 access tokens and owns mutable account/session
-state. A valid signature proves that Users minted a token, but does not prove the
-session was not subsequently logged out, revoked, expired, suspended, or made
-stale by a security-version change. Public clients can also forge HTTP headers,
-and downstream services need a small, consistent identity context without gaining
-the ability to mint identity.
+Users emite access tokens RS256 de vida corta y es dueño del estado mutable de cuentas/sesiones.
+Una firma válida prueba que Users generó un token, pero no prueba que la
+sesión no haya tenido después un logout, una revocación, un vencimiento, una suspensión o que no haya quedado
+desactualizada por un cambio de versión de seguridad. Los clientes públicos además pueden falsificar headers HTTP,
+y los servicios aguas abajo necesitan un contexto de identidad pequeño y consistente sin obtener
+la capacidad de generar identidad.
 
-The same edge must admit HTTP and a WebSocket upgrade. The gateway is Kong 3.9 in
-DB-less mode. Kong's bundled JWT plugin validates registered consumers rather
-than this Users-owned issuer/session contract, and the request-callout feature is
-not available in this open-source version. The policy therefore needs a focused
-custom plugin.
+El mismo borde tiene que admitir HTTP y un upgrade a WebSocket. El gateway es Kong 3.9 en
+modo DB-less. El plugin JWT incluido en Kong valida consumers registrados en lugar de
+este contrato de emisor/sesión propiedad de Users, y la funcionalidad de request-callout no
+está disponible en esta versión open source. Por lo tanto, la política necesita un plugin
+propio y enfocado.
 
-## Decision
+## Decisión
 
-Install the `discordia-session-auth` Kong plugin as a global access-phase policy.
-It runs after the IP rate limiter so abusive traffic consumes as little
-cryptographic/database work as practical.
+Instalar el plugin de Kong `discordia-session-auth` como política global de la fase access.
+Corre después del rate limiter por IP para que el tráfico abusivo consuma el mínimo
+trabajo criptográfico/de base de datos posible.
 
-For every protected HTTP request and WebSocket handshake, Gateway:
+Para cada solicitud HTTP protegida y cada handshake de WebSocket, el Gateway:
 
-1. Removes `Authorization` and the four reserved Discordia identity headers from
-   the upstream request representation.
-2. Requires one syntactically strict Bearer JWT no larger than 4096 bytes.
-3. Accepts only RS256 and a configured `kid`; loads only the matching public key.
-4. Checks exact issuer/audience strings, canonical UUID `sub`/`sid`, positive
-   integer `sv`, integer `iat`/`nbf`/`exp`, a maximum 900-second lifetime, and a
-   30-second clock tolerance.
-5. Sends only `{user_id, session_id, security_version}` to Users at
-   `POST /internal/v1/session-validations` with a two-second timeout.
-6. Accepts only a bounded JSON response containing exactly `user_id`,
-   `session_id`, `security_version`, and boolean `is_staff`, with all three claim
-   values matching the verified token.
-7. Injects those four confirmed values as internal request headers.
+1. Quita `Authorization` y los cuatro headers de identidad reservados de Discordia de
+   la representación de la solicitud hacia el upstream.
+2. Exige un único Bearer JWT sintácticamente estricto de no más de 4096 bytes.
+3. Acepta solo RS256 y un `kid` configurado; carga solo la clave pública correspondiente.
+4. Verifica los strings exactos de issuer/audience, `sub`/`sid` como UUID canónicos, `sv` como entero
+   positivo, `iat`/`nbf`/`exp` enteros, una vida máxima de 900 segundos y una
+   tolerancia de reloj de 30 segundos.
+5. Envía solo `{user_id, session_id, security_version}` a Users en
+   `POST /internal/v1/session-validations` con un timeout de dos segundos.
+6. Acepta solo una respuesta JSON acotada que contenga exactamente `user_id`,
+   `session_id`, `security_version` y el booleano `is_staff`, con los tres valores de claims
+   coincidiendo con el token verificado.
+7. Inyecta esos cuatro valores confirmados como headers internos de la solicitud.
 
-Successful validation is deliberately not cached. Public keys are cached per
-Gateway worker because key material is immutable for that worker's configuration;
-rotation changes the declarative ring and restarts/reloads workers.
+La validación exitosa deliberadamente no se cachea. Las claves públicas se cachean por
+worker del Gateway porque el material de claves es inmutable para la configuración de ese worker;
+la rotación cambia el anillo declarativo y reinicia/recarga los workers.
 
-The access-token-public routes are registration, login, refresh, current-session
-logout, and health. CORS preflight is also exempt. Recovery remains
-protected-by-default until its exact public routes exist.
+Las rutas públicas respecto del access token son registro, login, refresh, logout de la sesión
+actual y salud. El preflight de CORS también está exento. La recuperación sigue
+protegida por defecto hasta que existan sus rutas públicas exactas.
 
-Registration became public after Users implemented the exact
-`POST /api/v1/users` account-creation contract. Users still owns registration
-validation and atomically creates the initial session; the Gateway exemption only
-removes the impossible requirement for a pre-existing access token.
+El registro pasó a ser público después de que Users implementó el contrato exacto de creación de cuenta
+`POST /api/v1/users`. Users sigue siendo dueño de la validación del registro
+y crea de forma atómica la sesión inicial; la excepción del Gateway solo
+quita el requisito imposible de tener un access token previo.
 
-`401 invalid_session` covers every credential or current-state rejection.
-`503 session_validation_unavailable` covers missing configured key material,
-Users transport/timeouts/5xx, oversized or malformed responses, and contract
-mismatches. Both responses are non-cacheable; only 401 carries
+`401 invalid_session` cubre todo rechazo de credencial o de estado actual.
+`503 session_validation_unavailable` cubre el material de claves configurado faltante,
+el transporte/timeouts/5xx de Users, las respuestas demasiado grandes o mal formadas y las
+discrepancias de contrato. Ambas respuestas son no cacheables; solo la 401 lleva
 `WWW-Authenticate: Bearer`.
 
-Gateway authenticates a WebSocket at its HTTP upgrade. It cannot inspect future
-application messages after the connection becomes a byte tunnel. Communications
-owns channel authorization and connected-socket closure through revocation events;
-Gateway does not repeat HTTP authentication on each frame.
+El Gateway autentica un WebSocket en su upgrade HTTP. No puede inspeccionar los mensajes
+futuros de la aplicación una vez que la conexión se convierte en un túnel de bytes. Communications
+es dueño de la autorización de canales y del cierre de sockets conectados a través de eventos de revocación;
+el Gateway no repite la autenticación HTTP en cada frame.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Kong's bundled JWT plugin:** its consumer/credential model does not perform
-  the Users current-session call or enforce this exact claim/header contract.
-- **Trust JWT expiry alone:** a logged-out or suspended token would remain usable
-  for up to fifteen minutes.
-- **Cache successful Users decisions:** improves latency/availability but creates
-  a revocation window, contradicting immediate invalidation.
-- **Send the raw token to Users:** duplicates the public-key ring and signature
-  boundary in Users while Gateway must still protect every downstream route.
-- **Return 401 when Users is down:** incorrectly tells clients to discard a valid
-  login during an infrastructure outage and hides an operational failure.
-- **Put roles and permissions in the token/headers:** those are mutable domain
-  facts owned by resource services. `is_staff` is current Users-owned identity
-  context, not authorization.
-- **Account-keyed login throttling at Gateway:** there is no trusted account key
-  before login, while body-derived email keys add sensitive parsing and distributed
-  counter questions. The current single-node policy uses 10/minute/IP plus Users'
-  bounded password-verification concurrency.
+- **El plugin JWT incluido en Kong:** su modelo de consumer/credencial no hace
+  la llamada a Users por la sesión actual ni exige este contrato exacto de claims/headers.
+- **Confiar solo en el vencimiento del JWT:** un token con logout o suspendido seguiría siendo utilizable
+  hasta quince minutos.
+- **Cachear las decisiones exitosas de Users:** mejora la latencia/disponibilidad pero crea
+  una ventana de revocación, lo que contradice la invalidación inmediata.
+- **Enviar el token crudo a Users:** duplica el anillo de claves públicas y la frontera de
+  firma en Users, mientras que el Gateway igual tiene que proteger cada ruta aguas abajo.
+- **Devolver 401 cuando Users está caído:** les indica incorrectamente a los clientes que descarten un login
+  válido durante una caída de infraestructura y oculta una falla operativa.
+- **Poner roles y permisos en el token/headers:** son hechos de dominio mutables
+  propiedad de los servicios de recursos. `is_staff` es contexto de identidad actual propiedad de Users,
+  no autorización.
+- **Limitación de login por cuenta en el Gateway:** no hay una clave de cuenta confiable
+  antes del login, y las claves de email derivadas del cuerpo agregan parseo sensible y problemas de
+  contadores distribuidos. La política actual de un solo nodo usa 10/minuto/IP más la
+  concurrencia acotada de verificación de contraseñas de Users.
 
-## Consequences
+## Consecuencias
 
-- Immediate revocation costs one synchronous Users database read per protected
-  request or connection attempt and makes those operations depend on Users.
-- Services can trust the reserved headers only when network policy prevents
-  bypassing Gateway; they still own authorization.
-- WebSocket sessions can become stale after upgrade until revocation-driven
-  socket closure arrives. Communications now implements that asynchronous consumer;
-  see its [revocation enforcement](../../../discordia-communications/docs/architecture.md#access-loss-and-revocation-enforcement).
-- The single-node local rate limiter resets on restart. Horizontal Gateway scaling
-  requires shared counters or another explicit policy.
-- Deployment must mount the public verification key into Gateway. Only Users may
-  receive the private signing key.
+- La revocación inmediata cuesta una lectura sincrónica a la base de datos de Users por cada solicitud
+  protegida o intento de conexión y hace que esas operaciones dependan de Users.
+- Los servicios pueden confiar en los headers reservados solo cuando la política de red impide
+  saltear el Gateway; siguen siendo dueños de la autorización.
+- Las sesiones WebSocket pueden quedar desactualizadas después del upgrade hasta que llegue el
+  cierre del socket provocado por la revocación. Communications ya implementa ese consumer asincrónico;
+  consultá su [aplicación de la revocación](../../../discordia-communications/docs/architecture.md#pérdida-de-acceso-y-aplicación-de-revocaciones).
+- El rate limiter local de un solo nodo se reinicia al reiniciar. Escalar horizontalmente el Gateway
+  requiere contadores compartidos u otra política explícita.
+- El deploy tiene que montar la clave pública de verificación en el Gateway. Solo Users puede
+  recibir la clave privada de firma.
 
-## Verification
+## Verificación
 
-Focused Lua tests cover claim/signature failures, bounded Users responses, exact
-identity matching, public/protected routing, header stripping, and 401/503 mapping.
-The Infra integration test uses real Users, PostgreSQL, Gateway, and HTTP/WebSocket
-upstreams to cover login, forgery, expiry, wrong issuer/audience/key, stale security
-version, suspension, logout, cookie refresh/logout, login throttling, Users
-unavailability, and upgrade rejection.
+Tests Lua enfocados cubren las fallas de claims/firma, las respuestas acotadas de Users, la coincidencia
+exacta de identidad, el enrutamiento público/protegido, la eliminación de headers y el mapeo 401/503.
+El test de integración de Infra usa Users, PostgreSQL, Gateway y upstreams HTTP/WebSocket reales
+para cubrir login, falsificación, vencimiento, issuer/audience/clave incorrectos, versión de seguridad
+desactualizada, suspensión, logout, refresh/logout con cookie, limitación de login, indisponibilidad
+de Users y rechazo del upgrade.

@@ -1,66 +1,66 @@
-# ADR 0006: Expose device PIN authentication with bounded edge policy
+# ADR 0006: Exponer la autenticación con PIN de dispositivo con una política de borde acotada
 
-- Status: Accepted
-- Date: 2026-10-20
+- Estado: aceptada
+- Fecha: 2026-10-20
 - Issue: DIS-324
-- Depends on: Users [ADR 0012](../../../discordia-users/docs/adr/0012-device-bound-pin-authentication.md)
+- Depende de: Users [ADR 0012](../../../discordia-users/docs/adr/0012-device-bound-pin-authentication.md)
 
-## Context
+## Contexto
 
-Users owns enrollment, verification, persistent failure counters, device lockout, and
-session creation for PIN authentication. Android must reach those operations through
-Gateway. Enrollment already has an access token, while login must work before the
-installation has a current session.
+Users es dueño del enrolamiento, la verificación, los contadores persistentes de fallas, el bloqueo del dispositivo y
+la creación de sesiones para la autenticación con PIN. Android tiene que llegar a esas operaciones a través
+del Gateway. El enrolamiento ya tiene un access token, mientras que el login tiene que funcionar antes de que la
+instalación tenga una sesión actual.
 
-The public exception must not expose neighboring Users operations. A login request
-contains two credentials and creates a session, so anonymous abuse, oversized bodies,
-credential logging, forged identity, and an automatic upstream replay all need explicit
-edge behavior.
+La excepción pública no debe exponer operaciones vecinas de Users. Una solicitud de login
+contiene dos credenciales y crea una sesión, así que el abuso anónimo, los cuerpos demasiado grandes,
+el registro de credenciales en logs, la identidad falsificada y una repetición automática hacia el upstream necesitan un comportamiento
+de borde explícito.
 
-## Decision
+## Decisión
 
-Gateway keeps `POST /api/v1/users/me/pin-credentials` protected by normal access-token
-and current-session validation. It makes only the exact method/path pair
-`POST /api/v1/users/sessions/pin` public. Other methods, extra path segments, and nearby
-Users routes remain protected; `OPTIONS` retains the existing global CORS behavior.
+El Gateway mantiene `POST /api/v1/users/me/pin-credentials` protegido por la validación normal de access token
+y de sesión actual. Hace público solo el par exacto de método/ruta
+`POST /api/v1/users/sessions/pin`. Los otros métodos, los segmentos de ruta extra y las rutas cercanas
+de Users siguen protegidos; `OPTIONS` conserva el comportamiento global de CORS existente.
 
-The public login still passes through the global authentication plugin. Gateway removes
-client `Authorization`, reserved identity headers, and any client-provided backend
-credential before injecting its runtime-only Users credential. It does not parse or
-validate either PIN factor and does not log request bodies.
+El login público igual pasa por el plugin global de autenticación. El Gateway quita
+el `Authorization` del cliente, los headers de identidad reservados y cualquier credencial de backend
+provista por el cliente antes de inyectar su credencial de Users solo de runtime. No parsea ni
+valida ninguno de los dos factores del PIN y no loguea los cuerpos de las solicitudes.
 
-The dedicated PIN-login route applies the normal 120-request service limit plus a
-10-request-per-minute, per-IP limit and an 8 KiB request-body limit. Its upstream
-service has `retries: 0`, because a response failure does not prove that Users failed
-to commit the new session. Gateway proxies Users' success, lockout, validation, and
-safe failure responses without becoming the source of account or device policy.
+La ruta dedicada de login con PIN aplica el límite normal de 120 solicitudes del servicio más un
+límite de 10 solicitudes por minuto por IP y un límite de 8 KiB para el cuerpo de la solicitud. Su servicio
+upstream tiene `retries: 0`, porque una falla en la respuesta no prueba que Users no haya
+hecho commit de la nueva sesión. El Gateway reenvía las respuestas de éxito, bloqueo, validación y
+falla segura de Users sin convertirse en la fuente de la política de cuentas o dispositivos.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Expose a path prefix:** a route added later could become public without review.
-- **Validate the PIN at Gateway:** duplicates credential policy and would require
-  Gateway to handle a secret owned by Users.
-- **Use only Kong's local counter:** it resets on restart, is not shared by replicas,
-  and cannot replace Users' durable per-device lockout.
-- **Retry the login automatically:** Users may have committed a session before an
-  upstream response is lost, so replay could create a second session.
-- **Add distributed rate-limit storage now:** the approved deployment still has one
-  Gateway instance; coordination is deferred until horizontal scaling.
+- **Exponer un prefijo de ruta:** una ruta agregada más adelante podría volverse pública sin revisión.
+- **Validar el PIN en el Gateway:** duplica la política de credenciales y obligaría
+  al Gateway a manejar un secreto propiedad de Users.
+- **Usar solo el contador local de Kong:** se reinicia al reiniciar, no se comparte entre réplicas
+  y no puede reemplazar el bloqueo duradero por dispositivo de Users.
+- **Reintentar el login automáticamente:** Users pudo haber hecho commit de una sesión antes de que se perdiera una
+  respuesta del upstream, así que la repetición podría crear una segunda sesión.
+- **Agregar ahora almacenamiento distribuido de rate limit:** el despliegue aprobado todavía tiene una única
+  instancia del Gateway; la coordinación queda diferida hasta escalar horizontalmente.
 
-## Consequences
+## Consecuencias
 
-- Shared-IP clients share the PIN-login allowance, and local counters reset when Kong
-  restarts.
-- An unavailable Users service produces a Gateway upstream failure without weakening
-  authentication or replaying the request.
-- Gateway logs retain ordinary request metadata but never contain the request body,
-  PIN, device credential, or issued session credentials.
-- No environment variable, dependency, database migration, or service is added.
+- Los clientes que comparten IP comparten la cuota de login con PIN, y los contadores locales se reinician cuando Kong
+  se reinicia.
+- Un servicio Users no disponible produce una falla de upstream en el Gateway sin debilitar la
+  autenticación ni repetir la solicitud.
+- Los logs del Gateway conservan los metadatos comunes de la solicitud pero nunca contienen el cuerpo de la solicitud,
+  el PIN, la credencial del dispositivo ni las credenciales de sesión emitidas.
+- No se agrega ninguna variable de entorno, dependencia, migración de base de datos ni servicio.
 
-## Verification
+## Verificación
 
-Lua policy tests cover exact public-route matching and trusted-header replacement. The
-Gateway contract runner builds the real Gateway and Users revisions, enrolls through an
-authenticated session, logs in without an access token, checks neighboring protected
-routes, forged headers, request-size and IP-rate limits, Users unavailability, session
-count, and the absence of credential values in service logs.
+Los tests de política en Lua cubren la coincidencia exacta de la ruta pública y el reemplazo de headers de confianza. El
+ejecutor de contratos del Gateway construye las revisiones reales de Gateway y Users, enrola mediante una
+sesión autenticada, hace login sin access token y verifica las rutas protegidas vecinas,
+los headers falsificados, los límites de tamaño de solicitud y de rate por IP, la indisponibilidad de Users, la cantidad
+de sesiones y la ausencia de valores de credenciales en los logs de los servicios.
