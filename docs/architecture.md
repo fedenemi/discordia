@@ -1,61 +1,61 @@
-# Notifications architecture
+# Arquitectura de Notifications
 
-Notifications owns each user's read state and the delivery of email and push
-notices. Concretely it owns:
+Notifications es dueño del estado de lectura de cada usuario y de la entrega de emails y avisos
+push. Concretamente, es dueño de:
 
-- the per-channel unread projection (latest message sequence per channel and
-  read progress per membership), pending mentions, and the recent mention
-  history;
-- personal notification mutes and all/mentions/none preferences;
-- password-recovery email delivery;
-- Firebase Cloud Messaging (FCM) push notices for mentions, direct messages and
-  ringing private calls, plus the device registrations they are sent to;
-- publication of live unread invalidations, and of the acknowledgements that
-  tell Servers its notification state for a deleted channel or server is gone.
+- la proyección de no leídos por canal (la última secuencia de mensaje por canal y el
+  progreso de lectura por membresía), las menciones pendientes y el historial de menciones
+  recientes;
+- los silenciados personales de notificaciones y las preferencias todos/menciones/ninguno;
+- la entrega del email de recuperación de contraseña;
+- los avisos push de Firebase Cloud Messaging (FCM) para menciones, mensajes directos y
+  llamadas privadas que están sonando, además de los registros de dispositivos a los que se envían;
+- la publicación de invalidaciones de no leídos en vivo y de las confirmaciones que
+  le avisan a Servers que el estado de notificaciones de un canal o servidor eliminado ya no existe.
 
-Notifications does not own identity or sessions (Gateway and Users verify the
-caller), membership or channel permissions (it asks Servers at request time),
-message content, history or call state (Communications), WebSocket delivery to
-clients (Communications relays its events), or CORS (Kong). It stores other
-services' identifiers as plain UUID columns and never reads another service's
-database. The [README](../README.md) describes each feature's behaviour in
-detail; this document is the map.
+Notifications no es dueño de la identidad ni de las sesiones (Gateway y Users verifican al
+llamador), de la membresía ni de los permisos de canal (le consulta a Servers en tiempo de solicitud),
+del contenido de los mensajes, el historial ni el estado de las llamadas (Communications), de la entrega por WebSocket a los
+clientes (Communications retransmite sus eventos) ni de CORS (Kong). Guarda los identificadores de otros
+servicios como columnas UUID simples y nunca lee la base de datos de otro servicio.
+El [README](../README.md) describe en detalle el comportamiento de cada funcionalidad;
+este documento es el mapa.
 
-## Application boundaries
+## Fronteras de la aplicación
 
-The service is one Spring Boot process written in Kotlin. Its packages live
-under
+El servicio es un único proceso Spring Boot escrito en Kotlin. Sus paquetes están
+bajo
 [`src/main/kotlin/org/discordia/notifications`](../src/main/kotlin/org/discordia/notifications/):
 
 - [`controller`](../src/main/kotlin/org/discordia/notifications/controller/)
-  is the HTTP boundary: the public routes and the two health probes. It
-  validates path, header and body input and maps failures to sanitized Problem
-  Details.
+  es la frontera HTTP: las rutas públicas y las dos sondas de salud. Valida
+  la entrada de ruta, headers y cuerpo y mapea las fallas a Problem
+  Details sanitizados.
 - [`messaging`](../src/main/kotlin/org/discordia/notifications/messaging/)
-  holds the RabbitMQ listeners, the RabbitMQ publishers, the listener retry
-  policies and the background worker loops.
+  contiene los listeners de RabbitMQ, los publishers de RabbitMQ, las políticas de reintento
+  de los listeners y los loops de los workers en segundo plano.
 - [`application`](../src/main/kotlin/org/discordia/notifications/application/)
-  holds the use cases and the ports (interfaces) they need for storage,
-  providers and publication. Of the service's other packages it imports only
+  contiene los casos de uso y los puertos (interfaces) que necesitan para almacenamiento,
+  proveedores y publicación. De los otros paquetes del servicio importa solo
   `contract`.
 - [`persistence`](../src/main/kotlin/org/discordia/notifications/persistence/)
-  implements the storage ports with `NamedParameterJdbcTemplate` and
-  handwritten SQL against PostgreSQL.
+  implementa los puertos de almacenamiento con `NamedParameterJdbcTemplate` y
+  SQL escrito a mano contra PostgreSQL.
 - [`integration`](../src/main/kotlin/org/discordia/notifications/integration/)
-  implements the provider ports: the HTTP clients for Servers and
-  Communications, the SMTP sender, the FCM sender and the AES-GCM opener for
-  the protected recovery envelope.
+  implementa los puertos de proveedores: los clientes HTTP para Servers y
+  Communications, el emisor SMTP, el emisor FCM y el abridor AES-GCM para
+  el sobre protegido de recuperación.
 - [`contract`](../src/main/kotlin/org/discordia/notifications/contract/)
-  defines the event envelope, the event type names, the payload DTOs and the
-  strict codec for unread publications.
-- [`config`](../src/main/kotlin/org/discordia/notifications/config/) wires the
-  beans, declares the RabbitMQ topology, binds and validates configuration
-  properties, and contains the Gateway credential filter.
-- [`health`](../src/main/kotlin/org/discordia/notifications/health/) contains
-  the readiness indicators.
-- [`model`](../src/main/kotlin/org/discordia/notifications/model/) contains JPA
-  entity mappings for the six V1 tables. No other package imports them;
-  Hibernate validates them against the schema when the API starts
+  define el sobre de eventos, los nombres de tipos de eventos, los DTOs de payload y el
+  codec estricto de las publicaciones de no leídos.
+- [`config`](../src/main/kotlin/org/discordia/notifications/config/) conecta los
+  beans, declara la topología de RabbitMQ, enlaza y valida las propiedades de
+  configuración y contiene el filtro de credencial del Gateway.
+- [`health`](../src/main/kotlin/org/discordia/notifications/health/) contiene
+  los indicadores de readiness.
+- [`model`](../src/main/kotlin/org/discordia/notifications/model/) contiene los mapeos
+  de entidades JPA de las seis tablas V1. Ningún otro paquete los importa;
+  Hibernate los valida contra el esquema cuando arranca la API
   (`ddl-auto: validate`).
 
 ```mermaid
@@ -94,259 +94,259 @@ flowchart LR
   health --> smtp
 ```
 
-The same jar runs in two modes. Without the `migration` profile it is the API
-and worker process. With it, the process has no web server, runs Flyway with
-the migration identity and exits
+El mismo jar corre en dos modos. Sin el perfil `migration` es el proceso de API
+y de workers. Con él, el proceso no tiene servidor web, ejecuta Flyway con
+la identidad de migración y termina
 ([`NotificationsApplication.kt`](../src/main/kotlin/org/discordia/notifications/NotificationsApplication.kt),
 [`application-migration.yaml`](../src/main/resources/application-migration.yaml),
 [`scripts/render-migrate.sh`](../scripts/render-migrate.sh)).
 
-## Data owned
+## Datos propios
 
-One PostgreSQL database, created only by the Flyway migrations in
-[`src/main/resources/db/migration`](../src/main/resources/db/migration/). The
-API runs with Flyway disabled and never creates or repairs schema
-([`application.yaml`](../src/main/resources/application.yaml)). The migrations
-that create tables also grant the runtime role its privileges on them, through
-the `runtime_role` placeholder.
+Una base de datos PostgreSQL, creada solo por las migraciones de Flyway en
+[`src/main/resources/db/migration`](../src/main/resources/db/migration/). La
+API corre con Flyway deshabilitado y nunca crea ni repara el esquema
+([`application.yaml`](../src/main/resources/application.yaml)). Las migraciones
+que crean tablas también le otorgan al rol de runtime sus privilegios sobre ellas, mediante
+el placeholder `runtime_role`.
 
-| Table | Migration | Purpose |
+| Tabla | Migración | Propósito |
 | --- | --- | --- |
-| `channel_activity` | V1 | Latest message sequence per channel, and the tombstone left by a channel deletion |
-| `membership_read_scopes` | V1 | One row per membership incarnation: server, user, last applied `access_version`, active or removed |
-| `channel_reads` | V1 | Read sequence per membership and channel |
-| `recovery_email_jobs` | V1 | One job per recovery event: protected payload until terminal, status, attempt count, lease |
-| `email_delivery_attempts` | V1 | Attempt history of each recovery job |
-| `channel_deletion_acks` | V1 | Acknowledgement to publish once a deleted channel's state is cleaned |
-| `unread_publication_outbox` | V2 | Coalesced unread invalidations awaiting publication, with retry and dead-letter metadata |
-| `server_deletions` | V3 | Permanent fence for a deleted server and its acknowledgement state |
-| `notification_mutes` | V4 | Server or channel mute per membership |
-| `channel_mentions` | V5 | Highest pending mention sequence per membership and channel |
-| `notification_preferences` | V6 | `all`, `mentions` or `none` per membership and server or channel |
-| `notification_history` | V7 | Content-free mention ledger per user and message, with an expiry time |
-| `push_settings` | V8 | Account-wide push switch |
-| `push_devices` | V8 | Installation bound to a user, the registering session, a platform (`android` or `web`) and an FCM token |
-| `push_deliveries` | V8, V9 | Short-lived queue of notices to send; V9 adds the `call` and `call_ended` kinds |
+| `channel_activity` | V1 | Última secuencia de mensaje por canal, y el tombstone que deja la eliminación de un canal |
+| `membership_read_scopes` | V1 | Una fila por encarnación de membresía: servidor, usuario, último `access_version` aplicado, activa o removida |
+| `channel_reads` | V1 | Secuencia de lectura por membresía y canal |
+| `recovery_email_jobs` | V1 | Un job por evento de recuperación: payload protegido hasta el estado terminal, estado, cantidad de intentos, lease |
+| `email_delivery_attempts` | V1 | Historial de intentos de cada job de recuperación |
+| `channel_deletion_acks` | V1 | Confirmación a publicar una vez que se limpia el estado de un canal eliminado |
+| `unread_publication_outbox` | V2 | Invalidaciones de no leídos agrupadas que esperan publicación, con metadatos de reintento y dead-letter |
+| `server_deletions` | V3 | Barrera permanente para un servidor eliminado y el estado de su confirmación |
+| `notification_mutes` | V4 | Silenciado de servidor o canal por membresía |
+| `channel_mentions` | V5 | Secuencia de mención pendiente más alta por membresía y canal |
+| `notification_preferences` | V6 | `all`, `mentions` o `none` por membresía y servidor o canal |
+| `notification_history` | V7 | Registro de menciones sin contenido por usuario y mensaje, con hora de vencimiento |
+| `push_settings` | V8 | Interruptor de push a nivel de cuenta |
+| `push_devices` | V8 | Instalación vinculada a un usuario, a la sesión que la registró, a una plataforma (`android` o `web`) y a un token de FCM |
+| `push_deliveries` | V8, V9 | Cola de vida corta de avisos a enviar; V9 agrega los tipos `call` y `call_ended` |
 
-The lifecycle rules for these tables (advisory lock order, fences, bounded
-cleanup) are in the README sections
-[Events and JSON](../README.md#events-and-json) and
-[Live unread invalidation publication](../README.md#live-unread-invalidation-publication),
-and in [ADR 0002](adr/0002-server-deletion-purge.md).
+Las reglas de ciclo de vida de estas tablas (orden de los advisory locks, bloqueos, limpieza
+acotada) están en las secciones del README
+[Eventos y JSON](../README.md#eventos-y-json) y
+[Publicación de invalidaciones de no leídos en vivo](../README.md#publicación-de-invalidaciones-de-no-leídos-en-vivo),
+y en el [ADR 0002](adr/0002-server-deletion-purge.md).
 
-## Events consumed
+## Eventos consumidos
 
-All input from other services arrives through RabbitMQ. Notifications declares
-the durable topic exchange `discordia.events` and the durable direct exchange
+Toda la entrada desde otros servicios llega por RabbitMQ. Notifications declara
+el exchange duradero de tipo topic `discordia.events` y el exchange duradero de tipo direct
 `discordia.dead-letter`
 ([`AmqpConfiguration.kt`](../src/main/kotlin/org/discordia/notifications/config/AmqpConfiguration.kt)),
-and one durable queue per projection. The routing key equals the event type;
-the prefix of the type names the publishing service.
+y una cola duradera por proyección. La routing key es igual al tipo de evento;
+el prefijo del tipo indica el servicio que publica.
 
-| Event type and routing key | Queue | Effect |
+| Tipo de evento y routing key | Cola | Efecto |
 | --- | --- | --- |
-| `communications.message_created.v1` | `discordia.notifications.channel-activity.v1` | Advances `channel_activity` |
-| `servers.membership_changed.v1` | `discordia.notifications.membership.v1` | Maintains `membership_read_scopes` |
-| `servers.channel_deleted.v1` | `discordia.notifications.channel-deletion.v1` | Fences the channel, then cleans its state |
-| `servers.server_deleted.v1` | `discordia.notifications.server-deletion.v1` | Fences the server, then purges its state |
-| `communications.message_mentions_created.v1` | `discordia.notifications.message-mentions.v1` | Records pending mentions and history, queues push notices |
-| `communications.direct_message_created.v1` | `discordia.notifications.direct-messages.v1` | Queues push notices |
-| `communications.private_call_ringing.v1`, `communications.private_call_ring_ended.v1` | `discordia.notifications.private-calls.v1` | Queues or replaces the ringing push notice |
-| `users.session_revoked.v1` | `discordia.notifications.session-revocations.v1` | Deletes the push devices of the revoked session |
-| `users.password_recovery_requested.v1` | `discordia.notifications.recovery-email.v1` | Stores a recovery email job |
+| `communications.message_created.v1` | `discordia.notifications.channel-activity.v1` | Avanza `channel_activity` |
+| `servers.membership_changed.v1` | `discordia.notifications.membership.v1` | Mantiene `membership_read_scopes` |
+| `servers.channel_deleted.v1` | `discordia.notifications.channel-deletion.v1` | Bloquea el canal y luego limpia su estado |
+| `servers.server_deleted.v1` | `discordia.notifications.server-deletion.v1` | Bloquea el servidor y luego purga su estado |
+| `communications.message_mentions_created.v1` | `discordia.notifications.message-mentions.v1` | Registra menciones pendientes e historial, encola avisos push |
+| `communications.direct_message_created.v1` | `discordia.notifications.direct-messages.v1` | Encola avisos push |
+| `communications.private_call_ringing.v1`, `communications.private_call_ring_ended.v1` | `discordia.notifications.private-calls.v1` | Encola o reemplaza el aviso push de timbre |
+| `users.session_revoked.v1` | `discordia.notifications.session-revocations.v1` | Elimina los dispositivos push de la sesión revocada |
+| `users.password_recovery_requested.v1` | `discordia.notifications.recovery-email.v1` | Guarda un job de email de recuperación |
 
-Every queue dead-letters to `discordia.dead-letter` with the routing key
-`<queue>.failed`, which is bound to the durable queue `<queue>.dlq`. Listeners
-acknowledge a delivery only after their handler returns. The recovery queue and
-its listener exist only while `RECOVERY_EMAIL_ENABLED` is true; the other eight
-listeners always run, and direct-message and private-call intake records
-nothing while push is disabled. Queue names and bindings are declared in the
-`*MessagingConfiguration.kt` files of
-[`config`](../src/main/kotlin/org/discordia/notifications/config/); the
-listeners are in
-[`messaging`](../src/main/kotlin/org/discordia/notifications/messaging/); the
-type names are in
+Cada cola envía a dead-letter hacia `discordia.dead-letter` con la routing key
+`<queue>.failed`, que está enlazada a la cola duradera `<queue>.dlq`. Los listeners
+confirman una entrega solo después de que su handler retorna. La cola de recuperación y
+su listener existen solo mientras `RECOVERY_EMAIL_ENABLED` es true; los otros ocho
+listeners corren siempre, y la ingesta de mensajes directos y de llamadas privadas no registra
+nada mientras push está deshabilitado. Los nombres de colas y los bindings se declaran en los
+archivos `*MessagingConfiguration.kt` de
+[`config`](../src/main/kotlin/org/discordia/notifications/config/); los
+listeners están en
+[`messaging`](../src/main/kotlin/org/discordia/notifications/messaging/); los
+nombres de tipos están en
 [`EventEnvelope.kt`](../src/main/kotlin/org/discordia/notifications/contract/EventEnvelope.kt).
-Retry schedules and duplicate handling are described in the README sections
-[Events and JSON](../README.md#events-and-json),
-[Password-recovery email](../README.md#password-recovery-email) and
-[Push notifications](../README.md#push-notifications).
+Los calendarios de reintento y el manejo de duplicados se describen en las secciones del README
+[Eventos y JSON](../README.md#eventos-y-json),
+[Email de recuperación de contraseña](../README.md#email-de-recuperación-de-contraseña) y
+[Notificaciones push](../README.md#notificaciones-push).
 
-## Events published
+## Eventos publicados
 
-| Event type and routing key | Exchange | How it is sent |
+| Tipo de evento y routing key | Exchange | Cómo se envía |
 | --- | --- | --- |
-| `notifications.unread.changed.v1`, `notifications.unread.checkpoint.v1` | `discordia.notifications.unread` (durable topic, declared here) | Persistent, from `unread_publication_outbox`, by one publisher thread; only while `UNREAD_LIVE_ENABLED` is true |
-| `notifications.channel_state_deleted.v1` | `discordia.events` | From `channel_deletion_acks`, after the channel's state is cleaned |
-| `notifications.server_state_deleted.v1` | `discordia.events` | From `server_deletions`, after every owned projection of the server is gone |
-| `notifications.live_dispatch.v1` | `discordia.events` | Non-persistent cue sent after the mention transaction commits; no outbox, at most 20 recipients per message |
+| `notifications.unread.changed.v1`, `notifications.unread.checkpoint.v1` | `discordia.notifications.unread` (topic duradero, declarado acá) | Persistente, desde `unread_publication_outbox`, por un único hilo publisher; solo mientras `UNREAD_LIVE_ENABLED` es true |
+| `notifications.channel_state_deleted.v1` | `discordia.events` | Desde `channel_deletion_acks`, después de que se limpia el estado del canal |
+| `notifications.server_state_deleted.v1` | `discordia.events` | Desde `server_deletions`, después de que ya no queda ninguna proyección propia del servidor |
+| `notifications.live_dispatch.v1` | `discordia.events` | Señal no persistente enviada después de que la transacción de la mención hace commit; sin outbox, como máximo 20 destinatarios por mensaje |
 
-The outbox-backed publications are marked published only after a RabbitMQ
-publisher confirmation, so a crash can resend the same stored event ID and
-consumers must deduplicate. At `origin/main` the consumers are Communications
-for the unread exchange and the live cue (`app/integrations/unread.py` and
-`app/integrations/live_events.py` in `discordia-communications`) and Servers
-for the two acknowledgements (`app/modules/community/community_events.py` in
+Las publicaciones respaldadas por outbox se marcan como publicadas solo después de una confirmación
+del publisher de RabbitMQ, así que un crash puede reenviar el mismo ID de evento almacenado y
+los consumers tienen que deduplicar. En `origin/main` los consumers son Communications
+para el exchange de no leídos y la señal en vivo (`app/integrations/unread.py` y
+`app/integrations/live_events.py` en `discordia-communications`) y Servers
+para las dos confirmaciones (`app/modules/community/community_events.py` en
 `discordia-servers`). Publishers:
 [`RabbitUnreadPublicationPublisher.kt`](../src/main/kotlin/org/discordia/notifications/messaging/RabbitUnreadPublicationPublisher.kt),
 [`RabbitChannelStateDeletedPublisher.kt`](../src/main/kotlin/org/discordia/notifications/messaging/RabbitChannelStateDeletedPublisher.kt),
 [`RabbitServerStateDeletedPublisher.kt`](../src/main/kotlin/org/discordia/notifications/messaging/RabbitServerStateDeletedPublisher.kt)
-and
+y
 [`RabbitHistoryLiveCues.kt`](../src/main/kotlin/org/discordia/notifications/messaging/RabbitHistoryLiveCues.kt).
 
-## HTTP endpoints
+## Endpoints HTTP
 
-### Public routes
+### Rutas públicas
 
-Clients reach these routes only through Kong, which routes
-`/api/v1/notifications` to this service (`config/kong.yaml` in
-`discordia-gateway`). Each route exists only while its feature gate is true
-(`@ConditionalOnProperty` on its controller).
+Los clientes llegan a estas rutas solo a través de Kong, que enruta
+`/api/v1/notifications` a este servicio (`config/kong.yaml` en
+`discordia-gateway`). Cada ruta existe solo mientras su feature gate es true
+(`@ConditionalOnProperty` en su controller).
 
-| Method and path | Feature gate | README section |
+| Método y ruta | Feature gate | Sección del README |
 | --- | --- | --- |
-| `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` | `CHANNEL_READ_ENABLED` | [Per-channel mark-read](../README.md#per-channel-mark-read) |
-| `POST /api/v1/notifications/read-all` | `CHANNEL_READ_ENABLED` and `CHANNEL_UNREAD_ENABLED` | [Global mark-all read](../README.md#global-mark-all-read) |
-| `GET /api/v1/notifications/servers/{server_id}/unread` | `CHANNEL_UNREAD_ENABLED` | [Per-server unread snapshot](../README.md#per-server-unread-snapshot) |
-| `PUT /api/v1/notifications/servers/{server_id}/mute`, `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/mute` | `CHANNEL_UNREAD_ENABLED` | [Personal notification muting](../README.md#personal-notification-muting) |
-| `PUT /api/v1/notifications/servers/{server_id}/preference`, `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/preference` | `CHANNEL_UNREAD_ENABLED` | [Personal notification preferences](../README.md#personal-notification-preferences) |
-| `GET /api/v1/notifications/history` | `CHANNEL_UNREAD_ENABLED` | [Recent mention history](../README.md#recent-mention-history) |
-| `GET /api/v1/notifications/push/settings`, `PUT /api/v1/notifications/push/settings` | `PUSH_NOTIFICATIONS_ENABLED` | [Push notifications](../README.md#push-notifications) |
-| `PUT /api/v1/notifications/push/devices/{installation_id}`, `DELETE /api/v1/notifications/push/devices/{installation_id}` | `PUSH_NOTIFICATIONS_ENABLED` | [Push notifications](../README.md#push-notifications) |
+| `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` | `CHANNEL_READ_ENABLED` | [Marcado como leído por canal](../README.md#marcado-como-leído-por-canal) |
+| `POST /api/v1/notifications/read-all` | `CHANNEL_READ_ENABLED` y `CHANNEL_UNREAD_ENABLED` | [Marcado global de todo como leído](../README.md#marcado-global-de-todo-como-leído) |
+| `GET /api/v1/notifications/servers/{server_id}/unread` | `CHANNEL_UNREAD_ENABLED` | [Snapshot de no leídos por servidor](../README.md#snapshot-de-no-leídos-por-servidor) |
+| `PUT /api/v1/notifications/servers/{server_id}/mute`, `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/mute` | `CHANNEL_UNREAD_ENABLED` | [Silenciado personal de notificaciones](../README.md#silenciado-personal-de-notificaciones) |
+| `PUT /api/v1/notifications/servers/{server_id}/preference`, `PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/preference` | `CHANNEL_UNREAD_ENABLED` | [Preferencias personales de notificaciones](../README.md#preferencias-personales-de-notificaciones) |
+| `GET /api/v1/notifications/history` | `CHANNEL_UNREAD_ENABLED` | [Historial de menciones recientes](../README.md#historial-de-menciones-recientes) |
+| `GET /api/v1/notifications/push/settings`, `PUT /api/v1/notifications/push/settings` | `PUSH_NOTIFICATIONS_ENABLED` | [Notificaciones push](../README.md#notificaciones-push) |
+| `PUT /api/v1/notifications/push/devices/{installation_id}`, `DELETE /api/v1/notifications/push/devices/{installation_id}` | `PUSH_NOTIFICATIONS_ENABLED` | [Notificaciones push](../README.md#notificaciones-push) |
 
-Two checks protect them
+Dos chequeos las protegen
 ([`GatewayServiceAuthFilter.kt`](../src/main/kotlin/org/discordia/notifications/config/GatewayServiceAuthFilter.kt)
-and the controllers):
+y los controllers):
 
-1. When the Gateway boundary is enabled, every request under `/api/v1/` must
-   carry the Gateway credential in the configured header (default name
-   `X-Discordia-Gateway-Authorization`). The comparison is constant-time and a
-   miss returns `401` with code `invalid_gateway`. The `production` profile
-   enables the boundary; it is off by default.
-2. The caller is the canonical UUID in `X-Discordia-User-Id`, which Kong
-   injects after Users validated the session. Device registration also
-   requires `X-Discordia-Session-Id`. A missing or malformed value returns
-   `401`. No route reads identity from the body or the path.
+1. Cuando la frontera del Gateway está habilitada, toda solicitud bajo `/api/v1/` tiene que
+   llevar la credencial del Gateway en el header configurado (nombre por defecto
+   `X-Discordia-Gateway-Authorization`). La comparación es de tiempo constante y una
+   discrepancia devuelve `401` con el código `invalid_gateway`. El perfil `production`
+   habilita la frontera; está apagada por defecto.
+2. El llamador es el UUID canónico en `X-Discordia-User-Id`, que Kong
+   inyecta después de que Users validó la sesión. El registro de dispositivos también
+   requiere `X-Discordia-Session-Id`. Un valor ausente o mal formado devuelve
+   `401`. Ninguna ruta lee la identidad desde el cuerpo ni desde la ruta.
 
-### Internal routes
+### Rutas internas
 
-Notifications exposes no `/internal` route. Other services reach it only
-through the events above.
+Notifications no expone ninguna ruta `/internal`. Los otros servicios llegan a él solo
+mediante los eventos anteriores.
 
-### Outbound calls
+### Llamadas salientes
 
-| Target | Call | Used by |
+| Destino | Llamada | Usada por |
 | --- | --- | --- |
-| Servers | `POST` to `SERVERS_BASE_URL` + `SERVERS_CHANNEL_ACCESS_PATH` (default `/internal/v1/channel-access-decisions`) | Mark-read (one channel) and, paged, the unread snapshot, mark-all, history, mutes and preferences |
-| Communications | `POST` to `COMMUNICATIONS_BASE_URL` + `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` (default `/internal/v1/channel-sequence-validations`) | Mark-read, to confirm the exact sequence |
-| FCM | OAuth token request to the service account's token URI, then `POST .../v1/projects/{project_id}/messages:send` | Push delivery worker |
-| SMTP server | One message per recovery job attempt | Recovery email |
+| Servers | `POST` a `SERVERS_BASE_URL` + `SERVERS_CHANNEL_ACCESS_PATH` (por defecto `/internal/v1/channel-access-decisions`) | Marcado como leído (un canal) y, paginada, el snapshot de no leídos, el marcado de todo como leído, el historial, los silenciados y las preferencias |
+| Communications | `POST` a `COMMUNICATIONS_BASE_URL` + `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` (por defecto `/internal/v1/channel-sequence-validations`) | Marcado como leído, para confirmar la secuencia exacta |
+| FCM | Solicitud de token OAuth a la URI de tokens de la cuenta de servicio, luego `POST .../v1/projects/{project_id}/messages:send` | Worker de entrega push |
+| Servidor SMTP | Un mensaje por intento de job de recuperación | Email de recuperación |
 
-The Servers and Communications calls carry only the service credential, in the
-header named by `CHANNEL_READ_SERVICE_AUTH_HEADER` (default
-`X-Service-Authorization`); no client header is forwarded. They use bounded
-connect and response timeouts and a bounded response size, and each call
-finishes before the database work that depends on it starts. A provider failure
-is a `503` for that request and is not part of readiness
+Las llamadas a Servers y Communications llevan solo la credencial de servicio, en el
+header indicado por `CHANNEL_READ_SERVICE_AUTH_HEADER` (por defecto
+`X-Service-Authorization`); no se reenvía ningún header del cliente. Usan timeouts acotados
+de conexión y de respuesta y un tamaño de respuesta acotado, y cada llamada
+termina antes de que empiece el trabajo de base de datos que depende de ella. Una falla del proveedor
+es un `503` para esa solicitud y no forma parte de la readiness
 ([`ChannelReadHttpAdapters.kt`](../src/main/kotlin/org/discordia/notifications/integration/ChannelReadHttpAdapters.kt),
 [`ChannelReadProperties.kt`](../src/main/kotlin/org/discordia/notifications/config/ChannelReadProperties.kt),
 [`FcmPushSender.kt`](../src/main/kotlin/org/discordia/notifications/integration/FcmPushSender.kt),
 [`SmtpRecoveryEmailSender.kt`](../src/main/kotlin/org/discordia/notifications/integration/SmtpRecoveryEmailSender.kt)).
 
-## Background work
+## Trabajo en segundo plano
 
-- The unread publisher is one daemon thread, started only while
-  `UNREAD_LIVE_ENABLED` is true
+- El publisher de no leídos es un único hilo daemon, que se inicia solo mientras
+  `UNREAD_LIVE_ENABLED` es true
   ([`UnreadPublicationConfiguration.kt`](../src/main/kotlin/org/discordia/notifications/config/UnreadPublicationConfiguration.kt)).
-  Writers record into the outbox whether or not it runs.
-- Push delivery, recovery-email retry, channel-deletion cleanup and
-  server-deletion cleanup each run on their own thread through
+  Los escritores registran en el outbox corra o no.
+- La entrega push, el reintento del email de recuperación, la limpieza por eliminación de canales y la
+  limpieza por eliminación de servidores corren cada uno en su propio hilo mediante
   [`SignalledWorkLoop.kt`](../src/main/kotlin/org/discordia/notifications/messaging/SignalledWorkLoop.kt):
-  a short cadence for 60 seconds after a reason to expect work, then a wait for
-  the next signal with a sweep every 30 seconds. The push and recovery workers
-  exist only while their feature is enabled.
-- History expiry is a `@Scheduled` task with a five-second fixed delay
+  una cadencia corta durante 60 segundos después de un motivo para esperar trabajo, y luego una espera de
+  la siguiente señal con un barrido cada 30 segundos. Los workers de push y de recuperación
+  existen solo mientras su funcionalidad está habilitada.
+- El vencimiento del historial es una tarea `@Scheduled` con una demora fija de cinco segundos
   ([`NotificationHistoryExpiry.kt`](../src/main/kotlin/org/discordia/notifications/application/NotificationHistoryExpiry.kt)).
 
-The database tables are the record of pending work, so every worker resumes
-after a restart. See [Background workers](../README.md#background-workers).
+Las tablas de la base de datos son el registro del trabajo pendiente, así que cada worker retoma
+después de un reinicio. Consultá [Workers en segundo plano](../README.md#workers-en-segundo-plano).
 
-## Health and readiness
+## Salud y readiness
 
 [`HealthController.kt`](../src/main/kotlin/org/discordia/notifications/controller/HealthController.kt)
-serves two public probes that return `200 {"status":"ok"}` or
+sirve dos sondas públicas que devuelven `200 {"status":"ok"}` o
 `503 {"status":"unavailable"}`:
 
-- `GET /livez` reports the Actuator liveness group and checks no dependency.
-- `GET /readyz` evaluates the Actuator readiness group within
-  `HEALTH_READINESS_TIMEOUT_SECONDS`; a timeout is `503`.
+- `GET /livez` informa el grupo de liveness de Actuator y no verifica ninguna dependencia.
+- `GET /readyz` evalúa el grupo de readiness de Actuator dentro de
+  `HEALTH_READINESS_TIMEOUT_SECONDS`; un timeout es `503`.
 
-The readiness group is listed in
-[`application.yaml`](../src/main/resources/application.yaml) and implemented in
+El grupo de readiness está listado en
+[`application.yaml`](../src/main/resources/application.yaml) e implementado en
 [`health`](../src/main/kotlin/org/discordia/notifications/health/):
 
-- `schema`: PostgreSQL answers, Flyway versions 1 to 9 succeeded, and the
-  fifteen tables above and the required indexes exist.
-- `rabbit`: a new, bounded, authenticated RabbitMQ connection opens.
-- `mail`: an SMTP greeting-and-quit exchange succeeds. Reported as up while
-  recovery email is disabled.
-- Eight listener indicators (channel activity, channel deletion, server
-  deletion, membership, mentions, direct messages, private calls, session
-  revocations): each listener is running with at least one active consumer.
-- `recoveryEmailListener`: the same check while recovery email is enabled;
-  reported as up while it is disabled.
+- `schema`: PostgreSQL responde, las versiones 1 a 9 de Flyway se aplicaron con éxito, y
+  existen las quince tablas anteriores y los índices requeridos.
+- `rabbit`: se abre una conexión nueva, acotada y autenticada a RabbitMQ.
+- `mail`: un intercambio SMTP de saludo y quit tiene éxito. Se informa como activo mientras
+  el email de recuperación está deshabilitado.
+- Ocho indicadores de listeners (actividad de canal, eliminación de canales, eliminación de
+  servidores, membresía, menciones, mensajes directos, llamadas privadas, revocación de
+  sesiones): cada listener está corriendo con al menos un consumer activo.
+- `recoveryEmailListener`: el mismo chequeo mientras el email de recuperación está habilitado;
+  se informa como activo mientras está deshabilitado.
 
-Servers, Communications and FCM are not in the readiness group. Shutdown is
-graceful. See [Health](../README.md#health).
+Servers, Communications y FCM no están en el grupo de readiness. El apagado es
+ordenado. Consultá [Salud](../README.md#salud).
 
-## Configuration
+## Configuración
 
-[`application.yaml`](../src/main/resources/application.yaml) is the complete
-list of environment variables; [`.env.example`](../.env.example) covers a
-subset of them. Defaults and meanings are in the README
-[Configuration](../README.md#configuration) table. Variables marked *secret*
-are supplied only at runtime and have no usable committed value.
+[`application.yaml`](../src/main/resources/application.yaml) es la lista completa
+de variables de entorno; [`.env.example`](../.env.example) cubre un
+subconjunto. Los valores por defecto y sus significados están en la tabla
+[Configuración](../README.md#configuración) del README. Las variables marcadas como *secret*
+se proveen solo en runtime y no tienen ningún valor utilizable commiteado.
 
-| Area | Variables |
+| Área | Variables |
 | --- | --- |
-| HTTP server | `SERVER_ADDRESS`, `SERVER_PORT` (the container entrypoint falls back to `PORT`), `SPRING_PROFILES_ACTIVE` |
-| Gateway boundary | `GATEWAY_SERVICE_AUTH_ENABLED`, `GATEWAY_SERVICE_AUTH_HEADER`, `GATEWAY_SERVICE_AUTH_CREDENTIAL` (*secret*) |
-| PostgreSQL runtime | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` (*secret*), `DATABASE_CONNECT_TIMEOUT_SECONDS`, `DATABASE_SOCKET_TIMEOUT_SECONDS`, `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, `DATABASE_POOL_VALIDATION_TIMEOUT_MS`, `DATABASE_POOL_MAX_SIZE` |
-| PostgreSQL migration | `DATABASE_MIGRATION_USER`, `DATABASE_MIGRATION_PASSWORD` (*secret*), `DATABASE_RUNTIME_ROLE` |
+| Servidor HTTP | `SERVER_ADDRESS`, `SERVER_PORT` (el entrypoint del contenedor usa `PORT` como respaldo), `SPRING_PROFILES_ACTIVE` |
+| Frontera del Gateway | `GATEWAY_SERVICE_AUTH_ENABLED`, `GATEWAY_SERVICE_AUTH_HEADER`, `GATEWAY_SERVICE_AUTH_CREDENTIAL` (*secret*) |
+| PostgreSQL de runtime | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` (*secret*), `DATABASE_CONNECT_TIMEOUT_SECONDS`, `DATABASE_SOCKET_TIMEOUT_SECONDS`, `DATABASE_POOL_CONNECTION_TIMEOUT_MS`, `DATABASE_POOL_VALIDATION_TIMEOUT_MS`, `DATABASE_POOL_MAX_SIZE` |
+| PostgreSQL de migración | `DATABASE_MIGRATION_USER`, `DATABASE_MIGRATION_PASSWORD` (*secret*), `DATABASE_RUNTIME_ROLE` |
 | RabbitMQ | `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` (*secret*), `RABBITMQ_VIRTUAL_HOST`, `RABBITMQ_CONNECTION_TIMEOUT_SECONDS`, `RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS`, `SPRING_RABBITMQ_SSL_ENABLED` |
 | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` (*secret*), `SMTP_CONNECTION_TIMEOUT_MS`, `SMTP_READ_TIMEOUT_MS`, `SMTP_WRITE_TIMEOUT_MS` |
-| Read progress and unread | `CHANNEL_READ_ENABLED`, `CHANNEL_UNREAD_ENABLED`, `CHANNEL_UNREAD_DEADLINE_SECONDS`, `SERVERS_BASE_URL`, `SERVERS_CHANNEL_ACCESS_PATH`, `COMMUNICATIONS_BASE_URL`, `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH`, `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS`, `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`, `CHANNEL_READ_MAX_RESPONSE_BYTES`, `CHANNEL_READ_SERVICE_AUTH_HEADER`, `CHANNEL_READ_SERVICE_CREDENTIAL` (*secret*) |
-| Live unread publication | `UNREAD_LIVE_ENABLED` |
-| Recovery email | `RECOVERY_EMAIL_ENABLED`, `RECOVERY_EMAIL_FROM`, `RECOVERY_EMAIL_LINK_BASE_URL`, `RECOVERY_ENVELOPE_KEY_ID`, `RECOVERY_ENVELOPE_KEY` (*secret*), `RECOVERY_EMAIL_LEASE_SECONDS` |
+| Progreso de lectura y no leídos | `CHANNEL_READ_ENABLED`, `CHANNEL_UNREAD_ENABLED`, `CHANNEL_UNREAD_DEADLINE_SECONDS`, `SERVERS_BASE_URL`, `SERVERS_CHANNEL_ACCESS_PATH`, `COMMUNICATIONS_BASE_URL`, `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH`, `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS`, `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`, `CHANNEL_READ_MAX_RESPONSE_BYTES`, `CHANNEL_READ_SERVICE_AUTH_HEADER`, `CHANNEL_READ_SERVICE_CREDENTIAL` (*secret*) |
+| Publicación de no leídos en vivo | `UNREAD_LIVE_ENABLED` |
+| Email de recuperación | `RECOVERY_EMAIL_ENABLED`, `RECOVERY_EMAIL_FROM`, `RECOVERY_EMAIL_LINK_BASE_URL`, `RECOVERY_ENVELOPE_KEY_ID`, `RECOVERY_ENVELOPE_KEY` (*secret*), `RECOVERY_EMAIL_LEASE_SECONDS` |
 | Push | `PUSH_NOTIFICATIONS_ENABLED`, `FCM_SERVICE_ACCOUNT_BASE64` (*secret*) |
-| Health | `HEALTH_READINESS_TIMEOUT_SECONDS` |
+| Salud | `HEALTH_READINESS_TIMEOUT_SECONDS` |
 
-The `production` profile
+El perfil `production`
 ([`application-production.yaml`](../src/main/resources/application-production.yaml))
-enables the Gateway boundary and removes the local defaults of
-`SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL` and
-`RECOVERY_EMAIL_LINK_BASE_URL`, so those three and
-`GATEWAY_SERVICE_AUTH_CREDENTIAL` must be set. Invalid combinations fail at
-startup through the validated properties classes in
+habilita la frontera del Gateway y elimina los valores locales por defecto de
+`SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL` y
+`RECOVERY_EMAIL_LINK_BASE_URL`, así que esas tres y
+`GATEWAY_SERVICE_AUTH_CREDENTIAL` tienen que estar definidas. Las combinaciones inválidas fallan en
+el arranque a través de las clases de propiedades validadas en
 [`config`](../src/main/kotlin/org/discordia/notifications/config/).
 
-## Decisions and contracts
+## Decisiones y contratos
 
-- [ADR 0001](adr/0001-recovery-email-delivery.md): protected password-recovery
-  email delivery.
-- [ADR 0002](adr/0002-server-deletion-purge.md): durable purge for terminal
-  server deletion.
-- [Channel mentions v1](contracts/channel-mentions-v1.md) and
-  [notification preferences v1](contracts/notification-preferences-v1.md),
-  owned by this repository.
-- Contracts owned by Infra:
-  [unread notifications](../../discordia-infra/docs/contracts/unread-notifications-v1.md)
-  with [ADR 0006](../../discordia-infra/docs/adr/0006-live-unread-notifications.md),
-  [notification muting](../../discordia-infra/docs/contracts/notification-muting-v1.md),
-  [notification history](../../discordia-infra/docs/contracts/notification-history-v1.md),
-  [push notifications](../../discordia-infra/docs/contracts/push-notifications-v1.md)
-  and the
-  [realtime gateway](../../discordia-infra/docs/contracts/realtime-gateway-v1.md)
-  that relays the live cue.
-- Canonical event examples used by the tests are under
+- [ADR 0001](adr/0001-recovery-email-delivery.md): entrega protegida del email de recuperación
+  de contraseña.
+- [ADR 0002](adr/0002-server-deletion-purge.md): purga duradera ante la eliminación terminal
+  de un servidor.
+- [Menciones de canal v1](contracts/channel-mentions-v1.md) y
+  [preferencias de notificaciones v1](contracts/notification-preferences-v1.md),
+  propiedad de este repositorio.
+- Contratos propiedad de Infra:
+  [notificaciones de no leídos](../../discordia-infra/docs/contracts/unread-notifications-v1.md)
+  con el [ADR 0006](../../discordia-infra/docs/adr/0006-live-unread-notifications.md),
+  [silenciado de notificaciones](../../discordia-infra/docs/contracts/notification-muting-v1.md),
+  [historial de notificaciones](../../discordia-infra/docs/contracts/notification-history-v1.md),
+  [notificaciones push](../../discordia-infra/docs/contracts/push-notifications-v1.md)
+  y el
+  [gateway en tiempo real](../../discordia-infra/docs/contracts/realtime-gateway-v1.md)
+  que retransmite la señal en vivo.
+- Los ejemplos canónicos de eventos que usan los tests están en
   [`src/test/resources/contracts`](../src/test/resources/contracts/).

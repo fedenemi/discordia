@@ -1,313 +1,313 @@
 # discordia-notifications
 
-Notifications contains the V1–V9 PostgreSQL persistence model, strict versioned
-event contracts, the bounded Spring Boot platform foundation, channel-activity, mention
-and membership event projections, monotonic per-channel read progress, protected
-password-recovery email delivery, FCM push notices for mentions, direct messages and
-ringing private calls,
-and a transactional outbox for live unread invalidations. Channel and server deletion requests fence new activity and reads
-before bounded cleanup and durable completion acknowledgements.
-The [architecture document](docs/architecture.md) maps the modules, owned data, events, endpoints, readiness and configuration.
+Notifications contiene el modelo de persistencia PostgreSQL V1–V9, contratos de
+eventos estrictos y versionados, la base acotada de la plataforma Spring Boot, proyecciones de eventos de actividad de canal, de mención
+y de membresía, progreso de lectura monotónico por canal, entrega protegida de emails de
+recuperación de contraseña, avisos push FCM para menciones, mensajes directos y
+llamadas privadas que están sonando,
+y un outbox transaccional para invalidaciones en vivo de no leídos. Las solicitudes de eliminación de canales y servidores bloquean la nueva actividad y las lecturas
+antes de una limpieza acotada y de confirmaciones duraderas de finalización.
+El [documento de arquitectura](docs/architecture.md) describe los módulos, los datos propios, los eventos, los endpoints, la readiness y la configuración.
 
-## Requirements
+## Requisitos
 
 - Java 25
-- PostgreSQL 17 or newer
+- PostgreSQL 17 o superior
 - RabbitMQ 4
-- An SMTP server when recovery-email delivery is enabled
+- Un servidor SMTP cuando la entrega de emails de recuperación está habilitada
 
-## Configuration
+## Configuración
 
-Spring Boot reads environment variables supplied by the process; it does not
-load `.env` files automatically. Start from [.env.example](.env.example).
+Spring Boot lee las variables de entorno que provee el proceso; no
+carga archivos `.env` automáticamente. Partí de [.env.example](.env.example).
 
-| Setting | Default | Purpose |
+| Variable | Valor por defecto | Propósito |
 | --- | --- | --- |
-| `DATABASE_CONNECT_TIMEOUT_SECONDS` | `2` | PostgreSQL connection bound |
-| `DATABASE_SOCKET_TIMEOUT_SECONDS` | `2` | PostgreSQL socket bound |
-| `DATABASE_POOL_CONNECTION_TIMEOUT_MS` | `2000` | Hikari acquisition bound |
-| `DATABASE_POOL_VALIDATION_TIMEOUT_MS` | `1000` | Hikari validation bound |
-| `DATABASE_POOL_MAX_SIZE` | `10` | Hikari maximum pool size |
-| `RABBITMQ_CONNECTION_TIMEOUT_SECONDS` | `2` | RabbitMQ TCP connection bound |
-| `RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS` | `2` | Fresh readiness handshake bound |
-| `SPRING_RABBITMQ_SSL_ENABLED` | `false` | Enables broker TLS for runtime listeners and the readiness probe |
-| `SMTP_CONNECTION_TIMEOUT_MS` | `2000` | SMTP connection bound |
-| `SMTP_READ_TIMEOUT_MS` | `2000` | SMTP greeting/response bound |
-| `SMTP_WRITE_TIMEOUT_MS` | `2000` | SMTP command bound |
-| `HEALTH_READINESS_TIMEOUT_SECONDS` | `2` | Overall `/readyz` deadline |
-| `SERVERS_BASE_URL` | `http://servers:8000` | Request-time Servers provider base URL |
-| `COMMUNICATIONS_BASE_URL` | `http://communications:8000` | Request-time Communications provider base URL |
-| `CHANNEL_READ_ENABLED` | `false` | Enables authenticated read progress; together with `CHANNEL_UNREAD_ENABLED`, enables global mark-all |
-| `CHANNEL_UNREAD_ENABLED` | `false` | Enables the authenticated per-server unread snapshot; together with `CHANNEL_READ_ENABLED`, enables global mark-all |
-| `CHANNEL_UNREAD_DEADLINE_SECONDS` | `4` | Overall bound for the complete paged Servers visibility operation |
-| `UNREAD_LIVE_ENABLED` | `false` | Enables unread publication and checkpoints; transactional outbox writes remain active while disabled |
-| `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Servers access-decision path |
-| `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Communications exact-sequence path |
-| `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS` | `2` | Channel-read provider connect bound |
-| `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS` | `2` | Channel-read provider response bound |
-| `CHANNEL_READ_MAX_RESPONSE_BYTES` | `16384` | Maximum provider response body |
-| `CHANNEL_READ_SERVICE_AUTH_HEADER` | `X-Service-Authorization` | Configured internal auth header |
-| `CHANNEL_READ_SERVICE_CREDENTIAL` | empty | Runtime-only internal auth credential |
-| `CHANNEL_READ_RETRY_MAX_ATTEMPTS` | `3` | Attempts per provider read, counting the first (1–10); `1` turns retries off |
-| `CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS` | `100` | Upper bound of the wait before the first retry; doubles for each later retry |
-| `CHANNEL_READ_RETRY_MAX_BACKOFF_MS` | `1000` | Largest upper bound a retry wait can reach; not below the initial backoff |
-| `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` | `5` | Consecutive transient failures that open one provider's circuit breaker (1–1000) |
-| `CHANNEL_READ_BREAKER_OPEN_SECONDS` | `10` | Time an open breaker rejects calls before it lets one trial call through |
-| `RECOVERY_EMAIL_ENABLED` | `false` | Enables protected recovery consumption and SMTP delivery |
-| `RECOVERY_EMAIL_FROM` | empty | Sender mailbox required while recovery delivery is enabled |
-| `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | Client entry URL placed before the protected link fragment |
-| `RECOVERY_ENVELOPE_KEY_ID` | empty | Expected version-one dedicated key identifier |
-| `RECOVERY_ENVELOPE_KEY` | empty | Runtime-only 32-byte unpadded-Base64URL AES key |
-| `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Ownership bound for each recovery delivery attempt |
-| `PUSH_NOTIFICATIONS_ENABLED` | `false` | Enables push routes, push intake and the FCM delivery worker |
-| `FCM_SERVICE_ACCOUNT_BASE64` | empty | Runtime-only Base64 Firebase service-account JSON; required while push is enabled |
-| `LOG_LEVEL` | `INFO` | Root log level: `DEBUG`, `INFO`, `WARNING` or `ERROR`; any other value stops the startup |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | Base URL of an OTLP/HTTP collector; tracing is off while it is unset |
-| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Runtime-only `key=value` pairs, comma-separated, sent with every export |
-| `OTEL_SERVICE_NAME` | `discordia-notifications` | `service.name` of the exported spans |
-| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Standard sampler name |
-| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | Share of new traces the ratio sampler keeps |
+| `DATABASE_CONNECT_TIMEOUT_SECONDS` | `2` | Límite de conexión a PostgreSQL |
+| `DATABASE_SOCKET_TIMEOUT_SECONDS` | `2` | Límite del socket de PostgreSQL |
+| `DATABASE_POOL_CONNECTION_TIMEOUT_MS` | `2000` | Límite de adquisición de Hikari |
+| `DATABASE_POOL_VALIDATION_TIMEOUT_MS` | `1000` | Límite de validación de Hikari |
+| `DATABASE_POOL_MAX_SIZE` | `10` | Tamaño máximo del pool de Hikari |
+| `RABBITMQ_CONNECTION_TIMEOUT_SECONDS` | `2` | Límite de conexión TCP a RabbitMQ |
+| `RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS` | `2` | Límite del handshake nuevo de readiness |
+| `SPRING_RABBITMQ_SSL_ENABLED` | `false` | Habilita TLS hacia el broker para los listeners de runtime y la sonda de readiness |
+| `SMTP_CONNECTION_TIMEOUT_MS` | `2000` | Límite de conexión SMTP |
+| `SMTP_READ_TIMEOUT_MS` | `2000` | Límite del saludo/respuesta SMTP |
+| `SMTP_WRITE_TIMEOUT_MS` | `2000` | Límite de comandos SMTP |
+| `HEALTH_READINESS_TIMEOUT_SECONDS` | `2` | Plazo total de `/readyz` |
+| `SERVERS_BASE_URL` | `http://servers:8000` | URL base del proveedor Servers consultado en tiempo de solicitud |
+| `COMMUNICATIONS_BASE_URL` | `http://communications:8000` | URL base del proveedor Communications consultado en tiempo de solicitud |
+| `CHANNEL_READ_ENABLED` | `false` | Habilita el progreso de lectura autenticado; junto con `CHANNEL_UNREAD_ENABLED`, habilita el marcado global de todo como leído |
+| `CHANNEL_UNREAD_ENABLED` | `false` | Habilita el snapshot autenticado de no leídos por servidor; junto con `CHANNEL_READ_ENABLED`, habilita el marcado global de todo como leído |
+| `CHANNEL_UNREAD_DEADLINE_SECONDS` | `4` | Límite total de la operación paginada completa de visibilidad contra Servers |
+| `UNREAD_LIVE_ENABLED` | `false` | Habilita la publicación de no leídos y los checkpoints; las escrituras al outbox transaccional siguen activas mientras está deshabilitada |
+| `SERVERS_CHANNEL_ACCESS_PATH` | `/internal/v1/channel-access-decisions` | Ruta de decisiones de acceso de Servers |
+| `COMMUNICATIONS_COMMITTED_SEQUENCE_PATH` | `/internal/v1/channel-sequence-validations` | Ruta de secuencia exacta de Communications |
+| `CHANNEL_READ_CONNECT_TIMEOUT_SECONDS` | `2` | Límite de conexión al proveedor de lectura de canal |
+| `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS` | `2` | Límite de respuesta del proveedor de lectura de canal |
+| `CHANNEL_READ_MAX_RESPONSE_BYTES` | `16384` | Tamaño máximo del cuerpo de respuesta del proveedor |
+| `CHANNEL_READ_SERVICE_AUTH_HEADER` | `X-Service-Authorization` | Header de autenticación interna configurado |
+| `CHANNEL_READ_SERVICE_CREDENTIAL` | vacío | Credencial de autenticación interna, solo en runtime |
+| `CHANNEL_READ_RETRY_MAX_ATTEMPTS` | `3` | Intentos por lectura al proveedor, contando el primero (1–10); `1` desactiva los reintentos |
+| `CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS` | `100` | Cota superior de la espera antes del primer reintento; se duplica en cada reintento posterior |
+| `CHANNEL_READ_RETRY_MAX_BACKOFF_MS` | `1000` | Mayor cota superior que puede alcanzar la espera de un reintento; no menor que el backoff inicial |
+| `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` | `5` | Fallas transitorias consecutivas que abren el circuit breaker de un proveedor (1–1000) |
+| `CHANNEL_READ_BREAKER_OPEN_SECONDS` | `10` | Tiempo durante el cual un breaker abierto rechaza llamadas antes de dejar pasar una llamada de prueba |
+| `RECOVERY_EMAIL_ENABLED` | `false` | Habilita el consumo protegido de recuperación y la entrega SMTP |
+| `RECOVERY_EMAIL_FROM` | vacío | Casilla remitente, obligatoria mientras la entrega de recuperación está habilitada |
+| `RECOVERY_EMAIL_LINK_BASE_URL` | `http://localhost:5173/password-recovery` | URL de entrada del cliente que se antepone al fragmento protegido del link |
+| `RECOVERY_ENVELOPE_KEY_ID` | vacío | Identificador esperado de la clave dedicada de versión uno |
+| `RECOVERY_ENVELOPE_KEY` | vacío | Clave AES de 32 bytes en Base64URL sin padding, solo en runtime |
+| `RECOVERY_EMAIL_LEASE_SECONDS` | `30` | Límite de propiedad de cada intento de entrega de recuperación |
+| `PUSH_NOTIFICATIONS_ENABLED` | `false` | Habilita las rutas push, la ingesta push y el worker de entrega FCM |
+| `FCM_SERVICE_ACCOUNT_BASE64` | vacío | JSON de la cuenta de servicio de Firebase en Base64, solo en runtime; obligatorio mientras push está habilitado |
+| `LOG_LEVEL` | `INFO` | Nivel de log raíz: `DEBUG`, `INFO`, `WARNING` o `ERROR`; cualquier otro valor detiene el arranque |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | sin definir | URL base de un collector OTLP/HTTP; el tracing está apagado mientras no esté definida |
+| `OTEL_EXPORTER_OTLP_HEADERS` | sin definir | Pares `key=value` separados por comas, solo en runtime, enviados en cada exportación |
+| `OTEL_SERVICE_NAME` | `discordia-notifications` | `service.name` de los spans exportados |
+| `OTEL_TRACES_SAMPLER` | `parentbased_traceidratio` | Nombre estándar del sampler |
+| `OTEL_TRACES_SAMPLER_ARG` | `1.0` | Proporción de trazas nuevas que conserva el sampler por ratio |
 
-All timeout and pool values must be positive. `DATABASE_RUNTIME_ROLE` is required
-when the migration profile is active; the API receives only the runtime database
-credentials. `SERVER_ADDRESS` defaults to `127.0.0.1` locally and is set to
-`0.0.0.0` by the adjacent Compose environment.
+Todos los valores de timeout y de pool deben ser positivos. `DATABASE_RUNTIME_ROLE` es obligatorio
+cuando el perfil de migración está activo; la API recibe solo las credenciales
+de base de datos de runtime. `SERVER_ADDRESS` vale `127.0.0.1` por defecto en local y el
+entorno Compose adyacente lo fija en `0.0.0.0`.
 
-Render runs the API with `SPRING_PROFILES_ACTIVE=production`. That profile removes
-the local service URL fallbacks for Servers, Communications, and recovery links;
-set `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL`, and
-`RECOVERY_EMAIL_LINK_BASE_URL` explicitly. Keep `CHANNEL_READ_ENABLED` disabled until
-the Communications producer is deployed and verified with Notifications. The read-only
-`CHANNEL_UNREAD_ENABLED` route may be enabled independently once the Servers visibility provider
-and channel-activity projection are configured and verified.
-The production profile also enables the gateway boundary, so set the runtime-only
-`GATEWAY_SERVICE_AUTH_CREDENTIAL` to the same value Kong uses. Public API traffic
-without that header is rejected; health probes remain public.
+Render ejecuta la API con `SPRING_PROFILES_ACTIVE=production`. Ese perfil elimina
+los valores locales de respaldo de las URLs de Servers, Communications y los links de recuperación;
+definí `SERVERS_BASE_URL`, `COMMUNICATIONS_BASE_URL` y
+`RECOVERY_EMAIL_LINK_BASE_URL` explícitamente. Mantené `CHANNEL_READ_ENABLED` deshabilitado hasta
+que el productor de Communications esté deployado y verificado con Notifications. La ruta de solo lectura
+`CHANNEL_UNREAD_ENABLED` se puede habilitar de forma independiente una vez que el proveedor de visibilidad de Servers
+y la proyección de actividad de canal estén configurados y verificados.
+El perfil de producción también habilita la frontera del gateway, así que definí la variable solo de runtime
+`GATEWAY_SERVICE_AUTH_CREDENTIAL` con el mismo valor que usa Kong. El tráfico de la API pública
+sin ese header se rechaza; las sondas de salud siguen siendo públicas.
 
-## Persistence and migration
+## Persistencia y migración
 
-The six V1 tables and their named constraints, indexes, and runtime grants are
-owned by [V1__notification_schema.sql](src/main/resources/db/migration/V1__notification_schema.sql).
-The additive [V2__unread_publication_outbox.sql](src/main/resources/db/migration/V2__unread_publication_outbox.sql)
-migration adds the durable unread publication outbox. The additive
+Las seis tablas V1 y sus restricciones con nombre, índices y permisos de runtime
+pertenecen a [V1__notification_schema.sql](src/main/resources/db/migration/V1__notification_schema.sql).
+La migración aditiva [V2__unread_publication_outbox.sql](src/main/resources/db/migration/V2__unread_publication_outbox.sql)
+agrega el outbox duradero de publicación de no leídos. La migración aditiva
 [V3__server_deletion_fence.sql](src/main/resources/db/migration/V3__server_deletion_fence.sql)
-migration adds the terminal server fence and its stable acknowledgement outbox.
-Apply all pending migrations before starting the new API; V2 and V3 do not change V1.
-JPA maps them under
+agrega la barrera terminal de servidor y su outbox estable de confirmaciones.
+Aplicá todas las migraciones pendientes antes de iniciar la nueva API; V2 y V3 no modifican V1.
+JPA las mapea bajo
 [`org.discordia.notifications.model`](src/main/kotlin/org/discordia/notifications/model/).
-The API keeps `ddl-auto: validate`, `open-in-view: false`, and Flyway disabled.
+La API mantiene `ddl-auto: validate`, `open-in-view: false` y Flyway deshabilitado.
 
-Run the migration before the API:
+Ejecutá la migración antes de la API:
 
 ```bash
 DATABASE_RUNTIME_ROLE=discordia_notifications_app \
   ./gradlew bootRun --args='--spring.profiles.active=migration'
 ```
 
-The container migration command is `/app/scripts/render-migrate.sh` and must run
-as a separate Render pre-deploy or migration job before the API starts.
+El comando de migración del contenedor es `/app/scripts/render-migrate.sh` y debe ejecutarse
+como un job separado de pre-deploy o de migración en Render antes de que arranque la API.
 
-The migration profile is non-HTTP, uses the migration identity, requires the
-runtime role name, and exits after Flyway completes. The API does not create or
-repair schemas at startup.
+El perfil de migración no es HTTP, usa la identidad de migración, requiere el
+nombre del rol de runtime y termina cuando Flyway finaliza. La API no crea ni
+repara esquemas al arrancar.
 
-## Events and JSON
+## Eventos y JSON
 
-The event DTOs are in
+Los DTOs de eventos están en
 [`org.discordia.notifications.contract`](src/main/kotlin/org/discordia/notifications/contract/).
-Transport names are `snake_case`; UUIDs are canonical strings and timestamps are
-UTC ISO-8601 strings. Scalar coercion, numeric timestamps, duplicate keys,
-trailing JSON, malformed identifiers, and single-value arrays are rejected.
-Unknown properties remain accepted for additive fields within a version. Invalid
-request bodies return safe HTTP 400 Problem Details; unsupported media types return
-415 without exposing parser or binding internals.
+Los nombres de transporte son `snake_case`; los UUIDs son strings canónicos y los timestamps son
+strings ISO-8601 en UTC. Se rechazan la coerción de escalares, los timestamps numéricos, las claves duplicadas,
+el JSON sobrante al final, los identificadores mal formados y los arrays de un único valor.
+Las propiedades desconocidas se siguen aceptando para campos aditivos dentro de una versión. Los cuerpos
+de solicitud inválidos devuelven Problem Details HTTP 400 seguros; los media types no soportados devuelven
+415 sin exponer detalles internos del parser ni del binding.
 
-The implemented channel-activity consumer listens for message-created events on
-the durable RabbitMQ topology. Sequences are transported as positive decimal
-strings such as "7" and remain Long values inside the application. It advances
-channel_activity only when the incoming sequence is greater than the live row's
-high-water mark; duplicate, older, and deleted-channel deliveries are no-ops.
-Malformed or conflicting deliveries go directly to the dead-letter queue, while
-transient processing failures receive three retries with 1s, 2s, and 4s delays.
+El consumer de actividad de canal implementado escucha eventos de mensaje creado en
+la topología duradera de RabbitMQ. Las secuencias se transportan como strings decimales
+positivos, por ejemplo "7", y siguen siendo valores Long dentro de la aplicación. Solo avanza
+channel_activity cuando la secuencia entrante es mayor que la marca máxima de la fila
+viva; las entregas duplicadas, más viejas o de canales eliminados no tienen efecto.
+Las entregas mal formadas o en conflicto van directamente a la dead-letter queue, mientras que
+las fallas transitorias de procesamiento reciben tres reintentos con demoras de 1s, 2s y 4s.
 
-The channel-deletion consumer listens for `servers.channel_deleted.v1` on its
-durable queue with the same dead-letter route and bounded retry schedule. It
-validates the version-one envelope, positive `access_version`, canonical IDs,
-and UTC `Z` timestamps. Before acknowledging a delivery, it commits a terminal
-`channel_activity` tombstone containing the source event ID. An exact replay is
-a no-op; a different server or deletion event for that channel is dead-lettered.
-The tombstone blocks late message activity, per-channel read progress, and
-mark-all progress from restoring state.
+El consumer de eliminación de canales escucha `servers.channel_deleted.v1` en su
+cola duradera con la misma ruta de dead-letter y el mismo calendario acotado de reintentos.
+Valida el sobre de versión uno, `access_version` positivo, IDs canónicos
+y timestamps UTC con `Z`. Antes de confirmar una entrega, hace commit de un tombstone
+terminal en `channel_activity` que contiene el ID del evento de origen. Un replay exacto
+no tiene efecto; un servidor o evento de eliminación distinto para ese canal va a dead-letter.
+El tombstone impide que la actividad tardía de mensajes, el progreso de lectura por canal y
+el progreso de marcar todo como leído restauren estado.
 
-A scheduled worker deletes at most 100 `channel_reads` rows per transaction.
-It scans fenced channels in bounded pages, so one channel's transient cleanup
-failure remains retryable without holding up other channels or completed acks.
-Once none remain, the same transaction clears the activity sequence and message
-timestamp and inserts one pending `channel_deletion_acks` row. The existing
-`received_at` column records cleanup completion and becomes the acknowledgement's
-`completed_at`; it does not record initial request receipt. The publisher uses
-the stored acknowledgement event ID and source deletion event ID, and marks the
-row published only after a bounded RabbitMQ confirm with no unroutable return.
-Nacks, returns, timeouts, and transport uncertainty leave the row pending. A
-crash after broker confirmation but before the status update can republish the
-same event ID, so acknowledgement consumers deduplicate by that stable ID. The
-tombstone and acknowledgement remain stored for replay safety; this lifecycle
-uses the existing V1 schema and adds no migration or runtime setting.
+Un worker programado elimina como máximo 100 filas de `channel_reads` por transacción.
+Recorre los canales bloqueados en páginas acotadas, de modo que una falla transitoria de limpieza
+de un canal sigue siendo reintentable sin frenar a otros canales ni a confirmaciones completadas.
+Cuando no queda ninguna, la misma transacción borra la secuencia de actividad y el timestamp del
+mensaje e inserta una fila pendiente en `channel_deletion_acks`. La columna existente
+`received_at` registra la finalización de la limpieza y se convierte en el
+`completed_at` de la confirmación; no registra la recepción inicial de la solicitud. El publisher usa
+el ID de evento de confirmación almacenado y el ID del evento de eliminación de origen, y marca la
+fila como publicada solo después de un confirm acotado de RabbitMQ sin retorno por no enrutable.
+Los nacks, los retornos, los timeouts y la incertidumbre de transporte dejan la fila pendiente. Un
+crash después de la confirmación del broker pero antes de la actualización de estado puede volver a publicar el
+mismo ID de evento, por lo que los consumers de confirmaciones deduplican por ese ID estable. El
+tombstone y la confirmación quedan almacenados para que los replays sean seguros; este ciclo de vida
+usa el esquema V1 existente y no agrega ninguna migración ni variable de runtime.
 
-The server-deletion consumer listens for the canonical
-`servers.server_deleted.v1` event from Servers on
-`discordia.notifications.server-deletion.v1`. It validates the shared DIS-225
-fixture, including the positive terminal `access_version`, staff requester, and
-UTC request time, then commits a `server_deletions` tombstone before acknowledging
-the broker delivery. An exact replay is a no-op. Reuse of either the server ID or
-source event ID with different immutable data is rejected to
+El consumer de eliminación de servidores escucha el evento canónico
+`servers.server_deleted.v1` de Servers en
+`discordia.notifications.server-deletion.v1`. Valida el fixture compartido de DIS-225,
+incluido el `access_version` terminal positivo, el solicitante staff y la
+hora de solicitud en UTC, y luego hace commit de un tombstone en `server_deletions` antes de confirmar
+la entrega al broker. Un replay exacto no tiene efecto. La reutilización del ID de servidor o del
+ID de evento de origen con datos inmutables diferentes se rechaza hacia
 `discordia.notifications.server-deletion.v1.dlq`.
 
-Every activity, membership, channel-deletion, channel-read, and mark-all writer
-takes the same transaction-scoped server advisory lock before its narrower locks
-and checks the terminal tombstone. This makes an event that commits before the
-fence eligible for later cleanup, while an event that observes the committed
-fence cannot recreate state. The unread publisher excludes fenced servers from
-new publication scans. The server tombstone is intentionally permanent; there is
-no restore operation.
+Cada escritor de actividad, membresía, eliminación de canal, lectura de canal y marcado de todo como leído
+toma el mismo advisory lock de servidor con alcance de transacción antes de sus locks más específicos
+y verifica el tombstone terminal. Así, un evento que hace commit antes de la
+barrera queda habilitada para la limpieza posterior, mientras que un evento que observa la barrera
+ya commiteada no puede recrear estado. El publisher de no leídos excluye los servidores con barrera de
+los nuevos recorridos de publicación. El tombstone de servidor es intencionalmente permanente; no existe
+una operación de restauración.
 
-A scheduled worker purges `channel_reads`, channel-deletion acknowledgements,
-`channel_activity`, membership scopes, and unread-publication rows in FK-safe
-batches of at most 100 rows per transaction. It never accesses another service's
-database. Cleanup for one server does not block another server, and the worker
-resumes from PostgreSQL after a process restart. Only after every owned projection
-is absent does the same transaction make the stable acknowledgement eligible for
-publication as `notifications.server_state_deleted.v1`. Its payload contains
-`server_id`, the exact deletion `source_event_id`, and `completed_at`. Publisher
-nacks, returns, timeouts, and crash uncertainty keep the same acknowledgement ID
-pending, so Servers can deduplicate at-least-once delivery.
+Un worker programado purga `channel_reads`, las confirmaciones de eliminación de canales,
+`channel_activity`, los alcances de membresía y las filas de publicación de no leídos en lotes
+seguros respecto de las FK, de como máximo 100 filas por transacción. Nunca accede a la base de datos
+de otro servicio. La limpieza de un servidor no bloquea a otro servidor, y el worker
+retoma desde PostgreSQL después de un reinicio del proceso. Solo cuando ya no queda ninguna proyección propia
+la misma transacción habilita la confirmación estable para su
+publicación como `notifications.server_state_deleted.v1`. Su payload contiene
+`server_id`, el `source_event_id` exacto de la eliminación y `completed_at`. Los nacks
+del publisher, los retornos, los timeouts y la incertidumbre por crash mantienen pendiente el mismo ID de confirmación,
+de modo que Servers puede deduplicar la entrega at-least-once.
 
-The canonical request and acknowledgement examples are
+Los ejemplos canónicos de solicitud y de confirmación son
 [server-deleted.json](src/test/resources/contracts/dis-227/server-deleted.json)
-and
+y
 [server-state-deleted.json](src/test/resources/contracts/dis-227/server-state-deleted.json).
-The concurrency, recovery, ownership, and deployment decisions are recorded in
+Las decisiones de concurrencia, recuperación, propiedad y despliegue están registradas en
 [ADR 0002](docs/adr/0002-server-deletion-purge.md).
 
-The implemented membership consumer listens for
-`servers.membership_changed.v1` on the durable `discordia.events` exchange
-through `discordia.notifications.membership.v1`. Failed deliveries use
-`discordia.notifications.membership.v1.dlq` through the shared dead-letter
-exchange and failed routing key. Transient failures receive the same bounded 1s,
-2s, and 4s retry schedule.
+El consumer de membresía implementado escucha
+`servers.membership_changed.v1` en el exchange duradero `discordia.events`
+a través de `discordia.notifications.membership.v1`. Las entregas fallidas usan
+`discordia.notifications.membership.v1.dlq` a través del exchange de dead-letter
+compartido y la routing key de fallas. Las fallas transitorias reciben el mismo calendario acotado de
+reintentos de 1s, 2s y 4s.
 
-`access_version` orders each server/user projection. Departures remain as
-tombstones, and a newer membership ID deactivates older scopes and deletes their
-`channel_reads` in the same transaction. Duplicate and stale events are no-ops;
-identity reuse and conflicting equal versions are rejected. Presence events do
-not create per-channel rows and treat owners and ordinary members identically.
+`access_version` ordena cada proyección de servidor/usuario. Las salidas quedan como
+tombstones, y un ID de membresía más nuevo desactiva los alcances anteriores y elimina sus
+`channel_reads` en la misma transacción. Los eventos duplicados y desactualizados no tienen efecto;
+la reutilización de identidad y las versiones iguales en conflicto se rechazan. Los eventos de presencia no
+crean filas por canal y tratan a owners y miembros comunes de la misma manera.
 
-Servers' current `access_version` is server-wide. A membership scope stores the
-version of the last event applied to that member, so an unrelated member joining
-can advance Servers' version without changing this scope. The current server-wide
-version is validated when Notifications reads the Servers response, but it is not
-a membership identity token and need not equal the version stored on an active
-membership row.
+El `access_version` actual de Servers abarca todo el servidor. Un alcance de membresía guarda la
+versión del último evento aplicado a ese miembro, por lo que el ingreso de un miembro no relacionado
+puede avanzar la versión de Servers sin cambiar este alcance. La versión actual de todo el servidor
+se valida cuando Notifications lee la respuesta de Servers, pero no es
+un token de identidad de membresía y no tiene por qué ser igual a la versión guardada en una fila de
+membresía activa.
 
-## Per-channel mark-read
+## Marcado como leído por canal
 
-`PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` accepts:
+`PUT /api/v1/notifications/servers/{server_id}/channels/{channel_id}/read-progress` acepta:
 
 ```json
 {"sequence":"42"}
 ```
 
-The server/channel IDs and sequence are validated at the transport boundary.
-Gateway/Users own RS256 verification, current-session validation, revocation,
-and Gateway-header injection. Notifications consumes only
-`X-Discordia-User-Id`, a provisional trusted Gateway fixture header, and does
-not accept identity from the request body.
-Missing, malformed, or noncanonical trusted identity returns `401`.
+Los IDs de servidor/canal y la secuencia se validan en la frontera de transporte.
+Gateway/Users son dueños de la verificación RS256, la validación de la sesión actual, la revocación
+y la inyección de headers del Gateway. Notifications consume solo
+`X-Discordia-User-Id`, un header provisorio de fixture de confianza del Gateway, y no
+acepta identidad desde el cuerpo de la solicitud.
+Una identidad de confianza ausente, mal formada o no canónica devuelve `401`.
 
-Successful requests return `200`:
+Las solicitudes exitosas devuelven `200`:
 
 ```json
 {"server_id":"00000000-0000-0000-0000-000000000002","channel_id":"00000000-0000-0000-0000-000000000004","read_sequence":"42"}
 ```
 
-Notifications asks Servers at `/internal/v1/channel-access-decisions` for current
-access and the active membership incarnation, then asks Communications at
-`/internal/v1/channel-sequence-validations` to confirm the exact requested
-sequence. The Servers access decision remains a provisional fixture contract for
-DIS-150; Communications implements the exact committed-sequence contract here.
-Outbound requests use only the configured service-authentication credential; no
-client bearer, session, security-version, or Gateway headers are forwarded. The
-one exception is `X-Request-ID`, described under
-[Logs, request correlation and tracing](#logs-request-correlation-and-tracing).
-The external checks complete before the Notifications transaction.
+Notifications le consulta a Servers en `/internal/v1/channel-access-decisions` el acceso
+actual y la encarnación activa de la membresía, y luego le consulta a Communications en
+`/internal/v1/channel-sequence-validations` para confirmar la secuencia exacta
+solicitada. La decisión de acceso de Servers sigue siendo un contrato provisorio de fixture para
+DIS-150; Communications implementa aquí el contrato exacto de secuencia commiteada.
+Las solicitudes salientes usan solo la credencial configurada de autenticación de servicio; no se
+reenvían headers bearer del cliente, de sesión, de versión de seguridad ni del Gateway. La
+única excepción es `X-Request-ID`, descripto en
+[Logs, correlación de solicitudes y trazas](#logs-correlación-de-solicitudes-y-trazas).
+Los chequeos externos terminan antes de la transacción de Notifications.
 
-Read progress is scoped to exactly one active user/server membership ID; a newer
-membership incarnation cannot write through an older ID. Repeated, equal, or
-lower requests return the existing higher `read_sequence` without rewriting
-`read_at`. The database update is conditional, so progress never moves backward
-and a message arriving after the viewed cutoff remains unread. Responses use
-sanitized Problem Details: malformed input is `400`, authentication/context
-failure is `401`, inaccessible/missing/deleted channels are `404`, uncommitted
-future sequences are `409`, and upstream or local projection synchronization
-failures are `503`.
+El progreso de lectura está acotado a exactamente un ID de membresía activa de usuario/servidor; una
+encarnación de membresía más nueva no puede escribir a través de un ID anterior. Las solicitudes repetidas, iguales o
+menores devuelven el `read_sequence` existente más alto sin reescribir
+`read_at`. La actualización en la base de datos es condicional, por lo que el progreso nunca retrocede
+y un mensaje que llega después del punto de corte visto sigue como no leído. Las respuestas usan
+Problem Details sanitizados: una entrada mal formada es `400`, una falla de autenticación/contexto
+es `401`, los canales inaccesibles/inexistentes/eliminados son `404`, las secuencias futuras
+no commiteadas son `409`, y las fallas de sincronización con upstream o de la proyección local
+son `503`.
 
-Servers' `access_version` is server-wide, while the local membership scope records
-the last event applied to one member; Notifications validates the Servers response
-but does not require those versions to match. The transaction locks and requires
-exactly one active scope for the same user and server with the membership ID
-returned by Servers, then takes the channel advisory lock and locks the existing
-live activity row for that server. It permits a Communications-confirmed sequence
-to exceed the event-driven local high-water while that projection catches up. No
-activity placeholder is created when the row has not arrived; the request fails
-retryably without mutation.
+El `access_version` de Servers abarca todo el servidor, mientras que el alcance local de membresía registra
+el último evento aplicado a un miembro; Notifications valida la respuesta de Servers
+pero no exige que esas versiones coincidan. La transacción bloquea y exige
+exactamente un alcance activo para el mismo usuario y servidor con el ID de membresía
+devuelto por Servers, luego toma el advisory lock del canal y bloquea la fila de
+actividad viva existente para ese servidor. Permite que una secuencia confirmada por Communications
+supere la marca máxima local guiada por eventos mientras esa proyección se pone al día. No
+se crea ningún placeholder de actividad cuando la fila todavía no llegó; la solicitud falla
+de forma reintentable sin mutación.
 
-The Servers and Communications URLs, endpoint paths, bounded timeouts, response
-limit, and service credential are runtime configuration. When enabled, the
-credential must be nonblank and CR/LF-free. Missing or unavailable provider
-implementations fail at request time with `503`; they are not added to `/readyz`,
-and Compose does not add startup dependency chains. Channel read remains disabled
-until Gateway, DIS-99, and DIS-150 integrations are deployed and the Communications
-committed-sequence producer is deployed and verified with Notifications.
+Las URLs de Servers y Communications, las rutas de los endpoints, los timeouts acotados, el límite
+de respuesta y la credencial de servicio son configuración de runtime. Cuando está habilitado, la
+credencial no puede estar en blanco ni contener CR/LF. Las implementaciones de proveedores ausentes o no disponibles
+fallan en tiempo de solicitud con `503`; no se agregan a `/readyz`,
+y Compose no agrega cadenas de dependencias de arranque. La lectura de canal sigue deshabilitada
+hasta que las integraciones de Gateway, DIS-99 y DIS-150 estén deployadas y el productor de
+secuencias commiteadas de Communications esté deployado y verificado con Notifications.
 
-Kong remains the only CORS authority. This service does not register MVC CORS
-mappings or emit browser CORS approval headers.
+Kong sigue siendo la única autoridad de CORS. Este servicio no registra mapeos CORS de MVC
+ni emite headers de aprobación CORS para el navegador.
 
-## Password-recovery email
+## Email de recuperación de contraseña
 
-When explicitly enabled, Notifications consumes `users.password_recovery_requested.v1`
-through the durable `discordia.notifications.recovery-email.v1` queue. The visible event
-contains only IDs, expiry, and an AES-256-GCM protected envelope. Recipient email and the
-32-byte bearer reset token are authenticated and decrypted only in memory. Notifications
-builds a plain-text client link with credential data in the URL fragment, sends it with a
-stable event-derived `Message-ID`, and records the attempt and terminal job state.
+Cuando se habilita explícitamente, Notifications consume `users.password_recovery_requested.v1`
+a través de la cola duradera `discordia.notifications.recovery-email.v1`. El evento visible
+contiene solo IDs, vencimiento y un sobre protegido con AES-256-GCM. El email del destinatario y el
+bearer reset token de 32 bytes se autentican y descifran solo en memoria. Notifications
+arma un link de cliente en texto plano con los datos de la credencial en el fragmento de la URL, lo envía con un
+`Message-ID` estable derivado del evento y registra el intento y el estado terminal del job.
 
-The job is persisted before RabbitMQ acknowledgement. Intake, claim, and completion use
-separate short transactions; SMTP never runs while a database transaction is open. Expiry is
-checked at intake, claim, and immediately before SMTP. Terminal transitions erase protected
-payload/key data. Known-transient SMTP failures schedule four PostgreSQL-owned retries after
-1s, 2s, 4s, and 8s, never at or after request expiry and never beyond five total attempts. A
-bounded scheduled worker claims due work and expired leases with `FOR UPDATE SKIP LOCKED`.
-Malformed, conflicting, unauthenticated, permanent, and uncertain SMTP outcomes are terminal.
-Terminal outcomes found during the original RabbitMQ listener call are dead-lettered. Once a
-transient retry has been persisted and the broker message acknowledged, later terminal outcomes
-are retained in PostgreSQL attempt history because no live broker delivery remains to reject.
+El job se persiste antes de la confirmación a RabbitMQ. La ingesta, la toma y la finalización usan
+transacciones cortas separadas; SMTP nunca se ejecuta mientras hay una transacción de base de datos abierta. El vencimiento se
+verifica en la ingesta, en la toma e inmediatamente antes de SMTP. Las transiciones terminales borran los datos
+protegidos de payload/clave. Las fallas SMTP conocidas como transitorias programan cuatro reintentos gestionados por PostgreSQL después de
+1s, 2s, 4s y 8s, nunca en el momento del vencimiento de la solicitud o después, y nunca más allá de cinco intentos en total. Un
+worker programado y acotado toma el trabajo vencido y los leases expirados con `FOR UPDATE SKIP LOCKED`.
+Los resultados SMTP mal formados, en conflicto, no autenticados, permanentes e inciertos son terminales.
+Los resultados terminales detectados durante la llamada original del listener de RabbitMQ van a dead-letter. Una vez que
+se persistió un reintento transitorio y se confirmó el mensaje al broker, los resultados terminales posteriores
+se conservan en el historial de intentos de PostgreSQL porque ya no queda ninguna entrega viva del broker para rechazar.
 
-Exact broker redelivery observes or resumes the same fingerprinted job. An expired lease marks
-its abandoned attempt `unknown` before a new attempt is created. That recovery can duplicate a
-message accepted before a worker crashed; the stable `Message-ID` helps downstream deduplication
-but does not provide exactly-once email. `sent` means SMTP acceptance rather than inbox delivery.
-PostgreSQL time is authoritative for intake and pre-send expiry, retry deadlines, due work,
-completion timestamps, and lease ownership across instances; workers supply retry durations, not
-wall-clock timestamps.
+Una reentrega exacta del broker observa o retoma el mismo job con huella. Un lease expirado marca
+su intento abandonado como `unknown` antes de crear un intento nuevo. Esa recuperación puede duplicar un
+mensaje aceptado antes de que un worker se caiga; el `Message-ID` estable ayuda a la deduplicación aguas abajo
+pero no garantiza un email exactly-once. `sent` significa aceptación por SMTP y no entrega en la bandeja de entrada.
+La hora de PostgreSQL es la autoridad para el vencimiento en la ingesta y antes del envío, los plazos de reintento, el trabajo vencido,
+los timestamps de finalización y la propiedad de los leases entre instancias; los workers aportan duraciones de reintento, no
+timestamps de reloj.
 
-The exact event plaintext, authenticated-data bytes, state transitions, auth/session ownership,
-alternatives, and code walkthrough are recorded in
+El texto plano exacto del evento, los bytes de datos autenticados, las transiciones de estado, la propiedad de auth/sesión,
+las alternativas y el recorrido del código están registrados en
 [ADR 0001](docs/adr/0001-recovery-email-delivery.md).
 
-## Per-server unread snapshot
+## Snapshot de no leídos por servidor
 
-`GET /api/v1/notifications/servers/{server_id}/unread` returns the current
-server snapshot:
+`GET /api/v1/notifications/servers/{server_id}/unread` devuelve el snapshot
+actual del servidor:
 
 ```json
 {
@@ -317,262 +317,262 @@ server snapshot:
 }
 ```
 
-Notifications asks Servers for current visible text-channel IDs in pages of at
-most 100. The provisional request is `POST
-/internal/v1/channel-access-decisions` with `user_id`, `server_id`, `limit: 100`,
-and an optional opaque `cursor`; it carries only the configured service
-credential. Each allowed page echoes `server_id`, one positive `access_version`,
-one `membership_id`, the `text_channel_ids`, and an optional `next_cursor`.
-Notifications completes all pages before opening one repeatable-read local
-transaction. It then returns only live matching-server activity whose latest
-sequence is greater than the current membership's read sequence, treating a
-missing read row as zero. IDs are sorted by canonical UUID string.
+Notifications le consulta a Servers los IDs actuales de canales de texto visibles en páginas de
+como máximo 100. La solicitud provisoria es `POST
+/internal/v1/channel-access-decisions` con `user_id`, `server_id`, `limit: 100`
+y un `cursor` opaco opcional; lleva solo la credencial de servicio
+configurada. Cada página permitida devuelve `server_id`, un `access_version` positivo,
+un `membership_id`, los `text_channel_ids` y un `next_cursor` opcional.
+Notifications completa todas las páginas antes de abrir una única transacción local
+repeatable-read. Después devuelve solo la actividad viva del servidor correspondiente cuya
+última secuencia es mayor que la secuencia de lectura de la membresía actual, tratando una
+fila de lectura ausente como cero. Los IDs se ordenan por el string UUID canónico.
 
-Servers denial returns `404`; malformed transport identity is `400`/`401`; an unusable provider
-response, deadline, or local membership projection returns `503`. The endpoint is disabled by
-default. Production enables it only after verifying the Gateway identity boundary, the Servers
-visibility provider, and the channel-activity projection; channel-read writes remain a separate
-feature gate.
+Una denegación de Servers devuelve `404`; una identidad de transporte mal formada es `400`/`401`; una respuesta
+inutilizable del proveedor, el vencimiento del plazo o una proyección local de membresía inutilizable devuelven `503`. El endpoint está deshabilitado por
+defecto. Producción lo habilita solo después de verificar la frontera de identidad del Gateway, el proveedor de
+visibilidad de Servers y la proyección de actividad de canal; las escrituras de lectura de canal siguen siendo un
+feature gate aparte.
 
-The response is not truncated. More than 10,000 unread channel IDs or a serialized
-response larger than 512 KiB returns sanitized `503` Problem Details with
-`code: "snapshot_scope_too_large"`. The byte limit is checked on the exact JSON
-bytes returned to the caller.
+La respuesta no se trunca. Más de 10.000 IDs de canales no leídos o una respuesta
+serializada mayor a 512 KiB devuelven Problem Details `503` sanitizados con
+`code: "snapshot_scope_too_large"`. El límite de bytes se verifica sobre los bytes JSON
+exactos que se devuelven al llamador.
 
-## Live unread invalidation publication
+## Publicación de invalidaciones de no leídos en vivo
 
-Notifications records an invalidation in the same PostgreSQL transaction as each
-committed change to channel activity, per-channel read progress, a mark-all batch,
-membership, or a channel deletion fence. No-op, stale, or rolled-back writes do
-not publish a signal. The outbox coalesces each logical scope: a newer change
-advances its revision and replaces its publication ID while preserving the
-scope epoch. The message carries invalidation metadata only; it contains no
-message body, read sequence, or credential. The complete version-one wire
-contract and decision are maintained in the Infra
-[unread notifications contract](../discordia-infra/docs/contracts/unread-notifications-v1.md)
-and [ADR 0006](../discordia-infra/docs/adr/0006-live-unread-notifications.md).
+Notifications registra una invalidación en la misma transacción de PostgreSQL que cada
+cambio commiteado en la actividad de canal, el progreso de lectura por canal, un lote de marcado de todo como leído,
+la membresía o una barrera por eliminación de canal. Las escrituras sin efecto, desactualizadas o revertidas no
+publican señal. El outbox agrupa cada alcance lógico: un cambio más nuevo
+avanza su revisión y reemplaza su ID de publicación conservando la
+época del alcance. El mensaje lleva solo metadatos de invalidación; no contiene
+cuerpo de mensaje, secuencia de lectura ni credencial. El contrato de transmisión completo de la
+versión uno y la decisión se mantienen en el
+[contrato de notificaciones de no leídos](../discordia-infra/docs/contracts/unread-notifications-v1.md)
+y en el [ADR 0006](../discordia-infra/docs/adr/0006-live-unread-notifications.md) de Infra.
 
-The publisher sends persistent messages to the durable
-`discordia.notifications.unread` topic exchange using the contract's changed
-and checkpoint routing keys. One Notifications process owns publication at a
-time through a PostgreSQL session advisory lock. A single publisher thread
-publishes one due scope per pass, outside the writer transaction, and keeps
-going while scopes are due. When nothing is due it sleeps until a writer in the
-same process commits a publication, or until its next timed step: the
-two-second checkpoint, or about 300 ms after a failed attempt so the first
-retry is on time. It no longer scans the outbox every 250 ms. A commit made by
-another Notifications process cannot wake the owner, so that scope waits for
-the owner's next checkpoint wake-up, at most two seconds. A new publisher epoch
-starts after ownership is reacquired.
+El publisher envía mensajes persistentes al exchange de tipo topic duradero
+`discordia.notifications.unread` usando las routing keys de cambio
+y de checkpoint del contrato. Un único proceso de Notifications es dueño de la publicación a la vez
+mediante un advisory lock de sesión de PostgreSQL. Un único hilo publisher
+publica un alcance pendiente por pasada, fuera de la transacción del escritor, y sigue
+mientras haya alcances pendientes. Cuando no hay nada pendiente, duerme hasta que un escritor del
+mismo proceso commitee una publicación, o hasta su siguiente paso temporizado: el
+checkpoint de dos segundos, o unos 300 ms después de un intento fallido para que el primer
+reintento llegue a tiempo. Ya no recorre el outbox cada 250 ms. Un commit hecho por
+otro proceso de Notifications no puede despertar al dueño, así que ese alcance espera
+el siguiente despertar por checkpoint del dueño, como máximo dos segundos. Una nueva época del publisher
+comienza después de que se vuelve a adquirir la propiedad.
 
-The publisher waits up to two seconds for a correlated RabbitMQ confirmation.
-An ACK without a return is confirmed; the contract also permits the exact
-`NO_ROUTE` return when no Communications queue is bound. NACKs, timeouts,
-unexpected returns, and uncertain transport results leave the changed scope or
-checkpoint pending.
-Confirmation does not prove that Communications consumed the message or that a
-client refreshed its snapshot. A crash after broker confirmation but before the
-database update can resend the same publication ID and revision, so consumers
-must tolerate duplicates. The unread snapshot endpoint remains authoritative.
+El publisher espera hasta dos segundos una confirmación correlacionada de RabbitMQ.
+Un ACK sin retorno se considera confirmado; el contrato también permite el retorno exacto
+`NO_ROUTE` cuando no hay ninguna cola de Communications enlazada. Los NACKs, los timeouts,
+los retornos inesperados y los resultados de transporte inciertos dejan pendiente el alcance cambiado o
+el checkpoint.
+La confirmación no prueba que Communications haya consumido el mensaje ni que un
+cliente haya refrescado su snapshot. Un crash después de la confirmación del broker pero antes de la
+actualización de la base de datos puede reenviar el mismo ID de publicación y revisión, así que los consumers
+deben tolerar duplicados. El endpoint de snapshot de no leídos sigue siendo la autoridad.
 
-Retry deadlines use 250 ms, 1 s, 4 s, 16 s, then 30 s with ±20% jitter and a
-30-second maximum. A source checkpoint is attempted every two seconds from a
-PostgreSQL snapshot. It reports the publisher epoch and heartbeat sequence,
-whether all preceding work is caught up, and the oldest pending age capped at
-60 seconds. While it still owns that publisher epoch, a retry keeps the
-checkpoint ID and sequence. After five permanent serialization failures for a
-scope, the worker confirms a false checkpoint
-before recording that revision as dead-lettered; it does not mark that revision
-as normally published.
+Los plazos de reintento usan 250 ms, 1 s, 4 s, 16 s y luego 30 s con un jitter de ±20% y un
+máximo de 30 segundos. Se intenta un checkpoint de origen cada dos segundos a partir de un
+snapshot de PostgreSQL. Informa la época del publisher y la secuencia de heartbeat,
+si todo el trabajo anterior está al día, y la antigüedad pendiente más vieja con tope en
+60 segundos. Mientras siga siendo dueño de esa época del publisher, un reintento conserva el
+ID y la secuencia del checkpoint. Después de cinco fallas permanentes de serialización para un
+alcance, el worker confirma un checkpoint falso
+antes de registrar esa revisión como enviada a dead-letter; no marca esa revisión
+como publicada normalmente.
 
-The outbox admits at most 100,000 unresolved logical scopes. A write that would
-create a new pending scope at capacity is rejected atomically: HTTP writes return
-a sanitized 503, while event consumers retain the delivery for a later retry.
-Existing pending scopes can still coalesce newer changes. Pending work is never
-purged. Resolved retired scopes are removed in bounded batches after 24 hours;
-active scopes stay stored, and a later recreation receives a new epoch.
+El outbox admite como máximo 100.000 alcances lógicos sin resolver. Una escritura que
+crearía un nuevo alcance pendiente al llegar al límite se rechaza de forma atómica: las escrituras HTTP devuelven
+un 503 sanitizado, mientras que los consumers de eventos retienen la entrega para un reintento posterior.
+Los alcances pendientes existentes todavía pueden agrupar cambios más nuevos. El trabajo pendiente nunca se
+purga. Los alcances retirados y resueltos se eliminan en lotes acotados después de 24 horas;
+los alcances activos quedan almacenados, y una recreación posterior recibe una nueva época.
 
-Keep `UNREAD_LIVE_ENABLED=false` until Notifications, the Communications
-consumer, and Web/Android delivery have been deployed and verified. This setting
-controls only the publisher loop and checkpoints; transactional outbox writes
-remain on. Apply V2 before the new runtime. To stop publication during rollback,
-turn the flag off and retain the additive V2 schema and pending metadata.
+Mantené `UNREAD_LIVE_ENABLED=false` hasta que Notifications, el consumer de
+Communications y la entrega en Web/Android estén deployados y verificados. Esta variable
+controla solo el loop del publisher y los checkpoints; las escrituras al outbox transaccional
+siguen activas. Aplicá V2 antes del nuevo runtime. Para frenar la publicación durante un rollback,
+apagá el flag y conservá el esquema aditivo V2 y los metadatos pendientes.
 
-## Global mark-all read
+## Marcado global de todo como leído
 
-`POST /api/v1/notifications/read-all` marks the current projected activity in
-all accessible text channels as read. It takes no request fields and uses only
-the canonical `X-Discordia-User-Id` trusted Gateway header. A complete request
-returns `204`; missing, malformed, or noncanonical trusted identity returns
-`401`, and provider or local projection failures return sanitized `503` Problem
-Details. The service emits no CORS approval headers.
+`POST /api/v1/notifications/read-all` marca como leída la actividad proyectada actual en
+todos los canales de texto accesibles. No recibe campos en la solicitud y usa solo
+el header de confianza canónico del Gateway `X-Discordia-User-Id`. Una solicitud completa
+devuelve `204`; una identidad de confianza ausente, mal formada o no canónica devuelve
+`401`, y las fallas del proveedor o de la proyección local devuelven Problem
+Details `503` sanitizados. El servicio no emite headers de aprobación CORS.
 
-Notifications traverses active local membership scopes with bounded keyset pages.
-For each server it first completes the paged Servers visibility decision, then
-splits the allowed text-channel IDs into batches of at most 100. Each batch
-locks and verifies the single active membership ID for the same user and server,
-captures the positive live same-server activity sequences, and conditionally
-advances membership-scoped `channel_reads`. Activity arriving after that capture
-remains unread; equal, older, and repeated requests preserve the higher sequence
-and `read_at`. Servers' positive, consistent `access_version` response remains
-validated, but its server-wide current value does not need to equal the event
-version stored on this member's scope.
+Notifications recorre los alcances activos de membresía local con páginas keyset acotadas.
+Para cada servidor primero completa la decisión paginada de visibilidad de Servers, y luego
+divide los IDs de canales de texto permitidos en lotes de como máximo 100. Cada lote
+bloquea y verifica el único ID de membresía activa para el mismo usuario y servidor,
+captura las secuencias positivas de actividad viva del mismo servidor y avanza condicionalmente
+los `channel_reads` acotados a la membresía. La actividad que llega después de esa captura
+sigue como no leída; las solicitudes iguales, más viejas y repetidas conservan la secuencia más alta
+y `read_at`. La respuesta de Servers con un `access_version` positivo y consistente se sigue
+validando, pero su valor actual de todo el servidor no tiene por qué ser igual a la versión del evento
+guardada en el alcance de este miembro.
 
-Servers denial skips that server without a write. Each batch commits separately,
-so a later provider or projection failure returns `503` while earlier progress
-remains committed for a safe retry. The route exists only when both
-`CHANNEL_READ_ENABLED` and `CHANNEL_UNREAD_ENABLED` are true, and it reuses the
-provisional Servers visibility fixture and configured service credential. The
-real Servers provider and final Gateway identity contract remain pending under
-DIS-150 and DIS-99.
+Una denegación de Servers saltea ese servidor sin escribir. Cada lote hace commit por separado,
+así que una falla posterior del proveedor o de la proyección devuelve `503` mientras que el progreso anterior
+queda commiteado para un reintento seguro. La ruta existe solo cuando tanto
+`CHANNEL_READ_ENABLED` como `CHANNEL_UNREAD_ENABLED` son true, y reutiliza el
+fixture provisorio de visibilidad de Servers y la credencial de servicio configurada. El
+proveedor real de Servers y el contrato final de identidad del Gateway siguen pendientes en
+DIS-150 y DIS-99.
 
-## Provider calls: retry and circuit breaker
+## Llamadas a proveedores: reintento y circuit breaker
 
-The three request-time provider reads go through one guard per provider: the
-Servers channel-access decision, the paged Servers visibility decision, and the
-Communications committed-sequence validation. They are `POST` requests that only
-read, so sending one twice changes nothing in the provider.
+Las tres lecturas a proveedores en tiempo de solicitud pasan por una guarda por proveedor: la
+decisión de acceso a canal de Servers, la decisión paginada de visibilidad de Servers y la
+validación de secuencia commiteada de Communications. Son solicitudes `POST` que solo
+leen, así que enviar una dos veces no cambia nada en el proveedor.
 
-- **Retry.** An attempt is repeated only after a transient failure: a connection
-  or other I/O error, no complete response within the attempt's timeout, or
-  status 502, 503 or 504. Every other answer, including every 4xx and 500, is
-  final and handled as before. A read gets at most
-  `CHANNEL_READ_RETRY_MAX_ATTEMPTS` attempts. The wait before retry *n* is drawn
-  from the upper half of `min(CHANNEL_READ_RETRY_MAX_BACKOFF_MS,
-  CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS × 2^(n-1))`: 50–100 ms, then 100–200 ms
-  with the defaults.
-- **Time bound.** Retries do not extend any existing bound. For the access
-  decision and the sequence validation, all attempts and waits of one read share
-  `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`; a retry there can only follow a
-  failure that arrived early, such as a refused connection or a 503, because a
-  full timeout leaves no time. For the visibility read, all pages, attempts and
-  waits share `CHANNEL_UNREAD_DEADLINE_SECONDS` (or the history request's
-  four-second deadline) and each attempt is still limited to the response
-  timeout; with the defaults one timed-out page can be tried again. No attempt
-  and no wait starts when it would pass the deadline.
-- **Circuit breaker.** Servers and Communications each have one breaker, shared
-  by every adapter that calls that provider.
-  `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` transient failures in a row open it;
-  every attempt counts, and a readable answer with any other status resets the
-  count. While
-  open, calls are rejected without network I/O for
-  `CHANNEL_READ_BREAKER_OPEN_SECONDS`. Then one trial call is let through: an
-  answer closes the breaker, a transient failure opens it again for the same
-  time. The state is in memory and per process. Every state change is logged at
-  `WARN` with the provider name.
+- **Reintento.** Un intento se repite solo después de una falla transitoria: un error de conexión
+  u otro error de I/O, la falta de una respuesta completa dentro del timeout del intento, o
+  un status 502, 503 o 504. Cualquier otra respuesta, incluidos todos los 4xx y el 500, es
+  final y se maneja como antes. Una lectura tiene como máximo
+  `CHANNEL_READ_RETRY_MAX_ATTEMPTS` intentos. La espera antes del reintento *n* se elige
+  de la mitad superior de `min(CHANNEL_READ_RETRY_MAX_BACKOFF_MS,
+  CHANNEL_READ_RETRY_INITIAL_BACKOFF_MS × 2^(n-1))`: 50–100 ms, luego 100–200 ms
+  con los valores por defecto.
+- **Límite de tiempo.** Los reintentos no extienden ningún límite existente. Para la decisión
+  de acceso y la validación de secuencia, todos los intentos y esperas de una lectura comparten
+  `CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS`; ahí un reintento solo puede seguir a una
+  falla que llegó temprano, como una conexión rechazada o un 503, porque un
+  timeout completo no deja tiempo. Para la lectura de visibilidad, todas las páginas, intentos y
+  esperas comparten `CHANNEL_UNREAD_DEADLINE_SECONDS` (o el plazo de cuatro segundos de la
+  solicitud de historial) y cada intento sigue limitado al timeout
+  de respuesta; con los valores por defecto, una página que agotó el timeout se puede volver a intentar. Ningún intento
+  ni ninguna espera empieza si superaría el plazo.
+- **Circuit breaker.** Servers y Communications tienen un breaker cada uno, compartido
+  por todos los adaptadores que llaman a ese proveedor.
+  `CHANNEL_READ_BREAKER_FAILURE_THRESHOLD` fallas transitorias seguidas lo abren;
+  cada intento cuenta, y una respuesta legible con cualquier otro status reinicia el
+  conteo. Mientras está
+  abierto, las llamadas se rechazan sin I/O de red durante
+  `CHANNEL_READ_BREAKER_OPEN_SECONDS`. Después se deja pasar una llamada de prueba: una
+  respuesta cierra el breaker, y una falla transitoria lo vuelve a abrir por el mismo
+  tiempo. El estado está en memoria y es por proceso. Cada cambio de estado se loguea en
+  `WARN` con el nombre del proveedor.
 
-A read stopped by the attempt limit, the deadline or an open breaker ends in the
-same sanitized `503` an unavailable provider produced before; clients see no new
-status, body or header, only a faster failure while a breaker is open. Breaker
-state is not part of `/readyz`. The FCM and SMTP senders are unchanged: their
-retries are the stored schedules described in their sections.
+Una lectura frenada por el límite de intentos, el plazo o un breaker abierto termina en el
+mismo `503` sanitizado que producía antes un proveedor no disponible; los clientes no ven ningún status,
+cuerpo ni header nuevo, solo una falla más rápida mientras un breaker está abierto. El estado
+del breaker no forma parte de `/readyz`. Los emisores FCM y SMTP no cambian: sus
+reintentos son los calendarios almacenados descriptos en sus secciones.
 
-## Logs, request correlation and tracing
+## Logs, correlación de solicitudes y trazas
 
-**Logs.** Every line on standard output is one JSON object, written by
-`JsonLogFormatter` for application and framework events alike. Its members are
-`timestamp` (UTC, ISO-8601, milliseconds), `level` (`DEBUG`, `INFO`, `WARNING`,
-`ERROR`), `logger`, `message` and `service` (`notifications`); then
-`request_id`, `trace_id` and `span_id` when they are bound, any structured
-fields of the event, and `exception` with the stack trace. `LOG_LEVEL` sets the
-root level. Logs carry identifiers and outcomes, never addresses, tokens,
-message text or request bodies.
+**Logs.** Cada línea en la salida estándar es un objeto JSON, escrito por
+`JsonLogFormatter` tanto para eventos de la aplicación como del framework. Sus miembros son
+`timestamp` (UTC, ISO-8601, milisegundos), `level` (`DEBUG`, `INFO`, `WARNING`,
+`ERROR`), `logger`, `message` y `service` (`notifications`); luego
+`request_id`, `trace_id` y `span_id` cuando están vinculados, los campos
+estructurados del evento, y `exception` con el stack trace. `LOG_LEVEL` fija el
+nivel raíz. Los logs llevan identificadores y resultados, nunca direcciones, tokens,
+texto de mensajes ni cuerpos de solicitudes.
 
-Each HTTP request ends with one `HTTP request completed` line with the fields
-`method`, `route` (the matched route template, not the raw path), `status` and
-`duration_ms`. It is `INFO`, `ERROR` for a 5xx answer and `DEBUG` for `/livez`
-and `/readyz`. Storing read progress, completing mark-all, changing the push
-switch or a device registration and accepting a recovery email are logged at
-`INFO`; a provider read that is abandoned is logged at `WARN` with its reason,
-and each retry and each handled event delivery at `DEBUG`.
+Cada solicitud HTTP termina con una línea `HTTP request completed` con los campos
+`method`, `route` (la plantilla de ruta que coincidió, no la ruta cruda), `status` y
+`duration_ms`. Es `INFO`, `ERROR` para una respuesta 5xx y `DEBUG` para `/livez`
+y `/readyz`. Guardar el progreso de lectura, completar el marcado de todo como leído, cambiar el interruptor de push
+o un registro de dispositivo y aceptar un email de recuperación se loguean en
+`INFO`; una lectura a un proveedor que se abandona se loguea en `WARN` con su motivo,
+y cada reintento y cada entrega de evento procesada en `DEBUG`.
 
-**Request correlation.** `RequestCorrelationFilter` takes `X-Request-ID` from
-the request when it matches `^[A-Za-z0-9._-]{8,128}$` and otherwise generates a
-UUID. The id is in every log line of that request as `request_id`, is returned
-in the `X-Request-ID` response header, and is sent as `X-Request-ID` on the
-Servers and Communications provider calls. A message published while an id is
-bound carries it as the AMQP `correlation_id` property; the JSON event envelope
-is unchanged. A consumed delivery whose `correlation_id` matches the same
-pattern binds it as `request_id` for the listener, including its retries.
-Events published from the unread outbox and by the background workers are sent
-outside the request and carry no id.
+**Correlación de solicitudes.** `RequestCorrelationFilter` toma `X-Request-ID` de
+la solicitud cuando coincide con `^[A-Za-z0-9._-]{8,128}$` y, si no, genera un
+UUID. El id está en cada línea de log de esa solicitud como `request_id`, se devuelve
+en el header de respuesta `X-Request-ID` y se envía como `X-Request-ID` en las
+llamadas a los proveedores Servers y Communications. Un mensaje publicado mientras hay un id
+vinculado lo lleva como la propiedad AMQP `correlation_id`; el sobre JSON del evento
+no cambia. Una entrega consumida cuyo `correlation_id` coincide con el mismo
+patrón lo vincula como `request_id` para el listener, incluidos sus reintentos.
+Los eventos publicados desde el outbox de no leídos y por los workers en segundo plano se envían
+fuera de la solicitud y no llevan id.
 
-**Tracing.** Tracing uses Micrometer Tracing with the OpenTelemetry SDK and
-exports spans with OTLP over HTTP. It is off unless
-`OTEL_EXPORTER_OTLP_ENDPOINT` (or the trace-specific
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) is set and `OTEL_SDK_DISABLED` is not
-`true`: without an endpoint there is no SDK, no exporter, no span, no
-`traceparent` header and no `trace_id` in the logs. Spring Boot maps the
-standard `OTEL_*` variables itself; spans are sent to `/v1/traces` under the
-base URL. Only traces are exported: logs stay on standard output and no metrics
-are sent.
+**Trazas (tracing).** El tracing usa Micrometer Tracing con el SDK de OpenTelemetry y
+exporta spans con OTLP sobre HTTP. Está apagado salvo que
+`OTEL_EXPORTER_OTLP_ENDPOINT` (o la variable específica de trazas
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) esté definida y `OTEL_SDK_DISABLED` no sea
+`true`: sin un endpoint no hay SDK, ni exportador, ni spans, ni
+header `traceparent` ni `trace_id` en los logs. Spring Boot mapea por sí mismo las
+variables estándar `OTEL_*`; los spans se envían a `/v1/traces` bajo la
+URL base. Solo se exportan trazas: los logs quedan en la salida estándar y no se envían
+métricas.
 
-With tracing on, these are traced and joined into one trace per request:
+Con el tracing encendido, se trazan los siguientes elementos y se unen en una traza por solicitud:
 
-| Boundary | Instrumentation |
+| Frontera | Instrumentación |
 | --- | --- |
-| Inbound HTTP | Spring MVC server observation |
-| Servers and Communications calls | `micrometer-java11` client for `java.net.http.HttpClient`; sends `traceparent` |
-| PostgreSQL | `datasource-micrometer` proxy: connection, query and result-set spans; SQL text without parameter values |
-| RabbitMQ | Spring AMQP observation of publishes and listener deliveries |
+| HTTP entrante | Observación de servidor de Spring MVC |
+| Llamadas a Servers y Communications | Cliente `micrometer-java11` para `java.net.http.HttpClient`; envía `traceparent` |
+| PostgreSQL | Proxy `datasource-micrometer`: spans de conexión, consulta y result set; texto SQL sin valores de parámetros |
+| RabbitMQ | Observación de Spring AMQP de publicaciones y entregas a listeners |
 
-The FCM client is not instrumented, so no trace header leaves Discordia. The
-default sampler keeps every trace and follows the caller's decision when the
-request already belongs to a trace.
+El cliente FCM no está instrumentado, así que ningún header de traza sale de Discordia. El
+sampler por defecto conserva todas las trazas y sigue la decisión del llamador cuando la
+solicitud ya pertenece a una traza.
 
-## Background workers
+## Workers en segundo plano
 
-Four workers used to query their tables on a fixed delay for the life of the
-process: push delivery (500 ms) and the recovery-email, channel-deletion and
-server-deletion retries (1 s each). Each now runs on its own thread through
+Cuatro workers solían consultar sus tablas con una demora fija durante toda la vida del
+proceso: la entrega push (500 ms) y los reintentos de email de recuperación, eliminación de canales y
+eliminación de servidores (1 s cada uno). Ahora cada uno corre en su propio hilo mediante
 `SignalledWorkLoop`:
 
-- It keeps its old cadence for 60 seconds after a reason to expect work:
-  process start, an event consumer finishing a message (`WorkSignal`), or, for
-  push and recovery email, a run that did something.
-- Outside that window it sleeps until the next signal and otherwise looks every
-  30 seconds. That sweep finds work queued by another Notifications process and
-  retries whose deadline is long.
+- Mantiene su cadencia anterior durante 60 segundos después de un motivo para esperar trabajo:
+  el arranque del proceso, un consumer de eventos que termina un mensaje (`WorkSignal`) o, para
+  push y email de recuperación, una ejecución que hizo algo.
+- Fuera de esa ventana duerme hasta la siguiente señal y, si no, revisa cada
+  30 segundos. Ese barrido encuentra trabajo encolado por otro proceso de Notifications y
+  reintentos cuyo plazo es largo.
 
-A retry whose deadline falls outside the 60-second window can therefore start
-up to 30 seconds late, and a deletion cleanup that needs more than 60 seconds
-of bounded passes continues at the 30-second sweep unless another event
-arrives. Notification-history expiry is retention, not delivery, and still
-runs every 5 seconds. No configuration is involved.
+Por lo tanto, un reintento cuyo plazo cae fuera de la ventana de 60 segundos puede empezar
+hasta 30 segundos tarde, y una limpieza por eliminación que necesita más de 60 segundos
+de pasadas acotadas continúa con el barrido de 30 segundos salvo que llegue otro
+evento. El vencimiento del historial de notificaciones es retención, no entrega, y sigue
+ejecutándose cada 5 segundos. No hay configuración involucrada.
 
-## Health
+## Salud
 
-`/livez` is dependency-independent. `/readyz` returns `200 {"status":"ok"}`
-only when the process is live, Flyway versions 1 through 9 succeeded, all fifteen
-application tables, unread-outbox/server-deletion index pairs, mute/mention cleanup and push indexes are
-present, PostgreSQL responds, a fresh bounded RabbitMQ handshake succeeds, the
-channel-activity, channel-deletion, server-deletion, membership, mention, direct-message,
-private-call and session-revocation listeners have active consumers, an enabled recovery listener is consuming, and—when recovery email is
-enabled—the SMTP greeting/quit exchange succeeds. Dependency,
-schema, listener, and deadline failures return `503 {"status":"unavailable"}`.
-Probe resources close on every outcome.
+`/livez` no depende de ninguna dependencia. `/readyz` devuelve `200 {"status":"ok"}`
+solo cuando el proceso está vivo, las versiones 1 a 9 de Flyway se aplicaron con éxito, las quince
+tablas de la aplicación, los pares de índices de outbox de no leídos/eliminación de servidores y los índices de limpieza de silenciados/menciones y de push están
+presentes, PostgreSQL responde, un handshake nuevo y acotado con RabbitMQ tiene éxito, los
+listeners de actividad de canal, eliminación de canales, eliminación de servidores, membresía, menciones, mensajes directos,
+llamadas privadas y revocación de sesiones tienen consumers activos, un listener de recuperación habilitado está consumiendo y, cuando el email de recuperación está
+habilitado, el intercambio de saludo/quit SMTP tiene éxito. Las fallas de dependencias,
+esquema, listeners y plazos devuelven `503 {"status":"unavailable"}`.
+Los recursos de la sonda se cierran en todos los casos.
 
-The V2 schema and index checks remain required when `UNREAD_LIVE_ENABLED` is
-false because every writer records into the outbox. V3 is always required because
-the terminal server fence protects every projection writer.
+Los chequeos del esquema y de los índices de V2 siguen siendo obligatorios cuando `UNREAD_LIVE_ENABLED` es
+false porque todos los escritores registran en el outbox. V3 siempre es obligatorio porque
+la barrera terminal de servidor protege a todos los escritores de proyecciones.
 
-Actuator exposes health functionality only. Shutdown is graceful and bounded;
-virtual threads remain enabled and readiness executor tasks are awaited during
-shutdown.
+Actuator expone solo la funcionalidad de salud. El apagado es ordenado y acotado;
+los virtual threads siguen habilitados y las tareas del executor de readiness se esperan durante
+el apagado.
 
-## API documentation
+## Documentación de la API
 
-SpringDoc generates the OpenAPI document from the controllers at runtime, with the
-default paths:
+SpringDoc genera el documento OpenAPI a partir de los controllers en runtime, con las
+rutas por defecto:
 
-| Endpoint | Local process | Docker Compose |
+| Endpoint | Proceso local | Docker Compose |
 | --- | --- | --- |
 | Swagger UI | `http://127.0.0.1:8080/swagger-ui/index.html` | `http://127.0.0.1:18005/swagger-ui/index.html` |
 | OpenAPI JSON | `http://127.0.0.1:8080/v3/api-docs` | `http://127.0.0.1:18005/v3/api-docs` |
 
-The asynchronous RabbitMQ and live-event contracts are not part of this document;
-they are described in [Events and JSON](#events-and-json) and in the shared
-[Infra contracts](../discordia-infra/docs/contracts/).
+Los contratos asincrónicos de RabbitMQ y de eventos en vivo no forman parte de este documento;
+se describen en [Eventos y JSON](#eventos-y-json) y en los
+[contratos de Infra](../discordia-infra/docs/contracts/) compartidos.
 
 ## Tests
 
@@ -582,8 +582,8 @@ they are described in [Events and JSON](#events-and-json) and in the shared
 docker build --tag discordia-notifications:local .
 ```
 
-For the unread publication change, run the focused database, broker, snapshot,
-role, and readiness coverage before the full repository checks:
+Para el cambio de publicación de no leídos, ejecutá la cobertura enfocada de base de datos, broker, snapshot,
+roles y readiness antes de los chequeos completos del repositorio:
 
     java -version
     docker info --format '{{.Name}}'
@@ -593,157 +593,157 @@ role, and readiness coverage before the full repository checks:
     docker build --tag discordia-notifications:local .
     git diff --check
 
-For server deletion, include the canonical contract, restart, workflow,
-migration-role, and readiness suites:
+Para la eliminación de servidores, incluí las suites del contrato canónico, reinicio, flujo,
+rol de migración y readiness:
 
     ./gradlew test --tests '*ServerDeletion*' --tests '*MigrationIntegrationTests' --tests '*PostgresRoleIntegrationTests' --tests '*Readiness*IntegrationTests' --no-daemon
 
-The integration suites require real PostgreSQL 17 and RabbitMQ 4; a suite skipped
-because Docker is unavailable is not completed verification. The build also
-includes unit, MVC, mapping, migration-role, and Docker/Testcontainers integration
-coverage. The channel-activity integration suite uses real PostgreSQL and RabbitMQ
-containers. Recovery workflow coverage adds real AES-GCM processing and a GreenMail
-SMTP server. The adjacent
-[`discordia-infra`](../discordia-infra/README.md) repository owns Compose.
+Las suites de integración requieren PostgreSQL 17 y RabbitMQ 4 reales; una suite salteada
+porque Docker no está disponible no cuenta como verificación completada. El build también
+incluye cobertura unitaria, de MVC, de mapeo, de rol de migración y de integración con Docker/Testcontainers.
+La suite de integración de actividad de canal usa contenedores reales de PostgreSQL y RabbitMQ.
+La cobertura del flujo de recuperación agrega procesamiento AES-GCM real y un servidor SMTP
+GreenMail. El repositorio adyacente
+[`discordia-infra`](../discordia-infra/README.md) es dueño de Compose.
 
-## Personal notification muting
+## Silenciado personal de notificaciones
 
-Authenticated current members can silence text channels or servers without changing unread state.
-Apply `V4__notification_mutes.sql` before the API; readiness requires V1–V4. The additive table owns
-membership-scoped mutes and runtime grants. Channel deletion clears these rows in bounded batches;
-membership purge cascades to preferences. Changed preferences reuse recipient-specific unread
-invalidations. No environment variables or dependencies are added; the existing
-`CHANNEL_UNREAD_ENABLED` gate and Servers provider are reused.
+Los miembros actuales autenticados pueden silenciar canales de texto o servidores sin cambiar el estado de no leídos.
+Aplicá `V4__notification_mutes.sql` antes de la API; la readiness requiere V1–V4. La tabla aditiva es dueña de
+los silenciados acotados a la membresía y de los permisos de runtime. La eliminación de canales borra estas filas en lotes acotados;
+la purga de membresía se propaga en cascada a las preferencias. Los cambios de preferencias reutilizan las invalidaciones de no leídos
+específicas del destinatario. No se agregan variables de entorno ni dependencias; se reutilizan el feature gate existente
+`CHANNEL_UNREAD_ENABLED` y el proveedor Servers.
 
-See the [canonical contract](../discordia-infra/docs/contracts/notification-muting-v1.md) for
-PUT routes, the opt-in unread snapshot extension, authorization, errors, foreground coalescing,
-future push ownership and rollback. This release provides no OS push delivery.
+Consultá el [contrato canónico](../discordia-infra/docs/contracts/notification-muting-v1.md) para
+las rutas PUT, la extensión opt-in del snapshot de no leídos, la autorización, los errores, la agrupación en primer plano,
+la futura propiedad de push y el rollback. Esta versión no provee entrega push del sistema operativo.
 
-## Pending channel mentions
+## Menciones de canal pendientes
 
-Apply `V5__channel_mentions.sql` before starting this runtime. Notifications consumes the
-membership-aware `communications.message_mentions_created.v1` event and maintains a monotonic
-mention high-water per source membership and channel. The authorized unread GET adds pending
-sequences only when `include_mentions=true`; ordinary unread responses remain compatible.
-Reading through a mention clears its pending indicator, while personal muting preserves it.
-Existing recipient-specific unread invalidations trigger client refreshes.
+Aplicá `V5__channel_mentions.sql` antes de iniciar este runtime. Notifications consume el
+evento `communications.message_mentions_created.v1`, que conoce la membresía, y mantiene una
+marca máxima monotónica de menciones por membresía de origen y canal. El GET autorizado de no leídos agrega secuencias
+pendientes solo cuando `include_mentions=true`; las respuestas comunes de no leídos siguen siendo compatibles.
+Leer más allá de una mención borra su indicador pendiente, mientras que el silenciado personal lo conserva.
+Las invalidaciones de no leídos existentes específicas del destinatario disparan refrescos en los clientes.
 
-The [channel mention contract](docs/contracts/channel-mentions-v1.md) defines source identities,
-transaction/lock order, durable projection-lag retries, bounded lifecycle cleanup and rollout.
-The Communications producer must emit `recipients: [{user_id, membership_id}]`; its previous
-user-only payload is incompatible and is rejected to the mention DLQ. This producer adjustment
-and the Web/Android presentation are separate prerequisite/client work.
+El [contrato de menciones de canal](docs/contracts/channel-mentions-v1.md) define las identidades de origen,
+el orden de transacciones/locks, los reintentos duraderos por retraso de la proyección, la limpieza acotada del ciclo de vida y el despliegue.
+El productor de Communications debe emitir `recipients: [{user_id, membership_id}]`; su payload anterior
+solo con usuario es incompatible y se rechaza hacia la DLQ de menciones. Este ajuste del productor
+y la presentación en Web/Android son trabajos aparte, de prerrequisito y de cliente.
 
-Readiness requires V1–V7, `channel_mentions`, its cleanup index and the active mention listener,
-plus the preference/history schema and indexes described below.
-No environment variable or dependency is added. Run focused verification before full checks:
+La readiness requiere V1–V7, `channel_mentions`, su índice de limpieza y el listener de menciones activo,
+además del esquema y los índices de preferencias/historial descriptos más abajo.
+No se agrega ninguna variable de entorno ni dependencia. Ejecutá la verificación enfocada antes de los chequeos completos:
 
 ```bash
 ./gradlew test --tests '*MessageMentions*' --tests '*UnreadPublicationWorkflowIntegrationTests' --no-daemon
 ```
 
-The focused tests require real PostgreSQL 17 and RabbitMQ 4 and do not treat unavailable Docker
-as successful verification. The canonical producer fixture is under
+Los tests enfocados requieren PostgreSQL 17 y RabbitMQ 4 reales y no consideran que un Docker no disponible
+sea una verificación exitosa. El fixture canónico del productor está en
 `src/test/resources/contracts/dis-368/message-mentions-created.json`.
 
 
-## Personal notification preferences
+## Preferencias personales de notificaciones
 
-The existing Notificaciones controls support all messages, mentions only, or no alerts per
-server/text channel. Explicit channel modes override server modes; absent channel modes inherit.
-Hard mutes still pause all alerts for their scope, preserving the selected modes and unread badges.
-See the [canonical preference contract](docs/contracts/notification-preferences-v1.md) for routes,
-JSON examples, ownership, ordering, compatibility and rollout. Apply **one new migration (V6)**
-before deploying; readiness requires its table and index. No new environment variable or dependency.
+Los controles existentes de Notificaciones permiten todos los mensajes, solo menciones o ninguna alerta por
+servidor/canal de texto. Los modos explícitos de canal prevalecen sobre los modos de servidor; los canales sin modo heredan.
+Los silenciados totales siguen pausando todas las alertas de su alcance, conservando los modos seleccionados y los indicadores de no leídos.
+Consultá el [contrato canónico de preferencias](docs/contracts/notification-preferences-v1.md) para las rutas,
+ejemplos JSON, propiedad, orden, compatibilidad y despliegue. Aplicá **una migración nueva (V6)**
+antes de deployar; la readiness requiere su tabla y su índice. No hay nuevas variables de entorno ni dependencias.
 
-## Recent mention history
+## Historial de menciones recientes
 
-Apply **one new migration, V7__notification_history.sql**, outside API startup. It adds a content-free
-user/message ledger with user/time, server/channel cleanup and expiry indexes. Readiness requires
-the revision, table and all three indexes. Runtime receives CRUD only. There are no new environment
-variables, dependencies, events or Gateway routes.
+Aplicá **una migración nueva, V7__notification_history.sql**, fuera del arranque de la API. Agrega un registro
+sin contenido de usuario/mensaje con índices de usuario/tiempo, de limpieza por servidor/canal y de vencimiento. La readiness requiere
+la revisión, la tabla y los tres índices. El runtime recibe solo CRUD. No hay nuevas variables de
+entorno, dependencias, eventos ni rutas del Gateway.
 
-The existing mention envelope now preserves its source event ID/time through the same application
-transaction. Recent facts survive reading and high-water coalescing; stored exact replay does not
-extend expiry. A current active source membership is required. Existing coalesced high-waters cannot
-reconstruct older audiences, so no retrospective notification backfill is invented.
+El sobre de menciones existente ahora conserva el ID/hora de su evento de origen a través de la misma transacción
+de la aplicación. Los hechos recientes sobreviven a la lectura y a la agrupación de marcas máximas; un replay exacto almacenado no
+extiende el vencimiento. Se requiere una membresía de origen activa y actual. Las marcas máximas agrupadas existentes no pueden
+reconstruir audiencias anteriores, así que no se inventa ningún completado retroactivo de notificaciones.
 
-`GET /api/v1/notifications/history` returns bounded authorized mention metadata, not private message
-text or delivery receipts. It reuses the unread feature gate and current Servers visibility before
-locally refencing membership/channel/server state. A filtered empty page can still continue.
-Membership retirement hides rows immediately; bounded expiry reclaims them later. Channel/server
-purges clear history before completion acknowledgement. Retain V7-aware cleanup on rollback.
+`GET /api/v1/notifications/history` devuelve metadatos acotados y autorizados de menciones, no texto de mensajes
+privados ni receipts de entrega. Reutiliza el feature gate de no leídos y la visibilidad actual de Servers antes de
+volver a verificar localmente el estado de membresía/canal/servidor. Una página vacía filtrada todavía puede continuar.
+El retiro de una membresía oculta las filas de inmediato; el vencimiento acotado las recupera después. Las purgas de
+canal/servidor borran el historial antes de la confirmación de finalización. Conservá la limpieza que conoce V7 en un rollback.
 
-The [canonical history contract](../discordia-infra/docs/contracts/notification-history-v1.md)
-defines the 30-day retention, cursor/error rules, App's two-owner chronological merge and rollout with
-Communications 0013. Run `./gradlew test --tests '*NotificationHistory*' --tests '*MessageMentions*'
---no-daemon`, then the full repository checks and runtime image build. Real PostgreSQL/RabbitMQ and
-installed-device acceptance are distinct evidence.
+El [contrato canónico de historial](../discordia-infra/docs/contracts/notification-history-v1.md)
+define la retención de 30 días, las reglas de cursor/errores, la combinación cronológica de dos dueños en App y el despliegue junto con
+Communications 0013. Ejecutá `./gradlew test --tests '*NotificationHistory*' --tests '*MessageMentions*'
+--no-daemon`, luego los chequeos completos del repositorio y el build de la imagen de runtime. Las pruebas con PostgreSQL/RabbitMQ reales y
+la aceptación en dispositivos instalados son evidencias distintas.
 
-### Live cue for new history
+### Señal en vivo para historial nuevo
 
-When a mention inserts a history entry, Notifications publishes
-`notifications.live_dispatch.v1` to `discordia.events` after the transaction
-commits. Communications relays it to that user's connected sessions as
+Cuando una mención inserta una entrada de historial, Notifications publica
+`notifications.live_dispatch.v1` en `discordia.events` después de que la transacción
+hace commit. Communications la retransmite a las sesiones conectadas de ese usuario como
 `notification.history.changed`
-(`discordia-infra/docs/contracts/realtime-gateway-v1.md`), and clients read the
-history endpoint again instead of polling it. The cue names only the recipients
-(at most 20 per message) and carries no entry. A redelivered mention inserts
-nothing and announces nobody. The cue is not stored in an outbox: it has no
-durable consumer, a broker failure is logged and never fails the mention, and a
-lost cue is repaired by the read clients make when their session socket
-reconnects. No migration and no configuration.
+(`discordia-infra/docs/contracts/realtime-gateway-v1.md`), y los clientes vuelven a leer el
+endpoint de historial en lugar de consultarlo periódicamente. La señal nombra solo a los destinatarios
+(como máximo 20 por mensaje) y no lleva ninguna entrada. Una mención reentregada no inserta
+nada y no anuncia a nadie. La señal no se guarda en un outbox: no tiene un
+consumer duradero, una falla del broker se loguea y nunca hace fallar la mención, y una
+señal perdida se repara con la lectura que hacen los clientes cuando el socket de su sesión
+se reconecta. Sin migración y sin configuración.
 
-## Push notifications
+## Notificaciones push
 
-Apply **one new migration, V8__push_notifications.sql**, outside API startup. It adds
-`push_settings` (account switch, default on), `push_devices` (installation bound to user, Gateway
-session and FCM token) and `push_deliveries` (a short-lived queue, not a delivery history).
-Readiness requires V8, the three tables, their six indexes and the direct-message and
-session-revocation listeners. Runtime receives no DDL or TRUNCATE.
+Aplicá **una migración nueva, V8__push_notifications.sql**, fuera del arranque de la API. Agrega
+`push_settings` (interruptor de la cuenta, encendido por defecto), `push_devices` (instalación vinculada al usuario, a la sesión del
+Gateway y al token de FCM) y `push_deliveries` (una cola de vida corta, no un historial de entregas).
+La readiness requiere V8, las tres tablas, sus seis índices y los listeners de mensajes directos y de
+revocación de sesiones. El runtime no recibe DDL ni TRUNCATE.
 
-With `PUSH_NOTIFICATIONS_ENABLED=true`, Gateway-authenticated clients use
-`GET|PUT /api/v1/notifications/push/settings` and
-`PUT|DELETE /api/v1/notifications/push/devices/{installation_id}`. A new mention fact or a
-`communications.direct_message_created.v1` event (queue `discordia.notifications.direct-messages.v1`)
-queues one content-free notice per registered device in the intake transaction. Mentions honor
-hard mutes and all/mentions/none modes; every notice requires the account switch and is dropped after
-10 minutes. A scheduled worker leases due rows with `SKIP LOCKED`, re-checks that policy, sends through
-FCM HTTP v1 with an OAuth token minted from `FCM_SERVICE_ACCOUNT_BASE64`, and retries transient
-failures after 5 s, 30 s and 2 min. `UNREGISTERED`, `INVALID_ARGUMENT` and `SENDER_ID_MISMATCH`
-remove the registration. `users.session_revoked.v1` (queue
-`discordia.notifications.session-revocations.v1`) removes devices of the revoked session. Both
-listeners run while push is disabled; intake then records nothing.
+Con `PUSH_NOTIFICATIONS_ENABLED=true`, los clientes autenticados por el Gateway usan
+`GET|PUT /api/v1/notifications/push/settings` y
+`PUT|DELETE /api/v1/notifications/push/devices/{installation_id}`. Un hecho de mención nuevo o un
+evento `communications.direct_message_created.v1` (cola `discordia.notifications.direct-messages.v1`)
+encola un aviso sin contenido por cada dispositivo registrado en la transacción de ingesta. Las menciones respetan
+los silenciados totales y los modos todos/menciones/ninguno; cada aviso requiere el interruptor de la cuenta y se descarta después de
+10 minutos. Un worker programado toma con lease las filas vencidas con `SKIP LOCKED`, vuelve a verificar esa política, envía mediante
+FCM HTTP v1 con un token OAuth generado a partir de `FCM_SERVICE_ACCOUNT_BASE64` y reintenta las fallas
+transitorias después de 5 s, 30 s y 2 min. `UNREGISTERED`, `INVALID_ARGUMENT` y `SENDER_ID_MISMATCH`
+eliminan el registro. `users.session_revoked.v1` (cola
+`discordia.notifications.session-revocations.v1`) elimina los dispositivos de la sesión revocada. Ambos
+listeners corren mientras push está deshabilitado; en ese caso la ingesta no registra nada.
 
-### Private-call ringing
+### Timbre de llamadas privadas
 
-Apply **one new migration, V9__private_call_push.sql**, outside API startup. It lets
-`push_deliveries` hold the kinds `call` and `call_ended` and adds the nullable `call_outcome` and
-`expires_at` columns; it adds no table, index or grant. Readiness then also requires V9 and the
-private-call listener.
+Aplicá **una migración nueva, V9__private_call_push.sql**, fuera del arranque de la API. Permite que
+`push_deliveries` contenga los tipos `call` y `call_ended` y agrega las columnas anulables `call_outcome` y
+`expires_at`; no agrega tablas, índices ni permisos. A partir de ahí, la readiness también requiere V9 y el
+listener de llamadas privadas.
 
-Communications publishes `communications.private_call_ringing.v1` and
-`communications.private_call_ring_ended.v1`; both are bound to the single queue
-`discordia.notifications.private-calls.v1`, so one call's events normally arrive in order. Ringing
-queues one notice per registered callee device when the account switch is on, keyed by device and
-call ID, and the row is discarded once `ring_deadline` has passed. Ring ended **replaces** that row
-with the ended notice, which also cancels a ring that was never sent; a ringing event arriving
-after its ended notice is ignored. The worker completes or retries a row only for the attempt and
-kind it claimed, so a ring request still in flight cannot remove the notice that replaced it.
+Communications publica `communications.private_call_ringing.v1` y
+`communications.private_call_ring_ended.v1`; ambos están enlazados a la única cola
+`discordia.notifications.private-calls.v1`, así que los eventos de una llamada normalmente llegan en orden. El timbre
+encola un aviso por cada dispositivo registrado del destinatario de la llamada cuando el interruptor de la cuenta está encendido, con clave por dispositivo e
+ID de llamada, y la fila se descarta una vez que pasó `ring_deadline`. El fin del timbre **reemplaza** esa fila
+con el aviso de finalización, lo que también cancela un timbre que nunca se envió; un evento de timbre que llega
+después de su aviso de finalización se ignora. El worker completa o reintenta una fila solo para el intento y el
+tipo que tomó, así que una solicitud de timbre todavía en curso no puede eliminar el aviso que la reemplazó.
 
-FCM receives `Llamada entrante` on the Android channel `discordia-calls` with a 30-second lifetime,
-then `Llamada perdida` (cancelled, no answer, caller disconnected) or `Llamada finalizada`
-(answered or rejected elsewhere) on the silent `discordia-call-status` channel. Both use the call
-ID as tag, so the device replaces the ringing notice itself, even with the app closed. Web gets
-the same facts as data-only messages. Notifications never decides call state and adds no
-environment variable; the existing `PUSH_NOTIFICATIONS_ENABLED` gate applies.
+FCM recibe `Llamada entrante` en el canal de Android `discordia-calls` con una vida de 30 segundos,
+luego `Llamada perdida` (cancelada, sin respuesta, quien llamaba se desconectó) o `Llamada finalizada`
+(atendida o rechazada en otro dispositivo) en el canal silencioso `discordia-call-status`. Ambos usan el ID de la
+llamada como tag, así que el dispositivo reemplaza el aviso de timbre por sí mismo, incluso con la app cerrada. Web recibe
+los mismos hechos como mensajes solo de datos. Notifications nunca decide el estado de la llamada y no agrega
+variables de entorno; se aplica el feature gate existente `PUSH_NOTIFICATIONS_ENABLED`.
 
-The canonical [push contract](../discordia-infra/docs/contracts/push-notifications-v1.md) defines
-routes, payloads, FCM message shapes, policy and rollout. Focused verification uses real
-PostgreSQL/RabbitMQ and a loopback FCM/OAuth stub:
+El [contrato de push](../discordia-infra/docs/contracts/push-notifications-v1.md) canónico define
+rutas, payloads, formas de los mensajes FCM, política y despliegue. La verificación enfocada usa
+PostgreSQL/RabbitMQ reales y un stub loopback de FCM/OAuth:
 
 ```bash
 ./gradlew test --tests '*Push*' --tests '*FcmPushSender*' --no-daemon
 ```
 
-Physical Android and browser acceptance with the real Firebase project is separate evidence.
+La aceptación en Android físico y en el navegador con el proyecto real de Firebase es evidencia aparte.
