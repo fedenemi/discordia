@@ -11,7 +11,7 @@ Repository documentation may add local constraints but cannot weaken it.
 - Write source code, identifiers, comments, docstrings, configuration comments,
   and commit messages in English.
 - Write deliverable documents (README, ADR, architecture, C4, system architecture,
-  deployment, load-testing, and the retrospective) in Spanish (Argentina) as
+  deployment, load-testing, and the postmortem) in Spanish (Argentina) as
   `<name>.md`; that file is the source of truth. Each one has an English copy next
   to it, named `<name>-en.md`. A change that edits, renames, or deletes a
   deliverable document must update its `-en.md` copy in the same pull request, and

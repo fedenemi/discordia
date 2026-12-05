@@ -1,4 +1,4 @@
-> English translation of [`retrospective.md`](retrospective.md). The Spanish version is the source of truth: if they differ, the Spanish version wins.
+> English translation of [`postmortem.md`](postmortem.md). The Spanish version is the source of truth: if they differ, the Spanish version wins.
 
 # Final project retrospective
 
