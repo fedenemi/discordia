@@ -1,109 +1,109 @@
-# ADR 0016: Backend languages and frameworks
+# ADR 0016: Lenguajes y frameworks de backend
 
-- Status: Accepted
-- Date: 2026-12-04
-- Recorded after the fact: the stack below was chosen when the repositories were
-  created, in September 2026. This record documents the choice as the source
-  implements it and the reasons the repositories support. It does not describe a
-  discussion held at the time.
+- Estado: aceptada
+- Fecha: 2026-12-04
+- Registrada a posteriori: el stack de abajo se eligió cuando se crearon los repositorios,
+  en septiembre de 2026. Este registro documenta la elección tal como la implementa el código fuente
+  y los motivos que respaldan los repositorios. No describe una
+  discusión mantenida en ese momento.
 
-## Context
+## Contexto
 
-The course leaves the backend language to each group and suggests Python, Node.js or
-Go, the languages in which the teaching staff can help most. It requires at least two
-microservices written in different languages, an API Gateway as the single entry
-point, and a justification of every technology choice in the technical
-documentation.
+La materia deja el lenguaje de backend a cada grupo y sugiere Python, Node.js o
+Go, los lenguajes en los que el equipo docente puede ayudar más. Exige al menos dos
+microservicios escritos en lenguajes distintos, un API Gateway como único punto de
+entrada, y una justificación de cada elección tecnológica en la documentación
+técnica.
 
-Other records already cover part of the stack:
-[ADR 0001](0001-consolidate-service-boundaries.md) fixes the four business services,
-[ADR 0002](0002-separate-mobile-and-web-clients.md) the client technologies,
-[ADR 0012](0012-database-technology-per-service.md) the database of each service, and
-Gateway [ADR 0001](../../../discordia-gateway/docs/adr/0001-db-less-kong.md) how Kong
-runs. None of them states which language and framework each backend uses and why.
-This record does.
+Otros registros ya cubren parte del stack:
+el [ADR 0001](0001-consolidate-service-boundaries.md) fija los cuatro servicios de negocio,
+el [ADR 0002](0002-separate-mobile-and-web-clients.md) las tecnologías de los clientes,
+el [ADR 0012](0012-database-technology-per-service.md) la base de datos de cada servicio, y
+el [ADR 0001](../../../discordia-gateway/docs/adr/0001-db-less-kong.md) de Gateway cómo corre
+Kong. Ninguno de ellos indica qué lenguaje y framework usa cada backend ni por qué.
+Este registro sí lo hace.
 
-## Decision
+## Decisión
 
-| Component | Language and runtime | Framework and main libraries | Tooling |
+| Componente | Lenguaje y runtime | Framework y bibliotecas principales | Herramientas |
 | --- | --- | --- | --- |
-| Users, Servers, Communications | Python 3.13 (`python:3.13.15-slim-bookworm` image) | FastAPI with Pydantic 2; SQLAlchemy with asyncpg and Alembic (Users, Servers); asynchronous PyMongo (Communications); aio-pika for RabbitMQ | uv, pytest, Ruff |
-| Notifications | Kotlin 2.3 on Java 25 (Eclipse Temurin image) | Spring Boot 4.1: Web MVC on virtual threads, Data JPA, Flyway, AMQP, Mail, Actuator | Gradle, JUnit 5 with Testcontainers, ktfmt |
-| Gateway | Kong 3.9 (`kong:3.9.3` image), Lua | DB-less declarative configuration and the custom `discordia-session-auth` plugin | Lua unit specs in `tests/unit`, run inside the Kong image |
+| Users, Servers, Communications | Python 3.13 (imagen `python:3.13.15-slim-bookworm`) | FastAPI con Pydantic 2; SQLAlchemy con asyncpg y Alembic (Users, Servers); PyMongo asincrónico (Communications); aio-pika para RabbitMQ | uv, pytest, Ruff |
+| Notifications | Kotlin 2.3 sobre Java 25 (imagen Eclipse Temurin) | Spring Boot 4.1: Web MVC sobre virtual threads, Data JPA, Flyway, AMQP, Mail, Actuator | Gradle, JUnit 5 con Testcontainers, ktfmt |
+| Gateway | Kong 3.9 (imagen `kong:3.9.3`), Lua | Configuración declarativa DB-less y el plugin personalizado `discordia-session-auth` | Specs unitarios de Lua en `tests/unit`, que corren dentro de la imagen de Kong |
 
-The versions are the ones each repository pins on `main` on 2026-12-04
-(`pyproject.toml`, `build.gradle.kts` and the Dockerfiles).
+Las versiones son las que fija cada repositorio en `main` al 2026-12-04
+(`pyproject.toml`, `build.gradle.kts` y los Dockerfiles).
 
-### Why Python and FastAPI for three services
+### Por qué Python y FastAPI para tres servicios
 
-- **Course support.** Python is one of the suggested languages.
-- **One asynchronous runtime for all I/O.** These services mostly wait on PostgreSQL,
-  MongoDB, RabbitMQ and open WebSocket connections. FastAPI, asyncpg, asynchronous
-  PyMongo and aio-pika all run on one asyncio event loop. Communications serves the
-  realtime WebSocket from the same process that consumes broker events.
-- **Contracts from code.** FastAPI builds the OpenAPI document and request validation
-  from the same Pydantic models, so the documented contract cannot drift from what the
-  service accepts. Each README lists the `/docs` URL, and several tests assert on
+- **Soporte de la materia.** Python es uno de los lenguajes sugeridos.
+- **Un único runtime asincrónico para toda la I/O.** Estos servicios mayormente esperan a PostgreSQL,
+  MongoDB, RabbitMQ y conexiones WebSocket abiertas. FastAPI, asyncpg, PyMongo
+  asincrónico y aio-pika corren todos sobre un único event loop de asyncio. Communications sirve el
+  WebSocket en tiempo real desde el mismo proceso que consume los eventos del broker.
+- **Contratos a partir del código.** FastAPI arma el documento OpenAPI y la validación de solicitudes
+  a partir de los mismos modelos de Pydantic, así que el contrato documentado no puede desviarse de lo que
+  acepta el servicio. Cada README indica la URL de `/docs`, y varios tests hacen aserciones sobre
   `app.openapi()`.
-- **One toolchain in three repositories.** The three services share the base image,
-  dependency manager, test runner, linter and OpenTelemetry instrumentation, so
-  structure and checks look the same in each one.
+- **Una única cadena de herramientas en tres repositorios.** Los tres servicios comparten la imagen base,
+  el gestor de dependencias, el runner de tests, el linter y la instrumentación de OpenTelemetry, así que
+  la estructura y los controles se ven iguales en cada uno.
 
-### Why Kotlin and Spring Boot for Notifications
+### Por qué Kotlin y Spring Boot para Notifications
 
-- **The second language the course requires.** ADR 0001 records that the project
-  uses Python and Kotlin to meet that rule.
-- **Its workload matches Spring's starters.** Notifications is mostly background
-  work: RabbitMQ listeners, scheduled outbox and cleanup workers, SMTP and push
-  delivery, and Flyway migrations. Spring Boot provides each of them as a maintained
-  starter, configured in one `application.yaml`, without custom glue code.
-- **Simple blocking code.** Virtual threads let listeners and HTTP handlers use plain
-  blocking JDBC and HTTP calls without an asynchronous programming model.
-- **Kotlin over Java.** It runs on the same JVM and Spring support, with null-safety
-  in the type system and less boilerplate for the many contract data classes.
+- **El segundo lenguaje que exige la materia.** El ADR 0001 registra que el proyecto
+  usa Python y Kotlin para cumplir esa regla.
+- **Su carga de trabajo coincide con los starters de Spring.** Notifications es mayormente trabajo
+  en segundo plano: listeners de RabbitMQ, workers programados de outbox y de limpieza, entrega SMTP y
+  push, y migraciones de Flyway. Spring Boot provee cada uno de ellos como un starter
+  mantenido, configurado en un único `application.yaml`, sin código de pegamento propio.
+- **Código bloqueante simple.** Los virtual threads permiten que los listeners y los handlers HTTP usen llamadas
+  JDBC y HTTP bloqueantes comunes sin un modelo de programación asincrónico.
+- **Kotlin en lugar de Java.** Corre sobre la misma JVM y el mismo soporte de Spring, con null-safety
+  en el sistema de tipos y menos boilerplate para las muchas data classes de contratos.
 
-### Why Kong for the gateway
+### Por qué Kong para el gateway
 
-The course requires a gateway that handles routing, session-token validation and rate
-limiting. Kong provides routing and rate limiting as configuration. The project adds
-only the session check, as one Lua plugin
-([Gateway ADR 0002](../../../discordia-gateway/docs/adr/0002-session-enforcement.md)).
-Gateway ADR 0001 records why NGINX or a custom gateway were not chosen.
+La materia exige un gateway que maneje el ruteo, la validación del token de sesión y el rate
+limiting. Kong provee el ruteo y el rate limiting como configuración. El proyecto agrega
+solo la verificación de sesión, como un plugin de Lua
+([ADR 0002 de Gateway](../../../discordia-gateway/docs/adr/0002-session-enforcement.md)).
+El ADR 0001 de Gateway registra por qué no se eligieron NGINX ni un gateway propio.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-This section was added on 2026-12-04, after the decision. It lists the technically
-comparable options and why the decision above is preferred under constraints the
-repositories document.
+Esta sección se agregó el 2026-12-04, después de la decisión. Enumera las opciones técnicamente
+comparables y por qué se prefiere la decisión de arriba bajo restricciones que los
+repositorios documentan.
 
-- **One language for every service.** It would break the course's two-language
-  requirement.
-- **Node.js or Go for the Python services.** Both are suggested by the course and
-  would work. Neither offers a combination like FastAPI's, which uses the same models
-  for validation and OpenAPI, and SQLAlchemy with Alembic for migrations. Using
-  TypeScript, the clients' language, would not have removed the second backend
-  language.
-- **Django or Flask instead of FastAPI.** Flask has no built-in validation, OpenAPI
-  generation or native async support. Django's ORM and request stack are
-  synchronous-first, and its admin and templates are not used by an API-only service.
-- **Spring WebFlux or another JVM framework for Notifications.** WebFlux would force
-  a reactive style on code that virtual threads already let stay blocking and simple.
-  A smaller framework would need hand-written wiring for AMQP, JPA, Flyway, mail and
+- **Un único lenguaje para todos los servicios.** Violaría el requisito de dos lenguajes
+  de la materia.
+- **Node.js o Go para los servicios Python.** Ambos los sugiere la materia y
+  funcionarían. Ninguno ofrece una combinación como la de FastAPI, que usa los mismos modelos
+  para la validación y para OpenAPI, y SQLAlchemy con Alembic para las migraciones. Usar
+  TypeScript, el lenguaje de los clientes, no habría eliminado el segundo lenguaje
+  de backend.
+- **Django o Flask en lugar de FastAPI.** Flask no tiene validación integrada, generación de
+  OpenAPI ni soporte async nativo. El ORM y el stack de solicitudes de Django son
+  primero sincrónicos, y un servicio que es solo API no usa su admin ni sus templates.
+- **Spring WebFlux u otro framework de la JVM para Notifications.** WebFlux impondría
+  un estilo reactivo a un código que los virtual threads ya permiten mantener bloqueante y simple.
+  Un framework más chico necesitaría cableado escrito a mano para AMQP, JPA, Flyway, mail y
   health checks.
-- **A custom gateway in one of the service languages.** It would add
-  security-sensitive routing and rate-limiting code for the team to maintain, as
-  Gateway ADR 0001 states.
+- **Un gateway propio en uno de los lenguajes de los servicios.** Agregaría
+  código de ruteo y de rate limiting sensible para la seguridad que el equipo tendría que mantener, como
+  indica el ADR 0001 de Gateway.
 
-## Consequences
+## Consecuencias
 
-- The project maintains two backend toolchains (uv, pytest and Ruff; Gradle,
-  JUnit and ktfmt), each with its own CI job and Docker build.
-- Shared contracts must be language-neutral: events and live payloads are versioned
-  JSON documents in `docs/contracts/` and fixtures that both languages parse.
-- OpenAPI is generated at runtime by two different tools, with different paths:
-  `/docs` on the FastAPI services and `/swagger-ui/index.html` on Notifications.
-- The Python services rely on asyncio for concurrency, so blocking or CPU-heavy work
-  in a request handler would stall the whole process. Their workloads are
-  I/O-bound.
-- Changes to the gateway's session check require Lua and Kong's plugin API, a third
-  language that only the Gateway repository uses.
+- El proyecto mantiene dos cadenas de herramientas de backend (uv, pytest y Ruff; Gradle,
+  JUnit y ktfmt), cada una con su propio job de CI y su propio build de Docker.
+- Los contratos compartidos deben ser neutrales respecto del lenguaje: los eventos y los payloads en vivo son documentos
+  JSON versionados en `docs/contracts/` y fixtures que ambos lenguajes parsean.
+- OpenAPI se genera en runtime con dos herramientas distintas, con paths distintos:
+  `/docs` en los servicios FastAPI y `/swagger-ui/index.html` en Notifications.
+- Los servicios Python dependen de asyncio para la concurrencia, así que un trabajo bloqueante o intensivo en CPU
+  en un handler de solicitudes trabaría todo el proceso. Sus cargas de trabajo están
+  limitadas por la I/O.
+- Los cambios en la verificación de sesión del gateway requieren Lua y la API de plugins de Kong, un tercer
+  lenguaje que solo usa el repositorio de Gateway.

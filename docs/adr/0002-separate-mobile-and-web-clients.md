@@ -1,48 +1,48 @@
-# ADR 0002: Separate mobile and web clients
+# ADR 0002: Separar los clientes mobile y web
 
-- Status: Accepted; the repository layout was amended. See
-  [Amendment (2026-12-04)](#amendment-2026-12-04).
+- Estado: aceptada; la estructura de repositorios fue enmendada. Ver
+  [Enmienda (2026-12-04)](#enmienda-2026-12-04).
 
-## Context
+## Contexto
 
-Mobile and web have different navigation, platform APIs, build outputs, and
-deployment lifecycles. Both are required deliverables; desktop is optional.
+Mobile y web tienen distinta navegación, APIs de plataforma, artefactos de build y
+ciclos de vida de deploy. Ambos son entregables obligatorios; desktop es opcional.
 
-## Decision
+## Decisión
 
-Keep `discordia-mobile` and `discordia-web` as separate repositories. Mobile
-uses Expo and React Native; web uses React and Vite. Backoffice remains separate.
+Mantener `discordia-mobile` y `discordia-web` como repositorios separados. Mobile
+usa Expo y React Native; web usa React y Vite. Backoffice sigue siendo independiente.
 
-## Alternatives
+## Alternativas
 
-A single Expo and React Native Web application was rejected because it couples
-both deliverables. Electron was rejected because desktop is not a priority.
+Se rechazó una única aplicación Expo y React Native Web porque acopla
+ambos entregables. Se rechazó Electron porque desktop no es una prioridad.
 
-## Consequences
+## Consecuencias
 
-The clients can share API contracts and design decisions, but they are built,
-tested, and deployed independently. Mobile runs outside Docker Compose.
+Los clientes pueden compartir contratos de API y decisiones de diseño, pero se buildean,
+testean y deployan de forma independiente. Mobile corre fuera de Docker Compose.
 
-## Amendment (2026-12-04)
+## Enmienda (2026-12-04)
 
-This note was written after the change it describes. The text above is kept as the
-original record.
+Esta nota se escribió después del cambio que describe. El texto de arriba se conserva como el
+registro original.
 
-What changed: the two clients no longer live in the `discordia-mobile` and
-`discordia-web` repositories. They are workspaces of one repository, `discordia-app`:
-`apps/web` (React and Vite), `apps/mobile` (Expo and React Native) and a shared
-TypeScript package, `packages/shared`. The record of that move is
+Qué cambió: los dos clientes ya no viven en los repositorios `discordia-mobile` y
+`discordia-web`. Son workspaces de un único repositorio, `discordia-app`:
+`apps/web` (React y Vite), `apps/mobile` (Expo y React Native) y un paquete
+TypeScript compartido, `packages/shared`. El registro de esa mudanza es
 [`discordia-app/docs/migration-history.md`](../../../discordia-app/docs/migration-history.md),
-which names the source repositories and revisions; its first commits are dated
-2026-09-16. No repository record states why the repositories were merged, so no
-reason is given here.
+que nombra los repositorios y las revisiones de origen; sus primeros commits tienen fecha
+2026-09-16. Ningún registro del repositorio indica por qué se fusionaron los repositorios, así que
+acá no se da ningún motivo.
 
-What still holds: web and mobile remain two applications with separate entry points,
-dependencies and build commands (`build:web`, `build:mobile`); neither is built with
-React Native Web or Electron. Backoffice remains its own repository,
-`discordia-backoffice`. Mobile still runs outside Docker Compose, while Compose builds
-the web image from `../discordia-app`.
+Qué sigue vigente: web y mobile siguen siendo dos aplicaciones con puntos de entrada,
+dependencias y comandos de build separados (`build:web`, `build:mobile`); ninguna se buildea con
+React Native Web ni con Electron. Backoffice sigue siendo su propio repositorio,
+`discordia-backoffice`. Mobile sigue corriendo fuera de Docker Compose, mientras que Compose buildea
+la imagen web desde `../discordia-app`.
 
-What no longer holds: the clients are not tested independently. One workflow in
-`discordia-app` validates every workspace together, and both applications import
-`packages/shared`, so a change there affects both.
+Qué ya no está vigente: los clientes no se testean de forma independiente. Un workflow en
+`discordia-app` valida todos los workspaces juntos, y ambas aplicaciones importan
+`packages/shared`, así que un cambio ahí afecta a las dos.

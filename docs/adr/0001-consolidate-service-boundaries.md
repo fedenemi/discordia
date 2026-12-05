@@ -1,23 +1,23 @@
-# ADR 0001: Use four business services
+# ADR 0001: Usar cuatro servicios de negocio
 
-## Context
+## Contexto
 
-Users and Profiles would communicate constantly. Messaging and Voice would also
-duplicate realtime connections, presence, and channel-access checks.
+Users y Profiles se comunicarían constantemente. Messaging y Voice además
+duplicarían conexiones en tiempo real, presencia y verificaciones de acceso a canales.
 
-## Decision
+## Decisión
 
-Use Users, Servers, Communications, and Notifications. Users includes profiles;
-Communications includes messaging and voice signaling. Datadog replaces an
-Analytics service, and Monetization is outside the agreed scope.
+Usar Users, Servers, Communications y Notifications. Users incluye los perfiles;
+Communications incluye la mensajería y la señalización de voz. Datadog reemplaza a un
+servicio de Analytics, y Monetization queda fuera del alcance acordado.
 
-## Alternatives
+## Alternativas
 
-Keeping each capability as a service was rejected because it adds databases,
-deployments, and failure modes without a current scaling or ownership need.
+Se rechazó mantener cada capacidad como un servicio porque agrega bases de datos,
+deploys y modos de falla sin una necesidad actual de escalado ni de ownership.
 
-## Consequences
+## Consecuencias
 
-The gateway has four business upstreams. Users owns one PostgreSQL database and
-Communications owns one MongoDB database. The project still uses Python, Kotlin,
-SQL, and NoSQL as required.
+El gateway tiene cuatro upstreams de negocio. Users es dueño de una base de datos PostgreSQL y
+Communications es dueño de una base de datos MongoDB. El proyecto sigue usando Python, Kotlin,
+SQL y NoSQL, como se exige.

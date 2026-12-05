@@ -1,107 +1,107 @@
-# ADR 0009: Retry and circuit breaker for synchronous calls between services
+# ADR 0009: Reintento y circuit breaker para las llamadas sincrónicas entre servicios
 
-- Status: Proposed; it becomes Accepted when the WP-15 pull requests merge
-- Date: 2026-12-04
-- Work package: WP-15 of the 2026-12-03 requirements audit
+- Estado: propuesta; pasa a aceptada cuando se mergeen los pull requests de WP-15
+- Fecha: 2026-12-04
+- Paquete de trabajo: WP-15 de la auditoría de requisitos del 2026-12-03
 
-## Context
+## Contexto
 
-The course requires calls between services to handle transient failures and
-recommends retry with exponential backoff and a circuit breaker against failure
-cascades, with the choice justified in an ADR.
+La materia exige que las llamadas entre servicios manejen fallas transitorias y
+recomienda reintentos con backoff exponencial y un circuit breaker contra fallas
+en cascada, con la elección justificada en un ADR.
 
-Before this decision every synchronous call between Discordia services had a
-timeout and failed closed, and nothing else. One slow or restarting dependency
-therefore turned directly into user-visible failures:
+Antes de esta decisión, cada llamada sincrónica entre servicios de Discordia tenía un
+timeout y fallaba de forma cerrada, y nada más. Por eso, una dependencia lenta o reiniciándose
+se convertía directamente en fallas visibles para el usuario:
 
-- Communications asks Servers or Users for a decision before most realtime and
-  messaging operations (`discordia-communications/app/integrations/`).
-- Notifications asks Servers and Communications before it marks a channel read
-  or builds the unread snapshot
+- Communications le pide una decisión a Servers o a Users antes de la mayoría de las operaciones en tiempo real y
+  de mensajería (`discordia-communications/app/integrations/`).
+- Notifications le pregunta a Servers y a Communications antes de marcar un canal como leído
+  o de armar el snapshot de no leídos
   (`discordia-notifications/.../integration/ChannelReadHttpAdapters.kt`).
-- The services run on a platform that stops idle instances. The 2026-12-03 audit
-  found the unread snapshot failing in production with a read timeout while a
-  dependency was starting.
+- Los servicios corren en una plataforma que detiene las instancias inactivas. La auditoría del 2026-12-03
+  encontró que el snapshot de no leídos fallaba en producción con un timeout de lectura mientras una
+  dependencia estaba arrancando.
 
-Two properties of these calls shape the decision. They answer authorization
-questions, so an unavailable dependency must keep meaning "denied" or
-"unavailable", never "allowed". And each caller already works under a bound (a
-response timeout or a request deadline) that a retry must not silently extend.
+Dos propiedades de estas llamadas dan forma a la decisión. Responden preguntas de
+autorización, así que una dependencia no disponible debe seguir significando "denegado" o
+"no disponible", nunca "permitido". Y cada llamador ya trabaja dentro de un límite (un
+timeout de respuesta o un deadline de la solicitud) que un reintento no debe extender silenciosamente.
 
-## Decision
+## Decisión
 
-Guard the idempotent synchronous reads of Communications and Notifications with
-**retry with exponential backoff and jitter** and **one circuit breaker per
-dependency**, implemented as a small module inside each service.
+Proteger las lecturas sincrónicas idempotentes de Communications y Notifications con
+**reintentos con backoff exponencial y jitter** y **un circuit breaker por
+dependencia**, implementados como un módulo chico dentro de cada servicio.
 
-| Rule | Communications | Notifications |
+| Regla | Communications | Notifications |
 | --- | --- | --- |
-| Module | `app/integrations/resilience.py` | `integration/ProviderResilience.kt` |
-| Calls covered | Seven Servers decision endpoints, the Servers forbidden-words read, three Users decision endpoints | Servers channel-access decision, paged Servers visibility decision, Communications sequence validation |
-| Transient failure | Connection error, timeout, HTTP 502/503/504 | I/O error, timeout, HTTP 502/503/504 |
-| Final answer, never retried | Every other response, including all 4xx, 429 and 500 | Every other response, including all 4xx and 500 |
-| Attempts (default) | 3, `RESILIENCE_RETRY_MAX_ATTEMPTS` | 3, `CHANNEL_READ_RETRY_MAX_ATTEMPTS` |
-| Backoff (default) | Bound doubles from 0.1 s to at most 1 s; the wait is drawn from the upper half of the bound | Bound doubles from 100 ms to at most 1000 ms; the wait is drawn from the upper half of the bound |
-| Time bound | A budget for the whole read, 4 s by default and never below the dependency's own timeout; an enclosing caller deadline still cancels the read | All attempts and waits share the response timeout or the unread deadline the caller already had |
-| Breaker opens after | 5 consecutive transient attempts | 5 consecutive transient attempts |
-| Breaker stays open | 10 s, then one probe | 10 s, then one trial call |
-| Breaker scope | One per dependency (Servers, Users), per process | One per provider (Servers, Communications), per process |
+| Módulo | `app/integrations/resilience.py` | `integration/ProviderResilience.kt` |
+| Llamadas cubiertas | Siete endpoints de decisión de Servers, la lectura de palabras prohibidas de Servers, tres endpoints de decisión de Users | Decisión de acceso a canales de Servers, decisión de visibilidad paginada de Servers, validación de secuencia de Communications |
+| Falla transitoria | Error de conexión, timeout, HTTP 502/503/504 | Error de I/O, timeout, HTTP 502/503/504 |
+| Respuesta final, nunca se reintenta | Cualquier otra respuesta, incluidos todos los 4xx, 429 y 500 | Cualquier otra respuesta, incluidos todos los 4xx y 500 |
+| Intentos (por defecto) | 3, `RESILIENCE_RETRY_MAX_ATTEMPTS` | 3, `CHANNEL_READ_RETRY_MAX_ATTEMPTS` |
+| Backoff (por defecto) | El límite se duplica desde 0.1 s hasta como máximo 1 s; la espera se toma de la mitad superior del límite | El límite se duplica desde 100 ms hasta como máximo 1000 ms; la espera se toma de la mitad superior del límite |
+| Límite de tiempo | Un presupuesto para toda la lectura, 4 s por defecto y nunca menor que el timeout propio de la dependencia; un deadline de un llamador externo igual cancela la lectura | Todos los intentos y esperas comparten el timeout de respuesta o el deadline de no leídos que el llamador ya tenía |
+| El breaker se abre después de | 5 intentos transitorios consecutivos | 5 intentos transitorios consecutivos |
+| El breaker queda abierto | 10 s, después un sondeo | 10 s, después una llamada de prueba |
+| Alcance del breaker | Uno por dependencia (Servers, Users), por proceso | Uno por proveedor (Servers, Communications), por proceso |
 
-Rules common to both:
+Reglas comunes a ambos:
 
-- **Only reads are retried.** Each covered call was checked against the owning
-  router and changes no state there. Provider writes (attachment storage, metric
-  export, FCM, SMTP) are sent once or follow their own stored schedules.
-- **The outcome does not change.** Exhausted retries and an open breaker end in
-  the failure branch each adapter already had: Communications denies or raises
-  its existing unavailable error, Notifications answers its existing sanitized
-  `503`. The policy never grants access and adds no status, body or header.
-- **Any answer closes the breaker.** A 4xx or 500 proves the dependency is
-  reachable, so it resets the failure count.
-- **State changes are logged at Warn** with the dependency name only.
-- **Thresholds are validated settings** with the defaults above; an invalid
-  value stops startup.
+- **Solo se reintentan las lecturas.** Cada llamada cubierta se verificó contra el router
+  dueño y no cambia ningún estado allí. Las escrituras a proveedores (almacenamiento de adjuntos, exportación
+  de métricas, FCM, SMTP) se envían una sola vez o siguen sus propios calendarios almacenados.
+- **El resultado no cambia.** Los reintentos agotados y un breaker abierto terminan en la
+  rama de falla que cada adaptador ya tenía: Communications deniega o lanza
+  su error de no disponibilidad existente, Notifications responde su `503`
+  sanitizado existente. La política nunca otorga acceso y no agrega ningún estado, cuerpo ni header.
+- **Cualquier respuesta cierra el breaker.** Un 4xx o un 500 prueba que la dependencia es
+  alcanzable, así que reinicia el contador de fallas.
+- **Los cambios de estado se loguean en Warn**, solo con el nombre de la dependencia.
+- **Los umbrales son configuraciones validadas** con los valores por defecto de arriba; un valor
+  inválido detiene el arranque.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-This comparison was written with the decision, on 2026-12-04.
+Esta comparación se escribió junto con la decisión, el 2026-12-04.
 
-| Option | Why it was not chosen |
+| Opción | Por qué no se eligió |
 | --- | --- |
-| Keep timeouts and fail closed only | It is the behaviour the audit found failing in production, and it does not meet the requirement. |
-| Retry without a breaker | During a longer outage every request would wait for all its attempts, and the waiting requests would add load to a dependency that is trying to start. |
-| A resilience library (Resilience4j in Notifications; a retry or breaker package in the Python services) | The policy is about 250 to 290 lines per service, and its two unusual rules are local: Notifications must fit every attempt inside a deadline the caller already holds, and Communications must surface failures in the exact form its adapters already translate to fail-closed results. The [engineering standards](../engineering-standards.md) ask for a new dependency only when ownership, operational cost and failure behaviour justify it. A library remains the option to revisit if a third service needs the same policy. |
-| Retries or circuit breaking in the Gateway or a service mesh | Kong fronts client traffic only; service-to-service calls do not pass through it. A mesh or sidecar is not available on the deployment platform ([ADR 0011](0011-cloud-deployment.md)) and would be a new operated component. |
-| Cache the last decision and serve it while the dependency is down | It would grant access from stale authorization data, which breaks the fail-closed rule the course and the contracts require for channel access. |
-| Make the calls asynchronous | It removes the failure mode instead of handling it, but most of these calls need the answer to complete the request ([ADR 0014](0014-synchronous-internal-calls.md) lists each one and the candidates to become asynchronous). It is a larger change per call, not a substitute for guarding the calls that stay synchronous. |
+| Mantener los timeouts y solo fallar de forma cerrada | Es el comportamiento que la auditoría encontró fallando en producción, y no cumple el requisito. |
+| Reintentar sin breaker | Durante una caída más larga, cada solicitud esperaría todos sus intentos, y las solicitudes en espera sumarían carga a una dependencia que está intentando arrancar. |
+| Una biblioteca de resiliencia (Resilience4j en Notifications; un paquete de reintentos o de breaker en los servicios Python) | La política ocupa entre 250 y 290 líneas por servicio, y sus dos reglas inusuales son locales: Notifications debe encajar cada intento dentro de un deadline que el llamador ya tiene, y Communications debe exponer las fallas exactamente en la forma que sus adaptadores ya traducen a resultados de falla cerrada. Los [estándares de ingeniería](../engineering-standards.md) piden una dependencia nueva solo cuando el ownership, el costo operativo y el comportamiento ante fallas la justifican. Una biblioteca sigue siendo la opción a revisar si un tercer servicio necesita la misma política. |
+| Reintentos o circuit breaking en el Gateway o en un service mesh | Kong está delante solo del tráfico de clientes; las llamadas entre servicios no pasan por él. Un mesh o sidecar no está disponible en la plataforma de deploy ([ADR 0011](0011-cloud-deployment.md)) y sería un componente operado nuevo. |
+| Cachear la última decisión y servirla mientras la dependencia está caída | Otorgaría acceso a partir de datos de autorización desactualizados, lo que rompe la regla de falla cerrada que la materia y los contratos exigen para el acceso a canales. |
+| Hacer que las llamadas sean asincrónicas | Elimina el modo de falla en lugar de manejarlo, pero la mayoría de estas llamadas necesitan la respuesta para completar la solicitud (el [ADR 0014](0014-synchronous-internal-calls.md) enumera cada una y las candidatas a volverse asincrónicas). Es un cambio más grande por llamada, no un sustituto de proteger las llamadas que siguen siendo sincrónicas. |
 
-## Consequences
+## Consecuencias
 
-- A short blip (a restarting instance, a 503 from the platform) no longer fails
-  the user's request.
-- During an outage, calls fail at once after the breaker opens instead of each
-  waiting for its timeout. The worst-case latency of one failing read in
-  Communications rises from one timeout to at most the 4 s budget until the
-  breaker opens.
-- After a dependency recovers, callers can keep failing closed for up to the
-  open interval (10 s by default).
-- Breaker state is in memory and per process. Each instance detects an outage
-  and a recovery on its own, and a restart begins closed. The state is not part
-  of `/readyz`.
-- The breaker counts attempts, not logical reads: one read with three failed
-  attempts adds three to the count.
-- In Notifications, a retry of the access decision or the sequence validation
-  can only follow a failure that arrived early, because a full timeout uses the
-  whole shared bound.
+- Un corte breve (una instancia reiniciándose, un 503 de la plataforma) ya no hace fallar
+  la solicitud del usuario.
+- Durante una caída, las llamadas fallan de inmediato después de que se abre el breaker, en lugar de que cada una
+  espere su timeout. La latencia en el peor caso de una lectura fallida en
+  Communications sube de un timeout a como máximo el presupuesto de 4 s hasta que el
+  breaker se abre.
+- Después de que una dependencia se recupera, los llamadores pueden seguir fallando de forma cerrada durante
+  hasta el intervalo de apertura (10 s por defecto).
+- El estado del breaker está en memoria y es por proceso. Cada instancia detecta una caída
+  y una recuperación por su cuenta, y un reinicio arranca cerrado. El estado no forma parte
+  de `/readyz`.
+- El breaker cuenta intentos, no lecturas lógicas: una lectura con tres intentos
+  fallidos suma tres al contador.
+- En Notifications, un reintento de la decisión de acceso o de la validación de secuencia
+  solo puede seguir a una falla que llegó temprano, porque un timeout completo consume
+  todo el límite compartido.
 
-Not covered by this decision:
+No cubierto por esta decisión:
 
-- Servers calls Communications once, for message-report metadata
-  (`discordia-servers/app/integrations/communications.py`). That adapter states
-  that it never retries because a hidden retry would extend its bounded command
-  deadline. It was left as it is.
-- The Compose files do not map the new variables, so local stacks run with the
-  defaults.
-- No behaviour was measured against a real slow or starting dependency in the
-  deployed environment; the policy is verified by tests with a controllable
-  clock and by a local probe with real sockets.
+- Servers llama a Communications una sola vez, para los metadatos de reportes de mensajes
+  (`discordia-servers/app/integrations/communications.py`). Ese adaptador indica
+  que nunca reintenta porque un reintento oculto extendería el deadline acotado de su
+  comando. Se dejó como está.
+- Los archivos de Compose no mapean las variables nuevas, así que los stacks locales corren con los
+  valores por defecto.
+- No se midió ningún comportamiento contra una dependencia real lenta o arrancando en el
+  entorno deployado; la política se verifica con tests con un reloj
+  controlable y con un sondeo local con sockets reales.
