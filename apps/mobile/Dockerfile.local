@@ -34,6 +34,10 @@ COPY packages/shared packages/shared
 COPY scripts/build-local-android.mjs scripts/build-local-android.mjs
 ARG EXPO_PUBLIC_GOOGLE_CLIENT_ID
 ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID=${EXPO_PUBLIC_GOOGLE_CLIENT_ID}
+# Optional ICE servers JSON, how a TURN relay reaches the APK. Empty keeps public
+# STUN only, so peers behind strict NATs may not connect.
+ARG EXPO_PUBLIC_ICE_SERVERS=
+ENV EXPO_PUBLIC_ICE_SERVERS=${EXPO_PUBLIC_ICE_SERVERS}
 # Retain the legacy argument for older Infra launchers. Android uses the two origins below.
 ARG EXPO_PUBLIC_API_BASE_URL
 ARG EXPO_PUBLIC_API_RENDER_URL=https://discordia-gateway.onrender.com
