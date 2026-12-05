@@ -1,104 +1,124 @@
-# ADR 0006: Shared control state for private calls
+# ADR 0006: Estado de control compartido para las llamadas privadas
 
-## Context
+## Contexto
 
-Two users in a direct-message conversation need one-to-one calls. A recipient
-may have several tabs or devices, and exactly one of them must end up holding
-an accepted call, while each user takes part in at most one call at a time.
-Those sockets can be held by different Communications processes. Users remains
-the authority for sessions and contact decisions. Media stays peer-to-peer under
-[ADR 0001](0001-peer-to-peer-webrtc.md), so only control state (ringing,
-acceptance, rejection, cancellation and hang-up) needs coordination.
+Dos usuarios en una conversación de mensajes directos necesitan llamadas uno a
+uno. Un destinatario puede tener varias pestañas o dispositivos, y exactamente
+uno de ellos tiene que terminar con la llamada aceptada, mientras que cada
+usuario participa en como máximo una llamada a la vez. Esos sockets pueden
+estar en manos de distintos procesos de Communications. Users sigue siendo la
+autoridad para las sesiones y las decisiones de contacto. La media sigue siendo
+peer-to-peer según [ADR 0001](0001-peer-to-peer-webrtc.md), así que solo el
+estado de control (timbre, aceptación, rechazo, cancelación y corte) necesita
+coordinación.
 
-## Decision
+## Decisión
 
-Reuse Gateway `/ws`, Users' contact decisions, MongoDB and RabbitMQ. Keep one
-private-call document containing both participants, selected socket endpoints,
-state, revision and deadlines. A unique multikey index covers both users only
-while the call is ringing or active. Conditional writes settle acceptance,
-rejection, cancellation and hang-up across processes.
+Reutilizar `/ws` de Gateway, las decisiones de contacto de Users, MongoDB y
+RabbitMQ. Mantener un documento de llamada privada que contiene a ambos
+participantes, los endpoints de socket seleccionados, el estado, la revisión y
+los plazos. Un índice multikey único cubre a ambos usuarios solo mientras la
+llamada está sonando o activa. Las escrituras condicionales resuelven la
+aceptación, el rechazo, la cancelación y el corte entre procesos.
 
-Ring every admitted recipient socket; the first acceptance selects one. Each user
-can have one live private call. The caller's socket is selected at start. Other
-tabs observe state but cannot negotiate or hang up an active call. Private-call
-busy status does not reserve server voice rooms.
+Hacer sonar cada socket admitido del destinatario; la primera aceptación
+selecciona uno. Cada usuario puede tener una llamada privada en curso. El socket
+de quien llama se selecciona al iniciar. Las otras pestañas observan el estado
+pero no pueden negociar ni cortar una llamada activa. El estado ocupado por una
+llamada privada no reserva salas de voz de servidores.
 
-Ringing ends after 30 seconds, including when the recipient is offline. Each
-selected endpoint has an independent 15-second process lease renewed every five
-seconds, after bounded broker confirmation of a content-free state hint. An open
-AMQP connection alone cannot prove that the broker is responding.
-Disconnect or session revocation ends its call. A dead process stops
-renewing; another process expires it. Reconnect creates another endpoint and
-never transfers ownership automatically.
-Community membership loss preserves private-only sockets because calls use DM/contact
-authorization. A socket that dispatches community commands retains the existing
-community eviction policy; mark it before admission awaits, even if admission is pending.
+El timbre termina después de 30 segundos, incluso cuando el destinatario está
+desconectado. Cada endpoint seleccionado tiene un lease de proceso independiente
+de 15 segundos que se renueva cada cinco segundos, después de una confirmación
+acotada del broker de un hint de estado sin contenido. Una conexión AMQP abierta
+por sí sola no puede probar que el broker está respondiendo.
+La desconexión o la revocación de la sesión termina su llamada. Un proceso
+caído deja de renovar; otro proceso lo hace expirar. La reconexión crea otro
+endpoint y nunca transfiere la propiedad automáticamente.
+La pérdida de la membresía en una comunidad conserva los sockets solo privados porque las llamadas usan
+autorización de MD/contacto. Un socket que despacha comandos de comunidad
+conserva la política existente de expulsión de comunidad; marcarlo antes de las esperas de admisión, aunque la admisión esté pendiente.
 
-Publish control hints on `call.user.<user UUID>` using the existing realtime
-exchange. Each interested process owns its own transient queue. On hints and
-five-second reconciliation, read current authorized state from MongoDB. Send
-SDP/ICE transiently only between selected endpoints; never store or replay it.
-Retain ended metadata for at least 24 hours, then let TTL remove it. Retained
-start-attempt IDs recover the same result; changed conversation input conflicts.
+Publicar hints de control en `call.user.<user UUID>` usando el exchange de
+tiempo real existente. Cada proceso interesado es dueño de su propia cola
+transitoria. Ante los hints y en la reconciliación de cinco segundos, leer de
+MongoDB el estado autorizado actual. Enviar
+SDP/ICE de forma transitoria solo entre los endpoints seleccionados; nunca
+guardarlo ni reproducirlo. Retener la metadata de las llamadas terminadas por
+al menos 24 horas y después dejar que TTL la elimine. Los IDs de intento de
+inicio retenidos recuperan el mismo resultado; una entrada de conversación
+distinta genera un conflicto.
 
-## Why
+## Por qué
 
-The existing voice-room rosters are eventually consistent. Two local locks could
-both accept different devices or admit overlapping calls. One database document
-provides the required atomic decision without separate reservation transactions.
-A new leader or broker request/reply protocol would add failover coordination
-when the service already owns MongoDB. A global online registry is unnecessary:
-the fixed ring timeout also handles an offline recipient.
+Los rosters existentes de las salas de voz son eventualmente consistentes. Dos
+locks locales podrían aceptar ambos dispositivos distintos o admitir llamadas
+superpuestas. Un único documento de base de datos da la decisión atómica
+necesaria sin transacciones de reserva separadas. Un nuevo líder o un protocolo
+de solicitud/respuesta por el broker agregaría coordinación de failover cuando
+el servicio ya es dueño de MongoDB. Un registro global de usuarios conectados es
+innecesario: el timeout fijo del timbre también cubre a un destinatario
+desconectado.
 
-## Consequences
+## Consecuencias
 
-One additive migration and collection-scoped runtime grants are required.
-Readiness needs `listIndexes` on this collection to verify the exact partial
-uniqueness filter; an index name alone cannot prove the reservation rule.
-State commit and transient publication are separate: an ACK proves the state
-change, not delivery. Periodic reads repair control loss without a new outbox.
-Deadline observation can wait for the next healthy maintenance pass. Clocks
-must be synchronized across processes. After metadata retention expires, an old
-attempt ID must not be retried automatically.
+Se requieren una migración aditiva y permisos de runtime acotados a la
+colección. La readiness necesita `listIndexes` sobre esta colección para
+verificar el filtro parcial de unicidad exacto; el nombre de un índice por sí
+solo no puede probar la regla de reserva.
+El commit del estado y la publicación transitoria están separados: un ACK
+prueba el cambio de estado, no la entrega. Las lecturas periódicas reparan la
+pérdida de control sin un outbox nuevo. La observación de plazos puede esperar a
+la siguiente pasada de mantenimiento sana. Los relojes tienen que estar
+sincronizados entre procesos. Después de que expira la retención de la
+metadata, un ID de intento viejo no debe reintentarse automáticamente.
 
-Users remains the session and block authority. Check DM membership on commands
-and delivery, and original-direction contact permission at start and acceptance.
-Blocking does not end an active call. Logout reaches existing sockets through
-asynchronous revocation. Clients must close WebRTC media on termination or socket
-loss; the backend cannot physically stop already-negotiated peer audio.
-Users' contact decision is a point-in-time read, not an atomic transaction with
-the subsequent MongoDB admission write.
+Users sigue siendo la autoridad de sesiones y bloqueos. Chequear la membresía al
+MD en los comandos y en la entrega, y el permiso de contacto en la dirección
+original al iniciar y al aceptar. Bloquear no termina una llamada activa. El
+logout llega a los sockets existentes a través de la revocación asíncrona. Los
+clientes tienen que cerrar la media WebRTC al terminar o al perder el socket;
+el backend no puede detener físicamente el audio peer ya negociado.
+La decisión de contacto de Users es una lectura en un momento dado, no una
+transacción atómica con la escritura de admisión posterior en MongoDB.
 
-The [wire contract](../private-calls.md) defines commands, errors and rollout.
+El [contrato de wire](../private-calls.md) define los comandos, los errores y el
+despliegue.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión de arriba no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento vinculado ya
+rechaza; el motivo se toma de ahí. **Comparable** marca una opción técnicamente
+comparable descartada por la restricción citada; el repositorio no registra que
+se haya evaluado cuando se tomó la decisión.
 
-- **Recorded — reusing the voice-room rosters.** They are eventually consistent,
-  which cannot settle who accepted a call ("Why").
-- **Recorded — a lock inside each process.** Two local locks could both accept
-  different devices or admit overlapping calls ("Why").
-- **Recorded — separate reservation transactions.** One database document with
-  conditional writes gives the atomic decision without them.
-- **Recorded — a leader, or a broker request/reply protocol.** Either adds
-  failover coordination when the service already owns MongoDB ("Why").
-- **Recorded — a global online registry.** The fixed 30-second ring timeout
-  already covers an offline recipient.
-- **Recorded — treating an open AMQP connection as proof of liveness.** It
-  cannot prove the broker is responding, so the lease is renewed only after a
-  bounded broker confirmation.
-- **Recorded — storing or replaying SDP and ICE.** They travel transiently
-  between the two selected endpoints only.
-- **Recorded — a new outbox for control hints.** Hints are content-free;
-  periodic reads of current state repair a lost hint ("Consequences").
-- **Recorded — moving an active call to a reconnected socket automatically.** A
-  reconnect creates another endpoint and never transfers ownership.
-- **Comparable — a media server or managed call service for private calls.**
-  [ADR 0001](0001-peer-to-peer-webrtc.md) keeps media peer-to-peer, so only
-  control state needs coordination here.
+- **Registrada — reutilizar los rosters de las salas de voz.** Son
+  eventualmente consistentes, lo que no permite resolver quién aceptó una
+  llamada ("Por qué").
+- **Registrada — un lock dentro de cada proceso.** Dos locks locales podrían
+  aceptar ambos dispositivos distintos o admitir llamadas superpuestas ("Por
+  qué").
+- **Registrada — transacciones de reserva separadas.** Un único documento de
+  base de datos con escrituras condicionales da la decisión atómica sin ellas.
+- **Registrada — un líder, o un protocolo de solicitud/respuesta por el
+  broker.** Cualquiera de los dos agrega coordinación de failover cuando el
+  servicio ya es dueño de MongoDB ("Por qué").
+- **Registrada — un registro global de usuarios conectados.** El timeout fijo
+  de 30 segundos del timbre ya cubre a un destinatario desconectado.
+- **Registrada — tratar una conexión AMQP abierta como prueba de que está
+  viva.** No puede probar que el broker está respondiendo, así que el lease se
+  renueva solo después de una confirmación acotada del broker.
+- **Registrada — guardar o reproducir SDP e ICE.** Viajan de forma transitoria
+  solo entre los dos endpoints seleccionados.
+- **Registrada — un outbox nuevo para los hints de control.** Los hints no
+  tienen contenido; las lecturas periódicas del estado actual reparan un hint
+  perdido ("Consecuencias").
+- **Registrada — mover automáticamente una llamada activa a un socket
+  reconectado.** Una reconexión crea otro endpoint y nunca transfiere la
+  propiedad.
+- **Comparable — un servidor de media o un servicio de llamadas gestionado para
+  las llamadas privadas.** [ADR 0001](0001-peer-to-peer-webrtc.md) mantiene
+  la media peer-to-peer, así que acá solo el estado de control necesita
+  coordinación.

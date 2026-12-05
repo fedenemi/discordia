@@ -1,69 +1,82 @@
-# ADR 0005: Own microphone and silence-everyone state
+# ADR 0005: Estado del micrófono propio y de silenciar a todos
 
-- Status: Accepted
-- Date: 2026-10-06
+- Estado: aceptada
+- Fecha: 2026-10-06
 
-## Context
+## Contexto
 
-Voice participants need to show others whether their microphone is off and
-whether they have silenced everyone (deafened). Each tab or device is an
-independent participant under [ADR 0003](0003-transient-voice-rooms.md), so the
-state belongs to one participant rather than to the account. Audio stays in the
-Web and Android clients; Communications can only relay what a client declares,
-through the sequenced rosters that already repair lost announcements. Commands
-may be retried or race with logout, and the existing `voice_set_microphone`
-command, clients and broker schemas only knew a mute flag.
+Los participantes de voz necesitan mostrarles a los demás si tienen el micrófono
+apagado y si silenciaron a todos (si se ensordecieron). Cada pestaña o
+dispositivo es un participante independiente según
+[ADR 0003](0003-transient-voice-rooms.md), así que el estado pertenece a un
+participante y no a la cuenta. El audio queda en los clientes Web y Android;
+Communications solo puede retransmitir lo que un cliente declara, a través de
+los rosters secuenciados que ya reparan los anuncios perdidos. Los comandos
+pueden reintentarse o competir con el logout, y el comando `voice_set_microphone`
+existente, los clientes y los esquemas del broker solo conocían un flag de
+silenciado.
 
-## Decision
+## Decisión
 
-Keep strict booleans `muted` and `deafened` on each temporary voice participant.
-`deafened=true` requires `muted=true`; reject contradictory commands and broker
-snapshots. A new `voice_join` can declare its initial pair; omission means `false` for existing
-clients. Repeating a join preserves the current participant and state. After
-reconnecting, the client joins with its actual current state and a new participant
-ID; no account preference or microphone history is stored.
+Mantener booleanos estrictos `muted` y `deafened` en cada participante de voz
+temporal. `deafened=true` requiere `muted=true`; rechazar comandos y snapshots
+del broker contradictorios. Un nuevo `voice_join` puede declarar su par inicial; omitirlo significa `false` para los
+clientes existentes. Repetir un ingreso conserva el participante y el estado
+actuales. Después de reconectarse, el cliente se une con su estado actual real y
+un nuevo ID de participante; no se guarda ninguna preferencia de cuenta ni
+historial del micrófono.
 
-Extend `voice_set_microphone` to assign both absolute values together. Omitting
-`deafened` means false, so existing mute-only clients keep their behavior. The
-registered socket
-must own the supplied participant ID and retain current `connect_voice` access.
-Never accept a client user/session identity. Recheck identity after permission
-and broker awaits so logout wins concurrent operations.
+Extender `voice_set_microphone` para que asigne ambos valores absolutos juntos.
+Omitir `deafened` significa false, así que los clientes existentes que solo
+silencian conservan su comportamiento. El socket registrado
+tiene que ser dueño del ID de participante provisto y conservar el acceso
+`connect_voice` actual. Nunca aceptar una identidad de usuario/sesión enviada
+por el cliente. Volver a chequear la identidad después de las esperas de
+permisos y del broker para que el logout gane frente a operaciones concurrentes.
 
-Publish the existing full, sequenced process roster, then acknowledge local
-acceptance with `voice_microphone_set` and deliver updated client rosters.
-Authorized observers receive the same state through existing `voice_presence`.
-Repeating a command republishes the assigned state. Existing snapshots repair
-lost announcements; old process sequences cannot restore a previous state.
+Publicar el roster completo y secuenciado existente del proceso, después
+confirmar la aceptación local con `voice_microphone_set` y entregar los rosters
+actualizados a los clientes. Los observadores autorizados reciben el mismo
+estado a través del `voice_presence` existente. Repetir un comando vuelve a
+publicar el estado asignado. Los snapshots existentes reparan los anuncios
+perdidos; las secuencias viejas de un proceso no pueden restaurar un estado
+anterior.
 
-## Alternatives and consequences
+## Alternativas y consecuencias
 
-An account-wide flag would incorrectly couple independent tabs/devices. A toggle
-would undo a change when retried. Two separate commands could announce a deafened
-participant with an active microphone. Extending the existing command also keeps one ACK/retry path.
-Separate delta events would require another ordering/recovery rule; the existing roster already handles late discovery.
+Un flag a nivel de cuenta acoplaría incorrectamente pestañas/dispositivos
+independientes. Un toggle desharía un cambio al reintentarse. Dos comandos
+separados podrían anunciar a un participante ensordecido con el micrófono
+activo. Extender el comando existente también mantiene un único camino de ACK/reintento.
+Eventos delta separados requerirían otra regla de orden/recuperación; el roster existente ya maneja el descubrimiento tardío.
 
-The state is the client's declaration, not proof that audio stopped. Web/Android
-own their tracks; Communications never reads or transports audio. An ACK does
-not prove peer delivery. Queued signals check immutable participant/user identity, so changing `muted`
-does not invalidate negotiation. Ordinary changes preserve admission and signaling;
-broker failure follows the existing room withdrawal policy. A failed sender ACK
-removes only that participant and announces their departure; healthy peers and
-observers keep their admission. The socket route then cleans up the failed sender.
+El estado es la declaración del cliente, no una prueba de que el audio se
+detuvo. Web/Android son dueños de sus pistas; Communications nunca lee ni
+transporta audio. Un ACK
+no prueba la entrega al peer. Las señales encoladas chequean la identidad inmutable de participante/usuario, así que cambiar `muted`
+no invalida la negociación. Los cambios comunes conservan la admisión y la
+señalización; la falla del broker sigue la política existente de retiro de la
+sala. Un ACK fallido del emisor quita solo a ese participante y anuncia su
+salida; los peers y observadores sanos conservan su admisión. Después, la ruta
+del socket limpia al emisor fallido.
 
-No migration, dependency, environment variable or session-lifecycle change is
-needed. Listen-only participants can declare silence while `can_speak=false`;
-unmute remains forbidden.
+No hace falta ninguna migración, dependencia, variable de entorno ni cambio en
+el ciclo de vida de las sesiones. Los participantes que solo escuchan pueden
+declarar silencio mientras `can_speak=false`; quitar el silenciado sigue
+prohibido.
 
-Replace both Communications instances together: older strict broker
-schemas reject `deafened` in participants and routed signal senders. Drain both old
-instances, replace both with the compatible image, verify readiness, then enable
-the new Web client. Clients rejoin with fresh participant IDs. Old mute-only
-Web/Android clients remain usable and ignore added roster fields.
+Reemplazar las dos instancias de Communications juntas: los esquemas estrictos
+más viejos del broker rechazan `deafened` en los participantes y en los
+emisores de señales ruteadas. Drenar las dos instancias viejas, reemplazar ambas
+con la imagen compatible, verificar la readiness y después habilitar el nuevo
+cliente Web. Los clientes vuelven a unirse con IDs de participante nuevos. Los
+clientes Web/Android viejos que solo silencian siguen siendo usables e ignoran
+los campos agregados al roster.
 
-Rollback first withdraws the new Web client, including already-open tabs, so it
-stops sending `deafened` in joins and commands. Then drain and replace both backend
-instances together. A mixed backend fleet is unsupported; reverting just a server
-while new clients remain active is not a compatible rollback.
+El rollback primero retira el nuevo cliente Web, incluidas las pestañas ya
+abiertas, para que deje de enviar `deafened` en los ingresos y los comandos.
+Después, drenar y reemplazar las dos instancias del backend juntas. Una flota de
+backend mixta no está soportada; revertir solo un servidor mientras los clientes
+nuevos siguen activos no es un rollback compatible.
 
-See the [voice contract](../voice-protocol.md#own-microphone-state).
+Ver el [contrato de voz](../voice-protocol.md#own-microphone-state).
