@@ -1,34 +1,34 @@
-# ADR 0001: Protected password-recovery email delivery
+# ADR 0001: Entrega protegida del email de recuperación de contraseña
 
-- Status: Accepted
-- Date: 2026-09-15
+- Estado: aceptada
+- Fecha: 2026-09-15
 - Issue: DIS-115
-- Amended: 2026-09-16 by DIS-148
-- Related: DIS-112, DIS-113, DIS-147, DIS-148, DIS-114
+- Modificada: 2026-09-16 por DIS-148
+- Relacionadas: DIS-112, DIS-113, DIS-147, DIS-148, DIS-114
 
-## Context
+## Contexto
 
-Users owns accounts, credentials, reset tokens, and sessions. Notifications owns email
-delivery and its delivery history. A password-recovery message must cross RabbitMQ without
-putting the recipient address or bearer reset token in ordinary event JSON, logs, or durable
-plaintext. The workflow must also avoid sending expired links and must record what happened
-around SMTP without claiming that broker and email delivery are exactly once.
+Users es dueño de las cuentas, las credenciales, los reset tokens y las sesiones. Notifications es dueño de la
+entrega de emails y de su historial de entregas. Un mensaje de recuperación de contraseña tiene que atravesar RabbitMQ sin
+poner la dirección del destinatario ni el bearer reset token en el JSON común del evento, en los logs ni en texto plano
+duradero. El flujo también tiene que evitar enviar links vencidos y debe registrar lo que pasó
+alrededor de SMTP sin afirmar que la entrega del broker y la del email son exactly-once.
 
-The Users authentication and session decisions remain canonical in
+Las decisiones de autenticación y de sesión de Users siguen siendo canónicas en
 [ADR 0001](../../../discordia-users/docs/adr/0001-authentication-and-session-identity.md)
-and [ADR 0002](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md).
-This decision does not duplicate or replace them.
+y [ADR 0002](../../../discordia-users/docs/adr/0002-session-validation-refresh-and-revocation.md).
+Esta decisión no las duplica ni las reemplaza.
 
-## Ownership and session consequences
+## Propiedad y consecuencias sobre la sesión
 
-Notifications never authenticates a session and never decides whether a reset token can be
-used. Users creates a random reset token, stores only its SHA-256 lookup hash, limits it to one
-hour, and will atomically consume it with the password change. The approved recovery design
-also revokes existing sessions and increments the account security version during that reset.
-Gateway's per-operation Users validation then rejects access tokens carrying the old version.
+Notifications nunca autentica una sesión y nunca decide si un reset token se puede
+usar. Users crea un reset token aleatorio, guarda solo su hash de búsqueda SHA-256, lo limita a una
+hora y lo va a consumir de forma atómica junto con el cambio de contraseña. El diseño de recuperación aprobado
+también revoca las sesiones existentes e incrementa la versión de seguridad de la cuenta durante ese reseteo.
+La validación de Users por operación que hace el Gateway rechaza entonces los access tokens que llevan la versión vieja.
 
-Notifications uses the expiry only as a delivery guard. A message sent just before expiry can
-arrive afterward; Users remains the authority and rejects the expired link.
+Notifications usa el vencimiento solo como guarda de entrega. Un mensaje enviado justo antes del vencimiento puede
+llegar después; Users sigue siendo la autoridad y rechaza el link vencido.
 
 ```mermaid
 sequenceDiagram
@@ -57,13 +57,13 @@ sequenceDiagram
     Note over U: token validity and session invalidation belong to Users
 ```
 
-## Event and encryption contract
+## Contrato del evento y del cifrado
 
-The existing event type remains `users.password_recovery_requested.v1`. Its visible payload
-contains `user_id`, `reset_id`, `expires_at`, and a `protected_envelope` with `version`,
-`key_id`, a 12-byte unpadded-Base64URL nonce, and bounded ciphertext with its GCM tag.
+El tipo de evento existente sigue siendo `users.password_recovery_requested.v1`. Su payload visible
+contiene `user_id`, `reset_id`, `expires_at` y un `protected_envelope` con `version`,
+`key_id`, un nonce de 12 bytes en Base64URL sin padding y un texto cifrado acotado con su tag GCM.
 
-The decrypted version-one JSON is deliberately small:
+El JSON descifrado de la versión uno es deliberadamente pequeño:
 
 ```json
 {
@@ -72,11 +72,11 @@ The decrypted version-one JSON is deliberately small:
 }
 ```
 
-The token decodes to exactly 32 random bytes. The address must already be normalized by Users.
-Both values exist as plaintext only during one delivery attempt.
+El token se decodifica en exactamente 32 bytes aleatorios. La dirección ya tiene que venir normalizada por Users.
+Ambos valores existen en texto plano solo durante un intento de entrega.
 
-Version one uses AES-256-GCM with a 128-bit authentication tag. It authenticates the following
-UTF-8 lines, with `\n` between lines and no trailing newline:
+La versión uno usa AES-256-GCM con un tag de autenticación de 128 bits. Autentica las siguientes
+líneas UTF-8, con `\n` entre líneas y sin salto de línea final:
 
 ```text
 users.password_recovery_requested.v1
@@ -87,138 +87,138 @@ users.password_recovery_requested.v1
 <expiry nanoseconds>
 ```
 
-Using epoch components avoids Python/Kotlin timestamp-format differences. Authentication binds
-the encrypted recipient/token to the event, user, reset flow, and expiry, so moving ciphertext
-between otherwise valid events fails closed. DIS-147 must produce this exact contract and reuse
-the same nonce/ciphertext for publication retries.
+Usar componentes de epoch evita diferencias de formato de timestamps entre Python y Kotlin. La autenticación vincula
+el destinatario/token cifrado al evento, al usuario, al flujo de reseteo y al vencimiento, de modo que mover el texto cifrado
+entre eventos que por lo demás son válidos falla de forma cerrada. DIS-147 tiene que producir exactamente este contrato y reutilizar
+el mismo nonce/texto cifrado en los reintentos de publicación.
 
-The first deployment accepts one configured key ID and one dedicated 32-byte key. The outer key
-ID still makes a mismatch explicit. A multi-key rotation ring is deferred until rotation is a
-current requirement; silently trying unrelated keys was rejected because it hides configuration
-errors and complicates failure diagnosis.
+El primer despliegue acepta un único ID de clave configurado y una única clave dedicada de 32 bytes. El ID de clave
+externo igual hace explícita una discrepancia. Un anillo de rotación de varias claves queda diferido hasta que la rotación sea un
+requisito actual; se rechazó probar silenciosamente claves no relacionadas porque oculta errores de configuración
+y complica el diagnóstico de fallas.
 
-## Durable state and transaction boundaries
+## Estado duradero y fronteras de transacción
 
-The existing V1 schema is sufficient. `protected_payload` stores the canonical serialized
-protected envelope as `bytea`; `encryption_key_id` keeps its indexed key reference. The
-32-byte fingerprint covers the normalized known event fields. Equal event/reset redelivery is a
-no-op or resumes an unclaimed pending job; reuse with changed immutable data is a permanent
-conflict.
+El esquema V1 existente es suficiente. `protected_payload` guarda el sobre protegido canónico
+serializado como `bytea`; `encryption_key_id` conserva su referencia indexada a la clave. La
+huella de 32 bytes cubre los campos conocidos y normalizados del evento. Una reentrega igual de evento/reseteo
+no tiene efecto o retoma un job pendiente no tomado; la reutilización con datos inmutables cambiados es un conflicto
+permanente.
 
-Intake, claim, and completion are three short PostgreSQL transactions:
+La ingesta, la toma y la finalización son tres transacciones cortas de PostgreSQL:
 
-1. Intake uses PostgreSQL time to insert the protected job before broker acknowledgement.
-   Already-expired work is recorded as `expired` without retaining protected bytes.
-2. Claim locks the job, checks expiry and due time, changes it to `sending`, assigns a bounded
-   lease, and inserts the next numbered attempt as `started` atomically.
-3. Completion locks the same lease and always finalizes the attempt. A retry returns the job to
-   `pending` and retains ciphertext/key references; a terminal disposition finalizes the job and
-   erases them atomically.
+1. La ingesta usa la hora de PostgreSQL para insertar el job protegido antes de la confirmación al broker.
+   El trabajo ya vencido se registra como `expired` sin retener bytes protegidos.
+2. La toma bloquea el job, verifica el vencimiento y el momento programado, lo cambia a `sending`, asigna un lease
+   acotado e inserta el siguiente intento numerado como `started` de forma atómica.
+3. La finalización bloquea el mismo lease y siempre cierra el intento. Un reintento devuelve el job a
+   `pending` y retiene las referencias al texto cifrado y a la clave; una resolución terminal cierra el job y
+   las borra de forma atómica.
 
-Decryption and SMTP happen between transactions. Keeping network I/O outside a database
-transaction prevents a slow provider from holding row locks or connections.
+El descifrado y SMTP ocurren entre transacciones. Mantener el I/O de red fuera de una transacción de
+base de datos evita que un proveedor lento retenga locks de filas o conexiones.
 
-## Link and SMTP decisions
+## Decisiones sobre el link y SMTP
 
-Notifications owns the email presentation and constructs the link from a configured client base
-URL. `reset_id` and `token` are placed in the URL fragment. Browsers do not send fragments in
-ordinary HTTP requests, reducing exposure through web-server access logs; DIS-116 and DIS-117
-must read and clear that fragment before calling Users.
+Notifications es dueño de la presentación del email y arma el link a partir de una URL base del cliente
+configurada. `reset_id` y `token` se ubican en el fragmento de la URL. Los navegadores no envían fragmentos en
+las solicitudes HTTP comunes, lo que reduce la exposición en los logs de acceso de los servidores web; DIS-116 y DIS-117
+tienen que leer y borrar ese fragmento antes de llamar a Users.
 
-The first template is plain text. This avoids an unnecessary HTML escaping/rendering boundary.
-The stable SMTP `Message-ID` is derived from the nonsensitive event ID. `sent` means only that
-SMTP accepted the message; it does not promise inbox placement.
+La primera plantilla es texto plano. Esto evita una frontera innecesaria de escape/renderizado de HTML.
+El `Message-ID` SMTP estable se deriva del ID del evento, que no es sensible. `sent` significa solo que
+SMTP aceptó el mensaje; no promete que llegue a la bandeja de entrada.
 
-Recovery delivery is disabled by default. Enabling it requires a valid sender, base URL, key ID,
-key, and bounded lease. DIS-114 owns supplying matching secrets and enabling the real local
-Users-to-Mailpit path.
+La entrega de recuperación está deshabilitada por defecto. Habilitarla requiere un remitente, una URL base, un ID de clave,
+una clave y un lease acotado válidos. DIS-114 es dueño de proveer los secretos correspondientes y de habilitar el camino
+local real de Users a Mailpit.
 
-## Failure classification and retry state machine
+## Clasificación de fallas y máquina de estados de reintentos
 
-RabbitMQ owns transport until durable intake succeeds; PostgreSQL owns delivery after intake.
-The listener keeps automatic acknowledgement, so returning after a successful insert, exact
-duplicate, expiry, or persisted retry acknowledges the broker delivery. Malformed or conflicting
-work and terminal failures discovered during that original listener call are rejected to the
-dead-letter queue. Once a transient result has been persisted, the broker message is acknowledged;
-a later scheduled permanent or unknown result therefore exists only in the PostgreSQL job and
-attempt history because there is no broker delivery left to reject. PostgreSQL is the inspection
-record for those post-ack outcomes. A redelivery with the same immutable fingerprint observes or
-resumes the existing job instead of inserting another.
+RabbitMQ es dueño del transporte hasta que la ingesta duradera tiene éxito; PostgreSQL es dueño de la entrega después de la ingesta.
+El listener mantiene la confirmación automática, así que retornar después de una inserción exitosa, de un duplicado
+exacto, de un vencimiento o de un reintento persistido confirma la entrega al broker. El trabajo mal formado o en conflicto
+y las fallas terminales detectadas durante esa llamada original del listener se rechazan hacia la
+dead-letter queue. Una vez que se persistió un resultado transitorio, el mensaje del broker se confirma;
+por lo tanto, un resultado posterior programado permanente o desconocido existe solo en el job de PostgreSQL y en el
+historial de intentos, porque ya no queda ninguna entrega del broker para rechazar. PostgreSQL es el registro de
+inspección para esos resultados posteriores a la confirmación. Una reentrega con la misma huella inmutable observa o
+retoma el job existente en lugar de insertar otro.
 
-SMTP classification uses typed Spring Mail failures and structured Angus SMTP response codes,
-never provider message text. Permanent evidence takes precedence in an aggregate failure, and a
-failure is transient only when every terminal cause is known to be safe to retry:
+La clasificación SMTP usa fallas tipadas de Spring Mail y códigos de respuesta SMTP estructurados de Angus,
+nunca el texto del mensaje del proveedor. La evidencia permanente tiene prioridad en una falla agregada, y una
+falla es transitoria solo cuando se sabe que todas sus causas terminales son seguras de reintentar:
 
-| Observation | Attempt | Job | Protected material |
+| Observación | Intento | Job | Material protegido |
 | --- | --- | --- | --- |
-| SMTP acceptance | `sent` | `sent` | erased |
-| SMTP 4xx or connection failure before sending | `transient_failure` | `pending` when another attempt fits | retained only for that retry |
-| SMTP 5xx, authentication, invalid address/message, invalid protected envelope | `permanent_failure` | `failed` | erased |
-| No definitive response after sending may have begun | `unknown` | `failed` | erased |
-| Request expires before SMTP | `permanent_failure` with an expiry outcome code | `expired` | erased |
+| Aceptación SMTP | `sent` | `sent` | borrado |
+| SMTP 4xx o falla de conexión antes de enviar | `transient_failure` | `pending` cuando entra otro intento | retenido solo para ese reintento |
+| SMTP 5xx, autenticación, dirección/mensaje inválido, sobre protegido inválido | `permanent_failure` | `failed` | borrado |
+| Sin respuesta definitiva después de que el envío pudo haber empezado | `unknown` | `failed` | borrado |
+| La solicitud vence antes de SMTP | `permanent_failure` con un código de resultado de vencimiento | `expired` | borrado |
 
-There are at most five attempts. Known-transient failures after attempts one through four use
-persisted delays of 1s, 2s, 4s, and 8s. A retry time must be strictly before reset expiry; if the
-next delay reaches expiry, the job becomes `expired` immediately. This policy is intentionally
-code-owned rather than runtime-configurable so every instance applies one inspectable rule.
+Hay como máximo cinco intentos. Las fallas conocidas como transitorias después de los intentos uno a cuatro usan
+demoras persistidas de 1s, 2s, 4s y 8s. La hora de un reintento tiene que ser estrictamente anterior al vencimiento del reseteo; si la
+siguiente demora alcanza el vencimiento, el job pasa a `expired` de inmediato. Esta política está intencionalmente
+definida en el código y no es configurable en runtime, para que todas las instancias apliquen una única regla inspeccionable.
 
-A bounded scheduled worker polls once per second and processes at most ten actionable jobs per
-run. It selects due `pending` jobs and expired `sending` leases with `FOR UPDATE SKIP LOCKED`, so
-multiple instances skip rows another instance already owns. SMTP remains outside the claim and
-completion transactions. PostgreSQL `CURRENT_TIMESTAMP`, rather than an instance's application
-clock, decides intake expiry, pre-SMTP expiry, due work, expired leases, completion ownership, and
-the absolute retry deadline. A worker supplies only the code-owned retry duration, so clock skew
-cannot move a retry earlier/later or erase otherwise-valid work.
+Un worker programado y acotado consulta una vez por segundo y procesa como máximo diez jobs accionables por
+ejecución. Selecciona los jobs `pending` vencidos y los leases `sending` expirados con `FOR UPDATE SKIP LOCKED`, de modo que
+varias instancias saltean las filas que otra instancia ya tiene. SMTP queda fuera de las transacciones de toma y de
+finalización. `CURRENT_TIMESTAMP` de PostgreSQL, y no el reloj de la aplicación de una instancia,
+decide el vencimiento en la ingesta, el vencimiento previo a SMTP, el trabajo pendiente, los leases expirados, la propiedad de la finalización y
+el plazo absoluto de reintento. Un worker aporta solo la duración de reintento definida en el código, así que el desfase de relojes
+no puede adelantar ni atrasar un reintento ni borrar trabajo que por lo demás es válido.
 
-When a lease expires, the worker atomically marks the abandoned `started` attempt `unknown` and,
-when attempts and expiry permit, creates the next leased attempt. The old worker cannot complete
-after lease expiry. If SMTP accepted before that worker crashed, the retry can send a duplicate.
-All attempts reuse the event-derived `Message-ID`, which may help a provider or mailbox deduplicate
-but supplies no exactly-once guarantee. The design prefers recovery from a lost worker while
-making the possible duplicate visible in attempt history.
+Cuando un lease expira, el worker marca de forma atómica el intento `started` abandonado como `unknown` y,
+cuando los intentos y el vencimiento lo permiten, crea el siguiente intento con lease. El worker viejo no puede finalizar
+después de que expira el lease. Si SMTP aceptó antes de que ese worker se cayera, el reintento puede enviar un duplicado.
+Todos los intentos reutilizan el `Message-ID` derivado del evento, lo que puede ayudar a que un proveedor o una casilla deduplique,
+pero no aporta ninguna garantía exactly-once. El diseño prefiere recuperarse de un worker perdido
+haciendo visible el posible duplicado en el historial de intentos.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- Plain recipient/token fields in RabbitMQ or PostgreSQL: exposes bearer and personal data beyond
-  the process that needs it.
-- Let Notifications validate sessions or reset-token state: crosses the Users ownership boundary
-  and cannot replace authoritative token consumption.
-- Let Users render the full email: couples identity logic to notification presentation and client
-  link configuration.
-- Hold a database transaction open during SMTP: consumes scarce database resources and extends
-  locks across an unreliable network call.
-- Use RabbitMQ listener retry for SMTP: loses restart-safe due times and couples broker delivery to
-  a side effect already represented as durable PostgreSQL work.
-- Treat every SMTP exception as transient: can repeat permanently invalid work and hides whether
-  message acceptance may already have happened.
-- Never reclaim expired leases: avoids duplicates but can permanently lose an email after a worker
-  crash.
-- Put the bearer token in a query string: increases exposure in ordinary server and analytics
-  logs compared with a client-handled fragment.
+- Campos de destinatario/token en claro en RabbitMQ o PostgreSQL: expone el bearer y datos personales más allá
+  del proceso que los necesita.
+- Dejar que Notifications valide sesiones o el estado del reset token: cruza la frontera de propiedad de Users
+  y no puede reemplazar el consumo autoritativo del token.
+- Dejar que Users renderice el email completo: acopla la lógica de identidad a la presentación de notificaciones y a la
+  configuración del link del cliente.
+- Mantener una transacción de base de datos abierta durante SMTP: consume recursos escasos de la base de datos y extiende
+  los locks a lo largo de una llamada de red poco confiable.
+- Usar el reintento del listener de RabbitMQ para SMTP: pierde los momentos programados que sobreviven a reinicios y acopla la entrega del broker a
+  un efecto secundario que ya está representado como trabajo duradero en PostgreSQL.
+- Tratar toda excepción SMTP como transitoria: puede repetir trabajo permanentemente inválido y oculta si
+  la aceptación del mensaje ya pudo haber ocurrido.
+- No recuperar nunca los leases expirados: evita duplicados pero puede perder un email para siempre después de que un worker
+  se cae.
+- Poner el bearer token en un query string: aumenta la exposición en los logs comunes de servidores y de analítica
+  en comparación con un fragmento manejado por el cliente.
 
-## Code walkthrough
+## Recorrido del código
 
 - [`RecoveryEmailConsumer`](../../src/main/kotlin/org/discordia/notifications/messaging/RecoveryEmailConsumer.kt)
-  validates the untrusted event boundary and maps permanent work to broker rejection.
+  valida la frontera del evento no confiable y mapea el trabajo permanente a un rechazo del broker.
 - [`RecoveryEmailService`](../../src/main/kotlin/org/discordia/notifications/application/RecoveryEmailService.kt)
-  shows the business sequence and the five-attempt expiry-aware backoff rule.
+  muestra la secuencia de negocio y la regla de backoff de cinco intentos que tiene en cuenta el vencimiento.
 - [`PostgresRecoveryEmailStore`](../../src/main/kotlin/org/discordia/notifications/persistence/PostgresRecoveryEmailStore.kt)
-  makes each transaction, authoritative lease, `SKIP LOCKED` claim, and abandoned-attempt
-  transition explicit.
+  hace explícitas cada transacción, el lease autoritativo, la toma con `SKIP LOCKED` y la transición del
+  intento abandonado.
 - [`AesGcmRecoveryEnvelopeOpener`](../../src/main/kotlin/org/discordia/notifications/integration/AesGcmRecoveryEnvelopeOpener.kt)
-  implements the cross-language encryption/AAD contract.
+  implementa el contrato de cifrado/AAD entre lenguajes.
 - [`SmtpRecoveryEmailSender`](../../src/main/kotlin/org/discordia/notifications/integration/SmtpRecoveryEmailSender.kt)
-  owns the plain-text SMTP message, stable identity, and structured failure classification.
+  es dueño del mensaje SMTP en texto plano, de la identidad estable y de la clasificación estructurada de fallas.
 - [`RecoveryEmailRetryWorker`](../../src/main/kotlin/org/discordia/notifications/messaging/RecoveryEmailRetryWorker.kt)
-  drains bounded database-owned retry work independently of broker redelivery.
+  procesa el trabajo de reintentos acotado y gestionado por la base de datos, independientemente de la reentrega del broker.
 - [`RecoveryEmailWorkflowIntegrationTests`](../../src/test/kotlin/org/discordia/notifications/RecoveryEmailWorkflowIntegrationTests.kt)
-  proves the actual RabbitMQ, PostgreSQL, AES-GCM, and SMTP composition.
+  prueba la composición real de RabbitMQ, PostgreSQL, AES-GCM y SMTP.
 
-## Consequences
+## Consecuencias
 
-- No schema migration is required. Angus Mail was already the Spring Boot runtime provider and is
-  now an explicit compile dependency because classification reads its structured SMTP reply codes.
-- Runtime configuration and the DIS-147 producer contract are coordinated changes.
-- Plaintext delivery material is not persisted, but ciphertext must remain available until a job
-  becomes terminal or later retry policy no longer needs it.
-- Local end-to-end enablement remains owned by DIS-114.
+- No se requiere ninguna migración de esquema. Angus Mail ya era el proveedor de runtime de Spring Boot y
+  ahora es una dependencia explícita de compilación porque la clasificación lee sus códigos de respuesta SMTP estructurados.
+- La configuración de runtime y el contrato del productor de DIS-147 son cambios coordinados.
+- El material de entrega en texto plano no se persiste, pero el texto cifrado tiene que seguir disponible hasta que un job
+  pase a terminal o hasta que la política de reintentos posterior ya no lo necesite.
+- La habilitación local de punta a punta sigue a cargo de DIS-114.
