@@ -1,106 +1,113 @@
-# ADR 0001: Use peer-to-peer WebRTC
+# ADR 0001: Usar WebRTC peer-to-peer
 
-## Context
+## Contexto
 
-Voice calls will have at most seven participants. Running LiveKit would add
-another service and deployment for a scale we do not expect.
+Las llamadas de voz van a tener como máximo siete participantes. Operar LiveKit
+agregaría otro servicio y otro deploy para una escala que no esperamos.
 
-## Decision
+## Decisión
 
-Use peer-to-peer WebRTC. Communications handles authentication, permissions,
-and signaling over WebSockets. Media travels directly between clients.
+Usar WebRTC peer-to-peer. Communications se encarga de la autenticación, los
+permisos y la señalización sobre WebSockets. El audio y el video viajan
+directamente entre los clientes.
 
-## Alternatives
+## Alternativas
 
-LiveKit and a self-hosted SFU were rejected because of their additional
-infrastructure and operational cost.
+LiveKit y una SFU autoalojada se rechazaron por la infraestructura adicional y
+el costo operativo que implican.
 
-## Consequences
+## Consecuencias
 
-The system is simpler, but mesh calls do not scale well. Internet clients may
-still require STUN/TURN for reliable connectivity.
+El sistema es más simple, pero las llamadas en malla (mesh) no escalan bien. Los
+clientes en Internet pueden seguir necesitando STUN/TURN para tener una
+conectividad confiable.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión de arriba no cambia._
 
-This section expands the one-sentence "Alternatives" above and compares each
-option with what the code does today. **Recorded** marks an option this record
-or a linked document already rejects. **Comparable** marks a technically
-comparable option ruled out by the cited constraint; the repository does not
-record that it was evaluated when the decision was made. No call-quality or
-load measurement exists in the repositories, so none is quoted here.
+Esta sección amplía la "Alternativas" de una sola oración de arriba y compara
+cada opción con lo que hace el código hoy. **Registrada** marca una opción que
+este registro o un documento vinculado ya rechaza. **Comparable** marca una
+opción técnicamente comparable descartada por la restricción citada; el
+repositorio no registra que se haya evaluado cuando se tomó la decisión. No
+existe en los repositorios ninguna medición de calidad de llamada ni de carga,
+así que acá no se cita ninguna.
 
-### What the code does today
+### Qué hace el código hoy
 
-- **Signaling and authorization.** Communications relays `voice_signal` offers,
-  answers and ICE candidates over the authenticated `/ws` connection and asks
-  Servers for the access decision on join and on every signal
-  ([voice protocol](../voice-protocol.md), `VoiceRooms.join` and
-  `VoiceRooms.signal` in
-  [`voice.py`](../../app/modules/realtime/voice.py)). It never carries media.
-- **Mesh.** Each pair of participants has one peer connection and the
-  participant with the smaller ID sends the offer (`VoiceRoomPeers` in
-  `packages/shared/src/voice/voiceRoomPeers.ts` of `discordia-app`). With _n_
-  participants each client holds _n_ − 1 connections and the room holds
-  _n_(_n_ − 1)/2: six per client and 21 in total at seven. The same connections
-  carry camera and screen video. Private calls
-  ([ADR 0006](0006-private-call-coordination.md)) use one connection between
-  two selected endpoints.
-- **Media control.** The backend cannot stop media that peers have already
-  negotiated. Removing a participant prevents further signaling and asks peers
-  to close ([voice protocol](../voice-protocol.md#cross-instance-lifecycle)).
+- **Señalización y autorización.** Communications retransmite ofertas,
+  respuestas y candidatos ICE de `voice_signal` sobre la conexión autenticada
+  `/ws` y le pide a Servers la decisión de acceso al unirse y en cada señal
+  ([protocolo de voz](../voice-protocol.md), `VoiceRooms.join` y
+  `VoiceRooms.signal` en
+  [`voice.py`](../../app/modules/realtime/voice.py)). Nunca transporta media.
+- **Malla.** Cada par de participantes tiene una conexión peer y el
+  participante con el ID más chico envía la oferta (`VoiceRoomPeers` en
+  `packages/shared/src/voice/voiceRoomPeers.ts` de `discordia-app`). Con _n_
+  participantes, cada cliente mantiene _n_ − 1 conexiones y la sala mantiene
+  _n_(_n_ − 1)/2: seis por cliente y 21 en total con siete. Las mismas
+  conexiones transportan el video de cámara y de pantalla. Las llamadas privadas
+  ([ADR 0006](0006-private-call-coordination.md)) usan una conexión entre
+  dos endpoints seleccionados.
+- **Control de media.** El backend no puede detener media que los peers ya
+  negociaron. Quitar a un participante impide más señalización y les pide a los
+  peers que cierren ([protocolo de voz](../voice-protocol.md#cross-instance-lifecycle)).
 
-### Options compared
+### Opciones comparadas
 
-| Option | Label | What it would add to the current system | Why it is not the decision |
+| Opción | Etiqueta | Qué le agregaría al sistema actual | Por qué no es la decisión |
 | --- | --- | --- | --- |
-| Peer-to-peer mesh (chosen) | — | Nothing: reuses `/ws`, RabbitMQ and the platform WebRTC APIs. | Chosen for the stated scale of at most seven participants. |
-| LiveKit, self-hosted | Recorded | Another service and deployment that forwards media. | "Context" and "Alternatives" reject it for infrastructure and operating cost at a scale the team does not expect. |
-| LiveKit as a managed service | Recorded | A provider account and secret, token issuance in Communications, and the provider SDK in Web and Android. | The record rejects LiveKit without separating hosted from self-hosted. The dependency rule below also applies. |
-| Daily, Agora (managed services) | Comparable | The same as managed LiveKit: an external account, a server secret, and a provider SDK in both clients in place of the current peer code. | Not recorded as evaluated. The [engineering standards](../../../discordia-infra/docs/engineering-standards.md#services-and-boundaries) admit an external dependency only when ownership, operating cost and failure behavior justify it, and the recorded scale is seven participants. |
-| Own SFU (for example mediasoup) | Recorded as "a self-hosted SFU" | A media server process to deploy and operate. mediasoup is a Node.js library, while Communications is a Python service, so it would be a new service in another runtime. | Rejected in "Alternatives" for infrastructure and operating cost. |
+| Malla peer-to-peer (elegida) | — | Nada: reutiliza `/ws`, RabbitMQ y las APIs WebRTC de la plataforma. | Elegida para la escala declarada de como máximo siete participantes. |
+| LiveKit, autoalojado | Registrada | Otro servicio y otro deploy que reenvía media. | "Contexto" y "Alternativas" lo rechazan por el costo de infraestructura y de operación a una escala que el equipo no espera. |
+| LiveKit como servicio gestionado | Registrada | Una cuenta y un secreto del proveedor, emisión de tokens en Communications y el SDK del proveedor en Web y Android. | El registro rechaza LiveKit sin distinguir entre alojado y autoalojado. También aplica la regla de dependencias de abajo. |
+| Daily, Agora (servicios gestionados) | Comparable | Lo mismo que LiveKit gestionado: una cuenta externa, un secreto de servidor y un SDK del proveedor en ambos clientes en lugar del código peer actual. | No consta que se haya evaluado. Los [estándares de ingeniería](../../../discordia-infra/docs/engineering-standards.md#services-and-boundaries) admiten una dependencia externa solo cuando la propiedad, el costo operativo y el comportamiento ante fallas la justifican, y la escala registrada es de siete participantes. |
+| SFU propia (por ejemplo mediasoup) | Registrada como "una SFU autoalojada" | Un proceso de servidor de media para deployar y operar. mediasoup es una biblioteca de Node.js, mientras que Communications es un servicio Python, así que sería un servicio nuevo en otro runtime. | Rechazada en "Alternativas" por el costo de infraestructura y de operación. |
 
-What the discarded options would give, and the mesh does not: each client would
-send its media once to a server instead of once per peer, and the server could
-stop forwarding a removed or muted participant's media. The mesh accepts both
-costs; see "Consequences" above and the media-control note.
+Lo que darían las opciones descartadas y la malla no: cada cliente enviaría su
+media una sola vez a un servidor en lugar de una vez por peer, y el servidor
+podría dejar de reenviar la media de un participante quitado o silenciado. La
+malla acepta ambos costos; ver "Consecuencias" arriba y la nota sobre control de
+media.
 
-### STUN and TURN as implemented
+### STUN y TURN tal como están implementados
 
-- Both clients build their ICE configuration from one shared parser
-  (`packages/shared/src/voice/iceServers.ts` in `discordia-app`). The default is
-  a single public STUN server, `stun:stun.l.google.com:19302`, and no TURN
-  relay.
-- A build can replace the list with a JSON array in `VITE_ICE_SERVERS` (Web) or
-  `EXPO_PUBLIC_ICE_SERVERS` (Android). Both example environment files leave the
-  variable empty. A missing, malformed or empty value falls back to the STUN
-  default as a whole.
-- The value is embedded in the client bundle, so a TURN credential placed there
-  is public; the parser's documentation requires a restricted, relay-only one.
-  Communications serves no ICE configuration and issues no TURN credentials.
-- With STUN only, two peers behind strict NATs may fail to connect; the client
-  source and `apps/web/docs/backend-integration.md` state this. The
-  repositories do not record whether any deployed build sets a TURN relay.
-- **Comparable — a TURN relay operated by the team (for example coturn), or
-  short-lived TURN credentials issued by Communications.** Not recorded as
-  evaluated. Either adds a service or an endpoint and a secret that the system
-  does not have today; the build-time variable is the only relay mechanism in
-  the code.
+- Ambos clientes arman su configuración ICE a partir de un único parser
+  compartido (`packages/shared/src/voice/iceServers.ts` en `discordia-app`). El
+  valor por defecto es un único servidor STUN público,
+  `stun:stun.l.google.com:19302`, y ningún relay TURN.
+- Un build puede reemplazar la lista con un arreglo JSON en `VITE_ICE_SERVERS`
+  (Web) o `EXPO_PUBLIC_ICE_SERVERS` (Android). Los dos archivos de entorno de
+  ejemplo dejan la variable vacía. Un valor ausente, mal formado o vacío vuelve
+  al valor STUN por defecto en su totalidad.
+- El valor queda embebido en el bundle del cliente, así que una credencial TURN
+  puesta ahí es pública; la documentación del parser exige una restringida, solo
+  de relay. Communications no sirve configuración ICE ni emite credenciales TURN.
+- Solo con STUN, dos peers detrás de NATs estrictos pueden no lograr
+  conectarse; el código fuente del cliente y `apps/web/docs/backend-integration.md`
+  lo indican. Los repositorios no registran si algún build deployado configura
+  un relay TURN.
+- **Comparable — un relay TURN operado por el equipo (por ejemplo coturn), o
+  credenciales TURN de corta duración emitidas por Communications.** No consta
+  que se haya evaluado. Cualquiera de las dos agrega un servicio o un endpoint y
+  un secreto que el sistema hoy no tiene; la variable de build es el único
+  mecanismo de relay en el código.
 
-### Participant cap
+### Límite de participantes
 
-- Seven is the intended group size ("Context";
-  [ADR 0003](0003-transient-voice-rooms.md) repeats it and states that places
-  are not reserved across processes).
-- No code enforces it. `VoiceRooms.join` admits a participant on the access
-  decision alone, with no room-size check, and the shared client opens a
-  connection for every roster entry.
-- The limits that are coded bound signaling, not room size: 50 watched channels
-  per socket (`MAX_WATCHED_CHANNELS`), SDP of at most 16,384 characters and ICE
-  candidates of at most 4,096 (`voice_schemas.py`), a five-second presence
-  heartbeat with a fifteen-second expiry, and a two-second socket write
-  timeout.
-- What bounds a room in practice is therefore each client's device and uplink,
-  through the per-peer connection count above. The repositories hold no
-  measurement of that bound.
+- Siete es el tamaño de grupo previsto ("Contexto";
+  [ADR 0003](0003-transient-voice-rooms.md) lo repite y aclara que los lugares
+  no se reservan entre procesos).
+- Ningún código lo hace cumplir. `VoiceRooms.join` admite a un participante
+  solo según la decisión de acceso, sin chequear el tamaño de la sala, y el
+  cliente compartido abre una conexión por cada entrada del roster.
+- Los límites que sí están codificados acotan la señalización, no el tamaño de
+  la sala: 50 canales observados por socket (`MAX_WATCHED_CHANNELS`), SDP de
+  como máximo 16.384 caracteres y candidatos ICE de como máximo 4.096
+  (`voice_schemas.py`), un heartbeat de presencia de cinco segundos con
+  expiración a los quince segundos, y un timeout de escritura en el socket de
+  dos segundos.
+- Lo que en la práctica acota una sala es, por lo tanto, el dispositivo y el
+  ancho de banda de subida de cada cliente, a través de la cantidad de
+  conexiones por peer de arriba. Los repositorios no tienen ninguna medición de
+  ese límite.

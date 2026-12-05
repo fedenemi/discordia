@@ -1,43 +1,52 @@
-# ADR 0004: Authorized voice observers
+# ADR 0004: Observadores de voz autorizados
 
-- Status: Accepted
-- Date: 2026-10-03
+- Estado: aceptada
+- Fecha: 2026-10-03
 
-## Context
+## Contexto
 
-People outside a voice room need to see who is in it without joining the room or
-gaining media access. [ADR 0003](0003-transient-voice-rooms.md) already keeps
-transient room rosters across Communications processes, and their discovery is
-eventual. Seeing a channel is governed by Servers' `view_channels` permission,
-which is separate from `connect_voice`. Names belong to Users, so a presence view
-must not become another owner of profile data.
+Las personas que están fuera de una sala de voz necesitan ver quién está en ella
+sin unirse a la sala ni obtener acceso a la media.
+[ADR 0003](0003-transient-voice-rooms.md) ya mantiene rosters transitorios de
+las salas entre los procesos de Communications, y su descubrimiento es eventual.
+Ver un canal se rige por el permiso `view_channels` de Servers, que es distinto
+de `connect_voice`. Los nombres pertenecen a Users, así que una vista de
+presencia no debe convertirse en otro owner de los datos de perfil.
 
-## Decision
+## Decisión
 
-Reuse `/ws` and the existing transient voice rooms. A socket can watch up to 50
-voice channels with `voice_watch` / `voice_unwatch` independently of joining one
-room. Servers must grant `view_channels` and confirm the requested server and
-voice kind; watching never grants `connect_voice` or creates a participant.
+Reutilizar `/ws` y las salas de voz transitorias existentes. Un socket puede
+observar hasta 50 canales de voz con `voice_watch` / `voice_unwatch`, con
+independencia de unirse a una sala. Servers tiene que otorgar `view_channels` y
+confirmar el servidor solicitado y el tipo de voz; observar nunca otorga
+`connect_voice` ni crea un participante.
 
-Send a complete `voice_presence` roster when watching and on subsequent room
-changes. Each event replaces that channel's previous list, including an empty
-list after the last departure. Recheck visibility before every observer delivery
-and during existing maintenance. Lost visibility withdraws the watch; logout,
-membership loss, channel deletion, disconnect and broker failure clean it up.
+Enviar un roster `voice_presence` completo al empezar a observar y en los
+cambios posteriores de la sala. Cada evento reemplaza la lista anterior de ese
+canal, incluida una lista vacía después de la última salida. Volver a chequear
+la visibilidad antes de cada entrega a un observador y durante el mantenimiento
+existente. Perder la visibilidad retira la observación; el logout, la pérdida
+de la membresía, el borrado del canal, la desconexión y la falla del broker la
+limpian.
 
-Observers share the room's RabbitMQ binding and remote roster discovery. Keep a
-room alive while either participants or observers remain. Observer sockets never
-receive SDP/ICE. Return only participant/user IDs; Users resolves current names.
+Los observadores comparten el binding de RabbitMQ de la sala y el
+descubrimiento de rosters remotos. Mantener viva una sala mientras queden
+participantes u observadores. Los sockets observadores nunca reciben SDP/ICE.
+Devolver solo IDs de participante/usuario; Users resuelve los nombres actuales.
 
-## Alternative and consequences
+## Alternativa y consecuencias
 
-Separate presence storage or a new service would duplicate the roster owner.
-Client polling would add repeated requests without repairing distributed
-ordering. Full replacements tolerate duplicate snapshots more simply than
-join/leave deltas. Discovery remains eventual: an initial empty list is not proof
-that every remote instance has answered. Existing leases repair lost departures.
+Un almacenamiento de presencia separado o un servicio nuevo duplicarían al owner
+del roster. Que el cliente consulte periódicamente agregaría solicitudes
+repetidas sin reparar el orden distribuido. Los reemplazos completos toleran
+snapshots duplicados de forma más simple que los deltas de entrada/salida. El
+descubrimiento sigue siendo eventual: una lista inicial vacía no prueba que
+todas las instancias remotas hayan respondido. Los leases existentes reparan
+las salidas perdidas.
 
-No client polling, history, migration, dependency or environment variable is added.
-The per-socket watch limit bounds subscriptions, not global distributed room size.
-Periodic Servers revalidation is still needed because role changes have no event
-contract; provider failure withdraws observation without ending the login session.
+No se agrega polling del cliente, historial, migración, dependencia ni variable
+de entorno. El límite de observación por socket acota las suscripciones, no el
+tamaño global distribuido de la sala. Todavía hace falta la revalidación
+periódica con Servers porque los cambios de rol no tienen un contrato de
+eventos; una falla del proveedor retira la observación sin terminar la sesión
+de login.

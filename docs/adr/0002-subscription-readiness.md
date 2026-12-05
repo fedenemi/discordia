@@ -1,59 +1,64 @@
-# ADR 0002: Confirm channel readiness after recovery
+# ADR 0002: Confirmar que el canal está listo después de la recuperación
 
-## Context
+## Contexto
 
-A client that opens or reconnects to a channel combines two sources: an HTTP
-history page and live events on the WebSocket connection. A `subscribe` command
-can carry an `after` sequence cursor to recover messages missed while the client
-was away (`SubscribeCommand` in `app/modules/realtime/schemas.py`). The
-`connected` event only confirms the WebSocket handshake, so the client has no
-signal telling it when channel delivery and recovery are actually in place.
+Un cliente que abre un canal o se reconecta a él combina dos fuentes: una página
+de historial por HTTP y eventos en vivo por la conexión WebSocket. Un comando
+`subscribe` puede llevar un cursor de secuencia `after` para recuperar los
+mensajes perdidos mientras el cliente no estaba (`SubscribeCommand` en
+`app/modules/realtime/schemas.py`). El evento `connected` solo confirma el
+handshake del WebSocket, así que el cliente no tiene ninguna señal que le
+indique cuándo la entrega del canal y la recuperación están realmente activas.
 
-## Decision
+## Decisión
 
-`connected` confirms only the WebSocket handshake. After a successful `subscribe`,
-Communications authorizes the channel, binds live delivery, replays any requested
-MongoDB gap, and releases buffered events. It then sends `subscribed` with the
-channel ID. Rejected subscriptions send an error and never send `subscribed`.
+`connected` confirma solo el handshake del WebSocket. Después de un `subscribe`
+exitoso, Communications autoriza el canal, vincula la entrega en vivo, reproduce
+cualquier hueco de MongoDB solicitado y libera los eventos en buffer. Recién
+entonces envía `subscribed` con el ID del canal. Las suscripciones rechazadas
+envían un error y nunca envían `subscribed`.
 
-## Why
+## Por qué
 
-Clients need a clear boundary before reading their first HTTP history page.
-Without it, a message could be saved after the page was read but before the
-channel subscription became active. Waiting for `subscribed` closes that gap;
-replayed and live messages may still overlap the page, so clients deduplicate.
+Los clientes necesitan un límite claro antes de leer su primera página de
+historial por HTTP. Sin él, un mensaje podría guardarse después de leída la
+página pero antes de que la suscripción al canal quedara activa. Esperar
+`subscribed` cierra ese hueco; los mensajes reproducidos y en vivo todavía
+pueden superponerse con la página, así que los clientes deduplican.
 
-## Alternatives discarded
+## Alternativas descartadas
 
-_Added on 2026-12-04 (requirements audit, WP-14) to complete this record; the decision above is unchanged._
+_Agregado el 2026-12-04 (auditoría de requisitos, WP-14) para completar este registro; la decisión de arriba no cambia._
 
-**Recorded** marks an option this record or a linked document already rejects;
-the reason is lifted from there. **Comparable** marks a technically comparable
-option ruled out by the cited constraint; the repository does not record that it
-was evaluated when the decision was made.
+**Registrada** marca una opción que este registro o un documento vinculado ya
+rechaza; el motivo se toma de ahí. **Comparable** marca una opción técnicamente
+comparable descartada por la restricción citada; el repositorio no registra que
+se haya evaluado cuando se tomó la decisión.
 
-- **Recorded — treating `connected` as channel readiness.** `connected` confirms
-  only the WebSocket handshake. A message saved after the client read its
-  history page but before the subscription became active would be missed
-  ("Why").
-- **Comparable — an exactly-once boundary with no overlap between the history
-  page, the replay and live delivery.** The record accepts overlap and has
-  clients deduplicate. The
-  [engineering standards](../../../discordia-infra/docs/engineering-standards.md#contracts-and-reliability)
-  tell consumers never to assume exactly-once delivery from a queue, network or
-  client.
-- **Comparable — client polling of HTTP history instead of a readiness
-  signal.** [ADR 0004](0004-authorized-voice-observers.md) rejects polling for
-  voice presence because it adds repeated requests without repairing ordering;
-  the same gap between two reads would remain here.
+- **Registrada — tratar `connected` como indicador de que el canal está
+  listo.** `connected` confirma solo el handshake del WebSocket. Un mensaje
+  guardado después de que el cliente leyó su página de historial pero antes de
+  que la suscripción quedara activa se perdería ("Por qué").
+- **Comparable — un límite exactly-once sin superposición entre la página de
+  historial, la reproducción y la entrega en vivo.** El registro acepta la
+  superposición y hace que los clientes dedupliquen. Los
+  [estándares de ingeniería](../../../discordia-infra/docs/engineering-standards.md#contracts-and-reliability)
+  indican a los consumers que nunca asuman entrega exactly-once de una cola, una
+  red o un cliente.
+- **Comparable — que el cliente consulte periódicamente el historial por HTTP
+  en lugar de una señal de que el canal está listo.**
+  [ADR 0004](0004-authorized-voice-observers.md) rechaza el polling para la
+  presencia de voz porque agrega solicitudes repetidas sin reparar el orden; el
+  mismo hueco entre dos lecturas seguiría existiendo acá.
 
-## Consequences
+## Consecuencias
 
-- Clients wait for `subscribed` with the channel ID, not for `connected`, before
-  reading their first HTTP history page.
-- A rejected subscription returns an error and never `subscribed`, so a client
-  never treats an unauthorized channel as ready.
-- `subscribed` is sent only after the requested MongoDB gap has been replayed
-  and buffered events released, so readiness waits for that recovery.
-- Replayed and live messages may overlap the history page; delivery is not
-  exactly-once and clients must deduplicate.
+- Los clientes esperan `subscribed` con el ID del canal, no `connected`, antes
+  de leer su primera página de historial por HTTP.
+- Una suscripción rechazada devuelve un error y nunca `subscribed`, así que un
+  cliente nunca trata como listo un canal no autorizado.
+- `subscribed` se envía solo después de reproducir el hueco de MongoDB
+  solicitado y de liberar los eventos en buffer, así que el estado "listo"
+  espera a esa recuperación.
+- Los mensajes reproducidos y en vivo pueden superponerse con la página de
+  historial; la entrega no es exactly-once y los clientes deben deduplicar.

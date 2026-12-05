@@ -1,408 +1,470 @@
 # discordia-communications
 
-Owns durable messaging, real-time client connections, and voice-session
-signaling. MongoDB stores message data; audio, video, and screen media travel
-directly between clients through WebRTC.
+Es dueño de la mensajería durable, las conexiones de clientes en tiempo real y
+la señalización de las sesiones de voz. MongoDB guarda los datos de los
+mensajes; la media de audio, video y pantalla viaja directamente entre los
+clientes a través de WebRTC.
 
-`discordia-servers` remains the source of truth for channels, membership, and
-permissions. Communications must authorize a connection before admitting a
-client or forwarding voice signaling.
+`discordia-servers` sigue siendo la fuente de verdad para canales, membresías y
+permisos. Communications tiene que autorizar una conexión antes de admitir a un
+cliente o de reenviar señalización de voz.
 
-## Requirements
+## Requisitos
 
 - Python 3.13
-- `uv` 0.12.5 or compatible
-- MongoDB 8.0 configured as a replica set (required for transactions)
+- `uv` 0.12.5 o compatible
+- MongoDB 8.0 configurado como replica set (necesario para las transacciones)
 
-## Setup
+## Configuración inicial
 
 ```bash
 cp .env.example .env
 uv sync --locked --all-groups
 ```
 
-The application uses the runtime MongoDB identity configured through
-`MONGODB_USER` and `MONGODB_PASSWORD`. Data migrations use the separate
-`MONGODB_MIGRATION_USER` and `MONGODB_MIGRATION_PASSWORD` identity. The example
-targets the database port published by `discordia-infra`; Compose injects the
-internal database address. Set `MONGODB_REPLICA_SET` to the expected set name.
-If omitted, the driver may discover a replica set, but standalone MongoDB will
-never pass readiness. Local Compose supplies the explicit name and direct connection settings.
+La aplicación usa la identidad de runtime de MongoDB configurada mediante
+`MONGODB_USER` y `MONGODB_PASSWORD`. Las migraciones de datos usan la identidad
+separada `MONGODB_MIGRATION_USER` y `MONGODB_MIGRATION_PASSWORD`. El ejemplo
+apunta al puerto de base de datos que publica `discordia-infra`; Compose
+inyecta la dirección interna de la base de datos. Configurá `MONGODB_REPLICA_SET`
+con el nombre de set esperado. Si se omite, el driver puede descubrir un replica
+set, pero un MongoDB standalone nunca va a pasar la readiness. El Compose local
+provee el nombre explícito y la configuración de conexión directa.
 
-Render must set `DISCORDIA_ENVIRONMENT=production`. In that mode startup rejects
-the local dependency fallbacks: MongoDB must provide a replica-set name with
-direct connections disabled, RabbitMQ must be configured for the outbox and
-revocation consumer, and Servers must be reached through `SERVERS_BASE_URL` with
-a service credential. `GATEWAY_SERVICE_CREDENTIAL` is also required so the
-public Render origin rejects API and WebSocket traffic that bypasses Kong.
-`INTERNAL_SERVICE_CREDENTIAL` is separately required in production for the
-Notifications sequence-validation and Servers report-target endpoints; the shared
-internal header defaults to `X-Service-Authorization`. An empty internal credential
-rejects every request.
-For a local Communications process, set `INTERNAL_SERVICE_CREDENTIAL` in `.env`
-to the shared internal service credential; `.env.example` leaves it blank.
-Set `RABBITMQ_TLS=true` when the broker requires AMQPS, such as CloudAMQP's TLS
-port; certificate verification uses the platform trust store.
-Health probes remain public. Distributed fan-out is provided by the RabbitMQ
-transport introduced in DIS-134.
+Render tiene que configurar `DISCORDIA_ENVIRONMENT=production`. En ese modo, el
+arranque rechaza los fallbacks de dependencias locales: MongoDB tiene que
+proveer un nombre de replica set con las conexiones directas deshabilitadas,
+RabbitMQ tiene que estar configurado para el outbox y el consumer de
+revocaciones, y a Servers se tiene que llegar mediante `SERVERS_BASE_URL` con
+una credencial de servicio. También se requiere `GATEWAY_SERVICE_CREDENTIAL`
+para que el origen público de Render rechace el tráfico de API y WebSocket que
+saltea a Kong.
+`INTERNAL_SERVICE_CREDENTIAL` se requiere por separado en producción para los
+endpoints de validación de secuencias de Notifications y de destinos de reporte
+de Servers; el header interno compartido por defecto es `X-Service-Authorization`.
+Una credencial interna vacía rechaza todas las solicitudes.
+Para un proceso local de Communications, configurá `INTERNAL_SERVICE_CREDENTIAL`
+en `.env` con la credencial de servicio interna compartida; `.env.example` la
+deja en blanco.
+Configurá `RABBITMQ_TLS=true` cuando el broker requiera AMQPS, como el puerto TLS
+de CloudAMQP; la verificación de certificados usa el almacén de confianza de la
+plataforma.
+Las sondas de salud siguen siendo públicas. El fan-out distribuido lo provee el
+transporte RabbitMQ introducido en DIS-134.
 
-## Data migrations
+## Migraciones de datos
 
-Apply versioned MongoDB migrations before starting the service:
+Aplicá las migraciones versionadas de MongoDB antes de iniciar el servicio:
 
 ```bash
 uv run python -m app.db.migrations
 ```
 
-Migration modules belong in `app/db/migrations/versions`. Index creation and
-data transformations must be idempotent and versioned with the code that needs
-them. Run one migration process at a time. Version `0001_message_storage` creates
-`channel_streams`, `messages`, and `message_outbox`, with strict validators and six
-business indexes. Applied versions are immutable; schema changes need a new version.
-Version `0002_message_mutations` widens the `messages` validator for optional edit
-dates, per-message revisions, and content-free deletion tombstones without rewriting
-old messages. Legacy rows read as revision zero. Version `0003_server_deletion`
-creates the strict `server_streams`
-write fence, admits the server-level purge acknowledgement in `message_outbox`, and
-adds the server-scoped purge indexes. Apply each migration once with the migration
-identity before deploying this service version; `/readyz` requires the complete
-ordered history through `0017_private_call_ring_events` and every owned collection.
-Version
-`0004_message_search` adds only the two compound message-search indexes; it does
-not add fields or rewrite messages. Readiness also requires their usable query
-plans. See the [search rollout](docs/message-search.md#storage-and-rollout) for
-the coordinated replacement and forward-only recovery requirement. The migration
-command in a developer shell affects only the MongoDB database named by that
-shell's settings. Merging a branch does not run it.
+Los módulos de migración van en `app/db/migrations/versions`. La creación de
+índices y las transformaciones de datos tienen que ser idempotentes y estar
+versionadas junto con el código que las necesita. Ejecutá un solo proceso de
+migración a la vez. La versión `0001_message_storage` crea `channel_streams`,
+`messages` y `message_outbox`, con validadores estrictos y seis índices de
+negocio. Las versiones aplicadas son inmutables; los cambios de esquema
+necesitan una versión nueva.
+La versión `0002_message_mutations` amplía el validador de `messages` para
+fechas de edición opcionales, revisiones por mensaje y tombstones de borrado sin
+contenido, sin reescribir los mensajes viejos. Las filas legadas se leen como
+revisión cero. La versión `0003_server_deletion` crea la barrera de escritura
+estricta `server_streams`, admite el acuse de recibo de la purga a nivel de
+servidor en `message_outbox` y agrega los índices de purga con alcance de
+servidor. Aplicá cada migración una vez con la identidad de migración antes de
+deployar esta versión del servicio; `/readyz` requiere el historial ordenado
+completo hasta `0017_private_call_ring_events` y todas las colecciones propias.
+La versión
+`0004_message_search` agrega solo los dos índices compuestos de búsqueda de
+mensajes; no agrega campos ni reescribe mensajes. La readiness también requiere
+sus planes de consulta utilizables. Ver el
+[despliegue de la búsqueda](docs/message-search.md#storage-and-rollout) para el
+requisito de reemplazo coordinado y de recuperación solo hacia adelante. El
+comando de migración en una shell de desarrollo afecta solo a la base de datos
+MongoDB indicada por la configuración de esa shell. Hacer merge de un branch no
+lo ejecuta.
 
-Version `0007_moderator_deletion_audit` additively admits the first deleting
-moderator and stable audit event ID on foreign-message tombstones, plus the exact
-content-free audit payload in `message_outbox`. It does not rewrite old tombstones:
-historical deletions without a retained actor cannot be reconstructed safely. Apply
-the migration before deploying writers that can commit audited deletions. Do not
-roll back the validator after such a tombstone or outbox row exists.
+La versión `0007_moderator_deletion_audit` admite de forma aditiva al primer
+moderador que borra y un ID estable de evento de auditoría en los tombstones de
+mensajes ajenos, además del payload de auditoría exacto y sin contenido en
+`message_outbox`. No reescribe los tombstones viejos: los borrados históricos
+sin un actor retenido no se pueden reconstruir de forma segura. Aplicá la
+migración antes de deployar escritores que puedan hacer commit de borrados
+auditados. No hagas rollback del validador una vez que exista un tombstone o una
+fila de outbox de ese tipo.
 
-Version `0011_message_mentions` widens strict collection validators for `messages` and
-`message_outbox` (DIS-367). It adds an optional `mentions` array to messages without rewriting
-historical documents, and admits `communications.message_mentions_created.v1` in
-`message_outbox` with strict string sequence and recipient limits. Deploy this migration
-before starting writers that can commit channel mentions.
+La versión `0011_message_mentions` amplía los validadores estrictos de las
+colecciones `messages` y `message_outbox` (DIS-367). Agrega a los mensajes un
+arreglo opcional `mentions` sin reescribir los documentos históricos, y admite
+`communications.message_mentions_created.v1` en `message_outbox` con límites
+estrictos de secuencia como string y de destinatarios. Deployá esta migración
+antes de iniciar escritores que puedan hacer commit de menciones en canales.
 
-Upgrading from a pre-server-deletion API requires a coordinated service replacement.
-Such an older API does not recognize `0003_server_deletion` and becomes unready
-once it is recorded.
-For local Infra Compose, schedule a maintenance window, build the reviewed images,
-stop both old `communications` instances, run the updated MongoDB bootstrap once to
-grant the runtime identity CRUD on `server_streams`, run exactly one fresh
-`communications-migrations` job, then recreate both API instances from the same image.
-Confirm both pass `/readyz` before enabling server deletion. The ordinary Compose
-startup order supplies those dependencies for a fresh stack but does not make a mixed
-old/new deployment compatible.
+Actualizar desde una API anterior al borrado de servidores requiere un
+reemplazo coordinado del servicio. Una API así de vieja no reconoce
+`0003_server_deletion` y deja de estar lista en cuanto esa versión queda
+registrada.
+Para el Compose local de Infra, programá una ventana de mantenimiento, construí
+las imágenes revisadas, detené las dos instancias viejas de `communications`,
+ejecutá una vez el bootstrap actualizado de MongoDB para otorgarle a la
+identidad de runtime CRUD sobre `server_streams`, ejecutá exactamente un job
+nuevo de `communications-migrations` y después recreá las dos instancias de la
+API a partir de la misma imagen. Confirmá que ambas pasen `/readyz` antes de
+habilitar el borrado de servidores. El orden de arranque normal de Compose
+provee esas dependencias para un stack nuevo, pero no vuelve compatible un
+deploy mixto viejo/nuevo.
 
-Infra documents only the local Compose ordering; an operator must define the
-equivalent cutover for any other environment before deploying. After `0003` is
-recorded or a server fence exists, reverting to the old API image is not a valid
-rollback. Correct the new version forward without removing migration history,
-dropping `server_streams`, reverting validators, or clearing a deletion fence.
+Infra documenta solo el orden del Compose local; un operador tiene que definir
+el corte equivalente para cualquier otro entorno antes de deployar. Después de
+que `0003` quede registrada o de que exista una barrera de servidor, volver a la
+imagen vieja de la API no es un rollback válido. Corregí la versión nueva hacia
+adelante sin eliminar el historial de migraciones, borrar `server_streams`,
+revertir validadores ni limpiar una barrera de borrado.
 
-Version `0012_activity_presence` creates the `presence_connections` lease collection,
-its user/expiry index and TTL cleanup index. Grant the runtime identity access to the
-new collection and run exactly one migration before starting either new instance.
-Stop older instances first: their exact-history readiness rejects the new version.
-Repair forward instead of rolling back the recorded history or deleting live leases.
+La versión `0012_activity_presence` crea la colección de leases
+`presence_connections`, su índice de usuario/expiración y el índice TTL de
+limpieza. Otorgale a la identidad de runtime acceso a la colección nueva y
+ejecutá exactamente una migración antes de iniciar cualquiera de las instancias
+nuevas. Detené primero las instancias más viejas: su readiness de historial
+exacto rechaza la versión nueva. Repará hacia adelante en lugar de hacer
+rollback del historial registrado o de borrar leases vigentes.
 
-Version `0015_direct_message_events` widens only the `message_outbox` validator so
-a new direct message can commit its content-free
-`communications.direct_message_created.v1` push event without server or channel
-scope; community events still require `server_id`. It rewrites no data and needs no
-new runtime grant. See the [direct-message push event](docs/direct-messages.md#push-notification-event)
-for rollout order (Notifications first).
+La versión `0015_direct_message_events` amplía solo el validador de
+`message_outbox` para que un mensaje directo nuevo pueda hacer commit de su
+evento push sin contenido `communications.direct_message_created.v1` sin
+alcance de servidor ni de canal; los eventos de comunidad siguen requiriendo
+`server_id`. No reescribe datos y no necesita ningún permiso de runtime nuevo.
+Ver el [evento push de mensajes directos](docs/direct-messages.md#push-notification-event)
+para el orden de despliegue (Notifications primero).
 
-Version `0017_private_call_ring_events` widens only the `message_outbox` validator so
-a call write can stage the content-free `communications.private_call_ringing.v1` and
-`communications.private_call_ring_ended.v1` push events. It rewrites no data and needs
-no new runtime grant. See [background ringing](docs/private-calls.md#background-ringing-events)
-for rollout order (Notifications first).
+La versión `0017_private_call_ring_events` amplía solo el validador de
+`message_outbox` para que una escritura de llamada pueda preparar los eventos
+push sin contenido `communications.private_call_ringing.v1` y
+`communications.private_call_ring_ended.v1`. No reescribe datos y no necesita
+ningún permiso de runtime nuevo. Ver
+[timbre en segundo plano](docs/private-calls.md#background-ringing-events) para
+el orden de despliegue (Notifications primero).
 
-Version `0016_custom_emoji_reactions` widens only the `message_reactions` validator.
-Custom memberships (`emoji_key` `custom:<uuid>`) must carry the captured `emoji_name`;
-Unicode memberships must not, so existing rows stay valid without a backfill. Indexes
-and runtime privileges are unchanged. Apply it before starting writers that accept
-custom emoji reactions, and repair forward: the older validator rejects custom rows.
+La versión `0016_custom_emoji_reactions` amplía solo el validador de
+`message_reactions`. Las membresías personalizadas (`emoji_key` `custom:<uuid>`)
+tienen que llevar el `emoji_name` capturado; las membresías Unicode no, así que
+las filas existentes siguen siendo válidas sin un backfill. Los índices y los
+privilegios de runtime no cambian. Aplicala antes de iniciar escritores que
+acepten reacciones con emojis personalizados, y repará hacia adelante: el
+validador más viejo rechaza las filas personalizadas.
 
-### Effective presence
+### Presencia efectiva
 
-Authenticated sockets use the [presence v1 contract](../discordia-infra/docs/contracts/presence-v1.md)
-for heartbeats and explicit observations. `PRESENCE_IDLE_TIMEOUT_SECONDS` is a
-positive idle threshold (default 300); the heartbeat and lease intervals are fixed at
-10 and 30 seconds. Observations are not re-read on an interval: every heartbeat and
-departure publishes an invalidation, and an expired lease or the idle boundary is read
-at the instant the stored rows say it occurs. A failed read, listener or lease cleanup
-is retried after 5 seconds. The service reuses `USERS_BASE_URL`, the internal
-service credential and existing RabbitMQ configuration. Provision each instance's
-durable preference-event binding before enabling the Users publisher.
-Production requires `USERS_BASE_URL` so presence can read private preferences.
-Transient hint listeners are limited to 128 users per instance; an observation that
-includes a user beyond that limit receives no invalidations for them and is re-read
-every 5 seconds instead.
+Los sockets autenticados usan el [contrato de presencia v1](../discordia-infra/docs/contracts/presence-v1.md)
+para los heartbeats y las observaciones explícitas. `PRESENCE_IDLE_TIMEOUT_SECONDS`
+es un umbral de inactividad positivo (300 por defecto); los intervalos de
+heartbeat y de lease están fijos en 10 y 30 segundos. Las observaciones no se
+vuelven a leer a intervalos: cada heartbeat y cada salida publica una
+invalidación, y un lease expirado o el límite de inactividad se lee en el
+instante en que las filas guardadas indican que ocurre. Una lectura, un listener
+o una limpieza de leases fallidos se reintentan después de 5 segundos. El
+servicio reutiliza `USERS_BASE_URL`, la credencial de servicio interna y la
+configuración existente de RabbitMQ. Aprovisioná el binding durable de eventos
+de preferencias de cada instancia antes de habilitar el publisher de Users.
+Producción requiere `USERS_BASE_URL` para que la presencia pueda leer
+preferencias privadas.
+Los listeners de hints transitorios están limitados a 128 usuarios por
+instancia; una observación que incluya a un usuario por encima de ese límite no
+recibe invalidaciones para él y, en cambio, se vuelve a leer cada 5 segundos.
 
-Run focused checks with `uv run pytest -q tests/modules/presence` and, on the isolated
-MongoDB stack, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.
-`bash tests/integration/assert-presence-flow.sh` starts a disposable Users, Gateway,
-two-Communications, MongoDB and RabbitMQ stack for the authenticated presence flow.
+Ejecutá los chequeos focalizados con `uv run pytest -q tests/modules/presence` y,
+en el stack aislado de MongoDB, `RUN_MONGODB_INTEGRATION_TESTS=1 uv run pytest -q tests/integration/test_presence_repository.py`.
+`bash tests/integration/assert-presence-flow.sh` levanta un stack descartable de
+Users, Gateway, dos Communications, MongoDB y RabbitMQ para el flujo de
+presencia autenticado.
 
-## Resilience of inter-service reads
+## Resiliencia de las lecturas entre servicios
 
-Every HTTP call Communications makes to Servers and Users is a read-only decision
-(channel access, visibility, mentions, forbidden words, live audience, account
-existence, contact, activity preferences). Those reads share one policy,
-implemented in `app/integrations/resilience.py`:
+Cada llamada HTTP que Communications hace a Servers y Users es una decisión de
+solo lectura (acceso a canales, visibilidad, menciones, palabras prohibidas,
+audiencia en vivo, existencia de la cuenta, contacto, preferencias de
+actividad). Esas lecturas comparten una única política, implementada en
+`app/integrations/resilience.py`:
 
-- **Retry.** A connection error, a timeout or an HTTP 502/503/504 is retried with
-  exponential backoff and jitter. Any other answer, including every 4xx denial and
-  HTTP 500, is returned after one request. One read never lasts longer than its
-  budget, attempts and waits included.
-- **Circuit breaker.** Each process keeps one breaker for Servers and one for
-  Users. After the configured number of consecutive transient failures the breaker
-  opens and reads are rejected without being sent. After the open interval one
-  read is admitted as a probe: success closes the breaker, failure opens it again.
+- **Reintento.** Un error de conexión, un timeout o un HTTP 502/503/504 se
+  reintenta con backoff exponencial y jitter. Cualquier otra respuesta, incluida
+  toda denegación 4xx y el HTTP 500, se devuelve después de una sola solicitud.
+  Una lectura nunca dura más que su presupuesto, intentos y esperas incluidos.
+- **Circuit breaker.** Cada proceso mantiene un breaker para Servers y uno para
+  Users. Después de la cantidad configurada de fallas transitorias consecutivas,
+  el breaker se abre y las lecturas se rechazan sin enviarse. Pasado el
+  intervalo de apertura, se admite una lectura como sonda: si tiene éxito, cierra
+  el breaker; si falla, lo vuelve a abrir.
 
-A read whose retries ran out, and a read the open breaker rejected, end exactly
-like a single failed call did before: boolean access checks deny, and the typed
-paths report `delivery_unavailable`, `message_filter_unavailable`,
-`mentions_unavailable` or their existing equivalent. Nothing fails open. While a
-breaker is open those answers arrive immediately instead of after a timeout, and
-after the dependency recovers they can persist for up to
-`RESILIENCE_BREAKER_OPEN_SECONDS` until the probe succeeds. Breaker state is not
-part of `/readyz`.
+Una lectura que agotó sus reintentos y una lectura que rechazó el breaker
+abierto terminan exactamente igual que antes terminaba una sola llamada
+fallida: los chequeos de acceso booleanos deniegan, y los caminos tipados
+informan `delivery_unavailable`, `message_filter_unavailable`,
+`mentions_unavailable` o su equivalente existente. Nada falla abierto. Mientras
+un breaker está abierto, esas respuestas llegan de inmediato en lugar de después
+de un timeout, y después de que la dependencia se recupera pueden persistir hasta
+`RESILIENCE_BREAKER_OPEN_SECONDS` hasta que la sonda tenga éxito. El estado del
+breaker no forma parte de `/readyz`.
 
-| Variable | Default | Accepted | Meaning |
+| Variable | Por defecto | Valores aceptados | Significado |
 | --- | --- | --- | --- |
-| `RESILIENCE_RETRY_MAX_ATTEMPTS` | `3` | 1 to 5 | Attempts per read, first one included; `1` disables retries |
-| `RESILIENCE_RETRY_BASE_DELAY_SECONDS` | `0.1` | above 0, up to 5 | First wait ceiling; it doubles per attempt |
-| `RESILIENCE_RETRY_MAX_DELAY_SECONDS` | `1` | at least the base, up to 10 | Upper limit of the wait ceiling |
-| `RESILIENCE_RETRY_BUDGET_SECONDS` | `4` | above 0, up to 30 | Hard deadline for one read; a longer `SERVERS_TIMEOUT_SECONDS` or `USERS_TIMEOUT_SECONDS` replaces it for that dependency |
-| `RESILIENCE_BREAKER_FAILURE_THRESHOLD` | `5` | 1 to 100 | Consecutive transient failures that open a breaker |
-| `RESILIENCE_BREAKER_OPEN_SECONDS` | `10` | above 0, up to 300 | Time a breaker rejects reads before one probe |
+| `RESILIENCE_RETRY_MAX_ATTEMPTS` | `3` | 1 a 5 | Intentos por lectura, incluido el primero; `1` deshabilita los reintentos |
+| `RESILIENCE_RETRY_BASE_DELAY_SECONDS` | `0.1` | mayor que 0, hasta 5 | Techo de la primera espera; se duplica en cada intento |
+| `RESILIENCE_RETRY_MAX_DELAY_SECONDS` | `1` | al menos la base, hasta 10 | Límite superior del techo de espera |
+| `RESILIENCE_RETRY_BUDGET_SECONDS` | `4` | mayor que 0, hasta 30 | Plazo estricto para una lectura; un `SERVERS_TIMEOUT_SECONDS` o `USERS_TIMEOUT_SECONDS` más largo lo reemplaza para esa dependencia |
+| `RESILIENCE_BREAKER_FAILURE_THRESHOLD` | `5` | 1 a 100 | Fallas transitorias consecutivas que abren un breaker |
+| `RESILIENCE_BREAKER_OPEN_SECONDS` | `10` | mayor que 0, hasta 300 | Tiempo durante el cual un breaker rechaza lecturas antes de una sonda |
 
-Each wait is drawn from the upper half of its ceiling, so with the defaults the
-two waits are 0.05 to 0.1 and 0.1 to 0.2 seconds. Invalid values stop startup.
-Breaker transitions and retries are logged at warning level with the dependency
-name and failure kind only. Attachment storage and the Datadog exporter are
-provider writes and do not use this policy. See
-[the architecture section](docs/architecture.md#inter-service-read-resilience)
-for the call classification and state diagram, and run
-`uv run pytest -q tests/integrations/test_resilience.py` for the focused checks.
+Cada espera se toma de la mitad superior de su techo, así que con los valores
+por defecto las dos esperas son de 0,05 a 0,1 y de 0,1 a 0,2 segundos. Los
+valores inválidos detienen el arranque. Las transiciones del breaker y los
+reintentos se registran en el nivel warning solo con el nombre de la dependencia
+y el tipo de falla. El almacenamiento de adjuntos y el exportador de Datadog son
+escrituras a proveedores y no usan esta política. Ver
+[la sección de arquitectura](docs/architecture.md#resiliencia-de-las-lecturas-entre-servicios)
+para la clasificación de las llamadas y el diagrama de estados, y ejecutá
+`uv run pytest -q tests/integrations/test_resilience.py` para los chequeos
+focalizados.
 
-## Observability
+## Observabilidad
 
 ### Logs
 
-The process writes one JSON object per line on stdout. Application, Uvicorn
-(startup and access lines) and library records all use the same format:
+El proceso escribe un objeto JSON por línea en stdout. Los registros de la
+aplicación, de Uvicorn (líneas de arranque y de acceso) y de las bibliotecas
+usan todos el mismo formato:
 
 ```json
 {"timestamp": "2026-12-04T15:02:11.482Z", "level": "INFO", "logger": "app.modules.messages.service", "message": "Message 5f0c… stored in channel 9a41… (sequence 18)", "service": "communications", "request_id": "b2f6c1d0-7d0e-4c58-9d5e-0e0f6a1c2b3d"}
 ```
 
-| Member | Present | Content |
+| Miembro | Presente | Contenido |
 | --- | --- | --- |
-| `timestamp` | always | ISO-8601 UTC with milliseconds |
-| `level` | always | `DEBUG`, `INFO`, `WARNING`, `ERROR` (or `CRITICAL` from a library) |
-| `logger` | always | Python logger name |
-| `message` | always | Formatted message |
-| `service` | always | `communications` |
-| `request_id` | inside a request, WebSocket session or correlated broker delivery | See request correlation below |
-| `trace_id`, `span_id` | while a trace span is active | Lowercase hexadecimal OpenTelemetry ids |
-| `exception` | when a traceback was logged | Formatted traceback |
+| `timestamp` | siempre | ISO-8601 UTC con milisegundos |
+| `level` | siempre | `DEBUG`, `INFO`, `WARNING`, `ERROR` (o `CRITICAL` desde una biblioteca) |
+| `logger` | siempre | Nombre del logger de Python |
+| `message` | siempre | Mensaje formateado |
+| `service` | siempre | `communications` |
+| `request_id` | dentro de una solicitud, una sesión WebSocket o una entrega correlacionada del broker | Ver la correlación de solicitudes más abajo |
+| `trace_id`, `span_id` | mientras haya un span de traza activo | IDs de OpenTelemetry en hexadecimal en minúsculas |
+| `exception` | cuando se registró un traceback | Traceback formateado |
 
-`LOG_LEVEL` selects the minimum level: `DEBUG`, `INFO` (default), `WARNING` or
-`ERROR`, uppercase. Another value stops startup with a validation error.
+`LOG_LEVEL` selecciona el nivel mínimo: `DEBUG`, `INFO` (por defecto), `WARNING`
+o `ERROR`, en mayúsculas. Cualquier otro valor detiene el arranque con un error
+de validación.
 
-| Level | Used for |
+| Nivel | Se usa para |
 | --- | --- |
-| `ERROR` | A failure that prevents the function, such as an abandoned outbox event or a contradictory deletion event |
-| `WARNING` | An anomaly the service absorbs: a retried read, a breaker transition, a discarded malformed event, a failed publish that will be retried |
-| `INFO` | An action traceable in history: process start and stop, WebSocket session opened and closed, message stored, edited or deleted, direct message stored or changed, attachment uploaded, private call ringing, accepted, ended or expired, outbox event published, each outbound HTTP request with its status, each inbound request |
-| `DEBUG` | Technical context: the type of each WebSocket command, reads rejected by an open circuit |
+| `ERROR` | Una falla que impide la función, como un evento de outbox abandonado o un evento de borrado contradictorio |
+| `WARNING` | Una anomalía que el servicio absorbe: una lectura reintentada, una transición del breaker, un evento mal formado descartado, una publicación fallida que se va a reintentar |
+| `INFO` | Una acción rastreable en el historial: inicio y detención del proceso, sesión WebSocket abierta y cerrada, mensaje guardado, editado o borrado, mensaje directo guardado o modificado, adjunto subido, llamada privada sonando, aceptada, terminada o expirada, evento de outbox publicado, cada solicitud HTTP saliente con su estado, cada solicitud entrante |
+| `DEBUG` | Contexto técnico: el tipo de cada comando WebSocket, lecturas rechazadas por un circuito abierto |
 
-Logs carry identifiers (UUIDs), event types and outcomes only. Message text,
-attachment bytes, credentials, authorization headers and request bodies are never
-logged. Two rules enforce this where a library would otherwise log them: Uvicorn's
-request lines lose their query string, because message search text travels there,
-and the MongoDB, RabbitMQ, HTTP transport, `urllib3` and Uvicorn protocol
-(`uvicorn.error`) loggers never go below `INFO`, because their `DEBUG` output
-contains stored documents, message bodies, signed URLs, WebSocket frames and
-handshake headers.
+Los logs llevan solo identificadores (UUIDs), tipos de evento y resultados.
+Nunca se registran el texto de los mensajes, los bytes de los adjuntos, las
+credenciales, los headers de autorización ni los cuerpos de las solicitudes. Dos
+reglas lo garantizan donde una biblioteca, de otro modo, los registraría: las
+líneas de solicitud de Uvicorn pierden su query string, porque el texto de
+búsqueda de mensajes viaja ahí, y los loggers de MongoDB, RabbitMQ, el
+transporte HTTP, `urllib3` y el protocolo de Uvicorn (`uvicorn.error`) nunca
+bajan de `INFO`, porque su salida `DEBUG` contiene documentos guardados,
+cuerpos de mensajes, URLs firmadas, frames de WebSocket y headers del
+handshake.
 
-### Request correlation
+### Correlación de solicitudes
 
-Kong sets `X-Request-ID` on every proxied request and WebSocket handshake. The
-service keeps a received id made of 8 to 128 letters, digits, `.`, `_` or `-`,
-and generates a UUID4 otherwise. The id is
+Kong configura `X-Request-ID` en cada solicitud proxificada y en cada handshake
+de WebSocket. El servicio conserva un id recibido formado por 8 a 128 letras,
+dígitos, `.`, `_` o `-`, y en otro caso genera un UUID4. El id se
 
-- written as `request_id` on every log line of the request;
-- returned in the `X-Request-ID` response header, also on rejected requests and on
-  the WebSocket handshake response;
-- bound for the whole life of a WebSocket connection, so every line of that
-  session carries the handshake's id;
-- forwarded as `X-Request-ID` on every internal call to Servers and Users,
-  repeated unchanged on each retry;
-- sent as the AMQP `correlation_id` property of live fan-out events published
-  while handling the request, and bound again by the process that receives them.
-  Consumers of durable events bind a `correlation_id` when the publisher set one.
-  The JSON event envelope is unchanged.
+- escribe como `request_id` en cada línea de log de la solicitud;
+- devuelve en el header de respuesta `X-Request-ID`, también en las solicitudes
+  rechazadas y en la respuesta del handshake de WebSocket;
+- vincula durante toda la vida de una conexión WebSocket, así que cada línea de
+  esa sesión lleva el id del handshake;
+- reenvía como `X-Request-ID` en cada llamada interna a Servers y Users, repetido
+  sin cambios en cada reintento;
+- envía como la propiedad AMQP `correlation_id` de los eventos de fan-out en
+  vivo publicados mientras se atiende la solicitud, y lo vuelve a vincular el
+  proceso que los recibe. Los consumers de eventos durables vinculan un
+  `correlation_id` cuando el publisher configuró uno. El sobre JSON del evento
+  no cambia.
 
-Events published by the transactional outbox carry no `correlation_id`: the
-worker publishes them after the request ended, and the outbox document has no
-field for the id.
+Los eventos publicados por el outbox transaccional no llevan `correlation_id`:
+el worker los publica después de que terminó la solicitud, y el documento del
+outbox no tiene ningún campo para el id.
 
-### Tracing
+### Trazas (tracing)
 
-Tracing uses OpenTelemetry and exports with OTLP over HTTP. It is off by default:
-without `OTEL_EXPORTER_OTLP_ENDPOINT` the service loads no exporter, starts no
-thread and makes no network call. Only standard OpenTelemetry variables are used,
-and they are read from the process environment (not from `.env`):
+El tracing usa OpenTelemetry y exporta con OTLP sobre HTTP. Está apagado por
+defecto: sin `OTEL_EXPORTER_OTLP_ENDPOINT` el servicio no carga ningún
+exportador, no inicia ningún hilo y no hace ninguna llamada de red. Solo se usan
+las variables estándar de OpenTelemetry, y se leen del entorno del proceso (no
+de `.env`):
 
-| Variable | Default | Meaning |
+| Variable | Por defecto | Significado |
 | --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | Base URL of the OTLP/HTTP collector; spans go to `<endpoint>/v1/traces` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | unset | Comma-separated `name=value` headers for the collector, such as its credential |
-| `OTEL_SERVICE_NAME` | `discordia-communications` | Service name on every span |
-| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Standard sampler selection |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | sin definir (tracing apagado) | URL base del colector OTLP/HTTP; los spans van a `<endpoint>/v1/traces` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | sin definir | Headers `name=value` separados por comas para el colector, como su credencial |
+| `OTEL_SERVICE_NAME` | `discordia-communications` | Nombre del servicio en cada span |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `parentbased_always_on` | Selección estándar del sampler |
 
-With an endpoint set, spans are created for inbound HTTP requests and the
-WebSocket handshake (FastAPI), outbound HTTPX calls, MongoDB commands (PyMongo,
-without statements) and RabbitMQ publish and consume (aio-pika). Outbound HTTP
-calls and published messages then also carry the W3C `traceparent` header. A
-WebSocket connection is one span that ends when the socket closes; its frames
-get no spans of their own. The optional Datadog business gauges are independent
-of tracing and unchanged.
+Con un endpoint configurado, se crean spans para las solicitudes HTTP entrantes
+y el handshake de WebSocket (FastAPI), las llamadas HTTPX salientes, los
+comandos de MongoDB (PyMongo, sin las sentencias) y la publicación y el consumo
+en RabbitMQ (aio-pika). Las llamadas HTTP salientes y los mensajes publicados
+pasan entonces a llevar también el header W3C `traceparent`. Una conexión
+WebSocket es un span que termina cuando se cierra el socket; sus frames no
+tienen spans propios. Los gauges de negocio opcionales de Datadog son
+independientes del tracing y no cambian.
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 uv run uvicorn app.main:app --port 8000
 ```
 
-Focused checks: `uv run pytest -q tests/test_logging.py tests/test_request_context.py tests/test_tracing.py`.
+Chequeos focalizados: `uv run pytest -q tests/test_logging.py tests/test_request_context.py tests/test_tracing.py`.
 
-## Run
+## Ejecución
 
 ```bash
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-| Endpoint | Local process | Docker Compose |
+| Endpoint | Proceso local | Docker Compose |
 | --- | --- | --- |
 | Liveness | `http://127.0.0.1:8000/livez` | `http://127.0.0.1:18003/livez` |
 | Readiness | `http://127.0.0.1:8000/readyz` | `http://127.0.0.1:18003/readyz` |
 | OpenAPI | `http://127.0.0.1:8000/docs` | `http://127.0.0.1:18003/docs` |
-| Development-only handshake | `ws://127.0.0.1:8000/ws` | `ws://127.0.0.1:18003/ws` |
+| Handshake solo para desarrollo | `ws://127.0.0.1:8000/ws` | `ws://127.0.0.1:18003/ws` |
 
-The `/ws` route accepts only Gateway-injected identity, authorizes channel operations
-through Servers when `SERVERS_BASE_URL` is configured, persists messages in MongoDB,
-and distributes live events through RabbitMQ when `RABBITMQ_*` is configured. Direct
-URLs bypass Gateway authentication and are diagnostic only; application clients must
-use the gateway.
+La ruta `/ws` acepta solo la identidad inyectada por Gateway, autoriza las
+operaciones sobre canales a través de Servers cuando `SERVERS_BASE_URL` está
+configurado, persiste los mensajes en MongoDB y distribuye los eventos en vivo a
+través de RabbitMQ cuando `RABBITMQ_*` está configurado. Las URLs directas
+saltean la autenticación de Gateway y son solo para diagnóstico; los clientes de
+la aplicación tienen que usar el gateway.
 
-### Live server settings
+### Configuración del servidor en vivo
 
-Server metadata has independent, multi-server `server.settings.*.v1` subscriptions
-on the same authenticated socket. Current members, including zero-role members,
-receive content-free settings revisions from each instance's durable queue and
-refresh authoritative HTTP detail. See the [settings protocol](docs/settings-protocol.md)
-for limits, ordering, failure recovery, rollout and isolated real-stack verification.
-This adds no environment variables, runtime dependencies or migrations.
+La metadata del servidor tiene suscripciones `server.settings.*.v1`
+independientes y de varios servidores sobre el mismo socket autenticado. Los
+miembros actuales, incluidos los miembros sin roles, reciben revisiones de
+configuración sin contenido desde la cola durable de cada instancia y refrescan
+el detalle autoritativo por HTTP. Ver el [protocolo de configuración](docs/settings-protocol.md)
+para los límites, el orden, la recuperación ante fallas, el despliegue y la
+verificación aislada sobre el stack real.
+Esto no agrega variables de entorno, dependencias de runtime ni migraciones.
 
-### Live server navigation
+### Navegación del servidor en vivo
 
-Server navigation also has a separate membership-authorized watch on `/ws`.
-Its `server.navigation.*.v1` controls carry only server IDs and exact revision
-strings; clients re-read Servers through Gateway rather than computing grants.
-Zero-role members remain subscribed so a restored role can refresh navigation.
-It reuses the existing service credential, `SERVERS_*`, `RABBITMQ_*`, and unique
-per-instance revocation queues, independently of the unread publication gate.
-See the [navigation contract](../discordia-infra/docs/contracts/server-navigation-v1.md).
+La navegación del servidor también tiene una observación separada sobre `/ws`,
+autorizada por membresía. Sus controles `server.navigation.*.v1` llevan solo IDs
+de servidor y strings de revisión exactos; los clientes vuelven a leer Servers a
+través de Gateway en lugar de calcular los permisos otorgados.
+Los miembros sin roles siguen suscritos para que un rol restaurado pueda
+refrescar la navegación. Reutiliza la credencial de servicio existente,
+`SERVERS_*`, `RABBITMQ_*` y las colas de revocación únicas por instancia, con
+independencia de la compuerta de publicación de no leídos.
+Ver el [contrato de navegación](../discordia-infra/docs/contracts/server-navigation-v1.md).
 
-Navigation admission also accepts Servers' optional decimal-string
-`settings_version`. Omission supports older Servers; invalid present revisions
-and unrelated extra fields remain unavailable responses. Navigation continues to
-use only the access revision. The independent settings coordinator requires the
-settings revision and reports temporary unavailability when an older Servers
-response omits it. Deploy compatible admission parsing before Servers adds the field.
+La admisión de navegación también acepta el `settings_version` opcional de
+Servers, como string decimal. La omisión da soporte a versiones más viejas de
+Servers; las revisiones presentes inválidas y los campos extra no relacionados
+siguen siendo respuestas de no disponibilidad. La navegación sigue usando solo
+la revisión de acceso. El coordinador independiente de configuración requiere la
+revisión de configuración e informa una no disponibilidad temporal cuando una
+respuesta de una versión más vieja de Servers la omite. Deployá el parseo de
+admisión compatible antes de que Servers agregue el campo.
 
-### Live unread updates
+### Actualizaciones de no leídos en vivo
 
-The live unread feed uses the same Gateway-authenticated `/ws` connection as chat.
-Its server scopes are independent of the currently selected chat channel. A client
-subscribes to server IDs in pages of at most 100; one socket can keep at most 500
-server scopes active. Communications takes the user and session only from Gateway
-headers and checks current channel visibility with Servers before delivering a
-signal. A client-supplied server ID selects a scope; it never supplies a recipient
-identity.
+El feed de no leídos en vivo usa la misma conexión `/ws` autenticada por
+Gateway que el chat. Sus alcances de servidor son independientes del canal de
+chat seleccionado en ese momento. Un cliente se suscribe a IDs de servidor en
+páginas de como máximo 100; un socket puede mantener como máximo 500 alcances de
+servidor activos. Communications toma el usuario y la sesión solo de los headers
+de Gateway y chequea la visibilidad actual del canal con Servers antes de
+entregar una señal. Un ID de servidor provisto por el cliente selecciona un
+alcance; nunca provee la identidad de un destinatario.
 
-Notifications remains the unread authority. Communications forwards invalidations,
-scope revocations, recovery requests, and feed heartbeats, but no counts or unread
-channel lists. `notification.ready.v1` means the requested scopes were authorized
-and the process queue is bound; it does not mean the client's snapshot has loaded.
-Clients refresh the existing Notifications snapshot after an invalidation or recovery
-request. Receipt ACKs confirm that a control frame arrived, not that snapshot recovery
-finished. RabbitMQ does not retain client replay history: after disconnect or a lost
-process queue, a new authenticated subscription starts from a fresh snapshot baseline.
+Notifications sigue siendo la autoridad de los no leídos. Communications
+reenvía invalidaciones, revocaciones de alcance, solicitudes de recuperación y
+heartbeats del feed, pero no cantidades ni listas de canales no leídos.
+`notification.ready.v1` significa que los alcances solicitados se autorizaron y
+que la cola del proceso está vinculada; no significa que se haya cargado el
+snapshot del cliente. Los clientes refrescan el snapshot existente de
+Notifications después de una invalidación o de una solicitud de recuperación.
+Los ACKs de receipt confirman que llegó un frame de control, no que terminó la
+recuperación del snapshot. RabbitMQ no retiene historial de reproducción para el
+cliente: después de una desconexión o de la pérdida de la cola del proceso, una
+nueva suscripción autenticada arranca desde una línea base de snapshot nueva.
 
-Each Communications process consumes its own exclusive, auto-delete queue from the
-durable `discordia.notifications.unread` topic exchange. The exact bindings are
-`notifications.unread.changed.v1` and `notifications.unread.checkpoint.v1`; a shared
-competing queue would leave sockets on other processes without a copy. The process
-queue rejects new publishes at 4,096 queued messages rather than dropping the oldest.
-Its per-socket writer coalesces up to 64 distinct pending server scopes and reserves
-a recovery control for overflow or delivery gaps. A recovery control pauses later
-state controls until receipt ACK. If it cannot be written or ACKed within four
-seconds, Communications closes the socket. When Notifications publishes source
-checkpoints, Communications forwards socket heartbeats every two seconds. A source
-checkpoint older than four seconds marks the socket feed unhealthy and starts bounded
-snapshot recovery. A false source checkpoint starts an all-scope reconciliation; the
-first later caught-up checkpoint starts a final all-scope reconciliation. Each recovery
-control has its own receipt ACK, and the ACK still does not mean the snapshot reads
-finished.
+Cada proceso de Communications consume su propia cola exclusiva y auto-delete
+desde el exchange de tipo topic durable `discordia.notifications.unread`. Los
+bindings exactos son `notifications.unread.changed.v1` y
+`notifications.unread.checkpoint.v1`; una cola compartida con consumidores en
+competencia dejaría sin copia a los sockets de otros procesos. La cola del
+proceso rechaza publicaciones nuevas al llegar a 4.096 mensajes encolados en
+lugar de descartar los más viejos. Su escritor por socket agrupa hasta 64
+alcances de servidor pendientes distintos y reserva un control de recuperación
+para desbordes o huecos en la entrega. Un control de recuperación pausa los
+controles de estado posteriores hasta el ACK de receipt. Si no se puede escribir
+o no recibe ACK dentro de cuatro segundos, Communications cierra el socket.
+Cuando Notifications publica checkpoints de origen, Communications reenvía
+heartbeats de socket cada dos segundos. Un checkpoint de origen con más de cuatro
+segundos de antigüedad marca el feed del socket como no sano e inicia una
+recuperación de snapshot acotada. Un checkpoint de origen false inicia una
+reconciliación de todos los alcances; el primer checkpoint posterior que indica
+que se puso al día inicia una reconciliación final de todos los alcances. Cada
+control de recuperación tiene su propio ACK de receipt, y el ACK sigue sin
+significar que terminaron las lecturas del snapshot.
 
-Feed replies such as `ready`, `error`, and `unsubscribed` also have a four-second write
-deadline. If a socket stalls, Communications closes and removes it so it cannot hold
-feed admission indefinitely. In RabbitMQ mode, `/readyz` confirms that the process
-queue and its consumer still exist. Queue loss makes readiness fail, closes existing
-feed sockets, and triggers consumer recovery before new subscriptions can establish a
-fresh baseline. The readiness check does not require a current Notifications
-checkpoint. Socket heartbeats also report local queue backlog and pending or failed
-consumer callbacks as unhealthy.
+Las respuestas del feed como `ready`, `error` y `unsubscribed` también tienen un
+plazo de escritura de cuatro segundos. Si un socket se traba, Communications lo
+cierra y lo quita para que no pueda retener la admisión al feed indefinidamente.
+En modo RabbitMQ, `/readyz` confirma que la cola del proceso y su consumer
+siguen existiendo. La pérdida de la cola hace fallar la readiness, cierra los
+sockets de feed existentes y dispara la recuperación del consumer antes de que
+las suscripciones nuevas puedan establecer una línea base nueva. El chequeo de
+readiness no requiere un checkpoint actual de Notifications. Los heartbeats de
+socket también informan como no sanos el backlog de la cola local y los
+callbacks del consumer pendientes o fallidos.
 
-If a current Servers check times out, Communications stops ordinary delivery for that
-server scope until a fresh visibility page resolves it. An allowed page triggers a new
-snapshot invalidation; confirmed access loss revokes the scope. A timeout by itself
-does not revoke access.
+Si un chequeo actual con Servers hace timeout, Communications detiene la entrega
+común para ese alcance de servidor hasta que una página de visibilidad nueva lo
+resuelva. Una página permitida dispara una nueva invalidación del snapshot; una
+pérdida de acceso confirmada revoca el alcance. Un timeout por sí solo no revoca
+el acceso.
 
-Notifications needs broker write permission on `discordia.notifications.unread`.
-Communications needs permission to declare and consume its process queues, bind them
-to that exchange, and write failure metadata to the durable
-`discordia.communications.unread.v1.failed` queue. Consumer failures are retried up
-to five attempts; the failure queue stores only a safe event ID, type, and failure
-code for seven days, never the event body.
+Notifications necesita permiso de escritura en el broker sobre
+`discordia.notifications.unread`. Communications necesita permiso para declarar
+y consumir sus colas de proceso, vincularlas a ese exchange y escribir metadata
+de fallas en la cola durable `discordia.communications.unread.v1.failed`. Las
+fallas del consumer se reintentan hasta cinco intentos; la cola de fallas guarda
+solo un ID de evento seguro, el tipo y el código de falla durante siete días,
+nunca el cuerpo del evento.
 
-Keep Notifications' `NOTIFICATIONS_UNREAD_LIVE_ENABLED` gate disabled until the
-compatible Notifications, Communications, Web, and Android versions are ready and
-DIS-273 accepts the full path. HTTP snapshots remain available while live publication
-is disabled. For rollback, disable live publication before reverting Communications;
-this change adds no Communications environment variables or migrations. DIS-270
-reuses the existing `RABBITMQ_*` and `SERVERS_*` configuration. See the fixed
-[unread v1 contract](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/contracts/unread-notifications-v1.md)
-and [ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
-for the normative controls, limits, and decision rationale.
+Mantené deshabilitada la compuerta `NOTIFICATIONS_UNREAD_LIVE_ENABLED` de
+Notifications hasta que las versiones compatibles de Notifications,
+Communications, Web y Android estén listas y DIS-273 acepte el camino completo.
+Los snapshots HTTP siguen disponibles mientras la publicación en vivo está
+deshabilitada. Para hacer rollback, deshabilitá la publicación en vivo antes de
+revertir Communications; este cambio no agrega variables de entorno ni
+migraciones a Communications. DIS-270 reutiliza la configuración existente de
+`RABBITMQ_*` y `SERVERS_*`. Ver el
+[contrato de no leídos v1](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/contracts/unread-notifications-v1.md)
+fijado y el [ADR 0006](https://github.com/discordia-is2/discordia-infra/blob/ae630383c8287a2204487adbb9fda75be6c3a359/docs/adr/0006-live-unread-notifications.md)
+para los controles normativos, los límites y la justificación de la decisión.
 
-### Notifications sequence validation
+### Validación de secuencias de Notifications
 
-Notifications calls `POST /internal/v1/channel-sequence-validations` with the
-shared `X-Service-Authorization` credential (configurable through
-`INTERNAL_SERVICE_AUTH_HEADER` and `INTERNAL_SERVICE_CREDENTIAL`). Its JSON body
-contains canonical lowercase `server_id` and `channel_id` UUIDs and a positive
-decimal-string `sequence` no greater than `9223372036854775807`:
+Notifications llama a `POST /internal/v1/channel-sequence-validations` con la
+credencial compartida `X-Service-Authorization` (configurable mediante
+`INTERNAL_SERVICE_AUTH_HEADER` e `INTERNAL_SERVICE_CREDENTIAL`). Su cuerpo JSON
+contiene los UUIDs canónicos en minúsculas `server_id` y `channel_id` y un
+`sequence` positivo como string decimal no mayor que `9223372036854775807`:
 
 ```json
 {
@@ -412,92 +474,112 @@ decimal-string `sequence` no greater than `9223372036854775807`:
 }
 ```
 
-`200` returns `committed: true` and echoes those three values; `409` returns
-`{"committed":false}`. Malformed input receives a generic `422`. The response
-contains no message content. Communications checks that the channel stream is
-active and belongs to the requested server, then looks for that exact message
-inside one primary MongoDB snapshot transaction. A stream high-water value alone
-cannot produce a positive result. The result describes that transaction's
-snapshot and is not a lease against a deletion committed afterward. Notifications
-must complete the user's Servers access check before calling this endpoint.
+`200` devuelve `committed: true` y repite esos tres valores; `409` devuelve
+`{"committed":false}`. Una entrada mal formada recibe un `422` genérico. La
+respuesta no contiene contenido de mensajes. Communications chequea que el
+stream del canal esté activo y pertenezca al servidor solicitado, y después
+busca ese mensaje exacto dentro de una única transacción snapshot sobre el
+primario de MongoDB. Un valor de marca máxima (high-water) del stream por sí
+solo no puede producir un resultado positivo. El resultado describe el snapshot
+de esa transacción y no es un lease contra un borrado al que se le haga commit
+después. Notifications tiene que completar el chequeo de acceso del usuario con
+Servers antes de llamar a este endpoint.
 
-### Moderation report message targets
+### Mensajes como destino de reportes de moderación
 
-Servers calls `POST /internal/v1/message-report-target-decisions` with the same
-shared internal credential to validate one exact server-message report target.
-Communications authenticates before parsing, then reads the active server fence,
-channel fence/scope, and exact non-deleted message in one primary MongoDB snapshot.
-A `200` response contains only server, channel, message, author, and creation
-identifiers/metadata; absent, deleted, direct, or mismatched targets receive one
-neutral `404`. The query never projects message content and performs no mutation.
-Servers checks reporter membership and channel visibility before this call. See the
-[moderation report target contract](docs/moderation-report-targets.md) for strict
-wire shapes, privacy boundaries, rollout, and verification.
+Servers llama a `POST /internal/v1/message-report-target-decisions` con la misma
+credencial interna compartida para validar un destino de reporte exacto que es
+un mensaje de servidor. Communications autentica antes de parsear y después lee
+la barrera activa del servidor, la barrera/el alcance del canal y el mensaje
+exacto no borrado en un único snapshot sobre el primario de MongoDB.
+Una respuesta `200` contiene solo identificadores/metadata del servidor, el
+canal, el mensaje, el autor y la creación; los destinos ausentes, borrados,
+directos o que no coinciden reciben un único `404` neutral. La consulta nunca
+proyecta el contenido del mensaje y no realiza ninguna mutación.
+Servers chequea la membresía de quien reporta y la visibilidad del canal antes
+de esta llamada. Ver el
+[contrato de destinos de reportes de moderación](docs/moderation-report-targets.md)
+para las formas estrictas del wire, los límites de privacidad, el despliegue y
+la verificación.
 
-### Configuration rollback
+### Rollback de configuración
 
-If the Communications producer must be rolled back, restore its previous image and
-runtime configuration together. Keep Notifications' `CHANNEL_READ_ENABLED` and
-`CHANNEL_UNREAD_ENABLED` flags disabled until the producer is deployed and verified
-with Notifications. If the shared internal credential was changed for rollout,
-restore the prior matching value for Communications and its consumers; this credential
-is independent from `GATEWAY_SERVICE_CREDENTIAL`.
+Si hay que hacer rollback del productor de Communications, restaurá su imagen
+anterior y su configuración de runtime juntas. Mantené deshabilitados los flags
+`CHANNEL_READ_ENABLED` y `CHANNEL_UNREAD_ENABLED` de Notifications hasta que el
+productor esté deployado y verificado con Notifications. Si la credencial
+interna compartida se cambió para el despliegue, restaurá el valor anterior
+correspondiente para Communications y sus consumers; esta credencial es
+independiente de `GATEWAY_SERVICE_CREDENTIAL`.
 
-RabbitMQ live queues are transient by design. A client reconnects with the last seen
-channel sequence in `subscribe.after`; Communications reads any missed persisted
-messages from MongoDB before continuing live delivery. `connected` means the socket
-opened; `subscribed` means the channel is authorized, recovered, and receiving live
-events. Recovery replays deletion tombstones as `message_deleted`; HTTP history omits
-them. The `after` cursor tracks message creation positions, so a reconnecting client
-also refreshes current history to reconcile edits or deletions of older messages.
-Clients wait for `subscribed` before their first HTTP history read.
+Las colas en vivo de RabbitMQ son transitorias por diseño. Un cliente se
+reconecta con la última secuencia de canal vista en `subscribe.after`;
+Communications lee de MongoDB cualquier mensaje persistido que se haya perdido
+antes de continuar con la entrega en vivo. `connected` significa que el socket
+se abrió; `subscribed` significa que el canal está autorizado, recuperado y
+recibiendo eventos en vivo. La recuperación reproduce los tombstones de borrado
+como `message_deleted`; el historial HTTP los omite. El cursor `after` sigue las
+posiciones de creación de los mensajes, así que un cliente que se reconecta
+también refresca el historial actual para reconciliar ediciones o borrados de
+mensajes más viejos.
+Los clientes esperan `subscribed` antes de su primera lectura de historial por
+HTTP.
 
-An author edits existing text through `edit_message` on the authenticated WebSocket,
-providing `channel_id`, `message_id`, and valid `content`. The sender receives
-`message_edit_ack` with the saved message state; current subscribers receive
-`message_updated` with the same state. Each edit checks current channel view access,
-and only the stored author may change an active message. A failed live publish
-reports `delivery_unavailable` after the durable acknowledgement; reconnecting
-clients refresh history to reconcile edits older than their creation cursor.
+Un autor edita el texto existente mediante `edit_message` sobre el WebSocket
+autenticado, proporcionando `channel_id`, `message_id` y un `content` válido. El
+emisor recibe `message_edit_ack` con el estado guardado del mensaje; los
+suscriptores actuales reciben `message_updated` con el mismo estado. Cada
+edición chequea el acceso actual de visualización del canal, y solo el autor
+guardado puede cambiar un mensaje activo. Una publicación en vivo fallida
+informa `delivery_unavailable` después del acuse de recibo durable; los
+clientes que se reconectan refrescan el historial para reconciliar ediciones
+más viejas que su cursor de creación.
 
-An authenticated author deletes one message with a WebSocket
-`{"type":"delete_message","channel_id":"<uuid>","message_id":"<uuid>"}` command.
-A member deleting another author's message also needs the current Servers-owned
-`manage_messages` decision for that channel. A denied or unavailable decision fails
-closed. The sender receives `message_delete_ack` with a content-free tombstone,
-and current subscribers receive `message_deleted` with the same message ID,
-original sequence, and incremented revision. Missing, foreign, and fenced targets
-receive `not_found`; lost view access receives `forbidden`. A repeated authorized
-command acknowledges and republishes the unchanged tombstone. Clients should
-discard duplicate or older revisions for the same message ID.
+Un autor autenticado borra un mensaje con un comando WebSocket
+`{"type":"delete_message","channel_id":"<uuid>","message_id":"<uuid>"}`.
+Un miembro que borra el mensaje de otro autor también necesita la decisión
+actual `manage_messages`, propiedad de Servers, para ese canal. Una decisión
+denegada o no disponible falla cerrada. El emisor recibe `message_delete_ack`
+con un tombstone sin contenido, y los suscriptores actuales reciben
+`message_deleted` con el mismo ID de mensaje, la secuencia original y la
+revisión incrementada. Los destinos inexistentes, ajenos o detrás de una
+barrera reciben `not_found`; la pérdida del acceso de visualización recibe
+`forbidden`. Un comando autorizado repetido confirma y vuelve a publicar el
+tombstone sin cambios. Los clientes deberían descartar las revisiones
+duplicadas o más viejas para el mismo ID de mensaje.
 
-A newly committed foreign-message deletion also retains the first deleting
-moderator, deletion time, and stable audit event ID on the tombstone, and inserts a
-`communications.message_deleted_by_moderator.v1` outbox row in the same transaction.
-Self-deletion and replay of an existing tombstone do not create an audit event.
-Publication is asynchronous and retried durably; broker redelivery is expected, and
-Servers deduplicates the stable event ID. The event never contains message text,
-attachments, profile data, tokens, or client permission claims. See the
-[moderation deletion audit contract](docs/moderation-audit-events.md).
+Un borrado de un mensaje ajeno al que se le acaba de hacer commit también
+retiene en el tombstone al primer moderador que borró, la hora del borrado y un
+ID estable de evento de auditoría, e inserta una fila de outbox
+`communications.message_deleted_by_moderator.v1` en la misma transacción.
+El borrado propio y la reproducción de un tombstone existente no crean un
+evento de auditoría. La publicación es asíncrona y se reintenta de forma
+durable; se espera la reentrega por parte del broker, y Servers deduplica el ID
+estable del evento. El evento nunca contiene texto de mensajes, adjuntos, datos
+de perfil, tokens ni declaraciones de permisos del cliente. Ver el
+[contrato de auditoría de borrados de moderación](docs/moderation-audit-events.md).
 
-The acknowledgement is attempted before transient fan-out, but a disconnected
-sender does not stop publication to other sessions. If fan-out fails after the
-database commit, the connected sender receives `delivery_unavailable`; another
-authorized attempt can retry publication. Other sessions reconcile by reconnecting
-or refreshing current history if delivery remains unavailable, especially when
-the deleted message precedes their creation-sequence cursor.
+El acuse de recibo se intenta antes del fan-out transitorio, pero un emisor
+desconectado no detiene la publicación hacia otras sesiones. Si el fan-out falla
+después del commit en la base de datos, el emisor conectado recibe
+`delivery_unavailable`; otro intento autorizado puede reintentar la publicación.
+Las otras sesiones reconcilian reconectándose o refrescando el historial actual
+si la entrega sigue sin estar disponible, especialmente cuando el mensaje
+borrado es anterior a su cursor de secuencia de creación.
 
-Revocation queues are deliberately different: each configured Communications instance
-needs its own stable `RABBITMQ_REVOCATION_QUEUE_NAME`. Those queues are durable so a
-logout or membership-removal event waits through a temporary consumer restart. Never
-reuse one queue name for two running instances, because RabbitMQ would split events
-between them instead of giving both an enforcement copy.
+Las colas de revocación son deliberadamente distintas: cada instancia
+configurada de Communications necesita su propio
+`RABBITMQ_REVOCATION_QUEUE_NAME` estable. Esas colas son durables para que un
+evento de logout o de remoción de membresía espere durante un reinicio temporal
+del consumer. Nunca reutilices un mismo nombre de cola para dos instancias en
+ejecución, porque RabbitMQ repartiría los eventos entre ellas en lugar de darles
+a ambas una copia para hacer cumplir las restricciones.
 
-## Server deletion contract and recovery
+## Contrato y recuperación del borrado de servidores
 
-Communications consumes the canonical `servers.server_deleted.v1` envelope from
-`discordia.events` on both its shared work queue and every process-local revocation
-queue. The strict v1 payload is:
+Communications consume el sobre canónico `servers.server_deleted.v1` desde
+`discordia.events` tanto en su cola de trabajo compartida como en cada cola de
+revocación local del proceso. El payload estricto v1 es:
 
 ```json
 {
@@ -513,18 +595,21 @@ queue. The strict v1 payload is:
 }
 ```
 
-The per-instance consumer immediately records an in-memory terminal fence, persists
-the same fence in `server_streams`, removes that server's text subscriptions,
-notification scopes, voice participants, and observers, and sends affected sockets
-an `error` with `code: "server_deleted"` and `server_id`. Voice exits use
-`reason: "server_deleted"`. The authenticated socket remains usable for unrelated
-servers. New chat, notification, and voice admission checks both current Servers
-authority and the terminal local/durable fence.
+El consumer por instancia registra de inmediato una barrera terminal en memoria,
+persiste la misma barrera en `server_streams`, quita las suscripciones de texto,
+los alcances de notificaciones, los participantes de voz y los observadores de
+ese servidor, y envía a los sockets afectados un `error` con
+`code: "server_deleted"` y `server_id`. Las salidas de voz usan
+`reason: "server_deleted"`. El socket autenticado sigue siendo usable para los
+servidores no relacionados. Las nuevas admisiones de chat, notificaciones y voz
+chequean tanto la autoridad actual de Servers como la barrera terminal
+local/durable.
 
-The shared worker deletes Communications-owned `messages`, `channel_streams`, and
-obsolete `message_outbox` rows in batches of 500. It never writes another service's
-database. After verifying those scopes are empty, it atomically records purge
-completion and this outbox event:
+El worker compartido borra las filas de `messages`, `channel_streams` y las
+filas obsoletas de `message_outbox` propiedad de Communications en lotes de 500.
+Nunca escribe en la base de datos de otro servicio. Después de verificar que
+esos alcances estén vacíos, registra de forma atómica la finalización de la
+purga y este evento de outbox:
 
 ```json
 {
@@ -539,35 +624,41 @@ completion and this outbox event:
 }
 ```
 
-Broker redelivery and process restart resume from the durable fence. Replaying the
-same incoming event preserves the acknowledgement ID and rearms or reconstructs its
-outbox row after retention; a different event ID for an already fenced server is a
-contract contradiction. Deletion acknowledgements retry transient publication
-indefinitely with bounded backoff. Recovery is forward-only: do not clear a fence or
-restore purged data.
+La reentrega del broker y el reinicio del proceso retoman desde la barrera
+durable. Reproducir el mismo evento entrante conserva el ID del acuse de recibo
+y rearma o reconstruye su fila de outbox después de la retención; un ID de
+evento distinto para un servidor que ya tiene barrera es una contradicción del
+contrato. Los acuses de recibo de borrado reintentan la publicación transitoria
+indefinidamente con backoff acotado. La recuperación es solo hacia adelante: no
+limpies una barrera ni restaures datos purgados.
 
-See `docs/architecture.md` and `docs/adr/0001-peer-to-peer-webrtc.md` before
-adding real-time behavior.
+Ver `docs/architecture.md` y `docs/adr/0001-peer-to-peer-webrtc.md` antes de
+agregar comportamiento en tiempo real.
 
-## Channel message reactions
+## Reacciones a mensajes de canales
 
-Standard Unicode and custom server emoji reactions use the existing authenticated `/ws`
-connection and appear with personalized counts in HTTP history. See the [reaction contract](docs/message-reactions.md)
-for commands, errors, revision ordering, recovery, permissions and real-stack verification.
-Apply `0008_message_reactions` after `0007_moderator_deletion_audit`, reconcile Infra's scoped
-MongoDB runtime role, and replace both old instances together. No new environment
-variables are required; old images reject the new migration history.
-Custom emojis additionally require `0016_custom_emoji_reactions` and a Servers
-version that serves `POST /internal/v1/custom-emoji-decisions`.
+Las reacciones con emojis Unicode estándar y con emojis personalizados del
+servidor usan la conexión `/ws` autenticada existente y aparecen con conteos
+personalizados en el historial HTTP. Ver el [contrato de reacciones](docs/message-reactions.md)
+para los comandos, los errores, el orden de revisiones, la recuperación, los
+permisos y la verificación sobre el stack real.
+Aplicá `0008_message_reactions` después de `0007_moderator_deletion_audit`,
+reconciliá el rol de runtime de MongoDB acotado de Infra y reemplazá las dos
+instancias viejas juntas. No se requieren variables de entorno nuevas; las
+imágenes viejas rechazan el nuevo historial de migraciones.
+Los emojis personalizados requieren además `0016_custom_emoji_reactions` y una
+versión de Servers que sirva `POST /internal/v1/custom-emoji-decisions`.
 
-## Server message search
+## Búsqueda de mensajes del servidor
 
-Authenticated members can search text-channel messages by literal text, author,
-or both through `GET /api/v1/messages/servers/{server_id}/search`. Each page
-uses current Servers visibility and returns newest-first results with an opaque
-cursor. See the [search v1 contract](docs/message-search.md) for the minimal
-response, matching semantics, permission checks, index migration and runtime proof.
-Web/Android integration consumes this backend contract separately.
+Los miembros autenticados pueden buscar mensajes de canales de texto por texto
+literal, por autor o por ambos mediante
+`GET /api/v1/messages/servers/{server_id}/search`. Cada página usa la
+visibilidad actual de Servers y devuelve resultados del más nuevo al más viejo
+con un cursor opaco. Ver el [contrato de búsqueda v1](docs/message-search.md)
+para la respuesta mínima, la semántica de coincidencia, los chequeos de
+permisos, la migración de índices y la prueba en runtime.
+La integración en Web/Android consume este contrato del backend por separado.
 
 ## Tests
 
@@ -577,33 +668,36 @@ uv run ruff format --check .
 uv run pytest --cov=app --cov-report=term-missing
 ```
 
-Prepare the isolated replica set and RabbitMQ using the
-[Infra test setup](../discordia-infra/README.md#integration-tests). From the
-Discordia workspace root, start the test dependencies and bootstrap the database:
+Prepará el replica set aislado y RabbitMQ usando la
+[configuración de tests de Infra](../discordia-infra/README.md#tests-de-integración).
+Desde la raíz del workspace de Discordia, levantá las dependencias de test y
+hacé el bootstrap de la base de datos:
 
 ```bash
 docker compose --env-file discordia-infra/.env.test -f discordia-infra/compose.test.yaml up -d --wait communications-db-test rabbitmq-test
 docker compose --env-file discordia-infra/.env.test -f discordia-infra/compose.test.yaml run --rm communications-db-bootstrap-test
 ```
 
-Tests load
-`../discordia-infra/.env.test` by default, or `TEST_DATABASE_ENV_FILE` when set,
-with the `COMMUNICATIONS_` variable prefix. They require a database name ending
-in `_test` at `127.0.0.1:57018` and use replica set
-`discordia_communications_test_rs`. Supply matching runtime/migration credentials.
-Tests mutate isolated data; never substitute development settings.
+Los tests cargan
+`../discordia-infra/.env.test` por defecto, o `TEST_DATABASE_ENV_FILE` cuando
+está definido, con el prefijo de variables `COMMUNICATIONS_`. Requieren un
+nombre de base de datos que termine en `_test` en `127.0.0.1:57018` y usan el
+replica set `discordia_communications_test_rs`. Proveé credenciales de
+runtime/migración que coincidan. Los tests modifican datos aislados; nunca los
+reemplaces por la configuración de desarrollo.
 
-Then run:
+Después ejecutá:
 
 ```bash
 TEST_DATABASE_ENV_FILE=/absolute/path/to/discordia-infra/.env.test RUN_MONGODB_INTEGRATION_TESTS=1 RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration
 ```
 
-The Infra multi-instance assertion is the maintained end-to-end verification through
-real Users, Gateway, two Communications processes, MongoDB, and RabbitMQ.
+La aserción de múltiples instancias de Infra es la verificación end-to-end
+mantenida a través de Users, Gateway, dos procesos de Communications, MongoDB y
+RabbitMQ reales.
 
-To verify the moderator-deletion event against a compatible real Servers checkout
-without changing the developer stack:
+Para verificar el evento de borrado por moderador contra un checkout real y
+compatible de Servers sin cambiar el stack de desarrollo:
 
 ```bash
 bash scripts/assert-moderation-audit-live.sh \
@@ -611,254 +705,317 @@ bash scripts/assert-moderation-audit-live.sh \
   /absolute/path/to/discordia-servers
 ```
 
-## Voice signaling
+## Señalización de voz
 
-Private 1-to-1 calls use a separate `call.*.v1` lifecycle on the same `/ws`, with
-DM membership, Users contact decisions, shared MongoDB call metadata and personal
-RabbitMQ routes. See the [private-call contract](docs/private-calls.md) and
-[coordination ADR](docs/adr/0006-private-call-coordination.md). Apply one new
-migration, `0010_private_calls`, after reconciling Infra's scoped runtime grants;
-no new environment variables or packages are required. Web/Android UI and actual
-audio acceptance remain separate work. Verify backend control with
+Las llamadas privadas 1 a 1 usan un ciclo de vida `call.*.v1` separado sobre el
+mismo `/ws`, con membresía al MD, decisiones de contacto de Users, metadata de
+llamadas compartida en MongoDB y rutas personales de RabbitMQ. Ver el
+[contrato de llamadas privadas](docs/private-calls.md) y el
+[ADR de coordinación](docs/adr/0006-private-call-coordination.md). Aplicá una
+migración nueva, `0010_private_calls`, después de reconciliar los permisos de
+runtime acotados de Infra; no se requieren variables de entorno ni paquetes
+nuevos. La UI de Web/Android y la aceptación de audio real siguen siendo trabajo
+aparte. Verificá el control del backend con
 `bash tests/integration/assert-direct-flow.sh --private-calls --database-tests`.
 
-The existing `/ws` accepts `voice_join`, `voice_leave`, directed `voice_signal`,
-`voice_set_microphone`, and observer `voice_watch` / `voice_unwatch`
-commands. Read [the protocol](docs/voice-protocol.md) and
-[room decision](docs/adr/0003-transient-voice-rooms.md). Servers must support
-`connect_voice` and `speak`; without both current decisions, voice fails closed.
-Deploy the Servers temporary-mute contract before Communications. Servers remains the
-authority for `send_messages` and `speak`, while Communications consumes
-`servers.permissions_changed.v1` through its existing durable, per-instance
-revocation queue. The event is an invalidation hint, not a permission grant: its
-consumer validates the envelope and rechecks Servers for affected local voice
-participants. Duplicate, delayed, and out-of-order events therefore cannot create a
-local authorization cache. Text still rechecks `send_messages` for every command; a
-denied send returns `forbidden` without closing the authenticated socket.
+El `/ws` existente acepta los comandos `voice_join`, `voice_leave`,
+`voice_signal` dirigido, `voice_set_microphone` y, para observadores,
+`voice_watch` / `voice_unwatch`. Leé [el protocolo](docs/voice-protocol.md) y
+la [decisión sobre las salas](docs/adr/0003-transient-voice-rooms.md). Servers
+tiene que soportar `connect_voice` y `speak`; sin ambas decisiones actuales, la
+voz falla cerrada.
+Deployá el contrato de silenciamiento temporal de Servers antes que
+Communications. Servers sigue siendo la autoridad para `send_messages` y
+`speak`, mientras que Communications consume `servers.permissions_changed.v1` a
+través de su cola de revocación durable y por instancia existente. El evento es
+un hint de invalidación, no un otorgamiento de permisos: su consumer valida el
+sobre y vuelve a consultar a Servers por los participantes de voz locales
+afectados. Por lo tanto, los eventos duplicados, demorados y fuera de orden no
+pueden crear una cache de autorización local. El texto sigue volviendo a
+chequear `send_messages` en cada comando; un envío denegado devuelve
+`forbidden` sin cerrar el socket autenticado.
 
-A denied join or signal returns `voice_forbidden`. If a current recheck withdraws an
-active participant, it emits `voice_left` with `reason: "access_revoked"`, updates the
-room roster, and leaves the socket, text subscriptions, and authorized watches in
-place. Recovering access never rejoins automatically: the client must issue a new
-`voice_join`. Observers instead require `view_channels` on a voice channel and receive
-current ID rosters without joining.
+Un ingreso o una señal denegados devuelven `voice_forbidden`. Si un nuevo
+chequeo actual retira a un participante activo, emite `voice_left` con
+`reason: "access_revoked"`, actualiza el roster de la sala y deja intactos el
+socket, las suscripciones de texto y las observaciones autorizadas. Recuperar el
+acceso nunca vuelve a unir automáticamente: el cliente tiene que emitir un nuevo
+`voice_join`. Los observadores, en cambio, requieren `view_channels` sobre un
+canal de voz y reciben rosters actuales de IDs sin unirse.
 
-This work adds no environment variables, dependencies, or migrations. It reuses the
-existing `SERVERS_*` and `RABBITMQ_*` settings and the unique
-`RABBITMQ_REVOCATION_QUEUE_NAME` required for each running Communications instance.
-Rolling Communications back removes immediate active-voice invalidation and the
-`speak` gate, but Servers still denies new text sends through its existing current
-decision. Voice enforcement stops at room lifecycle and WebRTC signaling: peer media
-is direct between clients, so this service cannot prove that a modified client has
-stopped transmitting audio over an already-negotiated peer connection.
-Microphone declarations use `voice_set_microphone` and the existing transient
-rosters; clients control the actual audio tracks. See
-[the microphone decision](docs/adr/0005-own-microphone-state.md).
-See [observer decisions](docs/adr/0004-authorized-voice-observers.md).
+Este trabajo no agrega variables de entorno, dependencias ni migraciones.
+Reutiliza la configuración existente de `SERVERS_*` y `RABBITMQ_*` y el
+`RABBITMQ_REVOCATION_QUEUE_NAME` único requerido para cada instancia de
+Communications en ejecución.
+Hacer rollback de Communications quita la invalidación inmediata de la voz
+activa y la compuerta de `speak`, pero Servers sigue denegando los envíos de
+texto nuevos a través de su decisión actual existente. El control de la voz
+termina en el ciclo de vida de la sala y la señalización WebRTC: la media entre
+peers es directa entre clientes, así que este servicio no puede probar que un
+cliente modificado haya dejado de transmitir audio por una conexión peer ya
+negociada.
+Las declaraciones de micrófono usan `voice_set_microphone` y los rosters
+transitorios existentes; los clientes controlan las pistas de audio reales. Ver
+[la decisión sobre el micrófono](docs/adr/0005-own-microphone-state.md).
+Ver [las decisiones sobre observadores](docs/adr/0004-authorized-voice-observers.md).
 
-Run `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py tests/integration/test_realtime_fanout.py`
-against the isolated broker to verify discovery, offer/answer/ICE, switching,
-revocation, and durable delivery of Servers access changes.
+Ejecutá `RUN_RABBITMQ_INTEGRATION_TESTS=1 uv run pytest tests/integration/test_voice_fanout.py tests/integration/test_realtime_fanout.py`
+contra el broker aislado para verificar el descubrimiento, la oferta/respuesta/ICE,
+el cambio de sala, la revocación y la entrega durable de los cambios de acceso
+de Servers.
 
-`bash tests/integration/assert-voice-flow.sh` creates a disposable stack with real
-Users, Gateway, Servers and two Communications instances. It checks their distinct voice
-broker bindings, exchanges synthetic signals, suspends and reactivates the server
-through the trusted staff-identity boundary, verifies text and voice eviction, and
-confirms that retained message history becomes readable again. It uses the temporary
-stack declared in `tests/integration/voice-stack.compose.yaml`; this is necessary
-because the shared test compose file now contains dependencies only. It requires a
-Servers checkout with `connect_voice`, `speak`, and the DIS-229 suspension contract. It does
-not prove audible WebRTC media, which remains a client verification.
+`bash tests/integration/assert-voice-flow.sh` crea un stack descartable con
+Users, Gateway, Servers y dos instancias de Communications reales. Chequea sus
+bindings de voz distintos en el broker, intercambia señales sintéticas, suspende
+y reactiva el servidor a través del límite de confianza de identidad de staff,
+verifica la expulsión de texto y voz, y confirma que el historial de mensajes
+retenido vuelve a poder leerse. Usa el stack temporal declarado en
+`tests/integration/voice-stack.compose.yaml`; esto es necesario porque el
+archivo compose de test compartido ahora contiene solo dependencias. Requiere un
+checkout de Servers con `connect_voice`, `speak` y el contrato de suspensión de
+DIS-229. No prueba la media WebRTC audible, que sigue siendo una verificación
+del cliente.
 
-Run `VOICE_FLOW_PROBE=voice_observers_probe.py bash tests/integration/assert-voice-flow.sh`
-for real observer verification. The disposable Servers database fixtures remove
-`connect_voice` while retaining visibility, then remove visibility: this demonstrates
-observation without admission and cleanup after role loss. Two Communications voice
-bindings are checked, alongside initial empty presence, remote join, switch, inaccessible
-and text channels, and logout. Existing deployments are not changed.
+Ejecutá `VOICE_FLOW_PROBE=voice_observers_probe.py bash tests/integration/assert-voice-flow.sh`
+para la verificación real de observadores. Los fixtures descartables de la base
+de datos de Servers quitan `connect_voice` conservando la visibilidad y después
+quitan la visibilidad: esto demuestra la observación sin admisión y la limpieza
+después de perder el rol. Se chequean dos bindings de voz de Communications,
+junto con la presencia inicial vacía, el ingreso remoto, el cambio de sala, los
+canales inaccesibles y de texto, y el logout. Los deploys existentes no cambian.
 
-## Global sent-message metrics
+## Métricas globales de mensajes enviados
 
-Staff reads `GET /api/v1/messages/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
-through Gateway. The service authorizes canonical staff identity independently of
-channel permissions. New messages increment an identifier-free UTC-day counter in
-the same transaction as their message and outbox row. Replays, failed transactions,
-edits, redactions and channel/server history purges cannot inflate or remove counts.
+El staff lee `GET /api/v1/messages/admin/metrics?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD`
+a través de Gateway. El servicio autoriza la identidad canónica de staff con
+independencia de los permisos de canal. Los mensajes nuevos incrementan un
+contador por día UTC sin identificadores en la misma transacción que su mensaje
+y su fila de outbox. Las reproducciones, las transacciones fallidas, las
+ediciones, las redacciones y las purgas de historial de canales/servidores no
+pueden inflar ni quitar conteos.
 
-Drain older writers, reconcile Infra's scoped runtime role, and apply
-`0005_global_message_metrics` before starting this image. Runtime needs find/insert/
-update on `usage_metric_days` and find-only on `usage_metrics_state`; it never needs
-remove, schema or coverage-write privileges. The migration adds strict collections
-with built-in unique date `_id` indexes, plus a stored coverage boundary. Readiness
-requires them and the new migration history. No historical message backfill is inferred.
+Drená los escritores más viejos, reconciliá el rol de runtime acotado de Infra y
+aplicá `0005_global_message_metrics` antes de iniciar esta imagen. El runtime
+necesita find/insert/update sobre `usage_metric_days` y solo find sobre
+`usage_metrics_state`; nunca necesita privilegios de remove, de esquema ni de
+escritura de cobertura. La migración agrega colecciones estrictas con índices
+`_id` únicos de fecha incorporados, además de un límite de cobertura guardado.
+La readiness los requiere a ellos y al nuevo historial de migraciones. No se
+infiere ningún backfill de mensajes históricos.
 
-Optional backend-only `DATADOG_SITE` / `DATADOG_API_KEY` enable five-minute daily
-aggregate export; provider failure does not gate messaging, reads or readiness.
-The [shared contract](../discordia-infra/docs/contracts/global-metrics-v1.md) and
-[Datadog guide](../discordia-infra/docs/observability/datadog.md) define periods,
-coverage, provider setup and integrated Gateway acceptance.
+Las variables opcionales, solo de backend, `DATADOG_SITE` / `DATADOG_API_KEY`
+habilitan la exportación de agregados diarios cada cinco minutos; una falla del
+proveedor no condiciona la mensajería, las lecturas ni la readiness.
+El [contrato compartido](../discordia-infra/docs/contracts/global-metrics-v1.md)
+y la [guía de Datadog](../discordia-infra/docs/observability/datadog.md) definen
+los períodos, la cobertura, la configuración del proveedor y la aceptación
+integrada con Gateway.
 
-## Server activity metrics
+## Métricas de actividad del servidor
 
-`GET /api/v1/messages/servers/{server_id}/metrics` reads exact active-member and
-sent-message totals after a fresh Servers administration decision. Foreground
-reading uses the bodyless `/activity` POST on that server scope; text and voice
-participation also records activity. Server/day counters share the message
-transaction; observations share the terminal server fence. Terminal purge removes
-scoped facts while global aggregates remain retained. See the
-[server metrics contract](../discordia-infra/docs/contracts/server-metrics-v1.md).
-Apply one new migration (`0006_server_metrics`) and reconcile Infra's runtime
-role before starting compatible images. No new environment variable is needed.
+`GET /api/v1/messages/servers/{server_id}/metrics` lee los totales exactos de
+miembros activos y de mensajes enviados después de una decisión de
+administración de Servers recién obtenida. La lectura en primer plano usa el
+POST sin cuerpo `/activity` sobre el alcance de ese servidor; la participación
+en texto y en voz también registra actividad. Los contadores por servidor/día
+comparten la transacción del mensaje; las observaciones comparten la barrera
+terminal del servidor. La purga terminal quita los hechos con alcance de
+servidor mientras que los agregados globales se conservan. Ver el
+[contrato de métricas del servidor](../discordia-infra/docs/contracts/server-metrics-v1.md).
+Aplicá una migración nueva (`0006_server_metrics`) y reconciliá el rol de
+runtime de Infra antes de iniciar imágenes compatibles. No hace falta ninguna
+variable de entorno nueva.
 
-### Staff server activity
+### Actividad del servidor para staff
 
-Global staff read the same response with
+El staff global lee la misma respuesta con
 `GET /api/v1/messages/admin/servers/{server_id}/metrics?start_date=...&end_date=...`
-for investigation dossiers. Authority is the Gateway-confirmed `X-Discordia-Is-Staff`
-flag, so no Servers administration decision or membership is needed. Missing or
-noncanonical staff headers return `401`, non-staff `403`, invalid periods `422` and
-database failures `503`, all `Cache-Control: no-store`. Communications does not own
-server existence: an unknown server reads as zero activity, and Backoffice relies on
-the Servers dossier for existence. No migration, environment variable or Gateway
-route is added; the existing `/api/v1/messages` prefix covers it.
+para los expedientes de investigación. La autoridad es el flag
+`X-Discordia-Is-Staff` confirmado por Gateway, así que no hace falta ninguna
+decisión de administración de Servers ni membresía. Los headers de staff
+ausentes o no canónicos devuelven `401`, quien no es staff `403`, los períodos
+inválidos `422` y las fallas de la base de datos `503`, todos con
+`Cache-Control: no-store`. Communications no es dueño de la existencia de los
+servidores: un servidor desconocido se lee como actividad cero, y Backoffice se
+apoya en el expediente de Servers para la existencia. No se agrega ninguna
+migración, variable de entorno ni ruta de Gateway; el prefijo existente
+`/api/v1/messages` lo cubre.
 
-## Channel permission changes on open connections
+## Cambios de permisos de canal en conexiones abiertas
 
-Servers owns channel role overrides. Each Communications process rechecks local
-text subscriptions, voice participants and observers when the existing
-permissions-changed notice arrives. A denied channel is retired without ending
-the login or unrelated channels. Every protected live text event also asks Servers
-for current access, so a delayed notice cannot preserve an old grant. Provider
-failure stops that subscription and requires fresh recovery rather than skipping
-messages. An already-running decision can complete from its earlier snapshot.
+Servers es dueño de los overrides de roles por canal. Cada proceso de
+Communications vuelve a chequear las suscripciones de texto locales, los
+participantes de voz y los observadores cuando llega el aviso existente de
+permisos cambiados. Un canal denegado se retira sin terminar el login ni los
+canales no relacionados. Cada evento de texto en vivo protegido también le
+consulta a Servers el acceso actual, así que un aviso demorado no puede
+conservar un otorgamiento viejo. Una falla del proveedor detiene esa suscripción
+y requiere una recuperación nueva en lugar de saltear mensajes. Una decisión que
+ya está en curso puede completarse con su snapshot anterior.
 
-No new environment variable, migration, dependency or broker topology is added
-here. Deploy compatible Servers/schema and both Communications instances before
-enabling channel editors. See the Servers [contract](../discordia-servers/docs/contracts/channel-role-overrides-v1.md)
-and [decision](../discordia-servers/docs/adr/0011-channel-role-overrides.md).
+Acá no se agrega ninguna variable de entorno, migración, dependencia ni
+topología de broker. Deployá Servers/el esquema compatibles y las dos instancias
+de Communications antes de habilitar los editores de canales. Ver el
+[contrato](../discordia-servers/docs/contracts/channel-role-overrides-v1.md) de
+Servers y la [decisión](../discordia-servers/docs/adr/0011-channel-role-overrides.md).
 
-Verify real Users sessions, Gateway, both Communications processes and channel
-isolation without changing the developer runtime:
+Verificá sesiones reales de Users, Gateway, los dos procesos de Communications y
+el aislamiento de canales sin cambiar el runtime de desarrollo:
 
 ```bash
 bash scripts/assert-channel-overrides-live.sh /absolute/path/to/discordia-infra /absolute/path/to/discordia-servers
 ```
 
-## Private direct messages
+## Mensajes directos privados
 
-The authenticated WebSocket supports `dm.send.v1`, author edits and tombstone
-redaction, with participant-only HTTP listing/history under
-`/api/v1/messages/direct-conversations`. The first message atomically creates the
-pair; matching retries never duplicate a message, sequence or global count.
-See the [DM v1 contract](docs/direct-messages.md) for wire examples, private errors,
-finite reconnect recovery, transient publication and client integration requirements.
+El WebSocket autenticado soporta `dm.send.v1`, ediciones del autor y redacción
+con tombstone, con listado/historial HTTP solo para participantes bajo
+`/api/v1/messages/direct-conversations`. El primer mensaje crea el par de forma
+atómica; los reintentos que coinciden nunca duplican un mensaje, una secuencia
+ni un conteo global.
+Ver el [contrato de MD v1](docs/direct-messages.md) para ejemplos del wire,
+errores privados, recuperación finita al reconectar, publicación transitoria y
+requisitos de integración de los clientes.
 
-Apply **one new migration**, `0009_direct_messages`, after reconciling Infra's
-runtime grants on `direct_conversations` and `direct_messages`. Configure
-`USERS_BASE_URL` (Users' internal origin) and reuse `INTERNAL_SERVICE_CREDENTIAL`
-and `INTERNAL_SERVICE_AUTH_HEADER`; `USERS_TIMEOUT_SECONDS` defaults to 2 seconds.
-Deploy compatible Users account-existence and directed-contact decision endpoints
-before enabling private sends. Communications asks Users before every new message,
-including an established conversation; a block denies that direction without hiding
-history, while unblocking permits the next send. A missing Users URL or an uncertain
-decision leaves DMs unavailable while channel messaging continues.
-Run `bash tests/integration/assert-direct-flow.sh --database-tests` for an isolated
-real Users/Gateway/two-instance/MongoDB/RabbitMQ acceptance probe. UI integration
-inside the DM surface and private-call block enforcement remain separate.
+Aplicá **una migración nueva**, `0009_direct_messages`, después de reconciliar
+los permisos de runtime de Infra sobre `direct_conversations` y
+`direct_messages`. Configurá `USERS_BASE_URL` (el origen interno de Users) y
+reutilizá `INTERNAL_SERVICE_CREDENTIAL` e `INTERNAL_SERVICE_AUTH_HEADER`;
+`USERS_TIMEOUT_SECONDS` vale 2 segundos por defecto.
+Deployá los endpoints compatibles de Users de existencia de cuenta y de decisión
+de contacto dirigido antes de habilitar los envíos privados. Communications le
+consulta a Users antes de cada mensaje nuevo, incluso en una conversación ya
+establecida; un bloqueo deniega esa dirección sin ocultar el historial, mientras
+que desbloquear permite el siguiente envío. Una URL de Users ausente o una
+decisión incierta deja los MD no disponibles mientras la mensajería en canales
+continúa.
+Ejecutá `bash tests/integration/assert-direct-flow.sh --database-tests` para una
+sonda de aceptación aislada con Users/Gateway/dos instancias/MongoDB/RabbitMQ
+reales. La integración de la UI dentro de la superficie de MD y el control de
+bloqueos en las llamadas privadas siguen siendo aparte.
 
-### Channel forbidden-word filtering
+### Filtrado de palabras prohibidas en canales
 
-Channel sends and edits consult the current Servers forbidden-word snapshot after
-channel authorization. Matching uses NFC, case folding, and NFC again, with Unicode
-letters, numbers, and marks forming complete words. Accents remain significant and
-stored content is unchanged. Empty lists permit messages. Both owners and members
-are subject to the same policy.
+Los envíos y las ediciones en canales consultan el snapshot actual de palabras
+prohibidas de Servers después de la autorización del canal. La coincidencia usa
+NFC, case folding y NFC otra vez, y las letras, los números y las marcas Unicode
+forman palabras completas. Los acentos siguen siendo significativos y el
+contenido guardado no cambia. Las listas vacías permiten los mensajes. Tanto los
+owners como los miembros están sujetos a la misma política.
 
-WebSocket `forbidden_word` and `message_filter_unavailable` errors include
-`channel_id` and either `client_message_id` (send) or `message_id` (edit). They
-contain neither the matched word nor the list. The socket stays open; the client may
-retry manually. An unavailable Servers authorization or filter blocks the write.
-A confirmed idempotent send retry returns its existing message before reading a new
-list when the payload matches the stored message. The existing storage contract
-retains only current content: after an edit or deletion it cannot validate the
-original creation payload, so such a retry fails payload validation. A filter
-snapshot cannot be atomic with a concurrent Servers update, so an update may apply
-to the next attempt.
+Los errores WebSocket `forbidden_word` y `message_filter_unavailable` incluyen
+`channel_id` y, o bien `client_message_id` (envío), o bien `message_id`
+(edición). No contienen ni la palabra que coincidió ni la lista. El socket queda
+abierto; el cliente puede reintentar manualmente. Una autorización o un filtro
+de Servers no disponibles bloquean la escritura.
+Un reintento de envío idempotente confirmado devuelve su mensaje existente antes
+de leer una lista nueva cuando el payload coincide con el mensaje guardado. El
+contrato de almacenamiento existente retiene solo el contenido actual: después
+de una edición o un borrado no puede validar el payload de creación original,
+así que un reintento así falla la validación del payload. Un snapshot del filtro
+no puede ser atómico con una actualización concurrente de Servers, así que una
+actualización puede aplicar al siguiente intento.
 
-Run `bash tests/integration/assert-forbidden-words-flow.sh` for an isolated real
-Servers, Gateway, MongoDB and RabbitMQ flow, including outage and recovery.
+Ejecutá `bash tests/integration/assert-forbidden-words-flow.sh` para un flujo
+aislado con Servers, Gateway, MongoDB y RabbitMQ reales, incluidas la caída y la
+recuperación.
 
-Deploy Servers with the compatible internal forbidden-word endpoint before this
-Communications version. This feature adds no environment variables or migrations.
+Deployá Servers con el endpoint interno compatible de palabras prohibidas antes
+de esta versión de Communications. Esta funcionalidad no agrega variables de
+entorno ni migraciones.
 
-### Channel mentions
+### Menciones en canales
 
-Channel messages support user, role, and `@everyone` mentions (DIS-367). Communications
-extracts canonical `<@UUID>`, `<@&UUID>`, and independent lowercase word `@everyone`
-tokens in order of appearance, deduplicating targets by kind and ID. Excluded forms such as
-`correo@everyone.com` and `@@everyone` remain plain text. Messages with more than 20 distinct
-mention targets fail input validation immediately with `validation_error` before writing.
+Los mensajes de canales soportan menciones de usuarios, de roles y de
+`@everyone` (DIS-367). Communications extrae los tokens canónicos `<@UUID>`,
+`<@&UUID>` y la palabra independiente en minúsculas `@everyone` en orden de
+aparición, deduplicando los destinos por tipo e ID. Las formas excluidas como
+`correo@everyone.com` y `@@everyone` siguen siendo texto plano. Los mensajes con
+más de 20 destinos de mención distintos fallan de inmediato la validación de
+entrada con `validation_error` antes de escribirse.
 
-New sends with mention targets query Servers at `POST /internal/v1/channel-mention-decisions`
-under the caller's session identity, server ID, and channel ID, reusing the Servers client,
-credential, and timeout settings. Allowed decisions persist in MongoDB under
-`mentions: [{kind: "user" | "role" | "everyone", target_id: "<uuid>" | null}]`. Decisions marked
-`plain_text` leave the token as plain text in the message without recording a mention item.
-A `404 {"allowed": false}` response rejects the send with `forbidden`. If Servers times out,
-returns an unexpected HTTP status, or provides an invalid payload, Communications responds with
-`mentions_unavailable` (including `channel_id` and `client_message_id`), leaves the WebSocket
-open, and allows the client to retry with the same ID. Confirmed idempotent retries bypass
-mention resolution.
+Los envíos nuevos con destinos de mención consultan a Servers en
+`POST /internal/v1/channel-mention-decisions` con la identidad de sesión de
+quien llama, el ID del servidor y el ID del canal, reutilizando la configuración
+del cliente, la credencial y el timeout de Servers. Las decisiones permitidas se
+persisten en MongoDB bajo
+`mentions: [{kind: "user" | "role" | "everyone", target_id: "<uuid>" | null}]`.
+Las decisiones marcadas como `plain_text` dejan el token como texto plano en el
+mensaje sin registrar un ítem de mención.
+Una respuesta `404 {"allowed": false}` rechaza el envío con `forbidden`. Si
+Servers hace timeout, devuelve un estado HTTP inesperado o provee un payload
+inválido, Communications responde con `mentions_unavailable` (incluyendo
+`channel_id` y `client_message_id`), deja el WebSocket abierto y le permite al
+cliente reintentar con el mismo ID. Los reintentos idempotentes confirmados
+saltean la resolución de menciones.
 
-When Servers returns recipient user/membership pairs (up to 1,000 distinct UUIDs), the same MongoDB
-transaction atomically commits the message, the standard `communications.message_created.v1`
-outbox row, and an additional `communications.message_mentions_created.v1` outbox row to
-`discordia.events`. The mentions event carries metadata only: `server_id`, `channel_id`,
-`message_id`, `sequence` as a decimal string, and `recipients: [{user_id, membership_id}]`. If approved mentions
-resolve to an empty audience, the mentions are saved but no mention outbox event is created.
+Cuando Servers devuelve pares de usuario/membresía destinatarios (hasta 1.000
+UUIDs distintos), la misma transacción de MongoDB hace commit de forma atómica
+del mensaje, la fila de outbox estándar `communications.message_created.v1` y
+una fila de outbox adicional `communications.message_mentions_created.v1` hacia
+`discordia.events`. El evento de menciones lleva solo metadata: `server_id`,
+`channel_id`, `message_id`, `sequence` como string decimal y
+`recipients: [{user_id, membership_id}]`. Si las menciones aprobadas resuelven a
+una audiencia vacía, las menciones se guardan pero no se crea ningún evento de
+outbox de menciones.
 
-The outbox processor publishes `communications.message_mentions_created.v1` with mandatory
-routing. Communications requires confirming the durable binding of Notifications (DIS-368) on
-`discordia.events` before enabling channel mention traffic. If Communications emits before the
-Notifications queue binding exists, RabbitMQ returns the unroutable event and the outbox processor
-keeps it in `pending` with exponential backoff. Because mentions are configured for durable retry,
-exhausting max attempts during broker downtime or unroutable periods never marks the event as
-`failed`; the outbox worker resumes publication automatically once the broker and binding are
-restored.
+El procesador del outbox publica `communications.message_mentions_created.v1`
+con ruteo obligatorio (mandatory). Communications requiere confirmar el binding
+durable de Notifications (DIS-368) en `discordia.events` antes de habilitar el
+tráfico de menciones en canales. Si Communications emite antes de que exista el
+binding de la cola de Notifications, RabbitMQ devuelve el evento no ruteable y
+el procesador del outbox lo mantiene en `pending` con backoff exponencial. Como
+las menciones están configuradas para reintento durable, agotar la cantidad
+máxima de intentos durante una caída del broker o períodos sin ruta nunca marca
+el evento como `failed`; el worker del outbox retoma la publicación
+automáticamente una vez que el broker y el binding se restauran.
 
-Message edits preserve only the intersection between previously approved mentions and the
-mention tokens present in the replacement text; newly added or reintroduced tokens remain plain
-text without consulting Servers. Message deletion redacts mentions to `[]`. Historical messages
-without the `mentions` field return `[]`. Channel purge deletes both message and mention outbox
-events.
+Las ediciones de mensajes conservan solo la intersección entre las menciones
+aprobadas previamente y los tokens de mención presentes en el texto de
+reemplazo; los tokens agregados o reintroducidos siguen siendo texto plano sin
+consultar a Servers. El borrado de un mensaje redacta las menciones a `[]`. Los
+mensajes históricos sin el campo `mentions` devuelven `[]`. La purga de un canal
+borra tanto los eventos de outbox de mensajes como los de menciones.
 
-Run `bash tests/integration/assert-mentions-flow.sh` for an isolated real Servers (DIS-366),
-Gateway, WebSocket, MongoDB, and RabbitMQ acceptance probe.
+Ejecutá `bash tests/integration/assert-mentions-flow.sh` para una sonda de
+aceptación aislada con Servers (DIS-366), Gateway, WebSocket, MongoDB y
+RabbitMQ reales.
 
-The mention audience is membership-aware throughout the send command, BSON outbox and JSON event.
-Canonical lowercase user/membership UUIDs and uniqueness of both identities are validated before
-persistence. The unresolved legacy user-only response fails closed. Migration `0011_message_mentions`
-defines the membership-aware validator; it remains the pending development migration, not an extra
-schema version. Source memberships are never recomputed on publication or send retry.
-See Notifications' [consumer contract](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
-and canonical fixture for the version-one event and opt-in snapshot used by the integrated probe.
+La audiencia de las menciones tiene en cuenta la membresía en todo el comando de
+envío, el outbox BSON y el evento JSON. Los UUIDs canónicos en minúsculas de
+usuario/membresía y la unicidad de ambas identidades se validan antes de la
+persistencia. La respuesta legada sin resolver, que tiene solo usuarios, falla
+cerrada. La migración `0011_message_mentions` define el validador que tiene en
+cuenta la membresía; sigue siendo la migración de desarrollo pendiente, no una
+versión de esquema extra. Las membresías de origen nunca se recalculan en la
+publicación ni en el reintento de envío.
+Ver el [contrato del consumer](../discordia-notifications/docs/contracts/channel-mentions-v1.md)
+de Notifications y el fixture canónico para el evento de la versión uno y el
+snapshot opt-in que usa la sonda integrada.
 
 
-### Recent received private activity
+### Actividad privada recibida reciente
 
-Migration 0013_notification_history adds a recipient/time/message index for the bounded
-GET /api/v1/messages/direct-conversations/recent-activity metadata read. The notification center
-can list received facts across conversations without copying private text or walking every history.
-See [the direct-message contract](docs/direct-messages.md#recent-received-metadata) for privacy,
-cursors, readiness, coordinated replacement and rollback. New migrations here: exactly 1(0013);
-new environment variables/dependencies: None. The isolated direct-flow runner checks the new
-recipient-only route through real Gateway and both Communications processes.
+La migración 0013_notification_history agrega un índice de
+destinatario/hora/mensaje para la lectura acotada de metadata
+GET /api/v1/messages/direct-conversations/recent-activity. El centro de
+notificaciones puede listar los hechos recibidos entre conversaciones sin copiar
+texto privado ni recorrer todos los historiales.
+Ver [el contrato de mensajes directos](docs/direct-messages.md#recent-received-metadata)
+para la privacidad, los cursores, la readiness, el reemplazo coordinado y el
+rollback. Migraciones nuevas acá: exactamente 1 (0013); variables de
+entorno/dependencias nuevas: ninguna. El runner aislado del flujo directo
+chequea la nueva ruta solo para destinatarios a través de Gateway real y los dos
+procesos de Communications.
 
-### Private message attachments
+### Adjuntos de mensajes privados
 
-Channel and DM sends accept up to five JPEG/PNG/WebP/PDF files, each at most 10 MiB.
-The [attachment contract](docs/message-attachments.md) defines reservation/upload,
-authorized downloads, retries, cleanup, client examples and verification. Reconcile
-Infra's runtime role and run **one migration**, `0014_message_attachments`, with old
-writers stopped before replacing both instances. Compose supplies private local
-storage; production uses the complete Communications Cloudinary credential group.
+Los envíos en canales y en MD aceptan hasta cinco archivos JPEG/PNG/WebP/PDF, de
+como máximo 10 MiB cada uno.
+El [contrato de adjuntos](docs/message-attachments.md) define la reserva/subida,
+las descargas autorizadas, los reintentos, la limpieza, ejemplos para clientes y
+la verificación. Reconciliá el rol de runtime de Infra y ejecutá **una
+migración**, `0014_message_attachments`, con los escritores viejos detenidos
+antes de reemplazar las dos instancias. Compose provee almacenamiento local
+privado; producción usa el grupo completo de credenciales de Cloudinary de
+Communications.
