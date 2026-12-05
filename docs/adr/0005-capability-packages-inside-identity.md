@@ -1,34 +1,34 @@
-# ADR 0005: Capability packages inside the identity boundary
+# ADR 0005: Paquetes por capacidad dentro del límite de identidad
 
-- Status: Accepted
-- Date: 2026-09-16
+- Estado: aceptada
+- Fecha: 2026-09-16
 - Issues: DIS-102, DIS-112, DIS-146
-- Amended by: [ADR 0006](0006-password-reset-consumption.md)
-- Amends: [ADR 0002](0002-session-validation-refresh-and-revocation.md),
-  [ADR 0003](0003-account-registration.md), and
+- Modificado por: [ADR 0006](0006-password-reset-consumption.md)
+- Modifica: [ADR 0002](0002-session-validation-refresh-and-revocation.md),
+  [ADR 0003](0003-account-registration.md) y
   [ADR 0004](0004-password-recovery-request-acceptance.md)
 
-## Context
+## Contexto
 
-Users is the service authority for account identity, credentials, sessions, and password
-recovery. Early implementation kept those related concerns in one flat
-`app/modules/identity` package and distinguished them with filenames such as
-`registration_router.py` and `recovery_repository.py`.
+Users es la autoridad de servicio para la identidad de cuentas, las credenciales, las sesiones y la recuperación
+de contraseñas. La implementación temprana mantenía esas responsabilidades relacionadas en un único paquete plano
+`app/modules/identity` y las distinguía con nombres de archivo como
+`registration_router.py` y `recovery_repository.py`.
 
-That layout stopped communicating useful ownership once registration, session lifecycle,
-and recovery each had their own application policy, transport, schemas, security rules,
-persistence, and tests. Adding another prefixed file for every role would make the
-identity directory an index of most of the service rather than a boundary a reader could
-understand locally.
+Ese layout dejó de comunicar una responsabilidad útil una vez que el registro, el ciclo de vida de sesiones
+y la recuperación tuvieron cada uno su propia política de aplicación, transporte, esquemas, reglas de seguridad,
+persistencia y tests. Agregar otro archivo con prefijo por cada rol convertiría el
+directorio de identidad en un índice de la mayor parte del servicio en lugar de un límite que un lector pudiera
+entender localmente.
 
-The problem is internal organization, not service ownership. These capabilities still
-share account authority, security-version policy, database transactions, lock ordering,
-and one Users deployment.
+El problema es de organización interna, no de responsabilidad del servicio. Estas capacidades siguen
+compartiendo la autoridad sobre la cuenta, la política de versión de seguridad, las transacciones de base de datos, el orden de bloqueo
+y un único deploy de Users.
 
-## Decision
+## Decisión
 
-`app/modules/identity` remains the bounded-context root. Business implementation is
-grouped by capability below it:
+`app/modules/identity` sigue siendo la raíz del contexto acotado. La implementación de negocio se
+agrupa por capacidad debajo de ella:
 
 ```text
 identity/
@@ -57,79 +57,79 @@ identity/
 └── security.py
 ```
 
-The package names communicate the primary reason code changes:
+Los nombres de los paquetes comunican el motivo principal por el que cambia el código:
 
-- `accounts` owns account creation and profile initialization. Future general profile
-  behavior may become a sibling capability if its change pattern warrants it.
-- `sessions` owns login plus the complete authenticated-session lifecycle. Login and
-  lifecycle persistence remain together because they share account-first locking and
-  mutable session state.
-- `recovery` owns both request issuance and future reset consumption. Email delivery
-  remains in Notifications.
+- `accounts` es dueño de la creación de cuentas y la inicialización del perfil. El comportamiento general de
+  perfil a futuro podría convertirse en una capacidad hermana si su patrón de cambio lo justifica.
+- `sessions` es dueño del login más el ciclo de vida completo de la sesión autenticada. La persistencia de login y
+  de ciclo de vida sigue junta porque comparten el bloqueo con la cuenta primero y el
+  estado mutable de la sesión.
+- `recovery` es dueño tanto de la emisión de solicitudes como del futuro consumo del restablecimiento. La entrega de emails
+  sigue en Notifications.
 
-`models.py` remains at the identity root because it is the one relational map used by
-Alembic and by atomic operations that cross account, session, reset-token, and outbox
-tables. Splitting ORM classes solely to mirror application packages would add import and
-relationship indirection without changing database ownership.
+`models.py` sigue en la raíz de identidad porque es el único mapa relacional usado por
+Alembic y por las operaciones atómicas que cruzan las tablas de cuentas, sesiones, tokens de restablecimiento y outbox.
+Dividir las clases ORM solo para reflejar los paquetes de aplicación agregaría indirección de imports y
+relaciones sin cambiar la responsabilidad sobre la base de datos.
 
-`security.py` remains at the identity root because its Argon2 password processor,
-refresh-credential adapters, and JWT issuer are concrete identity adapters reused when
-both account registration and login establish sessions. Recovery-specific AES-GCM and
-reset-token generation stay inside `recovery/security.py` because they have a distinct
-consumer and key contract.
+`security.py` sigue en la raíz de identidad porque su procesador de contraseñas Argon2, los
+adaptadores de credenciales de refresh y el emisor de JWT son adaptadores concretos de identidad reutilizados cuando
+tanto el registro de cuentas como el login establecen sesiones. El AES-GCM específico de recuperación y la
+generación de tokens de restablecimiento quedan dentro de `recovery/security.py` porque tienen un
+consumidor y un contrato de claves distintos.
 
-ADR 0006 later added `passwords.py` because registration and reset now enforce one
-business policy, `recovery/reset.py` for the independently changing consumption use
-case, and `sessions/revocation.py` so logout and reset cannot drift on the existing
-session-revocation event contract.
+El ADR 0006 luego agregó `passwords.py` porque el registro y el restablecimiento ahora aplican una misma
+política de negocio, `recovery/reset.py` para el caso de uso de consumo que cambia de forma
+independiente, y `sessions/revocation.py` para que el logout y el restablecimiento no puedan divergir en el
+contrato existente del evento de revocación de sesión.
 
-### Dependency rules
+### Reglas de dependencia
 
-- A capability may expose application contracts to another capability when the business
-  workflow requires it. Registration deliberately creates an initial session, so
-  `accounts` may use session contracts and session credential delivery.
-- A capability router must not import another capability router. Reusable cookie/body
-  delivery therefore lives in `sessions/delivery.py`.
-- New recovery behavior belongs under `recovery`; new session behavior belongs under
-  `sessions`; filename prefixes must not recreate a flat pseudo-namespace at the root.
-- Code moves do not require compatibility forwarding modules inside this application.
-  All internal imports and tests move to the canonical package path together.
-- Creating a new package requires a current independent reason to change. A generic
-  `shared` or `utils` bucket is not introduced.
+- Una capacidad puede exponer contratos de aplicación a otra capacidad cuando el flujo
+  de negocio lo requiere. El registro crea deliberadamente una sesión inicial, así que
+  `accounts` puede usar los contratos de sesión y la entrega de credenciales de sesión.
+- El router de una capacidad no debe importar el router de otra capacidad. Por lo tanto, la entrega reutilizable
+  por cookie/cuerpo vive en `sessions/delivery.py`.
+- El comportamiento nuevo de recuperación pertenece a `recovery`; el comportamiento nuevo de sesiones pertenece a
+  `sessions`; los prefijos en nombres de archivo no deben recrear un pseudo-namespace plano en la raíz.
+- Los movimientos de código no requieren módulos de reenvío por compatibilidad dentro de esta aplicación.
+  Todos los imports internos y los tests se mueven juntos a la ruta de paquete canónica.
+- Crear un paquete nuevo requiere un motivo de cambio independiente y actual. No se introduce
+  un contenedor genérico `shared` o `utils`.
 
-## Alternatives rejected
+## Alternativas rechazadas
 
-- **Keep the flat identity directory:** minimizes one-time movement but makes every new
-  capability increase unrelated navigation and naming noise.
-- **Remove the identity root and make accounts, sessions, and recovery top-level
-  modules:** saves one path segment but loses the explicit bounded context that owns
-  shared account state and separates it from future Users capabilities.
-- **Split accounts, sessions, and recovery into separate services:** creates distributed
-  transactions and duplicated identity authority to solve a source-layout problem.
-- **Organize globally by technical layer (`routers/`, `services/`, `repositories/`):**
-  keeps same-role files together while scattering one business change across the tree.
-- **Move every shared ORM or cryptographic type into a generic shared package:** creates
-  a new junk drawer and obscures why code is shared.
-- **Leave compatibility modules at the old import paths:** preserves no external API,
-  doubles navigation choices, and lets new code continue using the obsolete structure.
+- **Mantener el directorio de identidad plano:** minimiza el movimiento único pero hace que cada nueva
+  capacidad aumente la navegación no relacionada y el ruido en los nombres.
+- **Eliminar la raíz de identidad y hacer que accounts, sessions y recovery sean módulos
+  de nivel superior:** ahorra un segmento de ruta pero pierde el contexto acotado explícito que es dueño
+  del estado compartido de la cuenta y lo separa de futuras capacidades de Users.
+- **Dividir accounts, sessions y recovery en servicios separados:** crea transacciones
+  distribuidas y autoridad de identidad duplicada para resolver un problema de layout del código fuente.
+- **Organizar globalmente por capa técnica (`routers/`, `services/`, `repositories/`):**
+  mantiene juntos los archivos del mismo rol mientras dispersa un único cambio de negocio por el árbol.
+- **Mover todo tipo ORM o criptográfico compartido a un paquete compartido genérico:** crea
+  un nuevo cajón de sastre y oscurece por qué se comparte el código.
+- **Dejar módulos de compatibilidad en las rutas de import anteriores:** no preserva ninguna API externa,
+  duplica las opciones de navegación y permite que el código nuevo siga usando la estructura obsoleta.
 
-## Consequences
+## Consecuencias
 
-- A reader can inspect one capability without scanning unrelated registration, session,
-  and recovery files.
-- Package paths are longer but encode ownership rather than filename prefixes.
-- Registration's dependency on session establishment is visible and intentional.
-- Shared database ownership and security adapters remain explicit at the identity root.
-- The move changes no HTTP contract, database schema, migration, lock order, or security
-  policy. Existing behavioral and PostgreSQL tests remain the verification authority.
-- Future profile, reset-consumption, publisher, and cleanup work must choose a capability
-  home instead of adding another flat identity file.
+- Un lector puede inspeccionar una capacidad sin recorrer archivos no relacionados de registro, sesión
+  y recuperación.
+- Las rutas de paquete son más largas pero codifican la responsabilidad en lugar de prefijos en los nombres de archivo.
+- La dependencia del registro respecto del establecimiento de sesión es visible e intencional.
+- La responsabilidad compartida sobre la base de datos y los adaptadores de seguridad siguen explícitos en la raíz de identidad.
+- El movimiento no cambia ningún contrato HTTP, esquema de base de datos, migración, orden de bloqueo ni política
+  de seguridad. Los tests de comportamiento y de PostgreSQL existentes siguen siendo la autoridad de verificación.
+- El trabajo futuro de perfil, consumo del restablecimiento, publisher y limpieza debe elegir una capacidad
+  donde vivir en lugar de agregar otro archivo plano de identidad.
 
-## Verification
+## Verificación
 
-Ruff verifies all canonical imports and formatting after the moves. Unit and API tests
-exercise every capability through the application factory, including an OpenAPI
-regression that preserves registration's existing schema component while giving
-recovery a distinct invalid-email component. The PostgreSQL integration suite proves
-that migrations, account/session locks, concurrent winners, rollback, and outbox
-transactions behave identically through the new package paths.
+Ruff verifica todos los imports canónicos y el formato después de los movimientos. Los tests unitarios y de API
+ejercitan cada capacidad a través de la factory de la aplicación, incluida una regresión de OpenAPI
+que preserva el componente de esquema existente del registro mientras le da a la
+recuperación un componente distinto de email inválido. La suite de integración con PostgreSQL prueba
+que las migraciones, los bloqueos de cuenta/sesión, los ganadores concurrentes, el rollback y las transacciones
+de outbox se comportan de forma idéntica a través de las nuevas rutas de paquete.
