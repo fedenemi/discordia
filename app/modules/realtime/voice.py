@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from pymongo.errors import PyMongoError
 
 from app.core.request_context import start_shared_task
-from app.integrations.channel_access import ChannelAccessVerifier
+from app.integrations.channel_access import ChannelAccessUnavailable, ChannelAccessVerifier
 from app.modules.messages.exceptions import ServerStreamFencedError
 from app.modules.realtime.adapter import FanoutAdapter, FanoutPublishError
 from app.modules.realtime.voice_schemas import (
@@ -45,6 +45,7 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 5.0
 PRESENCE_TTL_SECONDS = 15.0
 SOCKET_WRITE_SECONDS = 2.0
+SIGNAL_GRANT_SECONDS = 30.0
 MAX_WATCHED_CHANNELS = 50
 
 
@@ -65,6 +66,7 @@ class LocalParticipant:
     server_id: UUID
     channel_id: UUID
     supports_listen_only: bool = False
+    signal_grant_until: float = 0.0  # Monotonic end of the last full Servers grant.
 
 
 @dataclass
@@ -325,12 +327,16 @@ class VoiceRooms:
         ACK may fail after insertion; withdraw the room rather than retaining an
         unconfirmed participant. The ACK rechecks socket identity after broker I/O.
         """
-        can_speak = await self.verifier.can_speak(user_id, command.channel_id, command.server_id)
-        if not can_speak and not command.supports_listen_only:
+        can_speak: bool | None = None  # Unknown on outage: never admits; released below.
+        with suppress(ChannelAccessUnavailable):
+            can_speak = await self.verifier.can_speak(
+                user_id, command.channel_id, command.server_id
+            )
+        if can_speak is None or (not can_speak and not command.supports_listen_only):
             room = self.rooms[command.channel_id]
             if not room.local and not room.observers:
                 await self._release_room(command.channel_id)
-            raise VoiceError("voice_forbidden")
+            raise VoiceError("voice_forbidden" if can_speak is False else "voice_unavailable")
         participant = LocalParticipant(
             websocket,
             Participant(
@@ -343,6 +349,7 @@ class VoiceRooms:
             command.server_id,
             command.channel_id,
             command.supports_listen_only,
+            signal_grant_until=monotonic() + SIGNAL_GRANT_SECONDS,
         )
         self.participants[websocket] = participant
         self.rooms[command.channel_id].local[websocket] = participant
@@ -597,11 +604,12 @@ class VoiceRooms:
             await self._send_roster(participant.channel_id)
 
     async def signal(self, websocket: WebSocket, command: VoiceSignal) -> None:
-        """Check current sender access and room destination before publishing.
+        """Check sender access and room destination before publishing.
 
         The receiving process rechecks its local target. Nothing is broadcast to
         arbitrary client sockets and the client cannot supply the sender identity.
         No successful publish acknowledgement claims that a peer received the signal.
+        An unavailable Servers rejects only this signal and keeps the sender.
         """
         async with self._lock:
             sender = self.participants.get(websocket)
@@ -609,7 +617,7 @@ class VoiceRooms:
                 raise VoiceError("voice_stale_participant")
             if command.target_id == command.participant_id:
                 raise VoiceError("voice_peer_unavailable")
-            if not await self._authorized(sender):
+            if not await self._signal_authorized(sender):
                 await self._remove(sender, self._access_loss_reason(sender))
                 raise VoiceError("voice_forbidden")
             if command.target_id not in self._roster(sender.channel_id):
@@ -632,7 +640,8 @@ class VoiceRooms:
 
         A successful Servers response authorizes a resource, not the continued
         existence of the login session. Revocation may have fenced the socket while
-        that request was outstanding, so both conditions must still hold.
+        that request was outstanding, so both conditions must still hold. An outage
+        raises ``ChannelAccessUnavailable`` before any change: no eviction or mute.
         """
         identity = self.connections.identity_for(participant.websocket)
         allowed = bool(
@@ -663,7 +672,34 @@ class VoiceRooms:
                 "muted": participant.public.muted or not can_speak,
             }
         )
+        participant.signal_grant_until = monotonic() + SIGNAL_GRANT_SECONDS
         return True
+
+    async def _signal_authorized(self, participant: LocalParticipant) -> bool:
+        """Reuse a recent full grant for signaling instead of asking Servers per frame.
+
+        One negotiation sends an offer, an answer and many ICE candidates (dozens
+        with a TURN relay). A Servers decision for each overloaded it and turned its
+        timeouts into evictions. Within ``SIGNAL_GRANT_SECONDS`` of a full check only
+        local fences run: logout, revocation and suspension still stop signaling at
+        once, and permission events recheck via ``revalidate_user``. Accepted cost: a
+        missed permission event allows signaling for at most that window.
+        """
+        if (
+            monotonic() < participant.signal_grant_until
+            and self.connections.identity_for(participant.websocket) is not None
+            and not self.connections.server_is_suspended(participant.server_id)
+        ):
+            return True
+        return await self._authorized(participant)
+
+    async def _sender_may_signal(self, event: RoutedSignal) -> bool:
+        """Check a local sender through its own grant; a remote sender per signal."""
+        sender, key = event.sender, (event.sender.participant_id, event.sender.user_id)
+        for local in self.participants.values():
+            if (local.public.participant_id, local.public.user_id) == key:
+                return await self._signal_authorized(local)
+        return await self._voice_access_allowed(sender.user_id, event.channel_id, event.server_id)
 
     async def _voice_access_allowed(self, user_id: UUID, channel_id: UUID, server_id: UUID) -> bool:
         """Admit listeners while keeping moderation denial distinct from role grants.
@@ -703,13 +739,19 @@ class VoiceRooms:
         decision leaves the room unchanged; an unmute never auto-rejoins. Removing a
         participant publishes normal room lifecycle and roster updates but leaves the
         authenticated socket, readable text, and unrelated server rooms intact.
+        On outage the participant stays, without a grant until a current decision.
         """
         async with self._lock:
             channels: set[UUID] = set()
             for participant in list(self.participants.values()):
                 if participant.public.user_id == user_id and participant.server_id == server_id:
                     channels.add(participant.channel_id)
-                    if not await self._authorized(participant):
+                    participant.signal_grant_until = 0.0
+                    try:
+                        allowed = await self._authorized(participant)
+                    except ChannelAccessUnavailable:
+                        continue  # The resilience layer already logged the outage.
+                    if not allowed:
                         await self._remove(participant, "access_revoked")
             for channel_id in channels & self.rooms.keys():
                 try:
@@ -817,7 +859,8 @@ class VoiceRooms:
         users prevent a queued signal from using an old role grant. The target's
         identity is checked again after those awaits, before writing to its socket.
         Compare participant/user identity only: a later microphone declaration must
-        not invalidate an already queued offer, answer or ICE candidate.
+        not invalidate an already queued offer, answer or ICE candidate. Both checks
+        reuse current signal grants; Servers being unavailable drops the signal only.
         """
         roster = self._roster(event.channel_id)
         current_sender = roster.get(event.command.participant_id)
@@ -832,13 +875,14 @@ class VoiceRooms:
         )
         if target is None:
             return
-        if not await self._authorized(target):
-            await self._remove(target, self._access_loss_reason(target))
-            return
-        if not await self._voice_access_allowed(
-            event.sender.user_id, event.channel_id, event.server_id
-        ):
-            return
+        try:
+            if not await self._signal_authorized(target):
+                await self._remove(target, self._access_loss_reason(target))
+                return
+            if not await self._sender_may_signal(event):
+                return
+        except ChannelAccessUnavailable:
+            return  # Drop only this signal; an outage is not a revocation.
         if self.connections.identity_for(target.websocket) is None:
             return
         try:
