@@ -521,13 +521,14 @@ APK in GitHub Actions with the same `apps/mobile/Dockerfile.local` builder that 
 - **Manual run.** **Actions → Android APK → Run workflow** uploads the same three files,
   named after the commit, as the `discordia-android-apk` workflow artifact for 30 days.
 
-Configure it under **Settings → Secrets and variables → Actions → Variables**. Both
+Configure it under **Settings → Secrets and variables → Actions → Variables**. These
 values are compiled into the APK, so they are variables and never secrets:
 
-| Variable                   | Required | Purpose                                                                                                                     |
-| -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `ANDROID_API_BASE_URL`     | Yes      | Credential-free HTTPS origin of the deployed Gateway, without a path. The run fails before building when it is not HTTPS.   |
-| `ANDROID_GOOGLE_CLIENT_ID` | No       | Public Web OAuth client ID passed as `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Empty hides Google login, as in the local testing APK. |
+| Variable                   | Required | Purpose                                                                                                                      |
+| -------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `ANDROID_API_BASE_URL`     | Yes      | Credential-free HTTPS origin of the deployed Gateway, without a path. The run fails before building when it is not HTTPS.    |
+| `ANDROID_GOOGLE_CLIENT_ID` | No       | Public Web OAuth client ID passed as `EXPO_PUBLIC_GOOGLE_CLIENT_ID`. Empty hides Google login, as in the local testing APK.  |
+| `ANDROID_ICE_SERVERS`      | No       | ICE servers JSON passed as `EXPO_PUBLIC_ICE_SERVERS`, same format as Web's `VITE_ICE_SERVERS`. Empty keeps public STUN only. |
 
 The workflow passes `ANDROID_API_BASE_URL` to the builder as `EXPO_PUBLIC_API_RENDER_URL`.
 `scripts/build-local-android.mjs` rejects anything but a bare HTTPS origin, and fails
