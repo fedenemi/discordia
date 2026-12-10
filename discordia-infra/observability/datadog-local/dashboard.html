@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local platform usage</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script src="/dashboard.js" defer></script>
+  </head>
+  <body data-session="__SESSION__">
+    <header>
+      <h1>Local platform usage</h1>
+      <p>Real daily aggregates from your local Discordia services.</p>
+      <label for="period">Graph period (UTC)</label>
+      <select id="period">
+        <option value="1">Today</option>
+        <option value="7" selected>Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+      <p id="status" role="status">Loading local gauges…</p>
+    </header>
+    <main id="graphs"></main>
+    <footer>Graphs refresh every five seconds. Today and the rollout day can be partial.
+      Missing history stays unavailable. Daily active users cannot be added to obtain unique users across a period.</footer>
+  </body>
+</html>

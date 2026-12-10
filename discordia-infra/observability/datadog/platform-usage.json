@@ -1,0 +1,61 @@
+{
+  "title": "Discordia platform usage",
+  "description": "Content-free daily aggregates published by the owning services; exact selected-period totals remain in Backoffice.",
+  "layout_type": "ordered",
+  "template_variables": [
+    {
+      "name": "env",
+      "prefix": "env",
+      "default": "development"
+    }
+  ],
+  "widgets": [
+    {
+      "definition": {
+        "type": "note",
+        "content": "Daily UTC snapshots. The current day and the rollout day can be partial. Daily active users cannot be summed to obtain unique users across a period; the Backoffice totals are authoritative. Historical Metrics Ingestion must be enabled for discordia.usage.*.",
+        "background_color": "white",
+        "font_size": "14",
+        "text_align": "left",
+        "show_tick": false
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Daily active users",
+        "requests": [
+          {
+            "q": "max:discordia.usage.active_users_daily{env:$env}.rollup(max,86400).fill(null)",
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Servers created per UTC day",
+        "requests": [
+          {
+            "q": "max:discordia.usage.servers_created_daily{env:$env}.rollup(max,86400).fill(null)",
+            "display_type": "bars"
+          }
+        ]
+      }
+    },
+    {
+      "definition": {
+        "type": "timeseries",
+        "title": "Messages sent per UTC day",
+        "requests": [
+          {
+            "q": "max:discordia.usage.messages_sent_daily{env:$env}.rollup(max,86400).fill(null)",
+            "display_type": "bars"
+          }
+        ]
+      }
+    }
+  ],
+  "notify_list": []
+}

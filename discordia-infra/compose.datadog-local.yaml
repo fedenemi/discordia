@@ -1,0 +1,34 @@
+# Explicit development-only overlay. local-up.sh --datadog-local generates its key.
+x-datadog-local: &datadog-local
+  DATADOG_LOCAL_EMULATOR_ENABLED: "true"
+  DATADOG_API_KEY: ${DATADOG_LOCAL_CREDENTIAL:?run local-up.sh --datadog-local}
+
+services:
+  datadog-emulator:
+    profiles: [datadog-local]
+    build:
+      context: ./observability/datadog-local
+    environment:
+      DISCORDIA_ENVIRONMENT: development
+      DATADOG_EMULATOR_CREDENTIAL: ${DATADOG_LOCAL_CREDENTIAL:?run local-up.sh --datadog-local}
+    ports:
+      - "127.0.0.1:18007:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health/live',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+  users:
+    environment:
+      <<: *datadog-local
+      DATADOG_EMBED_BASE_URL: http://127.0.0.1:18007/dash/local
+      DATADOG_EMBED_CREDENTIAL: ${DATADOG_LOCAL_CREDENTIAL:?run local-up.sh --datadog-local}
+  servers:
+    environment: *datadog-local
+  communications:
+    environment: *datadog-local
+  communications-replica:
+    environment: *datadog-local

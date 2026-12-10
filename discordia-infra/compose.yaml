@@ -1,0 +1,794 @@
+name: discordia-local
+
+x-users-build: &users-build
+  context: ../discordia-users
+  dockerfile: Dockerfile
+
+x-servers-build: &servers-build
+  context: ../discordia-servers
+  dockerfile: Dockerfile
+
+x-communications-build: &communications-build
+  context: ../discordia-communications
+  dockerfile: Dockerfile
+
+x-notifications-build: &notifications-build
+  context: ../discordia-notifications
+  dockerfile: Dockerfile
+
+x-users-environment: &users-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
+  DATADOG_EMBED_BASE_URL: ${DATADOG_EMBED_BASE_URL:-}
+  DATADOG_EMBED_CREDENTIAL: ${DATADOG_EMBED_CREDENTIAL:-}
+  DATABASE_HOST: users-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  CLOUDINARY_CLOUD_NAME: ${USERS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${USERS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${USERS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000
+  CDN_PUBLIC_URL: http://127.0.0.1:${CDN_HOST_PORT:-18009}
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  AUTH_PRIVATE_KEY_PATH: /run/discordia/users-auth-private-key.pem
+  AUTH_KEY_ID: ${USERS_AUTH_KEY_ID:-discordia-local-1}
+  AUTH_ISSUER: ${USERS_AUTH_ISSUER:-discordia-users}
+  AUTH_AUDIENCE: ${USERS_AUTH_AUDIENCE:-discordia-api}
+  AUTH_ACCESS_TOKEN_TTL_SECONDS: ${USERS_AUTH_ACCESS_TOKEN_TTL_SECONDS:-900}
+  AUTH_SESSION_TTL_SECONDS: ${USERS_AUTH_SESSION_TTL_SECONDS:-604800}
+  AUTH_CLOCK_SKEW_SECONDS: ${USERS_AUTH_CLOCK_SKEW_SECONDS:-30}
+  AUTH_PASSWORD_VERIFY_CONCURRENCY: ${USERS_AUTH_PASSWORD_VERIFY_CONCURRENCY:-2}
+  AUTH_REFRESH_COOKIE_NAME: ${USERS_AUTH_REFRESH_COOKIE_NAME:-discordia_refresh}
+  AUTH_REFRESH_COOKIE_SECURE: ${USERS_AUTH_REFRESH_COOKIE_SECURE:-false}
+  AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS: '${USERS_AUTH_REFRESH_COOKIE_ALLOWED_ORIGINS:-["http://127.0.0.1:18008","http://localhost:18008"]}'
+  GATEWAY_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  TWO_FACTOR_ENABLED: ${TWO_FACTOR_ENABLED:-false}
+  TWO_FACTOR_ENCRYPTION_KEY_ID: ${TOTP_ENVELOPE_KEY_ID:-}
+  TWO_FACTOR_ENCRYPTION_KEY: ${TOTP_ENVELOPE_KEY:-}
+  RECOVERY_ENABLED: ${USERS_RECOVERY_ENABLED:-false}
+  RECOVERY_ENVELOPE_KEY_ID: ${RECOVERY_ENVELOPE_KEY_ID:-}
+  RECOVERY_ENVELOPE_KEY: ${RECOVERY_ENVELOPE_KEY:-}
+  RECOVERY_PUBLISHER_ENABLED: ${USERS_RECOVERY_PUBLISHER_ENABLED:-false}
+  RECOVERY_PUBLISHER_BATCH_SIZE: ${USERS_RECOVERY_PUBLISHER_BATCH_SIZE:-10}
+  # Outbox publishers wake on commit; these intervals are only safety sweeps.
+  RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS: ${USERS_RECOVERY_PUBLISHER_POLL_INTERVAL_SECONDS:-30}
+  SESSION_REVOCATION_PUBLISHER_ENABLED: "true"
+  SESSION_REVOCATION_PUBLISHER_BATCH_SIZE: 10
+  SESSION_REVOCATION_PUBLISHER_POLL_INTERVAL_SECONDS: 30
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: ${USERS_EVENTS_EXCHANGE:-discordia.events}
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: ${RABBITMQ_PUBLISH_TIMEOUT_SECONDS:-2}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${USERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-users-migration-environment: &users-migration-environment
+  DATABASE_HOST: users-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_RUNTIME_ROLE: ${USERS_DATABASE_RUNTIME_ROLE:?copy .env.example to .env}
+  DATABASE_MIGRATION_CONNECT_TIMEOUT_SECONDS: ${USERS_DATABASE_MIGRATION_CONNECT_TIMEOUT_SECONDS:-5}
+  DATABASE_MIGRATION_STATEMENT_TIMEOUT_SECONDS: ${USERS_DATABASE_MIGRATION_STATEMENT_TIMEOUT_SECONDS:-30}
+  DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: ${USERS_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS:-5}
+
+x-users-bootstrap-environment: &users-bootstrap-environment
+  POSTGRES_HOST: users-db
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+  POSTGRES_USER: ${USERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+  POSTGRES_PASSWORD: ${USERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+  APP_DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
+  APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  POSTGRES_CONNECT_TIMEOUT_SECONDS: ${USERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+  POSTGRES_STATEMENT_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+  POSTGRES_LOCK_TIMEOUT_MS: ${USERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+
+x-servers-environment: &servers-environment
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
+  DATABASE_HOST: servers-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  CLOUDINARY_CLOUD_NAME: ${SERVERS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${SERVERS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${SERVERS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000/upload
+  CDN_PUBLIC_URL: http://127.0.0.1:${CDN_HOST_PORT:-18009}/server-icons
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  INVITATIONS_LANDING_URL: ${SERVERS_INVITATIONS_LANDING_URL:-http://127.0.0.1:18008/invite}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${SERVERS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+  COMMUNICATIONS_BASE_URL: ${SERVERS_COMMUNICATIONS_BASE_URL:-http://communications:8000}
+  COMMUNICATIONS_TIMEOUT_SECONDS: ${SERVERS_COMMUNICATIONS_TIMEOUT_SECONDS:-2}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_EVENTS_EXCHANGE: discordia.events
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: 2
+  RABBITMQ_PUBLISH_TIMEOUT_SECONDS: 2
+  # Safety sweep only: the community outbox publisher wakes on commit.
+  RABBITMQ_POLL_INTERVAL_SECONDS: 30
+
+x-servers-migration-environment: &servers-migration-environment
+  DATABASE_HOST: servers-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_RUNTIME_ROLE: ${SERVERS_DATABASE_RUNTIME_ROLE:?copy .env.example to .env}
+  DATABASE_MIGRATION_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_MIGRATION_CONNECT_TIMEOUT_SECONDS:-5}
+  DATABASE_MIGRATION_STATEMENT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_MIGRATION_STATEMENT_TIMEOUT_SECONDS:-30}
+  DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS: ${SERVERS_DATABASE_MIGRATION_LOCK_TIMEOUT_SECONDS:-5}
+
+x-servers-bootstrap-environment: &servers-bootstrap-environment
+  POSTGRES_HOST: servers-db
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+  POSTGRES_USER: ${SERVERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+  POSTGRES_PASSWORD: ${SERVERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+  APP_DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
+  APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+  MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  POSTGRES_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+  POSTGRES_STATEMENT_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+  POSTGRES_LOCK_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+
+x-notifications-environment: &notifications-environment
+  SERVER_ADDRESS: 0.0.0.0
+  SERVER_PORT: 8080
+  DATABASE_HOST: notifications-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.example to .env}
+  DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.example to .env}
+  DATABASE_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_CONNECT_TIMEOUT_SECONDS:-2}
+  DATABASE_SOCKET_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_SOCKET_TIMEOUT_SECONDS:-2}
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
+  DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
+  DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
+  CHANNEL_READ_ENABLED: ${NOTIFICATIONS_CHANNEL_READ_ENABLED:-false}
+  CHANNEL_UNREAD_ENABLED: ${NOTIFICATIONS_CHANNEL_UNREAD_ENABLED:-false}
+  UNREAD_LIVE_ENABLED: ${NOTIFICATIONS_UNREAD_LIVE_ENABLED:-false}
+  CHANNEL_UNREAD_DEADLINE_SECONDS: ${NOTIFICATIONS_CHANNEL_UNREAD_DEADLINE_SECONDS:-4}
+  SERVERS_BASE_URL: ${NOTIFICATIONS_SERVERS_BASE_URL:-http://servers:8000}
+  COMMUNICATIONS_BASE_URL: ${NOTIFICATIONS_COMMUNICATIONS_BASE_URL:-http://communications:8000}
+  SERVERS_CHANNEL_ACCESS_PATH: ${NOTIFICATIONS_SERVERS_CHANNEL_ACCESS_PATH:-/internal/v1/channel-access-decisions}
+  COMMUNICATIONS_COMMITTED_SEQUENCE_PATH: ${NOTIFICATIONS_COMMUNICATIONS_COMMITTED_SEQUENCE_PATH:-/internal/v1/channel-sequence-validations}
+  CHANNEL_READ_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_CHANNEL_READ_CONNECT_TIMEOUT_SECONDS:-2}
+  CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS: ${NOTIFICATIONS_CHANNEL_READ_RESPONSE_TIMEOUT_SECONDS:-2}
+  CHANNEL_READ_MAX_RESPONSE_BYTES: ${NOTIFICATIONS_CHANNEL_READ_MAX_RESPONSE_BYTES:-16384}
+  CHANNEL_READ_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  CHANNEL_READ_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS: ${RABBITMQ_HANDSHAKE_TIMEOUT_SECONDS:-2}
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  SMTP_CONNECTION_TIMEOUT_MS: ${SMTP_CONNECTION_TIMEOUT_MS:-2000}
+  SMTP_READ_TIMEOUT_MS: ${SMTP_READ_TIMEOUT_MS:-2000}
+  SMTP_WRITE_TIMEOUT_MS: ${SMTP_WRITE_TIMEOUT_MS:-2000}
+  RECOVERY_EMAIL_ENABLED: ${NOTIFICATIONS_RECOVERY_EMAIL_ENABLED:-false}
+  RECOVERY_EMAIL_FROM: ${NOTIFICATIONS_RECOVERY_EMAIL_FROM:-}
+  RECOVERY_EMAIL_LINK_BASE_URL: ${NOTIFICATIONS_RECOVERY_EMAIL_LINK_BASE_URL:-http://127.0.0.1:18008/password-recovery}
+  RECOVERY_ENVELOPE_KEY_ID: ${RECOVERY_ENVELOPE_KEY_ID:-}
+  RECOVERY_ENVELOPE_KEY: ${RECOVERY_ENVELOPE_KEY:-}
+  RECOVERY_EMAIL_LEASE_SECONDS: ${NOTIFICATIONS_RECOVERY_EMAIL_LEASE_SECONDS:-30}
+  PUSH_NOTIFICATIONS_ENABLED: ${NOTIFICATIONS_PUSH_ENABLED:-false}
+  FCM_SERVICE_ACCOUNT_BASE64: ${NOTIFICATIONS_FCM_SERVICE_ACCOUNT_BASE64:-}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${NOTIFICATIONS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-notifications-migration-environment: &notifications-migration-environment
+  DATABASE_HOST: notifications-db
+  DATABASE_PORT: 5432
+  DATABASE_NAME: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+  DATABASE_MIGRATION_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  DATABASE_MIGRATION_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  DATABASE_RUNTIME_ROLE: ${NOTIFICATIONS_DATABASE_RUNTIME_ROLE:?copy .env.example to .env}
+  DATABASE_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_CONNECT_TIMEOUT_SECONDS:-2}
+  DATABASE_SOCKET_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_SOCKET_TIMEOUT_SECONDS:-2}
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_CONNECTION_TIMEOUT_MS:-2000}
+  DATABASE_POOL_VALIDATION_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_POOL_VALIDATION_TIMEOUT_MS:-1000}
+  DATABASE_POOL_MAX_SIZE: ${NOTIFICATIONS_DATABASE_POOL_MAX_SIZE:-10}
+
+x-notifications-bootstrap-environment: &notifications-bootstrap-environment
+  POSTGRES_HOST: notifications-db
+  POSTGRES_PORT: 5432
+  POSTGRES_DB: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+  POSTGRES_USER: ${NOTIFICATIONS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+  POSTGRES_PASSWORD: ${NOTIFICATIONS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+  APP_DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.example to .env}
+  APP_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.example to .env}
+  MIGRATION_DATABASE_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+  MIGRATION_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+  POSTGRES_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+  POSTGRES_STATEMENT_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+  POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+
+x-communications-environment: &communications-environment
+  CLOUDINARY_CLOUD_NAME: ${COMMUNICATIONS_CLOUDINARY_CLOUD_NAME:-}
+  CLOUDINARY_API_KEY: ${COMMUNICATIONS_CLOUDINARY_API_KEY:-}
+  CLOUDINARY_API_SECRET: ${COMMUNICATIONS_CLOUDINARY_API_SECRET:-}
+  CDN_UPLOAD_URL: http://cdn:8000
+  CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  DATADOG_LOCAL_EMULATOR_ENABLED: "false"
+  DATADOG_SITE: ${DATADOG_SITE:-datadoghq.com}
+  DATADOG_API_KEY: ${DATADOG_API_KEY:-}
+  MONGODB_HOST: communications-db
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_USER: ${COMMUNICATIONS_MONGODB_USER:?copy .env.example to .env}
+  MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_PASSWORD:?copy .env.example to .env}
+  MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.example to .env}
+  MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION:-true}
+  MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS:-false}
+  MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS:-5}
+  MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS:-5}
+  MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
+  MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
+  MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
+  PRESENCE_IDLE_TIMEOUT_SECONDS: ${COMMUNICATIONS_PRESENCE_IDLE_TIMEOUT_SECONDS:-300}
+  USERS_BASE_URL: ${COMMUNICATIONS_USERS_BASE_URL:-http://users:8000}
+  SERVERS_BASE_URL: ${COMMUNICATIONS_SERVERS_BASE_URL:-http://servers:8000}
+  SERVERS_CHANNEL_ACCESS_PATH: ${COMMUNICATIONS_SERVERS_CHANNEL_ACCESS_PATH:-/internal/v1/channel-access-decisions}
+  SERVERS_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  SERVERS_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  INTERNAL_SERVICE_AUTH_HEADER: ${INTERNAL_SERVICE_AUTH_HEADER:-X-Service-Authorization}
+  INTERNAL_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+  SERVERS_TIMEOUT_SECONDS: ${COMMUNICATIONS_SERVERS_TIMEOUT_SECONDS:-2}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+  RABBITMQ_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+  RABBITMQ_VIRTUAL_HOST: /
+  RABBITMQ_CONNECTION_TIMEOUT_SECONDS: ${RABBITMQ_CONNECTION_TIMEOUT_SECONDS:-2}
+  RABBITMQ_EVENTS_EXCHANGE: ${COMMUNICATIONS_EVENTS_EXCHANGE:-discordia.events}
+  RABBITMQ_FANOUT_EXCHANGE: ${COMMUNICATIONS_FANOUT_EXCHANGE:-discordia.realtime}
+  RABBITMQ_FANOUT_PUBLISH_TIMEOUT_SECONDS: ${COMMUNICATIONS_FANOUT_PUBLISH_TIMEOUT_SECONDS:-2}
+  HEALTH_READINESS_TIMEOUT_SECONDS: ${COMMUNICATIONS_HEALTH_READINESS_TIMEOUT_SECONDS:-2}
+
+x-communications-migration-environment: &communications-migration-environment
+  MONGODB_HOST: communications-db
+  MONGODB_PORT: 27017
+  MONGODB_NAME: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_AUTH_SOURCE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+  MONGODB_MIGRATION_USER: ${COMMUNICATIONS_MONGODB_MIGRATION_USER:?copy .env.example to .env}
+  MONGODB_MIGRATION_PASSWORD: ${COMMUNICATIONS_MONGODB_MIGRATION_PASSWORD:?copy .env.example to .env}
+  MONGODB_REPLICA_SET: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.example to .env}
+  MONGODB_DIRECT_CONNECTION: ${COMMUNICATIONS_MONGODB_DIRECT_CONNECTION:-true}
+  MONGODB_TLS: ${COMMUNICATIONS_MONGODB_TLS:-false}
+  MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SERVER_SELECTION_TIMEOUT_SECONDS:-5}
+  MONGODB_CONNECT_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_CONNECT_TIMEOUT_SECONDS:-5}
+  MONGODB_SOCKET_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_SOCKET_TIMEOUT_SECONDS:-5}
+  MONGODB_MAX_POOL_SIZE: ${COMMUNICATIONS_MONGODB_MAX_POOL_SIZE:-20}
+  MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_WAIT_QUEUE_TIMEOUT_SECONDS:-5}
+
+x-communications-bootstrap-environment: &communications-bootstrap-environment
+  MONGODB_HOST: communications-db
+  MONGODB_PORT: 27017
+  MONGO_INITDB_DATABASE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+  MONGO_INITDB_ROOT_USERNAME: ${COMMUNICATIONS_MONGODB_ADMIN_USER:?copy .env.example to .env}
+  MONGO_INITDB_ROOT_PASSWORD: ${COMMUNICATIONS_MONGODB_ADMIN_PASSWORD:?copy .env.example to .env}
+  APP_MONGODB_ROLE: ${COMMUNICATIONS_MONGODB_RUNTIME_ROLE:?copy .env.example to .env}
+  APP_MONGODB_USER: ${COMMUNICATIONS_MONGODB_USER:?copy .env.example to .env}
+  APP_MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_PASSWORD:?copy .env.example to .env}
+  MIGRATION_MONGODB_USER: ${COMMUNICATIONS_MONGODB_MIGRATION_USER:?copy .env.example to .env}
+  MIGRATION_MONGODB_PASSWORD: ${COMMUNICATIONS_MONGODB_MIGRATION_PASSWORD:?copy .env.example to .env}
+  MONGODB_REPLICA_SET_NAME: ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.example to .env}
+  MONGODB_REPLICA_SET_MEMBER_HOST: ${COMMUNICATIONS_MONGODB_REPLICA_SET_MEMBER_HOST:-communications-db:27017}
+  MONGODB_BOOTSTRAP_TIMEOUT_SECONDS: ${COMMUNICATIONS_MONGODB_BOOTSTRAP_TIMEOUT_SECONDS:-30}
+
+x-communications-service: &communications-service
+  image: discordia-communications:local
+  build: *communications-build
+  environment: *communications-environment
+  depends_on:
+    cdn:
+      condition: service_healthy
+    communications-migrations:
+      condition: service_completed_successfully
+    rabbitmq:
+      condition: service_healthy
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -c
+      - >-
+        import os, urllib.request;
+        timeout = float(os.environ.get("HEALTH_READINESS_TIMEOUT_SECONDS", "2")) + 1;
+        urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=timeout).close()
+    interval: 10s
+    timeout: 12s
+    retries: 5
+    start_period: 5s
+  restart: unless-stopped
+
+services:
+  users-db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${USERS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${USERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${USERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${USERS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${USERS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${USERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${USERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${USERS_POSTGRES_HOST_PORT:-55432}:5432"
+    volumes:
+      - users_postgres_data:/var/lib/postgresql/data
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  users:
+    image: discordia-users:local
+    build: *users-build
+    user: root
+    entrypoint: ["/bin/sh", "/opt/discordia/run-users-with-private-key.sh"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment: *users-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${USERS_HOST_PORT:-18000}:8000"
+    depends_on:
+      users-migrations:
+        condition: service_completed_successfully
+    secrets:
+      - users_auth_private_key
+    volumes:
+      - ./scripts/support/run-users-with-private-key.sh:/opt/discordia/run-users-with-private-key.sh:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          timeout = float(os.environ.get("HEALTH_READINESS_TIMEOUT_SECONDS", "2")) + 1;
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=timeout).close()
+      interval: 10s
+      timeout: 12s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  users-migrations:
+    image: discordia-users:local
+    build: *users-build
+    environment: *users-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      users-db-bootstrap:
+        condition: service_completed_successfully
+
+  users-db-bootstrap:
+    image: postgres:17.9-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
+    environment: *users-bootstrap-environment
+    volumes:
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      users-db:
+        condition: service_healthy
+
+  servers-db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_DB: ${SERVERS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${SERVERS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${SERVERS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${SERVERS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${SERVERS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${SERVERS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${SERVERS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${SERVERS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${SERVERS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${SERVERS_POSTGRES_HOST_PORT:-55436}:5432"
+    volumes:
+      - servers_postgres_data:/var/lib/postgresql/data
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  servers:
+    image: discordia-servers:local
+    build: *servers-build
+    environment: *servers-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${SERVERS_HOST_PORT:-18002}:8000"
+    depends_on:
+      servers-migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+      cdn:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          timeout = float(os.environ.get("HEALTH_READINESS_TIMEOUT_SECONDS", "2")) + 1;
+          urllib.request.urlopen("http://127.0.0.1:8000/readyz", timeout=timeout).close()
+      interval: 10s
+      timeout: ${SERVERS_HEALTHCHECK_TIMEOUT_SECONDS:-5s}
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  servers-migrations:
+    image: discordia-servers:local
+    build: *servers-build
+    environment: *servers-migration-environment
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      servers-db-bootstrap:
+        condition: service_completed_successfully
+
+  servers-db-bootstrap:
+    image: postgres:17.9-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
+    environment: *servers-bootstrap-environment
+    volumes:
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      servers-db:
+        condition: service_healthy
+
+  notifications-db:
+    image: postgres:18.6-bookworm
+    environment:
+      POSTGRES_DB: ${NOTIFICATIONS_DATABASE_NAME:?copy .env.example to .env}
+      POSTGRES_USER: ${NOTIFICATIONS_DATABASE_ADMIN_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${NOTIFICATIONS_DATABASE_ADMIN_PASSWORD:?copy .env.example to .env}
+      APP_DATABASE_USER: ${NOTIFICATIONS_DATABASE_USER:?copy .env.example to .env}
+      APP_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_PASSWORD:?copy .env.example to .env}
+      MIGRATION_DATABASE_USER: ${NOTIFICATIONS_DATABASE_MIGRATION_USER:?copy .env.example to .env}
+      MIGRATION_DATABASE_PASSWORD: ${NOTIFICATIONS_DATABASE_MIGRATION_PASSWORD:?copy .env.example to .env}
+      POSTGRES_CONNECT_TIMEOUT_SECONDS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_CONNECT_TIMEOUT_SECONDS:-5}
+      POSTGRES_STATEMENT_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_STATEMENT_TIMEOUT_MS:-5000}
+      POSTGRES_LOCK_TIMEOUT_MS: ${NOTIFICATIONS_DATABASE_BOOTSTRAP_LOCK_TIMEOUT_MS:-2000}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_POSTGRES_HOST_PORT:-55438}:5432"
+    volumes:
+      - notifications_postgres_data:/var/lib/postgresql
+      - ./database-init/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.3.5-alpine
+    hostname: ${RABBITMQ_NODE_HOSTNAME:-rabbitmq}
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?copy .env.example to .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${RABBITMQ_HOST_PORT:-5672}:5672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.31.0
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${MAILPIT_SMTP_HOST_PORT:-1025}:1025"
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${MAILPIT_UI_HOST_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  cdn:
+    image: discordia-local-cdn:local
+    build:
+      context: ./local-cdn
+    environment:
+      CDN_UPLOAD_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+    ports:
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${CDN_HOST_PORT:-18009}:8000"
+    volumes:
+      - cdn_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  # Opt-in payment-provider stand-ins (docs/payments.md). No service calls them yet;
+  # the future payments owner maps each base URL and credential explicitly.
+  mercadopago-mock:
+    profiles: [payments]
+    image: discordia-local-payments:local
+    build: &payments-mock-build
+      context: ./local-payments
+    command: ["python", "/app/mercadopago_mock.py"]
+    environment:
+      MERCADOPAGO_MOCK_WEBHOOK_SECRET: ${MERCADOPAGO_MOCK_WEBHOOK_SECRET:-}
+      MERCADOPAGO_MOCK_PUBLIC_URL: ${MERCADOPAGO_MOCK_PUBLIC_URL:-http://127.0.0.1:18011}
+      MERCADOPAGO_MOCK_NOTIFICATION_URL: ${MERCADOPAGO_MOCK_NOTIFICATION_URL:-}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${MERCADOPAGO_MOCK_HOST_PORT:-18011}:8000"
+    healthcheck: &payments-mock-healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).close()
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  paypal-mock:
+    profiles: [payments]
+    image: discordia-local-payments:local
+    build: *payments-mock-build
+    command: ["python", "/app/paypal_mock.py"]
+    environment:
+      PAYPAL_MOCK_CLIENT_ID: ${PAYPAL_MOCK_CLIENT_ID:-discordia-local-paypal-client}
+      PAYPAL_MOCK_CLIENT_SECRET: ${PAYPAL_MOCK_CLIENT_SECRET:-}
+      PAYPAL_MOCK_WEBHOOK_ID: ${PAYPAL_MOCK_WEBHOOK_ID:-WH-DISCORDIA-LOCAL}
+      PAYPAL_MOCK_PUBLIC_URL: ${PAYPAL_MOCK_PUBLIC_URL:-http://127.0.0.1:18012}
+      PAYPAL_MOCK_WEBHOOK_URL: ${PAYPAL_MOCK_WEBHOOK_URL:-}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${PAYPAL_MOCK_HOST_PORT:-18012}:8000"
+    healthcheck: *payments-mock-healthcheck
+    restart: unless-stopped
+
+  notifications:
+    image: discordia-notifications:local
+    build: *notifications-build
+    environment: *notifications-environment
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${NOTIFICATIONS_HOST_PORT:-18005}:8080"
+    depends_on:
+      notifications-migrations:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          curl --fail --silent --max-time
+          "$$(($${HEALTH_READINESS_TIMEOUT_SECONDS:-2} + 1))"
+          http://127.0.0.1:8080/readyz >/dev/null
+      interval: 10s
+      timeout: ${NOTIFICATIONS_HEALTHCHECK_TIMEOUT_SECONDS:-5s}
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  notifications-migrations:
+    image: discordia-notifications:local
+    build: *notifications-build
+    environment: *notifications-migration-environment
+    command: ["--spring.profiles.active=migration"]
+    depends_on:
+      notifications-db-bootstrap:
+        condition: service_completed_successfully
+
+  notifications-db-bootstrap:
+    image: postgres:18.6-bookworm
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/10-create-service-roles.sh"]
+    environment: *notifications-bootstrap-environment
+    volumes:
+      - ./database-init/postgres:/opt/discordia-bootstrap:ro
+    depends_on:
+      notifications-db:
+        condition: service_healthy
+
+  communications-db:
+    image: mongo:8.0.29-noble
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/prepare-keyfile.sh", "run"]
+    command:
+      - mongod
+      - --replSet
+      - ${COMMUNICATIONS_MONGODB_REPLICA_SET:?copy .env.example to .env}
+      - --keyFile
+      - /run/discordia-internal/keyfile
+      - --bind_ip_all
+    environment:
+      MONGO_INITDB_DATABASE: ${COMMUNICATIONS_MONGODB_NAME:?copy .env.example to .env}
+      MONGO_INITDB_ROOT_USERNAME: ${COMMUNICATIONS_MONGODB_ADMIN_USER:?copy .env.example to .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${COMMUNICATIONS_MONGODB_ADMIN_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "${DATA_BIND_ADDRESS:-127.0.0.1}:${COMMUNICATIONS_MONGODB_HOST_PORT:-57017}:27017"
+    volumes:
+      - communications_mongodb_data:/data/db
+      - ./database-init/mongodb:/opt/discordia-bootstrap:ro
+      - ${COMMUNICATIONS_MONGODB_KEYFILE_PATH:-./.secrets/mongodb/communications.key}:/run/discordia-keyfile/source:ro
+    tmpfs:
+      - /data/configdb
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          timeout 5s mongosh --quiet --host 127.0.0.1 --port 27017
+          --username "$${MONGO_INITDB_ROOT_USERNAME}"
+          --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin
+          --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  communications:
+    <<: *communications-service
+    environment:
+      <<: *communications-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: ${COMMUNICATIONS_REVOCATION_QUEUE_PRIMARY:-discordia.communications.revocations.primary}
+    ports:
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${COMMUNICATIONS_HOST_PORT:-18003}:8000"
+
+  communications-replica:
+    <<: *communications-service
+    environment:
+      <<: *communications-environment
+      RABBITMQ_REVOCATION_QUEUE_NAME: ${COMMUNICATIONS_REVOCATION_QUEUE_REPLICA:-discordia.communications.revocations.replica}
+
+  communications-migrations:
+    image: discordia-communications:local
+    build: *communications-build
+    environment: *communications-migration-environment
+    command: ["python", "-m", "app.db.migrations"]
+    depends_on:
+      communications-db-bootstrap:
+        condition: service_completed_successfully
+
+  communications-db-bootstrap:
+    image: mongo:8.0.29-noble
+    entrypoint: ["/bin/bash", "/opt/discordia-bootstrap/bootstrap-service.sh"]
+    environment: *communications-bootstrap-environment
+    volumes:
+      - ./database-init/mongodb:/opt/discordia-bootstrap:ro
+    depends_on:
+      communications-db:
+        condition: service_healthy
+
+  gateway:
+    image: discordia-gateway:local
+    build:
+      context: ../discordia-gateway
+      dockerfile: Dockerfile
+    environment:
+      DISCORDIA_BACKEND_SERVICE_CREDENTIAL: ${INTERNAL_SERVICE_CREDENTIAL:?copy .env.example to .env}
+    ports:
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${GATEWAY_HOST_PORT:-18006}:8000"
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    secrets:
+      - users_auth_public_key
+    depends_on:
+      users:
+        condition: service_healthy
+      servers:
+        condition: service_healthy
+      communications:
+        condition: service_healthy
+      communications-replica:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: discordia-web:local
+    build:
+      context: ../discordia-app
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${GATEWAY_PUBLIC_URL:-http://localhost:18006}
+    ports:
+      - "${CLIENT_BIND_ADDRESS:-0.0.0.0}:${WEB_HOST_PORT:-18008}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  users_postgres_data:
+    external: true
+    name: discordia-local_users_postgres_data
+  servers_postgres_data:
+    external: true
+    name: discordia-local_servers_postgres_data
+  notifications_postgres_data:
+    external: true
+    name: discordia-local_notifications_postgres_data
+  rabbitmq_data:
+    external: true
+    name: discordia-local_rabbitmq_data
+  communications_mongodb_data:
+    external: true
+    name: discordia-local_communications_mongodb_data
+  cdn_data:
+    external: true
+    name: discordia-local_cdn_data
+
+secrets:
+  users_auth_private_key:
+    file: ${USERS_AUTH_PRIVATE_KEY_PATH:-./.secrets/auth/users/private.pem}
+  users_auth_public_key:
+    file: ${USERS_AUTH_PUBLIC_KEY_PATH:-./.secrets/auth/users/public.pem}

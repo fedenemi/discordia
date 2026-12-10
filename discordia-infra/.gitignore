@@ -1,0 +1,22 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.test.example
+
+# Local MongoDB replica-set internal authentication
+/.secrets/mongodb/
+
+# Local Users access-token signing keys
+/.secrets/auth/
+
+# Generated local network overlays, startup lock and Android testing artifacts.
+/.local/
+
+# IDEs and operating systems
+.idea/
+.vscode/
+.DS_Store
+
+# Firebase Android configuration stays outside the repository (GOOGLE_SERVICES_JSON).
+google-services.json
