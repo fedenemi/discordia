@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Quality, tests and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      DATABASE_HOST: 127.0.0.1
+      DATABASE_PORT: 5432
+      DATABASE_NAME: discordia_users_test
+      DATABASE_USER: discordia_users_ci_app
+      DATABASE_PASSWORD: runtime-ci-only-password
+      DATABASE_MIGRATION_USER: discordia_users_ci_migration
+      DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      DATABASE_RUNTIME_ROLE: discordia_users_ci_app
+      AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
+      AUTH_KEY_ID: discordia-ci-1
+      USERS_DATABASE_HOST: 127.0.0.1
+      USERS_DATABASE_PORT: 5432
+      USERS_DATABASE_NAME: discordia_users_test
+      USERS_DATABASE_USER: discordia_users_ci_app
+      USERS_DATABASE_PASSWORD: runtime-ci-only-password
+      USERS_DATABASE_MIGRATION_USER: discordia_users_ci_migration
+      USERS_DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+      USERS_DATABASE_RUNTIME_ROLE: discordia_users_ci_app
+      USERS_AUTH_PRIVATE_KEY_PATH: /tmp/discordia-users-auth-private.pem
+      USERS_AUTH_KEY_ID: discordia-ci-1
+      RUN_POSTGRES_INTEGRATION_TESTS: "1"
+      # Migrations were applied above; global activity history is forward-only.
+      SKIP_POSTGRES_SCHEMA_RESET: "1"
+      RABBITMQ_HOST: 127.0.0.1
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: discordia_users_ci
+      RABBITMQ_PASSWORD: rabbitmq-ci-only-password
+      RABBITMQ_VIRTUAL_HOST: /
+      RUN_RABBITMQ_INTEGRATION_TESTS: "1"
+
+    services:
+      postgres:
+        image: postgres:17.9-bookworm
+        env:
+          POSTGRES_DB: discordia_users_test
+          POSTGRES_USER: discordia_users_ci_admin
+          POSTGRES_PASSWORD: admin-ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U discordia_users_ci_admin -d discordia_users_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.3.5-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: discordia_users_ci
+          RABBITMQ_DEFAULT_PASS: rabbitmq-ci-only-password
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.5
+          python-version: 3.13.15
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify lock file
+        run: uv lock --check
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Generate disposable authentication signing key
+        run: >-
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048
+          -out "$AUTH_PRIVATE_KEY_PATH"
+
+      - name: Provision least-privilege database roles
+        run: |
+          database_container="$(docker ps --quiet --filter ancestor=postgres:17.9-bookworm)"
+          docker exec "$database_container" psql \
+            --username discordia_users_ci_admin --dbname discordia_users_test --set ON_ERROR_STOP=1 \
+            --command "CREATE ROLE discordia_users_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "CREATE ROLE discordia_users_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "REVOKE CONNECT, TEMPORARY ON DATABASE discordia_users_test FROM PUBLIC" \
+            --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
+            --command "GRANT CONNECT ON DATABASE discordia_users_test TO discordia_users_ci_migration, discordia_users_ci_app" \
+            --command "GRANT TEMPORARY ON DATABASE discordia_users_test TO discordia_users_ci_migration" \
+            --command "GRANT ALL ON SCHEMA public TO discordia_users_ci_migration" \
+            --command "GRANT USAGE ON SCHEMA public TO discordia_users_ci_app" \
+            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO discordia_users_ci_app" \
+            --command "ALTER DEFAULT PRIVILEGES FOR ROLE discordia_users_ci_migration IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO discordia_users_ci_app"
+
+      - name: Check lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Apply and verify migrations
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Run tests with coverage
+        run: uv run pytest -W default --cov=app --cov-report=term-missing
+
+      - name: Build runtime image
+        run: docker build --tag discordia-users:ci .
+
+      - name: Verify runtime image
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' discordia-users:ci)" = "app"
+          docker run --rm --entrypoint sh discordia-users:ci \
+            -c '! command -v pytest >/dev/null && ! command -v ruff >/dev/null'
