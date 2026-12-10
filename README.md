@@ -1,6 +1,6 @@
 # Discordia
 
-Discordia is a Discord-style application we built as a university group project.
+Discordia is a Discord-style application we built.
 It has a web client, an Android client, and a separate staff dashboard. Users can
 create communities, chat in channels or direct messages, join calls, and manage
 access with roles and permissions.
@@ -13,8 +13,7 @@ and their history are preserved too, without mixing unfinished work into the
 displayed code.
 
 This was a team effort, not a solo project. The original commits, authors, and
-commit IDs are retained. [My contribution](#my-contribution) describes the parts
-I worked on.
+commit IDs are retained.
 
 ## What the application does
 
@@ -58,28 +57,6 @@ documentation links refer to sibling paths such as `../discordia-users`.
 For more detail, start with the [system architecture](discordia-infra/docs/system-architecture-en.md)
 and [C4 diagrams](discordia-infra/docs/c4-model-en.md). The component documentation
 includes English translations alongside the original Spanish versions.
-
-## My contribution
-
-I worked across the frontend, backend, gateway, and infrastructure as features
-needed them. My main areas were:
-
-- **Community management:** server creation and navigation; channel creation,
-  editing, deletion, and ordering; category ordering; and parts of server
-  suspension and deletion across services.
-- **Access and identity:** user blocking, applying blocks to direct-message
-  sends, the block/unblock controls in direct conversations, device-bound PIN
-  access, and TOTP two-factor authentication.
-- **Permissions:** role hierarchy ordering and its effect on management limits
-  and channel permission decisions.
-- **Moderation:** the audit log, durable events for moderator message deletions,
-  and user/message reports from submission through moderator review.
-- **Integration:** the configuration, migrations, and tests needed to connect
-  those features, including retry, permission-loss, and concurrent-request cases.
-
-I did not write all of messaging, private calling, Notifications, Backoffice, or
-the final UI redesign. Those include work by other team members. The preserved
-history shows who contributed each change.
 
 ### A few parts worth looking at
 
@@ -168,25 +145,3 @@ This consolidation was checked for source and history preservation. It is not a
 new full-system test run or an Android device certification. The original CI
 files are preserved inside each component; they have not been converted into a
 root-level monorepo pipeline. GitHub Actions is disabled in this archive.
-
-## Git history and attribution
-
-The folders were imported with `git subtree add` **without squashing**. This
-keeps the original commits reachable from the combined history, with unchanged
-authors, messages, and commit IDs. Source branches are also available as
-`archive/<repository>/<branch>`; those branches retain the original standalone
-layout, not the combined folder layout.
-
-For example, after cloning:
-
-```bash
-git log origin/archive/discordia-servers/main --oneline
-git log origin/archive/discordia-users/main --author=fedenemi --oneline
-git show origin/archive/discordia-app/main:README.md
-```
-
-[SOURCES.json](SOURCES.json) records the exact imported revisions.
-[IMPORT.md](IMPORT.md) explains what was preserved, what was left out, and the
-checks to make before publishing this archive. Nothing here replaces or updates
-the team's original repositories, and this copy does not grant a new license
-over the team's work.
