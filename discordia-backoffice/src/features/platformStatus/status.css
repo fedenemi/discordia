@@ -1,0 +1,348 @@
+/* State colors are scoped here: no other Backoffice screen shows platform state. */
+.platform-status {
+  --status-operational: #3fb950;
+  --status-degraded: #e3a03a;
+  --status-maintenance: #5a9cf0;
+  --status-unknown: #8b8b8b;
+  display: grid;
+  gap: 24px;
+  margin-top: 10px;
+}
+.platform-status .description {
+  margin-top: 0;
+}
+.platform-status .error-message {
+  margin: 0;
+}
+.status-feedback {
+  padding: 12px 14px;
+  border: 1px solid #23452b;
+  border-radius: 4px;
+  background: #0f1a12;
+  color: #9fd9a9;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* Status and incidents on the left, the publication form beside them. */
+.status-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  align-items: start;
+  gap: 24px;
+}
+.status-main {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+}
+.status-aside {
+  position: sticky;
+  top: 24px;
+  min-width: 0;
+}
+.status-section-title {
+  color: #929292;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Overall state banner. */
+.status-banner {
+  --state: var(--status-unknown);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  border: 1px solid color-mix(in srgb, var(--state) 40%, #333);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--state) 8%, #111);
+}
+.status-operational {
+  --state: var(--status-operational);
+}
+.status-degraded {
+  --state: var(--status-degraded);
+}
+.status-maintenance {
+  --state: var(--status-maintenance);
+}
+.status-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--state);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--state) 22%, transparent);
+}
+.status-banner-text {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.status-banner .status-banner-title {
+  font-size: 18px;
+  font-weight: 550;
+  letter-spacing: -0.02em;
+}
+.status-state {
+  color: var(--state);
+  text-transform: capitalize;
+}
+.status-banner-detail {
+  color: #aaa;
+  font-size: 13px;
+}
+p.status-banner {
+  color: #aaa;
+}
+
+/* Incident cards. */
+.incident-list {
+  display: grid;
+  gap: 12px;
+}
+.incident-empty {
+  padding: 28px;
+  border: 1px dashed #333;
+  border-radius: 6px;
+  color: #929292;
+  text-align: center;
+}
+.incident-card {
+  --state: var(--status-unknown);
+  display: grid;
+  gap: 10px;
+  padding: 18px 20px;
+  border: 1px solid #2b2b2b;
+  border-left: 3px solid var(--state);
+  border-radius: 6px;
+  background: #111;
+}
+.incident-degraded {
+  --state: var(--status-degraded);
+}
+.incident-maintenance {
+  --state: var(--status-maintenance);
+}
+.incident-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kind-badge {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--state) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--state) 14%, transparent);
+  color: var(--state);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: capitalize;
+}
+.incident-time {
+  color: #929292;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.incident-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.incident-description {
+  color: #c4c4c4;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.service-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.service-tags li {
+  padding: 3px 9px;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: #181818;
+  color: #ccc;
+  font-size: 12px;
+}
+.incident-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.status-pagination {
+  display: flex;
+  gap: 12px;
+}
+
+/* Inline confirmation used by both publication and resolution. */
+.confirm-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 14px 16px;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  background: #171717;
+}
+.confirm-title {
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.confirm-detail {
+  color: #aaa;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.confirm-actions button {
+  margin: 0;
+}
+
+/* Publication form. Global form rules are tuned for the login screen, so the
+ * spacing is reset here rather than inherited. */
+.publish-card {
+  display: grid;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid #2b2b2b;
+  border-radius: 6px;
+  background: #0e0e0e;
+}
+.publish-hint {
+  color: #929292;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.publish-form {
+  margin-top: 8px;
+}
+.publish-form fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.publish-form label,
+.publish-form label:not(:first-child) {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.publish-form textarea,
+.publish-form select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #333;
+  border-radius: 4px;
+  background: #111;
+  color: #ededed;
+  font: inherit;
+}
+.publish-form textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+.publish-form select {
+  min-height: 40px;
+}
+.publish-form textarea:hover:not(:disabled),
+.publish-form select:hover:not(:disabled) {
+  border-color: #555;
+}
+.publish-form textarea:focus,
+.publish-form select:focus {
+  border-color: #999;
+}
+.publish-form textarea:focus-visible,
+.publish-form select:focus-visible {
+  outline: 2px solid #ddd;
+  outline-offset: 3px;
+}
+.publish-form fieldset:disabled {
+  opacity: 0.6;
+}
+.service-choices legend {
+  margin-bottom: 8px;
+  padding: 0;
+  color: #ccc;
+  font-size: 13px;
+}
+.service-choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.publish-form label.service-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid #333;
+  border-radius: 999px;
+  color: #ccc;
+  cursor: pointer;
+}
+.publish-form .service-choice:hover {
+  border-color: #555;
+}
+.publish-form .service-choice:has(input:checked) {
+  border-color: #8a8a8a;
+  background: #1f1f1f;
+  color: #ededed;
+}
+.publish-form .service-choice:has(input:focus-visible) {
+  outline: 2px solid #ddd;
+  outline-offset: 2px;
+}
+.publish-form .service-choice input {
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: #ededed;
+}
+.publish-form .service-choice input:focus-visible {
+  outline: none;
+}
+.publish-form .publish-submit {
+  justify-self: start;
+  margin: 4px 0 0;
+}
+
+@media (max-width: 1100px) {
+  .status-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .status-aside {
+    position: static;
+  }
+}
+@media (max-width: 640px) {
+  .status-banner {
+    flex-wrap: wrap;
+    padding: 16px;
+  }
+}
