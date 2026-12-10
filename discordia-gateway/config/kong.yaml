@@ -1,0 +1,352 @@
+_format_version: "3.0"
+_transform: true
+
+plugins:
+  - name: discordia-session-auth
+    config:
+      issuer: discordia-users
+      audience: discordia-api
+      clock_tolerance_seconds: 30
+      maximum_lifetime_seconds: 900
+      maximum_token_length: 4096
+      service_auth_header: X-Discordia-Gateway-Authorization
+      session_validation_url: http://users:8000/internal/v1/session-validations
+      session_validation_timeout_ms: 2000
+      session_validation_max_response_bytes: 4096
+      public_keys:
+        - kid: discordia-local-1
+          path: /run/secrets/users_auth_public_key
+      public_routes:
+        - method: GET
+          path: /livez
+        - method: GET
+          path: /readyz
+        - method: POST
+          path: /api/v1/users
+        - method: POST
+          path: /api/v1/users/sessions
+        - method: POST
+          path: /api/v1/users/sessions/two-factor
+        - method: POST
+          path: /api/v1/users/sessions/federated/google/challenges
+        - method: POST
+          path: /api/v1/users/sessions/federated/google
+        - method: POST
+          path: /api/v1/users/sessions/pin
+        - method: POST
+          path: /api/v1/users/sessions/refresh
+        - method: DELETE
+          path: /api/v1/users/sessions/current
+        - method: POST
+          path: /api/v1/users/password-recovery-requests
+        - method: POST
+          path: /api/v1/users/password-resets
+  - name: correlation-id
+    config:
+      header_name: X-Request-ID
+      generator: uuid
+      echo_downstream: true
+  - name: cors
+    config:
+      origins:
+        # DISCORDIA_CORS_ORIGINS_START
+        - http://localhost:8081
+        - http://127.0.0.1:8081
+        - http://localhost:5173
+        - http://127.0.0.1:5173
+        - http://localhost:18007
+        - http://127.0.0.1:18007
+        - http://localhost:18008
+        - http://127.0.0.1:18008
+        # DISCORDIA_CORS_ORIGINS_END
+      methods:
+        - GET
+        - POST
+        - PUT
+        - PATCH
+        - DELETE
+        - OPTIONS
+      headers:
+        - Accept
+        - Authorization
+        - Content-Type
+        - X-Request-ID
+      exposed_headers:
+        - RateLimit-Limit
+        - RateLimit-Remaining
+        - RateLimit-Reset
+        - X-Request-ID
+      credentials: true
+      max_age: 3600
+  - name: response-transformer
+    config:
+      add:
+        headers:
+          - X-Content-Type-Options:nosniff
+          - X-Frame-Options:DENY
+          - Referrer-Policy:no-referrer
+
+upstreams:
+  - name: communications-upstream
+    algorithm: round-robin
+    targets:
+      - target: communications:8000
+        weight: 100
+      - target: communications-replica:8000
+        weight: 100
+
+services:
+  - name: gateway-liveness
+    url: http://127.0.0.1:8100
+    routes:
+      - name: gateway-liveness
+        paths:
+          - /livez
+        strip_path: true
+        plugins:
+          - name: request-transformer
+            config:
+              replace:
+                uri: /status
+
+  - name: gateway-readiness
+    url: http://127.0.0.1:8100
+    routes:
+      - name: gateway-readiness
+        paths:
+          - /readyz
+        strip_path: true
+        plugins:
+          - name: request-transformer
+            config:
+              replace:
+                uri: /status/ready
+
+  - name: users
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 2
+    routes:
+      - name: users-google-login
+        paths:
+          - ~/api/v1/users/sessions/federated/google$
+          - ~/api/v1/users/sessions/federated/google/challenges$
+        regex_priority: 100
+        methods: [POST]
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 16
+              size_unit: kilobytes
+      - name: users-password-recovery-requests
+        paths:
+          - ~/api/v1/users/password-recovery-requests$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 5
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many password recovery requests. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+      - name: users-password-resets
+        paths:
+          - ~/api/v1/users/password-resets$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+      - name: users-api
+        paths:
+          - /api/v1/users
+          - /api/v1/profiles
+          - /api/v1/platform-status
+        strip_path: false
+    plugins: &standard-rate-limit
+      - name: rate-limiting
+        config: &standard-rate-limit-config
+          minute: 120
+          limit_by: ip
+          policy: local
+          fault_tolerant: false
+
+  - name: users-session-establishment
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-login
+        paths:
+          - ~/api/v1/users/sessions$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+      - name: users-two-factor-session
+        paths:
+          - ~/api/v1/users/sessions/two-factor$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many two-factor authentication attempts. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+    plugins: *standard-rate-limit
+
+  - name: users-pin-session
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-pin-session
+        paths:
+          - ~/api/v1/users/sessions/pin$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+              error_message: Too many PIN authentication attempts. Try again later.
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 8
+              size_unit: kilobytes
+    plugins: *standard-rate-limit
+
+  - name: users-registration
+    url: http://users:8000
+    connect_timeout: 5000
+    read_timeout: 15000
+    write_timeout: 5000
+    retries: 0
+    routes:
+      - name: users-registration
+        paths:
+          - ~/api/v1/users$
+        regex_priority: 100
+        methods:
+          - POST
+        strip_path: false
+        plugins:
+          - name: rate-limiting
+            config:
+              minute: 10
+              limit_by: ip
+              policy: local
+              fault_tolerant: false
+    plugins: *standard-rate-limit
+
+  - name: servers
+    url: http://servers:8000
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 2
+    routes:
+      - name: servers-api
+        paths:
+          - /api/v1/servers
+        strip_path: false
+    plugins: *standard-rate-limit
+
+  - name: communications-attachments
+    url: http://communications-upstream
+    connect_timeout: 5000
+    read_timeout: 60000
+    write_timeout: 60000
+    retries: 0
+    routes:
+      - name: communications-attachments-api
+        paths:
+          - /api/v1/messages/attachments
+        strip_path: false
+        plugins:
+          - name: request-size-limiting
+            config:
+              allowed_payload_size: 10
+              size_unit: megabytes
+    plugins: *standard-rate-limit
+
+  - name: communications
+    url: http://communications-upstream
+    connect_timeout: 5000
+    read_timeout: 3600000
+    write_timeout: 5000
+    retries: 1
+    routes:
+      - name: communications-api
+        paths:
+          - /api/v1/messages
+          - /api/v1/voice
+        strip_path: false
+      - name: communications-websocket
+        paths:
+          - /ws
+        strip_path: false
+    plugins: *standard-rate-limit
+
+  - name: notifications
+    url: http://notifications:8080
+    connect_timeout: 5000
+    read_timeout: 5000
+    write_timeout: 5000
+    retries: 2
+    routes:
+      - name: notifications-api
+        paths:
+          - /api/v1/notifications
+        strip_path: false
+    plugins: *standard-rate-limit

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate configuration and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: discordia/discordia-gateway
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: discordia/discordia-gateway
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build --tag discordia-gateway:ci .
+
+      - name: Parse declarative configuration
+        run: >-
+          docker run --rm --entrypoint kong discordia-gateway:ci
+          config parse /etc/kong/kong.yaml >/dev/null
+
+      - name: Verify session authentication policy
+        run: bash tests/run-unit.sh discordia-gateway:ci
+
+      - name: Verify client address resolution for rate limits
+        run: bash tests/assert-client-ip-contract.sh discordia-gateway:ci
+
+      - name: Verify runtime identity
+        run: test "$(docker image inspect --format '{{.Config.User}}' discordia-gateway:ci)" = "kong"
+
+      - name: Check out Users session producer
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-users
+          ref: ${{ github.head_ref == 'feature/DIS-330' && 'feature/DIS-329' || github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-users
+          persist-credentials: false
+
+      - name: Check out Infra integration contract
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: discordia-is2/discordia-infra
+          ref: ${{ github.head_ref == 'feature/DIS-32' && github.head_ref || github.base_ref || github.ref_name }}
+          token: ${{ secrets.CROSS_REPO_READ_TOKEN }}
+          path: discordia/discordia-infra
+          persist-credentials: false
+
+      - name: Verify registration outcome recovery through Gateway
+        run: >-
+          bash tests/assert-registration-recovery-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+          .
+          ../discordia-users
+
+      - name: Verify the real session lifecycle through Gateway
+        working-directory: discordia/discordia-infra
+        run: bash scripts/assert-gateway-session-contract.sh .env.test.example compose.test.yaml
+
+      - name: Verify password recovery through Gateway
+        run: >-
+          bash tests/assert-password-recovery-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+
+      - name: Verify PIN authentication through Gateway
+        run: >-
+          bash tests/assert-pin-authentication-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+          .
+          ../discordia-users
+
+      - name: Verify two-factor authentication through Gateway
+        run: >-
+          bash tests/assert-two-factor-authentication-contract.sh
+          ../discordia-infra/.env.test.example
+          ../discordia-infra/compose.test.yaml
+          .
+          ../discordia-users
