@@ -1,0 +1,15 @@
+# Local configuration and generated files, including at the combined root.
+.env
+.env.*
+!.env.example
+!.env.*.example
+.secrets/
+.local/
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.gradle/
+coverage/
+dist/
+.DS_Store

@@ -1,0 +1,106 @@
+{
+  "format_version": 1,
+  "recorded_at": "2026-12-10T20:30:20.999540+00:00",
+  "destination": "fedenemi/discordia",
+  "import_method": "git subtree add without squash; original branch and tag objects retained under archive/<repository>/",
+  "scope": "All advertised source heads and tags. Visible folders use main. GitHub issues, pull requests, release assets, inaccessible or deleted refs, and uncommitted local work are excluded.",
+  "original_reachable_commits": 5829,
+  "repositories": [
+    {
+      "repository": "discordia-is2/discordia-app",
+      "folder": "discordia-app",
+      "source_url": "https://github.com/discordia-is2/discordia-app.git",
+      "source_ref": "refs/heads/main",
+      "commit": "5951fef995913a15ece8c804f5abda8b3f0341ae",
+      "tree": "5dc7cc633ed5b60919147d5043cb39fea5b5c5cc",
+      "archived_branch_prefix": "archive/discordia-app/",
+      "branch_count": 264,
+      "tag_count": 0,
+      "main_history_commits": 2587
+    },
+    {
+      "repository": "discordia-is2/discordia-backoffice",
+      "folder": "discordia-backoffice",
+      "source_url": "https://github.com/discordia-is2/discordia-backoffice.git",
+      "source_ref": "refs/heads/main",
+      "commit": "db828ca04fe51c6a92d362b5d9abd04e91397e3b",
+      "tree": "398dcd52b3ca8848cbdcccdcc65fc46565174cbe",
+      "archived_branch_prefix": "archive/discordia-backoffice/",
+      "branch_count": 31,
+      "tag_count": 0,
+      "main_history_commits": 103
+    },
+    {
+      "repository": "discordia-is2/discordia-communications",
+      "folder": "discordia-communications",
+      "source_url": "https://github.com/discordia-is2/discordia-communications.git",
+      "source_ref": "refs/heads/main",
+      "commit": "4df9b8b7d3db6607fad334b90827c8d963ffc5d0",
+      "tree": "59e7fc7b886a6b9d907569088c174db60a2d7918",
+      "archived_branch_prefix": "archive/discordia-communications/",
+      "branch_count": 92,
+      "tag_count": 0,
+      "main_history_commits": 613
+    },
+    {
+      "repository": "discordia-is2/discordia-gateway",
+      "folder": "discordia-gateway",
+      "source_url": "https://github.com/discordia-is2/discordia-gateway.git",
+      "source_ref": "refs/heads/main",
+      "commit": "d4860ea869b54fb00e193d179f7bf19cc133595f",
+      "tree": "df34b0929b59480b64f6f1d6262a8b8ba71887d5",
+      "archived_branch_prefix": "archive/discordia-gateway/",
+      "branch_count": 27,
+      "tag_count": 0,
+      "main_history_commits": 106
+    },
+    {
+      "repository": "discordia-is2/discordia-infra",
+      "folder": "discordia-infra",
+      "source_url": "https://github.com/discordia-is2/discordia-infra.git",
+      "source_ref": "refs/heads/main",
+      "commit": "c27afc7e905fadaa338738fc5ed165d6af3ad94a",
+      "tree": "05e05a4838af2501d3eaefe3b8d9189394736d86",
+      "archived_branch_prefix": "archive/discordia-infra/",
+      "branch_count": 97,
+      "tag_count": 0,
+      "main_history_commits": 503
+    },
+    {
+      "repository": "discordia-is2/discordia-notifications",
+      "folder": "discordia-notifications",
+      "source_url": "https://github.com/discordia-is2/discordia-notifications.git",
+      "source_ref": "refs/heads/main",
+      "commit": "16d22f63ba9f62bd73b657226885b08340dd0cb6",
+      "tree": "bb10ccbea630ab9157c12363e1e83c5beb764ff0",
+      "archived_branch_prefix": "archive/discordia-notifications/",
+      "branch_count": 44,
+      "tag_count": 0,
+      "main_history_commits": 421
+    },
+    {
+      "repository": "discordia-is2/discordia-servers",
+      "folder": "discordia-servers",
+      "source_url": "https://github.com/discordia-is2/discordia-servers.git",
+      "source_ref": "refs/heads/main",
+      "commit": "b184db897251a9130cdf03250b3f36e35d92528f",
+      "tree": "43be6c2981a94b8e525d4460c10ce35535d9906f",
+      "archived_branch_prefix": "archive/discordia-servers/",
+      "branch_count": 121,
+      "tag_count": 0,
+      "main_history_commits": 963
+    },
+    {
+      "repository": "discordia-is2/discordia-users",
+      "folder": "discordia-users",
+      "source_url": "https://github.com/discordia-is2/discordia-users.git",
+      "source_ref": "refs/heads/main",
+      "commit": "ee9ae26d9685d0a6d10e5e0bb4a1161485a2f488",
+      "tree": "988f3fadecfea25ea3153e18556fbd58f88943aa",
+      "archived_branch_prefix": "archive/discordia-users/",
+      "branch_count": 58,
+      "tag_count": 0,
+      "main_history_commits": 412
+    }
+  ]
+}
