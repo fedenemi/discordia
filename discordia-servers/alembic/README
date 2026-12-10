@@ -1,0 +1,4 @@
+Alembic migration environment for discordia-servers.
+
+Model metadata comes from app.db.base.Base. Future module model files named
+app/modules/<module>/models.py are imported automatically by alembic/env.py.

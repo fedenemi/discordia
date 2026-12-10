@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Quality, tests and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17.9-bookworm
+        env:
+          POSTGRES_DB: discordia_servers_test
+          POSTGRES_USER: discordia_servers_ci_admin
+          POSTGRES_PASSWORD: admin-ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U discordia_servers_ci_admin -d discordia_servers_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.5
+          python-version: 3.13.15
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Provision least-privilege database roles
+        run: |
+          database_container="${{ job.services.postgres.id }}"
+          docker exec "$database_container" psql \
+            --username discordia_servers_ci_admin --dbname discordia_servers_test --set ON_ERROR_STOP=1 \
+            --command "CREATE ROLE discordia_servers_ci_migration LOGIN PASSWORD 'migration-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "CREATE ROLE discordia_servers_ci_app LOGIN PASSWORD 'runtime-ci-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION" \
+            --command "REVOKE CREATE ON SCHEMA public FROM PUBLIC" \
+            --command "REVOKE TEMPORARY ON DATABASE discordia_servers_test FROM PUBLIC, discordia_servers_ci_app" \
+            --command "GRANT CONNECT ON DATABASE discordia_servers_test TO discordia_servers_ci_migration, discordia_servers_ci_app" \
+            --command "GRANT ALL ON SCHEMA public TO discordia_servers_ci_migration" \
+            --command "GRANT USAGE ON SCHEMA public TO discordia_servers_ci_app"
+
+      - name: Run complete validation
+        env:
+          TEST_DATABASE_ENV_FILE: /dev/null
+          SERVERS_DATABASE_HOST: 127.0.0.1
+          SERVERS_DATABASE_PORT: 5432
+          SERVERS_DATABASE_NAME: discordia_servers_test
+          SERVERS_DATABASE_USER: discordia_servers_ci_app
+          SERVERS_DATABASE_PASSWORD: runtime-ci-only-password
+          SERVERS_DATABASE_MIGRATION_USER: discordia_servers_ci_migration
+          SERVERS_DATABASE_MIGRATION_PASSWORD: migration-ci-only-password
+          SERVERS_DATABASE_RUNTIME_ROLE: discordia_servers_ci_app
+        run: bash scripts/validate.sh

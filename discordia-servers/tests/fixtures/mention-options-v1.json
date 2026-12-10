@@ -1,0 +1,28 @@
+{
+  "scope": {
+    "server_id": "00000000-0000-4000-8000-000000000100",
+    "channel_id": "00000000-0000-4000-8000-000000000200"
+  },
+  "user_page": {
+    "options": [
+      {"kind": "user", "target_id": "00000000-0000-4000-8000-000000000300"},
+      {"kind": "user", "target_id": "00000000-0000-4000-8000-000000000301"}
+    ],
+    "next_cursor": null,
+    "can_mention_everyone": false
+  },
+  "profiles": [
+    {"user_id": "00000000-0000-4000-8000-000000000300", "display_name": "Lucía 🚀"},
+    {"user_id": "00000000-0000-4000-8000-000000000301", "display_name": null}
+  ],
+  "role_page": {
+    "options": [
+      {"kind": "role", "target_id": "00000000-0000-4000-8000-000000000400", "name": "Engineers"}
+    ],
+    "next_cursor": null,
+    "can_mention_everyone": true
+  },
+  "no_mass_authority": {"options": [], "next_cursor": null, "can_mention_everyone": false},
+  "unavailable": {"status": 404, "body": {"detail": "Mention options unavailable"}},
+  "invalid_cursor": {"status": 422, "body": {"detail": "Invalid mention options cursor"}}
+}
