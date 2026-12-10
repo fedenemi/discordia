@@ -1,0 +1,250 @@
+/* Shared by the general administration sections. */
+.general-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  background: color-mix(in srgb, var(--warning) 14%, var(--surface1));
+}
+.general-select {
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--text-muted);
+  font-size: 0.8em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+.general-select select {
+  height: 32px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-strong);
+  background: var(--surface0);
+  font: inherit;
+  text-transform: none;
+}
+.general-meta {
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+/* Overview ---------------------------------------------------------------- */
+.overview__images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-lg);
+}
+.overview__image {
+  display: grid;
+  gap: var(--space-xs);
+  align-content: start;
+}
+.overview__icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 34%;
+  object-fit: cover;
+  background: var(--surface3);
+}
+.overview__banner {
+  width: 288px;
+  aspect-ratio: 3;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+  background: var(--surface3);
+}
+
+/* Banner cropper ---------------------------------------------------------- */
+.cropper {
+  display: grid;
+  gap: var(--space-sm);
+}
+.cropper__stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface0);
+  line-height: 0;
+  touch-action: none;
+}
+.cropper__stage img {
+  width: 100%;
+  opacity: 0.45;
+  pointer-events: none;
+  user-select: none;
+}
+.cropper__frame {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: var(--radius-sm);
+  /* The surrounding dim is drawn by the frame itself. */
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--surface0) 55%, transparent);
+  cursor: grab;
+}
+.cropper__frame:active {
+  cursor: grabbing;
+}
+.cropper__frame:focus-visible {
+  outline: 2px solid var(--text-strong);
+  outline-offset: 2px;
+}
+.cropper__controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+.cropper__controls label {
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+/* Invitations ------------------------------------------------------------- */
+.invite-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface1));
+}
+.invite-link code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Emojis ------------------------------------------------------------------ */
+.emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.emoji-grid li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  height: 40px;
+  padding: 0 var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--surface1);
+}
+.emoji-grid img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.emoji-grid span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.capacity {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--surface3);
+  overflow: hidden;
+}
+.capacity span {
+  display: block;
+  height: 100%;
+  background: var(--accent-gradient);
+  transform-origin: left;
+}
+
+/* Forbidden words --------------------------------------------------------- */
+.word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.word-chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  height: 26px;
+  padding: 0 var(--space-xs) 0 var(--space-sm);
+  border-radius: var(--radius-pill);
+  background: var(--surface3);
+}
+.word-chips button {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+.word-chips button:hover {
+  color: var(--on-accent);
+  background: var(--danger);
+}
+
+/* Metrics ----------------------------------------------------------------- */
+.metric-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-md);
+}
+.metric-card {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--surface1);
+}
+.metric-card h3 {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+.metric-card__value {
+  color: var(--text-strong);
+  font-size: 1.9em;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.metric-chart {
+  width: 100%;
+  height: 72px;
+  overflow: visible;
+}
+.metric-chart__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.metric-chart__dot {
+  fill: none;
+  stroke: var(--accent-mid);
+  stroke-width: 5;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.metric-chart__base {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}

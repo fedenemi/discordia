@@ -1,0 +1,147 @@
+/* Direct messages --------------------------------------------------------- */
+.dm-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dm-list__avatar {
+  position: relative;
+  display: grid;
+}
+.dm-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+/* A direct message the server has not confirmed yet. */
+.dm-message--pending {
+  opacity: 0.55;
+}
+
+/* Profile card ------------------------------------------------------------ */
+.profile__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  color: var(--text-muted);
+}
+.profile__head > .ui-field {
+  flex: 1;
+}
+/* Own profile summary: name, activity status and custom status in a column. */
+.profile__identity {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile__identity strong {
+  color: var(--text-strong);
+  font-size: 1.15em;
+}
+.profile__about {
+  margin: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.profile__heading {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 0.8em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.profile__servers,
+.settings__blocked,
+.notifications {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.profile__servers li,
+.settings__blocked li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.settings__blocked > li > span:not(.ui-avatar) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Settings ---------------------------------------------------------------- */
+.settings__body {
+  display: grid;
+  gap: var(--space-md);
+  min-height: 180px;
+  align-content: start;
+}
+.settings__option {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  text-align: left;
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+.settings__option strong {
+  color: var(--text-strong);
+}
+.settings__option[aria-checked='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.settings__qr {
+  width: 168px;
+  height: 168px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  /* A QR code must stay dark-on-light to scan, whatever the theme. */
+  background: #fff;
+  fill: #000;
+}
+.settings__codes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-xs);
+  margin: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--surface0);
+  font-family: var(--font-mono);
+  list-style: none;
+}
+.settings__switch {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--text);
+}
+
+/* Notification centre ----------------------------------------------------- */
+.notifications button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--surface0);
+  text-align: left;
+}
+.notifications button:hover {
+  background: var(--surface3);
+}
+.notifications small {
+  flex: none;
+  color: var(--text-faint);
+}

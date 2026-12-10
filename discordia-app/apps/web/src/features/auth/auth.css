@@ -1,0 +1,145 @@
+.auth {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  /* `clip`, not `hidden`: focusing a field must not scroll the oversized
+     backdrop into view and push the card off-centre. */
+  overflow: clip;
+}
+/* Slow-moving accent aurora behind the card. */
+.auth__backdrop {
+  position: absolute;
+  inset: -30%;
+  background:
+    radial-gradient(40% 40% at 25% 30%, var(--accent-start), transparent 70%),
+    radial-gradient(35% 35% at 75% 25%, var(--accent-mid), transparent 70%),
+    radial-gradient(45% 45% at 60% 80%, var(--accent-end), transparent 70%);
+  filter: blur(70px);
+  opacity: 0.45;
+  animation: auth-aurora 18s ease-in-out infinite alternate;
+}
+@keyframes auth-aurora {
+  to {
+    transform: rotate(18deg) scale(1.15);
+  }
+}
+.auth__card {
+  position: relative;
+  width: min(380px, calc(100% - 32px));
+  padding: var(--space-xl);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface1) 86%, transparent);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 40px 80px -40px #000;
+}
+.auth__brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.auth__brand h1 {
+  color: var(--text-strong);
+  font-size: 2em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.auth__logo {
+  flex: none;
+  filter: drop-shadow(
+    0 6px 14px color-mix(in srgb, var(--accent-mid) 45%, transparent)
+  );
+}
+.auth__lead {
+  margin: var(--space-sm) 0 var(--space-lg);
+  color: var(--text-muted);
+}
+.auth__fields {
+  display: grid;
+  gap: var(--space-md);
+}
+.auth__links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+}
+/* Registration readiness: fills as the fields become valid. */
+.auth__progress {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface3);
+  overflow: hidden;
+}
+.auth__progress span {
+  display: block;
+  height: 100%;
+  background: var(--accent-gradient);
+  transform-origin: left;
+}
+/* One-attempt dialog that hosts Google's own sign-in button. */
+.google-proof {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--surface0) 70%, transparent);
+  backdrop-filter: blur(6px);
+}
+.google-proof__card {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-md);
+  padding: var(--space-xl);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface1);
+}
+.app-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.app-frame > .shell {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+.auth__link {
+  justify-self: start;
+  color: var(--accent);
+  font-weight: 600;
+  /* The Android hand-off is an anchor; it reads like the link buttons beside it. */
+  text-decoration: none;
+}
+.auth__link:hover {
+  text-decoration: underline;
+}
+/* The Android hand-off for a pending invitation, under whichever view shows. */
+.auth__handoff {
+  margin-top: var(--space-md);
+}
+.auth__error {
+  margin-top: var(--space-md);
+  color: var(--danger);
+}
+
+/* Startup splash -------------------------------------------------------- */
+.splash {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-lg);
+  height: 100%;
+  color: var(--text-muted);
+}
+.splash__logo {
+  animation: splash-pulse 1.6s ease-in-out infinite;
+}
+@keyframes splash-pulse {
+  50% {
+    transform: scale(0.88) rotate(12deg);
+  }
+}

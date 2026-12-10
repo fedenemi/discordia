@@ -1,0 +1,21 @@
+.git
+**/node_modules
+**/dist
+**/coverage
+**/.expo
+**/.env
+**/.env.*
+!**/.env.example
+**/android
+# Keep the hand-written local Expo module; only generated Android projects are excluded.
+!apps/mobile/modules/voice-visibility/android
+!apps/mobile/modules/voice-visibility/android/**
+apps/mobile/modules/voice-visibility/android/build
+**/ios
+**/.secrets
+**/.local
+**/*.keystore
+**/*.jks
+**/*.pem
+# Firebase Android configuration reaches the local APK builder only as a BuildKit secret.
+**/google-services.json

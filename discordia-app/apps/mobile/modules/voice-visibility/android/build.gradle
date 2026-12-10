@@ -1,0 +1,18 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.discordiavoice'
+version = '0.1.0'
+
+android {
+  namespace 'expo.modules.discordiavoice'
+  defaultConfig {
+    versionCode 1
+    versionName '0.1.0'
+  }
+}
+
+// The installed WebRTC module owns Android MediaProjection capture.
+dependencies { implementation project(":react-native-webrtc") }

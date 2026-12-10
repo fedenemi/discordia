@@ -1,0 +1,266 @@
+/* Button ---------------------------------------------------------------- */
+.ui-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  height: 32px;
+  padding: 0 var(--space-lg);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    transform var(--duration-fast) var(--ease-emphasized),
+    filter var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.ui-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+.ui-button:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+.ui-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.ui-button--primary {
+  color: var(--on-accent);
+  background: var(--accent-gradient);
+  background-size: 180% 180%;
+  box-shadow: 0 6px 18px -8px var(--accent-mid);
+  animation: ui-gradient-drift 8s ease-in-out infinite alternate;
+}
+.ui-button--primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+.ui-button--ghost {
+  color: var(--text);
+  background: var(--surface3);
+}
+.ui-button--ghost:hover:not(:disabled) {
+  background: var(--border);
+}
+.ui-button--danger {
+  color: var(--on-accent);
+  background: var(--danger);
+}
+@keyframes ui-gradient-drift {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 100% 50%;
+  }
+}
+
+.ui-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  animation: ui-spin 0.7s linear infinite;
+}
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Icon button ----------------------------------------------------------- */
+.ui-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard),
+    transform var(--duration-fast) var(--ease-emphasized);
+}
+.ui-icon-button:hover:not(:disabled) {
+  color: var(--text-strong);
+  background: var(--surface3);
+}
+.ui-icon-button:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.ui-icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ui-icon-button.is-active {
+  color: var(--accent);
+}
+.ui-icon-button.is-danger {
+  color: var(--danger);
+}
+
+/* Field ----------------------------------------------------------------- */
+.ui-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: var(--space-xs);
+}
+.ui-field label {
+  font-size: 0.85em;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+.ui-field input {
+  height: 36px;
+  padding: 0 var(--space-md);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface0);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+.ui-field input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+.ui-field.has-error input {
+  border-color: var(--danger);
+}
+.ui-field__error {
+  overflow: hidden;
+  color: var(--danger);
+  font-size: 0.85em;
+}
+
+/* Tooltip --------------------------------------------------------------- */
+.ui-tooltip-anchor {
+  position: relative;
+  display: inline-flex;
+}
+.ui-tooltip {
+  position: fixed;
+  z-index: 60;
+  pointer-events: none;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--surface3);
+  border: 1px solid var(--border);
+  color: var(--text-strong);
+  font-size: 0.85em;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px -10px #000;
+}
+.ui-tooltip--top {
+  translate: -50% -100%;
+}
+.ui-tooltip--right {
+  translate: 0 -50%;
+}
+
+/* Avatar ---------------------------------------------------------------- */
+.ui-avatar {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.ui-avatar img,
+.ui-avatar__fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 34%;
+  object-fit: cover;
+  color: #fff;
+  font-weight: 800;
+}
+.ui-presence {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 34%;
+  height: 34%;
+  min-width: 9px;
+  min-height: 9px;
+  border-radius: 50%;
+  border: 2px solid var(--surface1);
+}
+.ui-presence--online {
+  background: var(--presence-online);
+}
+.ui-presence--idle {
+  background: var(--presence-idle);
+}
+.ui-presence--busy {
+  background: var(--presence-busy);
+}
+.ui-presence--offline {
+  background: var(--presence-offline);
+}
+
+/* Skeleton -------------------------------------------------------------- */
+.ui-skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--surface3) 0%,
+    var(--border) 45%,
+    var(--surface3) 90%
+  );
+  background-size: 220% 100%;
+  animation: ui-shimmer 1.4s linear infinite;
+}
+@keyframes ui-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* Badge ----------------------------------------------------------------- */
+.ui-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* Segmented control ------------------------------------------------------ */
+.ui-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--surface0);
+}
+.ui-segmented button {
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-weight: 600;
+  transition:
+    color var(--duration-fast) var(--ease-standard),
+    background-color var(--duration-fast) var(--ease-standard);
+}
+.ui-segmented button.is-selected {
+  color: var(--text-strong);
+  background: var(--surface3);
+}

@@ -1,0 +1,18 @@
+{
+  "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm": {
+    "package": "braces",
+    "severity": "high",
+    "range": "<=3.0.3",
+    "installedVersion": "3.0.3",
+    "requiresBreakingFix": true,
+    "reason": "The install-time parser depth guard and regression checks are maintained in scripts/npm-security-patches.mjs while upstream has no fixed release (https://github.com/micromatch/braces/issues/73). Remove this exception when adopting a published fix."
+  },
+  "https://github.com/advisories/GHSA-qr28-fpjm-wq7f": {
+    "package": "decode-uri-component",
+    "severity": "high",
+    "range": "<=0.5.0",
+    "installedVersion": "0.2.2",
+    "requiresBreakingFix": true,
+    "reason": "The install-time single-pass decoder backport and regression checks are maintained in scripts/npm-security-patches.mjs, following upstream commits fa479dafeede7bedf04e5c89aa78f2a78c664005 and fad01d65b93bd3f2f0dc32dfd8d57a38b57bc608. Expo Router 57 loads query-string 7 through CommonJS, while the patched decoder is ESM-only and the patched Router requires Expo SDK 58. Remove this exception when adopting compatible fixed upstream packages."
+  }
+}

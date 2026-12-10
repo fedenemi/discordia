@@ -1,0 +1,229 @@
+/* Voice room -------------------------------------------------------------- */
+.voice-room {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-lg);
+  height: 100%;
+  padding: var(--space-xl);
+  /* With video on, a short window scrolls rather than squeezing the tiles. */
+  overflow-y: auto;
+}
+.voice-room__grid {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.voice-tile {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-xs);
+  width: 148px;
+  padding: var(--space-lg) var(--space-md);
+  border: 2px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--surface1);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-base) var(--ease-standard);
+}
+/* The speaking ring: who is making sound right now. */
+.voice-tile.is-speaking {
+  border-color: var(--success);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 24%, transparent);
+}
+.voice-tile strong {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-tile small,
+.voice-room__status {
+  color: var(--text-muted);
+}
+/* Shared cameras and screens sit above the avatars and take the free height. */
+.voice-stage {
+  display: grid;
+  flex: none;
+  gap: var(--space-sm);
+  width: min(960px, 100%);
+}
+.voice-stage .call-tile--main {
+  max-height: 46vh;
+}
+.voice-stage .call-stage__strip {
+  justify-content: center;
+}
+.voice-room__status {
+  margin: 0;
+  min-height: 1.4em;
+}
+.voice-room__controls {
+  display: flex;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface0);
+}
+
+/* Dock strip -------------------------------------------------------------- */
+.voice-dock {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--success) 10%, var(--surface0));
+}
+.voice-dock__label,
+.call-bar__label {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.voice-dock__label strong {
+  color: var(--success);
+  font-size: 0.9em;
+}
+.voice-dock__label span,
+.call-bar__label span {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Participants under a voice channel in the sidebar ------------------------ */
+.channel-row__voices {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 var(--space-xs);
+  padding: 0 0 0 30px;
+  list-style: none;
+}
+.channel-row__voices li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+/* Private calls ----------------------------------------------------------- */
+.call-incoming {
+  justify-items: center;
+  text-align: center;
+}
+.call-incoming__ring {
+  display: grid;
+  border-radius: 34%;
+  animation: call-ring 1.4s ease-out infinite;
+}
+@keyframes call-ring {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 70%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 22px transparent;
+  }
+}
+.call-bar {
+  position: fixed;
+  top: var(--space-lg);
+  left: 50%;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 280px;
+  max-width: calc(100% - 32px);
+  translate: -50% 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface0);
+  box-shadow: 0 16px 40px -12px #000;
+}
+.call-bar__label strong {
+  color: var(--text-strong);
+}
+.call-stage {
+  position: absolute;
+  top: calc(100% + var(--space-sm));
+  left: 50%;
+  display: grid;
+  gap: var(--space-sm);
+  width: min(720px, calc(100vw - 32px));
+  padding: var(--space-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface0);
+  box-shadow: 0 16px 40px -12px #000;
+  translate: -50% 0;
+}
+.call-stage__strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+.call-stage__strip:empty {
+  display: none;
+}
+.call-tile {
+  position: relative;
+  overflow: hidden;
+  width: 168px;
+  margin: 0;
+  border-radius: var(--radius-md);
+  background: #000;
+  aspect-ratio: 16 / 9;
+}
+.call-tile--main {
+  width: 100%;
+  max-height: 60vh;
+}
+.call-tile video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.call-tile video.is-mirrored {
+  transform: scaleX(-1);
+}
+.call-tile figcaption {
+  position: absolute;
+  bottom: var(--space-xs);
+  left: var(--space-xs);
+  padding: 1px var(--space-xs);
+  border-radius: var(--radius-sm);
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  font-size: 0.8em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .call-incoming__ring {
+    animation: none;
+  }
+}
+/* Same line box as a name, so the tile does not jump when the name arrives. */
+.voice-tile__name-pending {
+  display: flex;
+  align-items: center;
+  min-height: 1lh;
+}
+.channel-row__voices li {
+  min-height: 1lh;
+}

@@ -1,0 +1,11 @@
+node_modules/
+**/dist/
+**/coverage/
+**/.expo/
+apps/mobile/expo-env.d.ts
+apps/mobile/android/**
+android/**
+/app.json
+/tsconfig.json
+scripts/.dis184-npm-wrapper
+package-lock.json

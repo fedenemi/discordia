@@ -1,0 +1,102 @@
+{
+  "expo": {
+    "name": "Discordia",
+    "slug": "discordia-mobile",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/images/icon.png",
+    "scheme": "discordia",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.anonymous.discordiamobile",
+      "permissions": ["android.permission.CAMERA"],
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": {
+        "backgroundColor": "#101018",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "microphonePermission": "Discordia necesita el micrófono cuando te unís a un canal de voz."
+        }
+      ],
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#101018",
+          "dark": {
+            "backgroundColor": "#101018"
+          }
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Manrope",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/Manrope_400Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/Manrope_500Medium.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/Manrope_600SemiBold.ttf", "weight": 600 },
+                  { "path": "./assets/fonts/Manrope_700Bold.ttf", "weight": 700 },
+                  { "path": "./assets/fonts/Manrope_800ExtraBold.ttf", "weight": 800 }
+                ]
+              },
+              {
+                "fontFamily": "JetBrains Mono",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/JetBrainsMono_400Regular.ttf", "weight": 400 }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/Manrope_400Regular.ttf",
+              "./assets/fonts/Manrope_500Medium.ttf",
+              "./assets/fonts/Manrope_600SemiBold.ttf",
+              "./assets/fonts/Manrope_700Bold.ttf",
+              "./assets/fonts/Manrope_800ExtraBold.ttf",
+              "./assets/fonts/JetBrainsMono_400Regular.ttf"
+            ]
+          }
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Discordia necesita acceso a tus fotos para actualizar tu avatar."
+        }
+      ],
+      "expo-status-bar",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/android-icon-monochrome.png",
+          "color": "#ABA8FF",
+          "sounds": ["./assets/sounds/discordia_ring.wav"]
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
