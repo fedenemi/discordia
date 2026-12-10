@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Quality, tests and image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    env:
+      MONGODB_HOST: 127.0.0.1
+      MONGODB_PORT: 27017
+      MONGODB_NAME: discordia_communications_test
+      MONGODB_USER: discordia_communications_ci_app
+      MONGODB_PASSWORD: runtime-ci-only-password
+      MONGODB_AUTH_SOURCE: discordia_communications_test
+      MONGODB_MIGRATION_USER: discordia_communications_ci_migration
+      MONGODB_MIGRATION_PASSWORD: migration-ci-only-password
+
+    services:
+      mongodb:
+        image: mongo:8.0.29-noble
+        env:
+          # CI-only allocator compatibility with runner kernels >=6.19 (SERVER-121912).
+          GLIBC_TUNABLES: glibc.pthread.rseq=1
+          MONGO_INITDB_ROOT_USERNAME: discordia_communications_ci_admin
+          MONGO_INITDB_ROOT_PASSWORD: admin-ci-only-password
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --username discordia_communications_ci_admin --password admin-ci-only-password --authenticationDatabase admin --eval 'db.adminCommand({ ping: 1 })'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:4.3.5-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: discordia_notifications_test
+          RABBITMQ_DEFAULT_PASS: communications-rabbitmq-test-only
+        ports:
+          - 5673:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: 0.12.5
+          python-version: 3.13.15
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Verify lock file
+        run: uv lock --check
+
+      - name: Install dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Configure isolated RabbitMQ integration tests
+        run: |
+          cat > .env.test <<'EOF'
+          RABBITMQ_HOST=127.0.0.1
+          RABBITMQ_PORT=5673
+          RABBITMQ_USER=discordia_notifications_test
+          RABBITMQ_PASSWORD=communications-rabbitmq-test-only
+          RABBITMQ_VIRTUAL_HOST=/
+          EOF
+
+      - name: Provision least-privilege database users
+        run: |
+          database_container="$(docker ps --quiet --filter ancestor=mongo:8.0.29-noble)"
+          docker exec "$database_container" mongosh --quiet \
+            --username discordia_communications_ci_admin \
+            --password admin-ci-only-password \
+            --authenticationDatabase admin \
+            --eval "const serviceDb = db.getSiblingDB('discordia_communications_test'); serviceDb.createUser({user: 'discordia_communications_ci_migration', pwd: 'migration-ci-only-password', roles: [{role: 'readWrite', db: 'discordia_communications_test'}, {role: 'dbAdmin', db: 'discordia_communications_test'}]}); serviceDb.createUser({user: 'discordia_communications_ci_app', pwd: 'runtime-ci-only-password', roles: [{role: 'readWrite', db: 'discordia_communications_test'}]})"
+
+      - name: Check lint
+        run: uv run ruff check .
+
+      - name: Check formatting
+        run: uv run ruff format --check .
+
+      - name: Apply data migrations
+        run: uv run python -m app.db.migrations
+
+      - name: Run tests with coverage
+        run: uv run pytest -W default --cov=app --cov-report=term-missing
+
+      - name: Run RabbitMQ integration tests
+        env:
+          RUN_RABBITMQ_INTEGRATION_TESTS: "1"
+          TEST_DATABASE_ENV_FILE: .env.test
+        run: >-
+          uv run pytest -W default
+          tests/integration/test_unread_fanout.py
+          tests/integration/test_realtime_fanout.py
+          tests/integration/test_direct_fanout.py
+          tests/integration/test_navigation_fanout.py
+          tests/integration/test_settings_fanout.py
+          tests/integration/test_voice_fanout.py
+
+      - name: Build runtime image
+        run: docker build --tag discordia-communications:ci .
+
+      - name: Verify runtime image
+        run: |
+          test "$(docker image inspect --format '{{.Config.User}}' discordia-communications:ci)" = "app"
+          docker run --rm --entrypoint sh discordia-communications:ci \
+            -c '! command -v pytest >/dev/null && ! command -v ruff >/dev/null'

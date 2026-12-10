@@ -1,0 +1,96 @@
+{
+  "issue": "DIS-319",
+  "date": "2026-10-20",
+  "revisions": {
+    "discordia-infra": "cfd7653275760c2c214014f1dd57fe7b123394e0",
+    "discordia-users": "a0e72c01c84bcfbc106f7f35006806b689090db9",
+    "discordia-gateway": "de95a7d3d8cb0cae048969d52186c5d5faafaec8",
+    "discordia-notifications": "c9df2ca77cc1fdbca4961a5527bbbbde3b8f7d59",
+    "discordia-app": "c677b907e7705fb62ea9080ebf1249cf491b074c",
+    "discordia-servers": "5ad6a54c352de9ae39650510d9da6a8bd0b747dc",
+    "discordia-communications-base": "7e2bdf31dabd33ecd7bef13d319d55b0ce2cdeff"
+  },
+  "communications_app_sha256": "1466e597594c467688e2c0971079e179e7a5c2ac6dacc2ec0beb149566a1db00",
+  "validation_image_id": "sha256:5b37bb467a1872bae2e77f6949387aa6131c651bdd6fcc8e58c1690a2476a4bf",
+  "protocol": [
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9",
+      "settings_version": "1"
+    },
+    {
+      "type": "server.settings.unavailable.v1",
+      "server_id": "616ab1d9-30e0-432c-ba8f-630217a0d822"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "1"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "1"
+    },
+    {
+      "type": "server.settings.unavailable.v1",
+      "server_id": "616ab1d9-30e0-432c-ba8f-630217a0d822"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9",
+      "settings_version": "1"
+    },
+    {
+      "type": "server.settings.invalidated.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.invalidated.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.invalidated.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.invalidated.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "b1054847-aef1-44f6-9ffe-06ef70ab1133",
+      "settings_version": "2"
+    },
+    {
+      "type": "server.settings.unavailable.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9"
+    },
+    {
+      "type": "server.settings.ready.v1",
+      "server_id": "74c71b27-d7ca-4b90-bd5a-589635eedcf9",
+      "settings_version": "2"
+    }
+  ],
+  "assertions": [
+    "one established Gateway socket on each Communications instance",
+    "native bearer and browser credential-subprotocol authentication",
+    "ready before real committed name-save invalidation on both instances",
+    "subscribed second server has no pre-save detail/channel read",
+    "authoritative HTTP detail readback",
+    "denied scope receives no settings notice",
+    "fresh reconnect baseline",
+    "real ban evicts both existing sockets",
+    "post-ban membership denial and unrelated membership re-admission",
+    "owner re-admission"
+  ]
+}

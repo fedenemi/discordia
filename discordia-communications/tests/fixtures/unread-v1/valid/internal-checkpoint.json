@@ -1,0 +1,11 @@
+{
+  "id": "50000000-0000-4000-8000-000000000006",
+  "type": "notifications.unread.checkpoint.v1",
+  "occurred_at": "2026-10-01T12:05:00.000Z",
+  "payload": {
+    "publisher_epoch": "40000000-0000-4000-8000-000000000002",
+    "heartbeat_seq": "18",
+    "caught_up": true,
+    "oldest_pending_ms": 0
+  }
+}

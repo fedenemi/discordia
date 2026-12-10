@@ -1,0 +1,41 @@
+# Add DM-specific settings to Infra's isolated test stack. No development volumes.
+services:
+  rabbitmq-test:
+    # Keep broker and health checks on the same identity; a root-created cookie is unreadable.
+    # These IDs belong to the pinned Alpine test image, and this storage is disposable.
+    user: "100:101"
+    tmpfs: !override
+      - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
+  communications-db-test:
+    environment:
+      # Match CI on kernels >=6.19 (SERVER-121912); disposable test process only.
+      GLIBC_TUNABLES: glibc.pthread.rseq=1
+  users-db-test:
+    ports: !reset []
+  users-migrations:
+    image: ${COMPOSE_PROJECT_NAME}-users
+  users:
+    image: ${COMPOSE_PROJECT_NAME}-users
+    build:
+      context: ${DISCORDIA_USERS_ROOT:-../discordia-users}
+    ports: !reset []
+  channel-access-test:
+    image: ${COMPOSE_PROJECT_NAME}-users
+  communications-migrations-test:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+  communications:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+    build:
+      context: ${DISCORDIA_COMMUNICATIONS_ROOT:-../discordia-communications}
+    environment:
+      USERS_BASE_URL: http://users:8000
+  communications-replica:
+    image: ${COMPOSE_PROJECT_NAME}-communications
+    ports: !reset []
+    environment:
+      USERS_BASE_URL: http://users:8000
+  gateway:
+    image: ${COMPOSE_PROJECT_NAME}-gateway
+    build:
+      context: ${DISCORDIA_GATEWAY_ROOT:-../discordia-gateway}
+    ports: !reset []
