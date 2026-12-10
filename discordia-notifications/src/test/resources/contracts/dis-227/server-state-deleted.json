@@ -1,0 +1,1 @@
+{"id":"00000000-0000-0000-0000-000000000228","type":"notifications.server_state_deleted.v1","occurred_at":"2025-01-02T03:04:07Z","payload":{"server_id":"00000000-0000-0000-0000-000000000001","source_event_id":"00000000-0000-0000-0000-000000000227","completed_at":"2025-01-02T03:04:07Z"}}
