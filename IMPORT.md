@@ -1,6 +1,6 @@
 # Import notes
 
-This is a standalone portfolio archive of the Discordia university group
+This is a standalone portfolio archive of the Discordia group
 project. It is not a GitHub fork or a replacement for the original repositories.
 
 ## Snapshot
@@ -85,20 +85,3 @@ workflow, collaborator, setting, or remote branch was changed.
 Application suites, a live deployment, and physical Android behavior were not
 rerun merely to collect unchanged source trees. Historical results in component
 docs describe their original revisions and environments.
-
-## Before making this repository public
-
-Keep it private until the team has agreed that its work can be published and any
-university restrictions have been checked. Retain attribution and existing
-notices; this import does not assign a new project-wide license.
-
-Review **all archived branches and history**, not just the visible `main`
-folders, for credentials, private endpoints, personal data, and material that
-cannot be redistributed. Original commit metadata includes contributor names
-and email addresses. Confirm the handling of those records before publication.
-Review screenshots and demo data separately before adding them.
-
-Changing visibility can make the repository, its contributors, and historical
-commit messages discoverable. A private import is not a promise of permanent
-invisibility, and GitHub or organization access/audit records are outside this
-archive's control.
