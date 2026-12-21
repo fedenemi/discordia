@@ -15,6 +15,13 @@ displayed code.
 This was a team effort, not a solo project. The original commits, authors, and
 commit IDs are retained.
 
+## Try it
+
+- **Web:** Open [Discordia](https://discordia-app.onrender.com/) and sign up or sign in.
+- **Android:** Follow [Running locally](#running-locally) to build the APK. Install
+  `discordia-infra/.local/android/discordia-local.apk` on your phone, select
+  **Render** on the sign-in screen, and sign up or sign in to the hosted server.
+
 ## What the application does
 
 - Accounts, profiles, password recovery, authenticator-based 2FA, and Android PIN
